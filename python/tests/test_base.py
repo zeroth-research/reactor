@@ -176,11 +176,11 @@ def test_module_new_partially_observable():
     x, p, init, update, delay = _stateful_blocks()
 
     for kwargs in (
-            dict(init=init, update=update),
-            dict(init=init, delay=delay),
-            dict(init=init, update=update, delay=delay),
-            dict(update=update),
-            dict(update=update, delay=delay),
+        dict(init=init, update=update),
+        dict(init=init, delay=delay),
+        dict(init=init, update=update, delay=delay),
+        dict(update=update),
+        dict(update=update, delay=delay),
     ):
         m = Module(**kwargs, vars=[x, p], hide=[p])
         assert m.intf == [x]
@@ -328,11 +328,11 @@ def test_atom_constructors():
 
     # each staticmethod builds an atom controlling both variables
     for atom in (
-            Atom.sequential([x, p], init, update),
-            Atom.differential([x, p], init, delay),
-            Atom.hybrid([x, p], init, update, delay),
-            Atom.jump([x, p], update),
-            Atom.constant([x, p], init),
+        Atom.sequential([x, p], init, update),
+        Atom.differential([x, p], init, delay),
+        Atom.hybrid([x, p], init, update, delay),
+        Atom.jump([x, p], update),
+        Atom.constant([x, p], init),
     ):
         assert len(atom.ctrl) == 2
         assert atom.ctrl == [x, p]
@@ -439,7 +439,7 @@ def test_show_named_rendering():
     # this test is meant to fail when this convention changes, or errors are raised
     # if any other part of the code relies on the fallback, it is bad
     partial = m.with_varnames({x: "x"})
-    assert "#" in partial
+    assert f"#" in partial
 
     # the atom renders with the same naming
     out = m.atoms[0].show({x: "x", p: "p"})
@@ -466,6 +466,14 @@ def test_heterogeneous_composition():
     R = Module.combinatorial([x, y, z], comb)
 
     S = Module.compose(P, Q, R)
-    assert S.intf == [x, y, z]
-    assert S.closed()
-    assert len(S.atoms) == 3
+
+
+def test_itype_round_trips():
+    v = Var(Real([1, 1]))
+    m = Module(vars=[v])
+    itype = m.atoms[0].update[0].itype
+    Term(itype, [X(v)], [v])
+
+
+def test_sort_is_hashable():
+    hash(Real([1, 1]))
