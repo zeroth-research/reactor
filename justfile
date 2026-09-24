@@ -1,10 +1,11 @@
 # Use bash for better scripting features
 # set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 #
-# Recipes are named by target: `rs-` for Rust, `py-` for Python; an unprefixed
-# name means "all" (e.g. `test` = `rs-test` + `py-test`), and a `-fix` suffix
-# marks the recipes that modify files in the repository — everything else is
-# read-only towards the sources.
+# Recipes are named by target: `rs-` for Rust, `py-` for Python, `lean-` for
+# the Lean crate and library; an unprefixed name means "all" (e.g. `test` =
+# `rs-test` + `py-test` + `lean-test`), and a `-fix` suffix marks the recipes
+# that modify files in the repository — everything else is read-only towards
+# the sources.
 #
 # Prerequisites are declared as native dependencies (not `@just` calls in the
 # bodies), so shared ones run at most once per invocation.
@@ -49,14 +50,14 @@ profile_flag := if PROFILE == "" { "" } else { "--profile " + PROFILE }
 features_flag := if FEATURES == "" { "" } else { "--features " + FEATURES }
 
 # -------------------------------------------------
-# All (unprefixed = Rust + Python)
+# All (unprefixed = Rust + Python + Lean)
 # -------------------------------------------------
 
-# Build everything: the Rust workspace (all targets and features) and the Python crate
-build: rs-build-all py-build
+# Build everything: the Rust workspace (all targets and features), the Python crate and the Lean library
+build: rs-build-all py-build lean-build
 
-# Run the whole test suite (Rust + Python)
-test: rs-test py-test
+# Run the whole test suite (Rust + Python + Lean)
+test: rs-test py-test lean-test
 
 # Check formatting and lints without modifying files (Rust fmt and clippy + Python ruff)
 fmt: rs-fmt rs-clippy py-ruff
@@ -160,3 +161,19 @@ py-ruff:
 # Apply ruff's safe lint fixes to the Python crate in place
 py-ruff-fix:
     cd python && {{ RUFF }} check --fix
+
+# -------------------------------------------------
+# Lean (lean-)
+# -------------------------------------------------
+
+# The Lean library (a Lake package in `lean/lib`) is the static part common to
+# every module translated by the `lean` crate. Lake picks the toolchain pinned
+# in `lean/lib/lean-toolchain` (via elan).
+
+# Build (i.e., type-check) the Lean library
+lean-build:
+    cd lean/lib && lake build
+
+# Run the tests of the `lean` crate on top of the built Lean library
+lean-test: lean-build
+    {{ CARGO }} test -p lean {{ profile_flag }}
