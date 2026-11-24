@@ -46,7 +46,7 @@ test: rs-test py-test nb-test
 
 # Clean the current build (the shared cargo target directory)
 clean:
-    {{ CARGO }} clean
+    cargo clean
 
 # Full rebuild from scratch
 rebuild: clean build
