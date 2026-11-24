@@ -115,7 +115,8 @@ py-sync:
     trap 'rm -rf "$shim"' EXIT
     printf '#!/bin/sh\n[ "$1" = "--version" ] && exit 0\nexec xcrun install_name_tool "$@"\n' > "$shim/install_name_tool"
     chmod +x "$shim/install_name_tool"
-    cd python && PATH="$shim:$PATH" uv sync --all-groups --no-install-project
+    cd python && PATH="$shim:$PATH" AUTOMAKE=: ACLOCAL=: AUTOCONF=: AUTOHEADER=: MAKEINFO=: \
+        uv sync --all-groups --no-install-project
     [ "$(uname)" = Darwin ] || exit 0
     lib="$(uv run --no-sync python -c 'import sys; print(sys.prefix)')/lib"
     for f in "$lib"/libspot*.dylib "$lib"/libbddx*.dylib; do
