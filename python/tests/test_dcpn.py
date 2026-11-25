@@ -648,6 +648,394 @@ def test_any_truth_table():
         assert _evaluate(terms, result, dict(zip((a, b, c), values))) is any(values)
 
 
+# Transition controller -------------------------------------------------------
+
+
+class _System:
+    """Run the closed system ``Module(*net.to_modules(...))`` round by round.
+
+    ``initial_marking`` is the initial marking, passed on to ``net.to_modules``.
+    """
+
+    def __init__(self, net, *, token_capacity, initial_marking=()):
+        self.tokens, self.controller = net.to_modules(
+            token_capacity=token_capacity, initial_marking=initial_marking
+        )
+        self.net = net
+        self.module = Module(*self.tokens, self.controller)
+        self.state = _init(self.module)
+
+    def step(self):
+        state = _latch_updated_ctrl(self.module, self.state)
+        execute_update(state, self.module.atoms)
+        self.state = state
+
+    def get_token_color(self, slot):
+        """Return the color of the token in ``slot``."""
+        token = self.tokens[slot]
+        place_id = self.state[X(token.place)].item()
+        assert place_id != 0, f"slot {slot} is absent"
+        place = self.net.places_by_id[place_id]
+        record = token.colors[place]
+        # Turn record from names -> variables into names -> values
+        return place.Color(**{
+            field.name: self.state[X(getattr(record, field.name))].item()
+            for field in fields(record)
+        })
+
+    @property
+    def places(self):
+        return [self.net.places_by_id.get(self.state[X(token.place)].item()) for token in self.tokens]
+
+    @property
+    def transition_round(self):
+        return self.state[X(self.controller.transition_round)].item()
+
+    @property
+    def overflow(self):
+        return self.state[X(self.controller.overflow)].item()
+
+
+def test_controller_closes_net():
+    @obj
+    class Work(Place):
+        x = Var(INT)
+
+    @obj
+    class Move(ImmediateTransition):
+        inputs = (Work,)
+        outputs = (Work,)
+
+        def produce(self, token):
+            return (Work.Color(x=token.x),)
+
+    net = _net(Work, transitions=(Move,))
+    lowered = net.to_modules(token_capacity=2)
+    assert isinstance(lowered, DCPNReactiveModules)
+    tokens, controller = lowered
+    assert len(tokens) == 2
+    assert all(isinstance(token, TokenModule) for token in tokens)
+    assert isinstance(controller, TransitionControllerModule)
+    assert all(token.transition_round is controller.transition_round for token in tokens)
+
+    # tokens are open, the composition with the controller is closed
+    assert all(token.open() for token in tokens)
+    assert Module(*tokens).open()
+    assert Module(*tokens, controller).closed()
+
+    # tokens await the controller; the controller only reads latched token state
+    assert not controller.atoms[0].wait
+    for token in tokens:
+        assert token.place in controller.atoms[0].read
+        assert {token.in_transition, token.new_place, controller.transition_round} <= set(token.atoms[0].wait)
+
+
+def test_overflow():
+    @obj
+    class Work(Place):
+        progress = Var(INT)
+
+        def update(self, progress):
+            return (progress + 1,)
+
+    @obj
+    class Finished(Place):
+        pass
+
+    @obj
+    class Source(ImmediateTransition):
+        inputs = ()
+        outputs = (Work,)
+
+        def produce(self):
+            return (Work.Color(progress=0),)
+
+    @obj
+    class Complete(GuardedTransition):
+        inputs = (Work,)
+        outputs = (Finished,)
+
+        def guard(self, token):
+            return token.progress >= 3
+
+        def produce(self, token):
+            return (Finished.Color(),)
+
+    net = _net(Work, Finished, transitions=(Source, Complete))
+    system = _System(net, token_capacity=2)
+    assert system.places == [None, None]
+    assert system.overflow is False
+
+    # `Source` fills one slot per round; resident tokens do not update meanwhile
+    system.step()
+    assert (system.places, system.transition_round, system.overflow) == ([Work, None], True, False)
+    system.step()
+    assert (system.places, system.transition_round, system.overflow) == ([Work, Work], True, False)
+    assert [system.get_token_color(slot).progress for slot in (0, 1)] == [0, 0]
+
+    # capacity is exhausted: `Source` overflows and cannot fire
+    system.step()
+    assert (system.places, system.transition_round, system.overflow) == ([Work, Work], False, True)
+
+
+def test_firing():
+    @obj
+    class Idle(Place):
+        age = Var(INT)
+
+        def update(self, age):
+            return (age + 1,)
+
+    @obj
+    class Work(Place):
+        progress = Var(INT)
+
+        def update(self, progress):
+            return (progress + 1,)
+
+    @obj
+    class Done(Place):
+        pass
+
+    @obj
+    class Retire(GuardedTransition):
+        inputs = (Work,)
+        outputs = (Done,)
+
+        def guard(self, token):
+            return token.progress >= 2
+
+        def produce(self, token):
+            return (Done.Color(),)
+
+    net = _net(Idle, Work, Done, transitions=(Retire,))
+    system = _System(net, token_capacity=2, initial_marking=[(Work, {"progress": 0}), (Idle, {"age": 0})])
+
+    # no transition is enabled: every token updates
+    system.step()
+    assert system.transition_round is False
+    assert system.places == [Work, Idle]
+    assert (system.get_token_color(0).progress, system.get_token_color(1).age) == (1, 1)
+
+    system.step()
+    assert system.transition_round is False
+    assert system.places == [Work, Idle]
+    assert (system.get_token_color(0).progress, system.get_token_color(1).age) == (2, 2)
+
+    # `Retire` fires on the latched value 2; the token in `Idle` stutters
+    system.step()
+    assert system.transition_round is True
+    assert system.places == [Done, Idle]
+    assert system.get_token_color(1).age == 2
+
+    system.step()
+    assert system.transition_round is False
+    assert system.places == [Done, Idle]
+    assert system.get_token_color(1).age == 3
+
+
+def test_transition_precedence():
+    @obj
+    class A(Place):
+        pass
+
+    @obj
+    class B(Place):
+        pass
+
+    @obj
+    class C(Place):
+        pass
+
+    @obj
+    class D(Place):
+        pass
+
+    def move(src, dst):
+        @obj
+        class Move(ImmediateTransition):
+            inputs = (src,)
+            outputs = (dst,)
+
+            def produce(self, token):
+                return (dst.Color(),)
+        return Move
+
+    # The net: places are (round), transitions [square]
+    #
+    #          +--> [2: ToB] --> (B) --> [1: ToC] --> (C)
+    #   (A) ---+
+    #          +--> [3: ToD] --> (D)
+
+    # `ToD` competes with the earlier `ToB`; `ToC` consumes the output of `ToB`
+    b_to_c, a_to_b, a_to_d = move(B, C), move(A, B), move(A, D)
+    net = _net(A, B, C, D, transitions=(b_to_c, a_to_b, a_to_d))
+    system = _System(net, token_capacity=2, initial_marking=[(A, {}), (A, {})])
+
+    assert system.places == [A, A]
+    system.step()   # `ToB` on slot 0 only
+    assert system.places == [B, A]
+    system.step()   # `ToC` sees the output of the previous round
+    assert system.places == [C, A]
+    system.step()
+    assert system.places == [C, B]
+    system.step()
+    assert system.places == [C, C]
+    system.step()
+    assert system.transition_round is False
+
+
+def test_binding_precedence():
+    @obj
+    class Work(Place):
+        x = Var(INT)
+
+    @obj
+    class Take(GuardedTransition):
+        inputs = (Work,)
+        outputs = ()
+
+        def guard(self, token):
+            return token.x > 3
+
+    net = _net(Work, transitions=(Take,))
+    system = _System(
+        net, token_capacity=3, initial_marking=[(Work, {"x": 5}), (Work, {"x": 1}), (Work, {"x": 7})]
+    )
+
+    assert system.places == [Work, Work, Work]
+    system.step()
+    assert system.places == [None, Work, Work]
+    system.step()
+    assert system.places == [None, Work, None]
+    system.step()
+    assert system.places == [None, Work, None]
+    assert system.transition_round is False
+
+
+def test_multiple_inputs_and_outputs():
+    @obj
+    class Work(Place):
+        x = Var(INT)
+
+    @obj
+    class Done(Place):
+        total = Var(INT)
+
+    @obj
+    class Merge(ImmediateTransition):
+        inputs = (Work, Work)
+        outputs = (Done,)
+
+        def produce(self, a, b):
+            return (Done.Color(total=a.x + 2 * b.x),)
+
+    @obj
+    class Split(ImmediateTransition):
+        inputs = (Done,)
+        outputs = (Work, Work, Work)
+
+        def produce(self, done):
+            return tuple(Work.Color(x=done.total + i) for i in range(3))
+
+    # The net: places are (round), transitions [square]; =(n)=> consumes or produces n tokens.
+    # Two tokens start in Work with x=1 and x=10.
+    #
+    #   +------------------- =(3)= [Split] <--- (Done) <---+
+    #   v                                                  |
+    # (Work) =(2)=> [Merge] -------------------------------+
+
+    net = _net(Work, Done, transitions=(Merge, Split))
+    system = _System(net, token_capacity=3, initial_marking=[(Work, {"x": 1}), (Work, {"x": 10}), None])
+
+    # binding (0, 1): slot 0 is reused, the surplus consumed slot 1 becomes absent
+    system.step()
+    assert system.places == [Done, None, None]
+    assert system.get_token_color(0).total == 21
+
+    # slot 0 is reused; the extra outputs take the lowest absent slots in order
+    system.step()
+    assert system.places == [Work, Work, Work]
+    assert [system.get_token_color(slot).x for slot in range(3)] == [21, 22, 23]
+    assert system.overflow is False
+
+
+def test_extra_outputs_fill_lowest_absent_slots():
+    @obj
+    class Work(Place):
+        x = Var(INT)
+
+    @obj
+    class Other(Place):
+        y = Var(INT)
+
+    @obj
+    class Spawn(GuardedTransition):
+        inputs = (Work,)
+        outputs = (Work, Work, Work)
+
+        def guard(self, token):
+            return token.x == 1
+
+        def produce(self, token):
+            return (Work.Color(x=10), Work.Color(x=20), Work.Color(x=30))
+
+    net = _net(Work, Other, transitions=(Spawn,))
+    # absent slots 0, 2 and 4 around the bound slot 1 and an unrelated token in slot 3
+    system = _System(
+        net, token_capacity=5, initial_marking=[None, (Work, {"x": 1}), None, (Other, {"y": 7}), None]
+    )
+
+    system.step()
+    assert (system.transition_round, system.overflow) == (True, False)
+    # the output paired with the input reuses the bound slot 1; the extra outputs
+    # take the lowest absent slots 0 and 2, in order; slot 4 stays absent
+    assert system.places == [Work, Work, Work, Other, None]
+    assert [system.get_token_color(slot).x for slot in range(3)] == [20, 10, 30]
+    # the resident token in slot 3 is not touched
+    assert system.get_token_color(3).y == 7
+    in_transition = [system.state[X(token.in_transition)].item() for token in system.tokens]
+    assert in_transition == [True, True, True, False, False]
+
+    # the guard no longer holds on any token
+    system.step()
+    assert system.transition_round is False
+    assert system.places == [Work, Work, Work, Other, None]
+
+
+def test_transition_to_the_same_place_updates_colors():
+    @obj
+    class Work(Place):
+        x = Var(INT)  # no `update`: only transitions change `x`
+
+    @obj
+    class Bump(GuardedTransition):
+        inputs = (Work,)
+        outputs = (Work,)
+
+        def guard(self, token):
+            return token.x < 3
+
+        def produce(self, token):
+            return (Work.Color(x=token.x + 1),)
+
+    net = _net(Work, transitions=(Bump,))
+    system = _System(net, token_capacity=2, initial_marking=[(Work, {"x": 0}), None])
+
+    # the token stays in `Work`, but takes the produced color in each firing
+    for expected_x in range(1, 4):
+        system.step()
+        assert system.transition_round is True
+        assert system.places == [Work, None]
+        assert system.get_token_color(0).x == expected_x
+        assert system.state[X(system.tokens[0].in_transition)].item() is True
+
+    # the guard no longer holds
+    system.step()
+    assert system.transition_round is False
+    assert system.get_token_color(0).x == 3
+
+
 # Validation ------------------------------------------------------------------
 
 
