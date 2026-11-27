@@ -345,7 +345,7 @@ impl<'a> Builder<'a> {
         if self
             .terms
             .last()
-            .is_some_and(|t| t.write() == [w] && *t.itype() == SvOp::Concat)
+            .is_some_and(|t| t.write() == [w] && *t.itype().op() == SvOp::Concat)
         {
             self.write(y, hi, lo, w, 0);
         }
@@ -521,7 +521,7 @@ impl<'a> Builder<'a> {
         match self.writer.get(&w).copied() {
             Some(i) if !self.read.contains(&w) => {
                 let t = &self.terms[i];
-                let op = t.itype().clone();
+                let op = t.itype().op().clone();
                 let term = crate::term(op, [dest], t.read().iter().copied());
                 self.terms[i] = term.map_err(|e| internal(Some(span), e))?;
                 self.writer.remove(&w);

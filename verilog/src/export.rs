@@ -13,9 +13,8 @@ Both follow SMT-LIB's `QF_BV`, so the renaming is one to one:
   with the same wires in the same places.
 
 Atoms keep their order and kind, and the module is built by the same
-constructors, which check it again. The `dataflow` crate does not check the
-sorts of a term, so [`export`] checks each term's wires against the
-boundary of its operation.
+constructors, which check it again, each term's wires against the boundary
+of its operation included.
 
 A constant holds a matrix of a type `T` of the caller's choice (a torch
 tensor on the Python side); the caller passes the function that makes the
@@ -26,7 +25,6 @@ use crate::ast::{Error, ErrorKind};
 use crate::qfbv::{self, Op as Q, Sort as QSort};
 use ::theory::word::{self, BV, signed, unsigned};
 use ::theory::{Any, Havoc, Matrix, Op, Skip, bool::Bool};
-use base::boundary::{Boundary, Mono, Poly};
 use dataflow::diagram::{Term, Wire};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -36,7 +34,7 @@ pub type Module<T> = reactive::Module<Op<T>, Op<T>, Op<T>, Any>;
 pub type Var = reactive::Var<Any>;
 
 /// The module of a [`qfbv::Bridged`] module over the operations of `theory`.
-pub struct Exported<T> {
+pub struct Exported<T: Matrix> {
     pub module: Module<T>,
     /// The new variable of each variable of the bridged module.
     pub vars: HashMap<qfbv::Var, Var>,
@@ -95,16 +93,16 @@ pub fn export<T: Matrix>(
                 };
                 let write: Vec<Wire<Any>> = t.write().iter().map(&mut wire).collect();
                 let read: Vec<Wire<Any>> = t.read().iter().map(&mut wire).collect();
-                let sorts = |ws: &[qfbv::Wire]| ws.iter().map(|w| *w.dtype()).collect::<Vec<_>>();
+                let typed = t.itype();
                 let op = op(
-                    *t.itype(),
-                    &sorts(t.read()),
-                    &sorts(t.write()),
+                    *typed.op(),
+                    typed.operands(),
+                    &[typed.result()],
                     &mut constant,
                 )
-                .map_err(|e| format!("{} ({e})", t.itype()))?;
-                check(&op, &write, &read)?;
-                out.push(Term::function(op, write, read)?);
+                .map_err(|e| format!("{typed} ({e})"))?;
+                let term = Term::function(op, write, read).map_err(|e| format!("{typed}: {e}"))?;
+                out.push(term);
             }
             Ok::<_, String>(out)
         };
@@ -120,37 +118,6 @@ pub fn export<T: Matrix>(
     let hidden: HashSet<Var> = m.prvt().iter().map(|v| vars[v].clone()).collect();
     let module = Module::partially_observable(atoms, |v| hidden.contains(v)).map_err(internal)?;
     Ok(Exported { module, vars })
-}
-
-/// Fails unless `op` reads the sorts of `read` and writes those of `write`.
-fn check<T: Matrix>(op: &Op<T>, write: &[Wire<Any>], read: &[Wire<Any>]) -> Result<(), String> {
-    let poly = |ws: &[Wire<Any>]| -> Poly<Any> {
-        ws.iter()
-            .map(|w| w.dtype().clone())
-            .collect::<Mono<Any>>()
-            .into()
-    };
-    let (dom, cod) = (Boundary::dom(op), Boundary::cod(op));
-    if dom != poly(read) || cod != poly(write) {
-        return Err(format!(
-            "{} reads {dom} and writes {cod}, but its term reads {} and writes {}",
-            describe(op),
-            poly(read),
-            poly(write)
-        ));
-    }
-    Ok(())
-}
-
-/// The name of `op` in a message (a constant without its matrix, which need
-/// not be printable).
-fn describe<T>(op: &Op<T>) -> String {
-    match op {
-        Op::Word(BV::Num(n)) => format!("the {}-bit constant", n.width()),
-        Op::Havoc(_) => "Havoc".to_string(),
-        Op::Skip(_) => "Skip".to_string(),
-        _ => "the operation".to_string(),
-    }
 }
 
 /// The operation of `theory` of `op`, which reads the sorts `dom` and

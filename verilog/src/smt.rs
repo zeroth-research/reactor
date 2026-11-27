@@ -111,12 +111,11 @@ use crate::ast::Name;
 use crate::lower::Translation;
 use crate::qfbv;
 use crate::theory::{Sort, SvOp};
+use crate::typed::{OpSet, Typed};
 use crate::value::BitVec;
-use ::theory::{Combinatorial, Differential, Sequential};
 use reactive::var::X;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::fmt::{Debug, Display};
-use std::hash::Hash;
+use std::fmt::Debug;
 
 /// `(_ BitVec N)`.
 pub fn sort(s: Sort) -> String {
@@ -306,10 +305,7 @@ pub fn round(t: &Translation, phase: Phase) -> Round {
 
 /// An op set whose modules [`round_of`] prints: the SMT-LIB text of its
 /// sorts and op applications.
-pub trait Ops:
-    Combinatorial<Self::Sort> + Sequential<Self::Sort> + Differential<Self::Sort> + Display
-{
-    type Sort: Copy + Eq + Hash + Ord + Debug;
+pub trait Ops: OpSet {
     /// The SMT-LIB sort.
     fn sort(s: &Self::Sort) -> String;
     /// The width of a word (the sort of a variable).
@@ -322,7 +318,6 @@ pub trait Ops:
 }
 
 impl Ops for SvOp {
-    type Sort = Sort;
     fn sort(s: &Sort) -> String {
         sort(*s)
     }
@@ -345,14 +340,14 @@ impl Ops for SvOp {
 /// variables can be put into one script, the second without its
 /// [`Round::declarations`], and then read the same values.
 pub fn round_of<O: Ops>(
-    m: &reactive::Module<O, O, O, O::Sort>,
+    m: &reactive::Module<Typed<O>, Typed<O>, Typed<O>, O::Sort>,
     name: impl Fn(&reactive::Var<O::Sort>) -> String,
     wire_names: &HashMap<dataflow::diagram::Wire<O::Sort>, Name>,
     phase: Phase,
     prefix: &str,
 ) -> Round {
-    type W<O> = dataflow::diagram::Wire<<O as Ops>::Sort>;
-    type V<O> = reactive::Var<<O as Ops>::Sort>;
+    type W<O> = dataflow::diagram::Wire<<O as OpSet>::Sort>;
+    type V<O> = reactive::Var<<O as OpSet>::Sort>;
     let block = |a| block_of(a, phase);
     let reads: HashSet<W<O>> = m
         .atoms()
@@ -425,7 +420,7 @@ pub fn round_of<O: Ops>(
                 }
             };
             let sort = O::sort(w.dtype());
-            if term.itype().is_havoc() {
+            if term.itype().op().is_havoc() {
                 text += &format!("(declare-const {s} {sort})\n");
             } else {
                 let args: Vec<(String, O::Sort)> = term
@@ -436,7 +431,7 @@ pub fn round_of<O: Ops>(
                         None => panic!("{s} reads a wire before it is written"),
                     })
                     .collect();
-                let e = term.itype().expr(&args);
+                let e = term.itype().op().expr(&args);
                 text += &format!("(define-fun {s} () {sort} {e})\n");
             }
             symbols.insert(w, s);
@@ -523,9 +518,9 @@ pub fn differences(
 
 /// The terms of the block of `a` that round `phase` runs.
 fn block_of<O: Ops>(
-    a: &reactive::Atom<O, O, O, O::Sort>,
+    a: &reactive::Atom<Typed<O>, Typed<O>, Typed<O>, O::Sort>,
     phase: Phase,
-) -> impl Iterator<Item = &dataflow::diagram::Term<O, O::Sort>> {
+) -> impl Iterator<Item = &dataflow::diagram::Term<Typed<O>, O::Sort>> {
     match phase {
         Phase::Init => a.init().iter(),
         Phase::Update => a.update().iter(),
@@ -537,7 +532,6 @@ fn block_of<O: Ops>(
 /// other op the function of its name (`Skip` the operand itself, `Ne`
 /// `distinct`). [`Ops::expr`] panics on `Havoc` and `Zero`.
 impl Ops for qfbv::Op {
-    type Sort = qfbv::Sort;
     fn sort(s: &qfbv::Sort) -> String {
         match s {
             qfbv::Sort::Word(w) => format!("(_ BitVec {w})"),

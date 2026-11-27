@@ -93,6 +93,7 @@ pub mod rm_sim;
 pub mod sizing;
 pub mod smt;
 pub mod theory;
+pub mod typed;
 pub mod typing;
 pub mod value;
 pub mod yosys;
@@ -101,9 +102,11 @@ pub mod z3;
 pub use crate::theory::{Sort, SvOp};
 pub use crate::value::BitVec;
 
-pub type Module = reactive::Module<SvOp, SvOp, SvOp, Sort>;
-pub type Atom = reactive::Atom<SvOp, SvOp, SvOp, Sort>;
-pub type Term = dataflow::diagram::Term<SvOp, Sort>;
+pub use crate::typed::Typed;
+
+pub type Module = reactive::Module<Typed<SvOp>, Typed<SvOp>, Typed<SvOp>, Sort>;
+pub type Atom = reactive::Atom<Typed<SvOp>, Typed<SvOp>, Typed<SvOp>, Sort>;
+pub type Term = dataflow::diagram::Term<Typed<SvOp>, Sort>;
 pub type Var = reactive::Var<Sort>;
 pub type Wire = dataflow::diagram::Wire<Sort>;
 pub type Interface = reactive::Interface<Sort>;
@@ -116,11 +119,7 @@ pub fn term(
     write: impl IntoIterator<Item = Wire>,
     read: impl IntoIterator<Item = Wire>,
 ) -> Result<Term, String> {
-    let write: Vec<Wire> = write.into_iter().collect();
-    let read: Vec<Wire> = read.into_iter().collect();
-    let sorts = |ws: &[Wire]| ws.iter().map(|w| *w.dtype()).collect::<Vec<Sort>>();
-    op.check(&sorts(&read), &sorts(&write))?;
-    Term::function(op, write, read)
+    typed::term(op, write, read)
 }
 
 /// A new empty directory in the system's temporary directory, named

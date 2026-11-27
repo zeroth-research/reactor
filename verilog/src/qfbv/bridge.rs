@@ -127,7 +127,7 @@ pub fn bridge(t: &Translation) -> Result<Bridged, Error> {
         };
         let atom = if same(a.init(), a.update()) {
             let assign = block(&mut a.init().iter())?;
-            Atom::combinatorial::<Op, _, _>(&scope, assign)
+            Atom::combinatorial::<crate::Typed<Op>, _, _>(&scope, assign)
         } else {
             let init = block(&mut a.init().iter())?;
             let update = block(&mut a.update().iter())?;
@@ -199,8 +199,8 @@ fn word(s: &crate::Sort) -> Sort {
 
 /// Whether two blocks are the same terms (as in a combinatorial atom).
 fn same(
-    a: &dataflow::diagram::Block<SvOp, crate::Sort>,
-    b: &dataflow::diagram::Block<SvOp, crate::Sort>,
+    a: &dataflow::diagram::Block<crate::Typed<SvOp>, crate::Sort>,
+    b: &dataflow::diagram::Block<crate::Typed<SvOp>, crate::Sort>,
 ) -> bool {
     a.len() == b.len()
         && a.iter()
@@ -333,7 +333,7 @@ impl<'a> Block<'a> {
                 _ => return None,
             })
         };
-        let op = t.itype();
+        let op = t.itype().op();
         if let Some(new) = same(op) {
             return self.put(new, out, &a);
         }

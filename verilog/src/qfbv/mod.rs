@@ -26,7 +26,7 @@ pub mod bridge;
 
 pub use bridge::{Bridged, bridge};
 
-use ::theory::{Combinatorial, Differential, Sequential};
+use crate::typed::{OpSet, Typed};
 use std::fmt;
 
 /// The widest word: constants are [`u64`] for now.
@@ -66,11 +66,11 @@ impl fmt::Display for Sort {
 pub enum Op {
     /// `[] → w`: the constant, with `value < 2^w`.
     Num { value: u64, width: usize },
-    /// `s → s`: copy (the `SKIP` of [`Sequential`]).
+    /// `s → s`: copy (the `SKIP` of [`OpSet::skip`]).
     Skip,
-    /// `[] → s`: any value (the `HAVOC` of [`Combinatorial`]).
+    /// `[] → s`: any value (the `HAVOC` of [`OpSet::havoc`]).
     Havoc(Sort),
-    /// `[] → s`, writing a derivative: zero (the `ZERO` of [`Differential`]).
+    /// `[] → s`, writing a derivative: zero (the `ZERO` of [`OpSet::zero`]).
     Zero(Sort),
 
     /// `bvnot`.
@@ -235,21 +235,28 @@ impl Op {
     }
 }
 
-impl Combinatorial<Sort> for Op {
-    fn havoc(range: &Sort) -> Self {
-        Op::Havoc(*range)
-    }
-}
+/// Terms hold an op with its operand sorts ([`Typed`]).
+impl OpSet for Op {
+    type Sort = Sort;
 
-impl Sequential<Sort> for Op {
-    fn skip(_range: &Sort) -> Self {
+    fn result_sort(&self, dom: &[Sort]) -> Result<Sort, String> {
+        Op::result_sort(self, dom)
+    }
+
+    fn check(&self, read: &[Sort], write: &[Sort]) -> Result<(), String> {
+        Op::check(self, read, write)
+    }
+
+    fn havoc(sort: Sort) -> Self {
+        Op::Havoc(sort)
+    }
+
+    fn skip(_sort: Sort) -> Self {
         Op::Skip
     }
-}
 
-impl Differential<Sort> for Op {
-    fn zero(range: &Sort) -> Self {
-        Op::Zero(*range)
+    fn zero(sort: Sort) -> Self {
+        Op::Zero(sort)
     }
 }
 
@@ -291,9 +298,9 @@ impl fmt::Display for Op {
     }
 }
 
-pub type Module = reactive::Module<Op, Op, Op, Sort>;
-pub type Atom = reactive::Atom<Op, Op, Op, Sort>;
-pub type Term = dataflow::diagram::Term<Op, Sort>;
+pub type Module = reactive::Module<Typed<Op>, Typed<Op>, Typed<Op>, Sort>;
+pub type Atom = reactive::Atom<Typed<Op>, Typed<Op>, Typed<Op>, Sort>;
+pub type Term = dataflow::diagram::Term<Typed<Op>, Sort>;
 pub type Var = reactive::Var<Sort>;
 pub type Wire = dataflow::diagram::Wire<Sort>;
 
@@ -304,11 +311,7 @@ pub fn term(
     write: impl IntoIterator<Item = Wire>,
     read: impl IntoIterator<Item = Wire>,
 ) -> Result<Term, String> {
-    let write: Vec<Wire> = write.into_iter().collect();
-    let read: Vec<Wire> = read.into_iter().collect();
-    let sorts = |ws: &[Wire]| ws.iter().map(|w| *w.dtype()).collect::<Vec<Sort>>();
-    op.check(&sorts(&read), &sorts(&write))?;
-    Term::function(op, write, read)
+    crate::typed::term(op, write, read)
 }
 
 #[cfg(test)]

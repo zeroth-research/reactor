@@ -15,8 +15,8 @@ wire; [`crate::term`] runs it on every term the translation builds.
 The meaning of the ops is [`crate::value::eval`].
 */
 
+use crate::typed::OpSet;
 use crate::value::BitVec;
-use ::theory::{Combinatorial, Differential, Sequential};
 use std::fmt;
 
 /// The sort of a wire: a bit vector of the given width (at least 1).
@@ -49,11 +49,11 @@ impl fmt::Display for Sort {
 pub enum SvOp {
     /// `[] → w`: the constant.
     Lit(BitVec),
-    /// `w → w`: copy (the `SKIP` of [`Sequential`]).
+    /// `w → w`: copy (the `SKIP` of [`OpSet::skip`]).
     Id,
-    /// `[] → w`: any value (the `HAVOC` of [`Combinatorial`]).
+    /// `[] → w`: any value (the `HAVOC` of [`OpSet::havoc`]).
     Havoc(Sort),
-    /// `[] → w`, writing a derivative: zero (the `ZERO` of [`Differential`]).
+    /// `[] → w`, writing a derivative: zero (the `ZERO` of [`OpSet::zero`]).
     Zero(Sort),
 
     /// `w → w`: bitwise not.
@@ -226,21 +226,28 @@ impl SvOp {
     }
 }
 
-impl Combinatorial<Sort> for SvOp {
-    fn havoc(range: &Sort) -> Self {
-        SvOp::Havoc(*range)
-    }
-}
+/// Terms hold an `SvOp` with its operand sorts ([`Typed`](crate::typed::Typed)).
+impl OpSet for SvOp {
+    type Sort = Sort;
 
-impl Sequential<Sort> for SvOp {
-    fn skip(_range: &Sort) -> Self {
+    fn result_sort(&self, dom: &[Sort]) -> Result<Sort, String> {
+        SvOp::result_sort(self, dom)
+    }
+
+    fn check(&self, read: &[Sort], write: &[Sort]) -> Result<(), String> {
+        SvOp::check(self, read, write)
+    }
+
+    fn havoc(sort: Sort) -> Self {
+        SvOp::Havoc(sort)
+    }
+
+    fn skip(_sort: Sort) -> Self {
         SvOp::Id
     }
-}
 
-impl Differential<Sort> for SvOp {
-    fn zero(range: &Sort) -> Self {
-        SvOp::Zero(*range)
+    fn zero(sort: Sort) -> Self {
+        SvOp::Zero(sort)
     }
 }
 

@@ -98,7 +98,7 @@ impl<'m> Sim<'m> {
                             .ok_or(format!("{w:?} read before written"))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let value = eval(term.itype(), &args)?;
+                let value = eval(term.itype().op(), &args)?;
                 env.insert(term.write()[0], value);
             }
             for var in atom.ctrl() {

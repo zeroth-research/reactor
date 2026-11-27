@@ -176,10 +176,10 @@ fn bool_stays_local() {
         .iter()
         .flat_map(|a| a.update().iter())
         .collect();
-    let ops: Vec<Op> = terms.iter().map(|t| *t.itype()).collect();
+    let ops: Vec<Op> = terms.iter().map(|t| *t.itype().op()).collect();
     assert!(ops.contains(&Op::ULt), "{ops:?}");
     for t in &terms {
-        if *t.itype() == Op::Ite {
+        if *t.itype().op() == Op::Ite {
             assert_eq!(*t.read()[0].dtype(), Sort::Bool);
         }
     }
