@@ -69,12 +69,11 @@ class RelBlock:
     state_binders: str  # what quantifies the state(s): `(old new : S)`
     state_args: str  # and their names: `old new`
     target: str  # the state each slot is projected out of: `new`
-    binders: str  # what every body def binds (leading space)
     args: str  # what every relation applies its body to (leading space)
     extl_binders: str  # the external inputs, carried by every declaration
     extl_args: str
     ref: str  # the functional counterpart each body is proved equal to
-    ref_binders: str
+    ref_binders: str  # what the functional counterpart and every body def bind
     ref_args: str
 
 
@@ -114,7 +113,7 @@ def emit_rel_block(
 
     for i, body in enumerate(bodies):
         lines.append(
-            f"@[simp] {syn.noncomp}def {blk.body_name}_{i}{blk.binders} "
+            f"@[simp] {syn.noncomp}def {blk.body_name}_{i} {blk.ref_binders} "
             f": {syn.slot_ty(i)} :="
         )
         lines.append(body)
@@ -231,7 +230,6 @@ def _update_block(dom: _Domain, ref: str) -> RelBlock:
         state_binders=f"(old new : {dom.state_ty})",
         state_args="old new",
         target="new",
-        binders=f" {dom.update_binders}",
         args=f" old {dom.extl_args}",
         extl_binders=dom.extl_binders,
         extl_args=dom.extl_args,
@@ -250,7 +248,6 @@ def _init_block(dom: _Domain, ref: str) -> RelBlock:
         state_binders=f"(s : {dom.state_ty})",
         state_args="s",
         target="s",
-        binders=f" {dom.init_binders}",
         args=f" {dom.init_args}",
         extl_binders=dom.init_binders,
         extl_args=dom.init_args,

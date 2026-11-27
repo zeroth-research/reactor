@@ -45,7 +45,7 @@ class LeanContext:
         # A module that computes with Reals has its definitions
         # `noncomputable`: Mathlib's `Real` divides and decides its
         # comparisons classically, which Lean cannot compile.
-        self.uses_real = any_float_wire(
+        self.uses_real = any_real_wire(
             self.extl_latched,
             self.extl_next,
             self.ctrl_latched,
@@ -147,8 +147,8 @@ def lean_gaps(ctx) -> list[str]:
     return out
 
 
-def any_float_wire(*wire_lists: list[Wire]) -> bool:
-    """True if any wire across the given lists has a Float dtype."""
+def any_real_wire(*wire_lists: list[Wire]) -> bool:
+    """True if any wire across the given lists is of sort `Real`."""
     for wires in wire_lists:
         for w in wires:
             if isinstance(w.dtype, Real):

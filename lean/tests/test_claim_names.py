@@ -69,9 +69,21 @@ def test_named_and_positional_claims_read_alike(internal, named, positional):
     assert to_internal(positional, POSITIONAL, "rt") == internal
 
 
-@pytest.mark.parametrize("bad", [("X",), ("@a",), ("a b",), ("x", "x")])
-def test_a_name_a_claim_could_not_use_is_refused(bad):
-    with pytest.raises(ClaimError):
+@pytest.mark.parametrize("bad, why", [
+    (("X",), "cannot name"),
+    (("None",), "cannot name"),
+    (("@a",), "cannot name"),
+    (("a b",), "cannot name"),
+    (("2x",), "cannot name"),
+    (("xä",), "cannot name"),
+    # The Python DSL would read `u-1` alone as `u - 1`, and `a.b` as an
+    # attribute.
+    (("u-1",), "cannot name"),
+    (("sensor.ok",), "cannot name"),
+    (("x", "x"), "two variables are named `x`"),
+])
+def test_a_name_a_claim_could_not_use_is_refused(bad, why):
+    with pytest.raises(ClaimError, match=why):
         Names(bad, ())
 
 

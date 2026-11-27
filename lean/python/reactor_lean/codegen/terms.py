@@ -191,7 +191,7 @@ def product_type_scalar(wires: list[Wire]) -> str:
     One component per slot, in slot order: the type view of the same
     flattening `flat_layout` owns, so the tuple's shape and the slot
     numbering cannot disagree.
-    E.g. [Int(1), Float(2)] → ``"Int × Real × Real"``.
+    E.g. a 1×1 `Int` wire and a 1×2 `Real` one → ``"Int × Real × Real"``.
     """
     if not wires:
         return "Unit"

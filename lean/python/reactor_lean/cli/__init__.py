@@ -13,61 +13,8 @@ The certificate states its obligations and proves each by `sorry`: the
 proofs are a prover's to write, into `Certificate/Proofs.lean`, which
 nothing else in the project depends on but the certificate's `exact`s.
 
-Quick start
------------
-A *module file* is a Python file that defines a ``module()`` function (or
-class) returning a :class:`reactor.Module` (or a ``reactor_lean.parse.Named``
-one, for claims in its own names).
-
-Generate a bare Lean project (``P`` and ``ranking`` left as ``sorry``, the
-invariant and the assumptions on the inputs ``True``)::
-
-    uv run reactor mymodule.py -o out/ -p MyProject
-
-Pass the property so the certificate knows what to prove.  Which flag it
-goes under is the choice of proof rule, and so of what the certificate
-contains::
-
-    # `G (F x == 0)` -- holds infinitely often: invariant + ranking function
-    uv run reactor mymodule.py --buchi "(= (X x) 0)" -o out/ -p MyProject
-
-    # `G (x <= 100)` -- holds in every reachable state: invariant alone
-    uv run reactor mymodule.py --safety "(<= (X x) 100)" -o out/ -p MyProject
-
-A claim is written in the module's own terms: ``(X x)`` is the value of ``x``
-after the round.  Names like ``x`` come from a module file that returns
-``reactor_lean.parse.Named(module, {"x": var})``, and ``(X @intf.0)`` names
-interface variable 0 by position, which works for any module.
-
-Supply the certificate's predicates::
-
-    uv run reactor mymodule.py --buchi "(= (X x) 0)" \\
-        --invariant "(<= (X x) 10)" --ranking "(- 10 (X x))" \\
-        -o out/ -p MyProject
-
-Module file format
-------------------
-The file must expose a callable named ``module`` (override with ``-d``) that
-returns a :class:`reactor.Module`::
-
-    # mymodule.py
-    from reactor import Module, Int, Var, X
-    from reactor.analyzer import convert_method
-
-    def init():
-        return 0
-
-    def update(old_x):
-        x = old_x + 1
-        if x == 10:
-            return 0
-        return x
-
-    def module() -> Module:
-        state = Var(Int([1, 1]))
-        init_terms   = convert_method(init,   {},               [X(state)], number=Int)
-        update_terms = convert_method(update, {"old_x": state}, [X(state)], number=Int)
-        return Module.sequential([state], init_terms, update_terms)
+How to write a module file and a claim, and what the run writes, is in
+the package's README; `reactor --help` lists the flags.
 """
 
 from __future__ import annotations
@@ -226,8 +173,8 @@ _LEAN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 def lake_module_path(directory: Path) -> tuple[str, ...]:
     """The parts Lake prefixes the module of a file in `directory` with:
     the directories from the nearest one above that has a lakefile, so
-    `("Certs",)` in `tests/lean/Certs/` under `tests/lean/lakefile.toml`.
-    None when no directory above has one."""
+    `("Certs",)` in `tests/lean/Certs/` under `tests/lean/lakefile.toml`,
+    and `()` when no directory above has one."""
     directory = directory.resolve()
     for root in (directory, *directory.parents):
         if any((root / f).is_file() for f in ("lakefile.lean", "lakefile.toml")):

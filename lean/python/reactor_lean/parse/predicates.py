@@ -229,6 +229,14 @@ def parse_predicate(wires: ModuleWires, src: str) -> Formula:
     # A constant -- `True`, `10 - 3` -- is Python's value, not a name.
     if isinstance(result, (bool, int, float)):
         result = lift(x, result)
+    # Read, and no term: a row `v[i]` without its `[j]`, a connective
+    # applied to nothing. SMT-LIB would only fail to lex it.
+    if result is not None and not isinstance(result, _Term):
+        raise Unreadable(
+            f"`{src.strip()}` is predicate syntax, and no term: an entry of "
+            "a matrix variable is `v[i][j]`, and a connective takes its "
+            "arguments, as `And(a, b)`"
+        )
     if isinstance(result, _Term) and not isinstance(result._v, Matrix):
         return b.formula(x.settle(result._v, None), x.scope.names)
     # No Python, or a whole matrix variable: SMT-LIB reads the rest.

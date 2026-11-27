@@ -46,7 +46,22 @@ The module is the IR: `init` and `update` in SSA form over typed matrix
 wires ([Reactive Module IR](#reactive-module-ir)). Before any Lean is
 written, `lean_gaps` refuses an operator with no Lean form.
 
-### 4. Lean project (`project/`, `codegen/encodings/`, `templates/`)
+### 4. Lean certificate (`proof/render.py`, `parse/`, `proof/from_ir.py`)
+
+These steps turn the given predicates into the certificate:
+
+- The predicates are parsed once: `parse.predicates.read_predicates` reads them
+  into reactor's own terms, the IR the module is written in, over the
+  module's wires -- the Python predicate syntax first and SMT-LIB for the
+  rest.
+- That parse is printed as Lean by `render_certificate` (`from_ir`), into a
+  `LeanCertificate`: the definitions in `Data.lean`. An Int numeral compared
+  with a Real is `(2 : Real)`, and a nested `and`, `or`, `+` or `*` is
+  printed flat.
+  `Certificate.lean` is the same text for every certificate of a safety
+  property, and for every certificate of a Büchi one.
+
+### 5. Lean project (`project/`, `codegen/encodings/`, `templates/`)
 
 `create_project` writes the project to `-o DIR -p NAME`:
 
@@ -105,21 +120,6 @@ The certificate in `Data.lean` is the one given by `--invariant` and
 `--cert-file PATH.lean` writes a self-contained certificate instead, with
 the relational and scalar encodings beside it, and the run ends there.
 [What gets generated](#what-gets-generated) has the details.
-
-### 5. Lean certificate (`proof/render.py`, `parse/`, `proof/from_ir.py`)
-
-These steps turn the given predicates into the certificate, before stage 4:
-
-- The predicates are parsed once: `parse.predicates.read_predicates` reads them
-  into reactor's own terms, the IR the module is written in, over the
-  module's wires -- the Python predicate syntax first and SMT-LIB for the
-  rest.
-- That parse is printed as Lean by `render_certificate` (`from_ir`), into a
-  `LeanCertificate`: the definitions in `Data.lean`. An Int numeral compared
-  with a Real is `(2 : Real)`, and a nested `and`, `or`, `+` or `*` is
-  printed flat.
-  `Certificate.lean` is the same text for every certificate of a safety
-  property, and for every certificate of a Büchi one.
 
 ### 6. The proofs
 
@@ -472,7 +472,8 @@ To write claims in the module's own names (`--safety "(<= (X x) 9)"`), return
 ### Common invocations
 
 ```bash
-# Bare Lean project (all certificate fields left as sorry)
+# Bare Lean project: `P` and `ranking` left as sorry, the invariant and the
+# assumptions on the inputs `True`
 uv run reactor mymodule.py -o out/ -p MyProject
 
 # Specify the property to prove (SMT-LIB 2 Bool over the state after a round: `(X @intf.N)`). Which flag it
@@ -592,7 +593,9 @@ name like any other, which the module may give.
 An interface variable's latched value cannot be named yet. A name like `x`
 comes from an input that provides one (a module file returning
 `reactor_lean.parse.Named(module, {"x": var})`); `@intf.N` works for any
-module. A run prints one `.. --FLAG, in internal names: ...` line
+module. A name is ASCII letters, digits and `_`, not beginning with a
+digit, so that both dialects read it alike: the Python DSL would read
+`u-1` as a difference. A run prints one `.. --FLAG, in internal names: ...` line
 per claim flag it was given. Everything past the command line (`Claim`,
 `Certificate`, Lean) still uses the internal names below.
 

@@ -162,6 +162,13 @@ def test_the_python_syntax_wraps_no_numeral_into_a_bit_vector_either():
         parse_predicate(ModuleWires.of(MODULE), "s3[0][0] == 16")
 
 
+@pytest.mark.parametrize("src", ["s4[1]", "And"])
+def test_python_that_is_no_term_is_refused_in_its_terms(src):
+    """Not handed on to SMT-LIB, which could only fail to lex `s4[1]`."""
+    with pytest.raises(Unreadable, match="is predicate syntax, and no term"):
+        parse_predicate(ModuleWires.of(MODULE), src)
+
+
 @pytest.mark.parametrize("src, why", [
     ("(> s0 0) (< s0 5)", "text after the expression"),
     ("(> s0 0))", "text after the expression"),

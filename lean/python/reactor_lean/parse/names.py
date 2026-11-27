@@ -7,7 +7,8 @@ latched value, and `(X v)` (`X(v)` in the Python predicate DSL) the value
 after the round. A variable is named by the input's own name for it, or
 by position: `@intf.{i}` is interface (ctrl) variable `i`, `@extl.{i}`
 external variable `i`. The `@` keeps a positional name from ever being a
-source name.
+source name, and a source name is a plain identifier (`usable`), which
+the Python DSL and SMT-LIB read alike.
 
 The rest of the pipeline -- the predicate parser and the Lean --
 reads positional internal names, so a claim is rewritten here, once, on
@@ -38,8 +39,8 @@ from . import sexpr
 _INTERNAL = re.compile(r"(s|e|el)(\d+)")
 _POSITIONAL = re.compile(r"@(intf|extl)\.(\d+)")
 _KINDS = {"intf": "ctrl", "extl": "extl"}
-_RESERVED = frozenset({"X", "true", "false", "True", "False"})
-_FORBIDDEN = re.compile(r"[\s()|\";]")
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_RESERVED = frozenset({"X", "true", "false", "True", "False", "None"})
 
 
 class ClaimError(Refused):
@@ -47,10 +48,12 @@ class ClaimError(Refused):
 
 
 def usable(name: str) -> bool:
-    """Whether a claim can call a variable `name`: not `X`, a boolean
-    literal or a positional name, and a single symbol."""
-    return bool(name) and not (name in _RESERVED or name.startswith("@")
-                               or _FORBIDDEN.search(name))
+    """Whether a claim can call a variable `name`: ASCII letters, digits
+    and `_`, not beginning with a digit, and not `X` or a constant. Such
+    a name reads the same in the Python DSL and in SMT-LIB, where one
+    like `u-1` or `a.b` would be a name to SMT-LIB and a difference or an
+    attribute to the Python DSL."""
+    return bool(_NAME.fullmatch(name)) and name not in _RESERVED
 
 
 @dataclass(frozen=True)
@@ -68,7 +71,10 @@ class Names:
             if name is None:
                 continue
             if not usable(name):
-                raise ClaimError(f"`{name}` cannot name a variable in a claim")
+                raise ClaimError(
+                    f"`{name}` cannot name a variable in a claim: a name is "
+                    "ASCII letters, digits and `_`, not beginning with a "
+                    f"digit, and none of {', '.join(sorted(_RESERVED))}")
             if name in seen:
                 raise ClaimError(f"two variables are named `{name}`")
             seen.add(name)
