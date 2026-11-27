@@ -196,6 +196,21 @@ def _make_trig() -> Module:
     return Module.sequential([x, v], init, update)
 
 
+def _make_sqrt() -> Module:
+    """`x' = sqrt (x * x + 1)` entry by entry on a 2-vector: `Real.sqrt`,
+    which `Relational` does not import (`Op.lean_imports`)."""
+    x = Var(Real([2, 1]))
+    sq, one, s = Wire(Real([2, 1])), Wire(Real([2, 1])), Wire(Real([2, 1]))
+    update = [
+        Term(tensor.real.Mul([2, 1]), [sq], [x, x]),
+        Term(tensor.real.Const(torch.tensor([[1.0], [1.0]])), [one]),
+        Term(tensor.real.Add([2, 1]), [s], [sq, one]),
+        Term(tensor.real.Sqrt([2, 1]), [X(x)], [s]),
+    ]
+    init = [Term(tensor.real.Const(torch.tensor([[0.0], [3.0]])), [X(x)])]
+    return Module.sequential([x], init, update)
+
+
 def _make_long(n: int = 600) -> Module:
     """`x' = x + 1 + 1 + ... + 1`, `n` additions one after the other: an
     `update` of `n` `let`s, more than Lean's default `maxRecDepth` lets it
@@ -223,6 +238,7 @@ _SCALAR_ENC_SPECS = [
     ("Vec32", lambda: _make_countdown_vec(32)),
     ("RealHalf", _make_real_half),
     ("Trig", _make_trig),
+    ("Sqrt", _make_sqrt),
 ]
 
 

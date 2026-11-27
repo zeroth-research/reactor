@@ -472,6 +472,10 @@ _ZERO = Unsupported(
 # import it.
 TRIGONOMETRIC = "Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic"
 
+# Where Mathlib defines `Real.sqrt` (0 below zero); `Relational` does not
+# import it.
+SQRT = "Mathlib.Analysis.Real.Sqrt"
+
 
 def _not_asked_for(lean_form: str) -> Unsupported:
     """An op whose Lean forms would be easy, and that nothing has asked
@@ -884,8 +888,10 @@ OPS: tuple[Op, ...] = (
     # ── transcendental functions of reals (the logic NRAT) ────────────
     # Mathlib has each as a total function (`Real.sqrt` is 0 below zero,
     # `Real.log` is `log |x|`, ...). `Sin` and `Cos` have Lean forms, which
-    # the nonlinear drone loops (Euler angles) asked for; nothing has asked
-    # for the others', so both Lean columns refuse them, as they do `Abs`.
+    # the nonlinear drone loops (Euler angles) asked for, and `Sqrt`, which
+    # the first-principles drone (normalizing its quaternion) asked for;
+    # nothing has asked for the others', so both Lean columns refuse them,
+    # as they do `Abs`.
     *(
         Op(
             name,
@@ -893,11 +899,12 @@ OPS: tuple[Op, ...] = (
             mat=lambda a, lean=lean: mat_mk(f"{lean} ({a[0]} i j)", "i", "j"),
             scalar=lambda a, lean=lean: f"({lean} {a[0]})",
             smt=smt,
-            lean_imports=(TRIGONOMETRIC,),
+            lean_imports=(imports,),
         )
-        for name, lean, smt in (
-            ("Sin", "Real.sin", _smt_real_unary("SINE")),
-            ("Cos", "Real.cos", _smt_real_unary("COSINE")),
+        for name, lean, smt, imports in (
+            ("Sin", "Real.sin", _smt_real_unary("SINE"), TRIGONOMETRIC),
+            ("Cos", "Real.cos", _smt_real_unary("COSINE"), TRIGONOMETRIC),
+            ("Sqrt", "Real.sqrt", _smt_real_unary("SQRT"), SQRT),
         )
     ),
     *(
@@ -909,7 +916,6 @@ OPS: tuple[Op, ...] = (
             smt=smt,
         )
         for name, lean, smt in (
-            ("Sqrt", "Real.sqrt", _smt_real_unary("SQRT")),
             ("Exp", "Real.exp", _smt_real_unary("EXPONENTIAL")),
             ("Log", "Real.log", Unsupported("cvc5 has no logarithm.")),
             ("Tan", "Real.tan", _smt_real_unary("TANGENT")),

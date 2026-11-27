@@ -193,10 +193,10 @@ _KNOWN_GAPS = {
     *(("word.unsigned", name, c)
       for name in ("Div", "Extend", "Ge", "Gt", "Le", "Lt", "Shr")
       for c in _LEAN),
-    # The transcendental functions of reals but `Sin` and `Cos`: nothing has
-    # asked for their Lean forms, and cvc5 has no logarithm.
+    # The transcendental functions of reals but `Sin`, `Cos` and `Sqrt`:
+    # nothing has asked for their Lean forms, and cvc5 has no logarithm.
     *(("real", name, c)
-      for name in ("Sqrt", "Exp", "Log", "Tan", "Asin", "Acos",
+      for name in ("Exp", "Log", "Tan", "Asin", "Acos",
                    "Atan", "Atan2", "Sinh", "Cosh", "Tanh")
       for c in _LEAN),
     ("real", "Log", "smt"),
@@ -300,6 +300,17 @@ def test_sine_and_cosine_have_lean_forms(name, lean, encoding):
     assert lean_gaps(LeanContext(module)) == []
     assert lean_imports(LeanContext(module)) == [ops.TRIGONOMETRIC]
     assert lean_imports(LeanContext(_word_ult_module())) == []
+
+
+@pytest.mark.parametrize("encoding", ["to_lean_functional", "to_lean_scalar"])
+def test_the_square_root_has_lean_forms(encoding):
+    """Mathlib's `Real.sqrt` (0 below zero), entry by entry on a matrix; a
+    module using it imports Mathlib's square root, not its trigonometry."""
+    module = _real_function_module("Sqrt")
+    assert "Real.sqrt (ctrl i j)" in ModuleToLean4(module).to_lean_functional()
+    assert "(Real.sqrt ctrl)" in ModuleToLean4(module).to_lean_scalar()
+    assert lean_gaps(LeanContext(module)) == []
+    assert lean_imports(LeanContext(module)) == [ops.SQRT]
 
 
 def test_a_module_using_sine_imports_it_in_every_file_that_prints_it(tmp_path):
