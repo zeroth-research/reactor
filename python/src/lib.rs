@@ -11,6 +11,7 @@ mod atom;
 mod module;
 mod term;
 mod var;
+mod verilog;
 mod wire;
 
 use crate::atom::Atom;
@@ -34,6 +35,7 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(var::x, m)?)?;
     m.add_function(wrap_pyfunction!(var::d, m)?)?;
     m.add_function(wrap_pyfunction!(tangent, m)?)?;
+    m.add_submodule(&crate::verilog::module(py)?)?;
 
     // The structural operations, which belong to no theory, at the top
     // level, as in the `theory` crate.

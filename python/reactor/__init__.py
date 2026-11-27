@@ -13,3 +13,4 @@ from .smt import z3 as z3
 from .expr import expr
 
 _sys.modules[__name__ + ".z3"] = z3
+_sys.modules[__name__ + ".verilog"] = verilog
