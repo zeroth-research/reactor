@@ -26,7 +26,13 @@ from reactor_lean.codegen.literals import (
     tensor_to_lean_scalar,
     tensor_to_lean_inline,
 )
-from reactor_lean.lowering.ops import entrywise_shape, lean_gap, mat_emitter, scalar_emitter
+from reactor_lean.lowering.ops import (
+    entrywise_shape,
+    lean_gap,
+    mat_emitter,
+    op_for,
+    scalar_emitter,
+)
 
 from reactor import Wire
 
@@ -62,6 +68,19 @@ def lean_gaps(ctx) -> list[str]:
                 f"`{name}`, and {why}"
             )
     return out
+
+
+def lean_imports(ctx) -> list[str]:
+    """The Mathlib modules this module's Lean forms need beyond `Relational`
+    (`Op.lean_imports`: `Real.sin` for a `Sin`), sorted; none for most.
+
+    Over the terms the encoders emit, as :func:`lean_gaps` is.
+    """
+    out: set[str] = set()
+    for block in ("init", "update"):
+        for term in reachable_terms(ctx.terms(block), ctx.ctrl_next):
+            out.update(op_for(term.itype).lean_imports)
+    return sorted(out)
 
 
 def product_type(wires: list[Wire]) -> str:

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from reactor_lean.codegen.encodings import ModuleToLean4
-from reactor_lean.codegen.terms import extl_native_type, product_type
+from reactor_lean.codegen.terms import extl_native_type, lean_imports, product_type
 from reactor_lean.core.certificate import LeanAnswer
 from reactor_lean.core.errors import PredicateRefused, Refused
 from reactor_lean.codegen.context import LeanContext
@@ -309,6 +309,7 @@ def generate_certificate_lean(
         "project/Certificate/Certificate.lean.j2",
         is_safety=lean_cert.is_safety,
         module_inline=module_inline,
+        module_imports=lean_imports(ctx) if module_inline is not None else [],
         proofs=proofs,
         **_claim_context(claim),
         **inline,

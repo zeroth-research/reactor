@@ -5,6 +5,23 @@ from reactor_lean.lowering.elements import FlatLayout, product_accessor, mat_fro
 from reactor_lean.codegen.terms import build_tuple, product_type_scalar
 
 
+# Lean elaborates a block of `let`s recursively, about one level of
+# `maxRecDepth` (512 by default) per `let`: a body of some 500 runs out
+# ("maximum recursion depth has been reached"), as one RK4 step of a
+# nonlinear drone loop does. A definition whose body is longer than this
+# many raises the limit, as the scalar encoding's proofs do; a shorter one
+# is printed as it was.
+LONG_BODY = 256
+
+
+def def_header(header: str, body: str) -> "list[str]":
+    """`header`, preceded by a raised `maxRecDepth` when `body` is long."""
+    lets = sum(1 for line in body.splitlines() if line.lstrip().startswith("let "))
+    if lets > LONG_BODY:
+        return ["set_option maxRecDepth 100000 in", header]
+    return [header]
+
+
 def has_block(ctx, block: str) -> bool:
     """Whether the module's atom has `block` ("init" or "update") terms. An
     encoding proves its theorems about a block only when the block has

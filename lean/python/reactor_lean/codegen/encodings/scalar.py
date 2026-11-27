@@ -17,6 +17,7 @@ from reactor_lean.lowering.sorts import (
 from reactor_lean.lowering.elements import flat_size, mat_from_scalars, flat_layout
 from reactor_lean.codegen.context import LeanContext
 from reactor_lean.codegen.encodings.common import (
+    def_header,
     prepend_recon,
     scalar_bindings_with_recon,
     has_block,
@@ -199,10 +200,12 @@ def atom_to_lean_scalar(ctx: LeanContext) -> "tuple[str, list[tuple[str, int]]]"
         ctx.constants,
         flat_slots=init_flat,
     )
-    lines.append(
-        f"@[simp] {noncomp}def init {_scalar_dom('extl_n', ctx.extl_next)} : {cod} :="
+    init_body = prepend_recon(init_recon, init_body)
+    lines += def_header(
+        f"@[simp] {noncomp}def init {_scalar_dom('extl_n', ctx.extl_next)} : {cod} :=",
+        init_body,
     )
-    lines.append(prepend_recon(init_recon, init_body))
+    lines.append(init_body)
     lines.append("")
 
     update_recon, update_bindings_scalar, update_flat = scalar_bindings_with_recon(
@@ -220,8 +223,10 @@ def atom_to_lean_scalar(ctx: LeanContext) -> "tuple[str, list[tuple[str, int]]]"
         flat_slots=update_flat,
     )
     upd_dom = " ".join(_scalar_dom(p, w) for p, w in input_groups)
-    lines.append(f"@[simp] {noncomp}def update {upd_dom} : {cod} :=")
-    lines.append(prepend_recon(update_recon, update_body))
+    update_body = prepend_recon(update_recon, update_body)
+    lines += def_header(f"@[simp] {noncomp}def update {upd_dom} : {cod} :=",
+                        update_body)
+    lines.append(update_body)
     lines.append("")
 
     lines.append("end Scalar")

@@ -7,6 +7,7 @@ test in this directory runs. The Lean library the files import,
 ``generate_lean_files`` generates:
      • Certs/ScalarEnc*.lean  (functional + scalar encodings)
      • Certs/RelEnc*/     (those two + ScalarRel, one module each)
+     • Certs/FunctionalLong.lean  (a functional encoding of 600 `let`s)
      • Certs/ArgmaxScalar.lean  (the scalar Argmax variants)
 """
 from functools import partial
@@ -18,6 +19,7 @@ from reactor import Module, Wire, Term, Int, Real, Bool, Var, X, tensor
 from reactor_lean.project.names import LINTERS_OFF, Layout
 from reactor_lean.project.scaffold import ENCODINGS, write_encoding
 from reactor_lean.codegen.encodings.scalar import _argmax_scalar_def_lines
+from reactor_lean.codegen.terms import lean_imports
 from lake import lake_build
 from testdata import LAKE_PROJECT, fixture
 
@@ -175,6 +177,43 @@ def _make_real_half() -> Module:
         [x], [Term(tensor.real.Const(torch.tensor([[5.0]])), [X(x)])], update)
 
 
+def _make_trig() -> Module:
+    """A Real pendulum-like step, `x' = x + sin x`, `v' = cos v` entry by
+    entry: `Real.sin` and `Real.cos`, which `Relational` does not import, so
+    the encodings import Mathlib's trigonometry (`Op.lean_imports`)."""
+    x = Var(Real([1, 1]))
+    v = Var(Real([2, 1]))
+    s = Wire(Real([1, 1]))
+    update = [
+        Term(tensor.real.Sin([1, 1]), [s], [x]),
+        Term(tensor.real.Add([1, 1]), [X(x)], [x, s]),
+        Term(tensor.real.Cos([2, 1]), [X(v)], [v]),
+    ]
+    init = [
+        Term(tensor.real.Const(torch.tensor([[0.5]])), [X(x)]),
+        Term(tensor.real.Const(torch.tensor([[0.0], [1.0]])), [X(v)]),
+    ]
+    return Module.sequential([x, v], init, update)
+
+
+def _make_long(n: int = 600) -> Module:
+    """`x' = x + 1 + 1 + ... + 1`, `n` additions one after the other: an
+    `update` of `n` `let`s, more than Lean's default `maxRecDepth` lets it
+    elaborate, as one RK4 step of a nonlinear loop has (`def_header`).
+    Its functional encoding alone: the scalar one's `update_scalar_eq` runs
+    out of heartbeats on it."""
+    x = Var(Int([1, 1]))
+    one = Wire(Int([1, 1]))
+    update = [Term(tensor.int.Const(torch.tensor([[1]])), [one])]
+    acc = x
+    for k in range(n):
+        nxt = X(x) if k == n - 1 else Wire(Int([1, 1]))
+        update.append(Term(tensor.int.Add([1, 1]), [nxt], [acc, one]))
+        acc = nxt
+    init = [Term(tensor.int.Const(torch.tensor([[0]])), [X(x)])]
+    return Module.sequential([x], init, update)
+
+
 # Widths that exercise the scalar encoding's flattening: all-1x1, then
 # multi-element state, up to the 32 that stresses the index enumeration.
 _SCALAR_ENC_SPECS = [
@@ -183,6 +222,7 @@ _SCALAR_ENC_SPECS = [
     ("Counter", _make_counter),
     ("Vec32", lambda: _make_countdown_vec(32)),
     ("RealHalf", _make_real_half),
+    ("Trig", _make_trig),
 ]
 
 
@@ -240,8 +280,9 @@ def generate_lean_files() -> None:
 
     for name, make_module in _SCALAR_ENC_SPECS:
         t = ModuleToLean4(make_module())
+        imports = "".join(f"import {m}\n" for m in lean_imports(t.ctx))
         (_CERTS_DIR / f"ScalarEnc{name}.lean").write_text(
-            f"import Relational.Mat\nimport Relational.Basic\n\n{LINTERS_OFF}\n\n"
+            f"import Relational.Mat\nimport Relational.Basic\n{imports}\n{LINTERS_OFF}\n\n"
             + t.to_lean_functional()
             + "\n\n"
             + t.to_lean_scalar()
@@ -272,6 +313,12 @@ def generate_lean_files() -> None:
                 write_encoding(enc, t, layout, name)
         (_CERTS_DIR / f"RelEnc{name}.lean").write_text(
             f"import {layout.lean_module('ScalarRel')}\n")
+
+    # Certs/FunctionalLong.lean — the functional encoding of an `update` of
+    # more `let`s than Lean elaborates at its default `maxRecDepth`.
+    (_CERTS_DIR / "FunctionalLong.lean").write_text(
+        f"import Relational.Mat\n\n{LINTERS_OFF}\n\n"
+        + ModuleToLean4(_make_long()).to_lean_functional() + "\n")
 
     argmax_lines = ["import Relational.Mat", ""]
     for elem_ty, n in _ARGMAX_SCALAR_SPECS:

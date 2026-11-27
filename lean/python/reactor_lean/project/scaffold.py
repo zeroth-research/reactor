@@ -16,6 +16,7 @@ from reactor import Module
 
 from ..codegen.context import LeanContext
 from ..codegen.encodings import ModuleToLean4
+from ..codegen.terms import lean_imports
 from ..core.encodings import ENCODING_NAMES, FUNCTIONAL, MODULE
 from ..core.errors import Refused
 from .names import CERT_ROOT, LINTERS_OFF, SYSTEM_LAYOUT, Layout
@@ -132,7 +133,8 @@ def write_encoding(
     enc: Encoding, m2l: "ModuleToLean4", layout: Layout, module_name: str
 ) -> Path:
     """Print one encoding and write it where `layout` says it goes."""
-    imports = [*enc.core] + [layout.lean_module(s) for s in enc.needs]
+    imports = ([*enc.core, *lean_imports(m2l.ctx)]
+               + [layout.lean_module(s) for s in enc.needs])
     path = layout.path(enc.suffix)
     path.write_text(
         f"/- {enc.title} of reactive module `{module_name}` -/\n"

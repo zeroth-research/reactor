@@ -204,7 +204,7 @@ def test_a_module_of_several_atoms_builds_and_runs(generate_lean_files):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("name", ["Scalar", "Vec6", "Counter", "Vec32", "RealHalf"])
+@pytest.mark.parametrize("name", ["Scalar", "Vec6", "Counter", "Vec32", "RealHalf", "Trig"])
 def test_scalar_encoding_builds(generate_lean_files, name):
     """The scalar encoding elaborates alongside the functional one.
 
@@ -225,7 +225,8 @@ def test_scalar_encoding_builds(generate_lean_files, name):
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "name", ["Scalar", "Vec6", "Counter", "Vec32", "RealHalf", "TwoVars", "Mixed"]
+    "name",
+    ["Scalar", "Vec6", "Counter", "Vec32", "RealHalf", "Trig", "TwoVars", "Mixed"],
 )
 def test_relational_encoding_builds(generate_lean_files, name):
     """ScalarRel elaborates on top of the scalar encoding.
@@ -253,3 +254,15 @@ def test_relational_encoding_builds(generate_lean_files, name):
     )
     sorry_lines = [l for l in r.stdout.splitlines() if "sorry" in l and "Certs/" in l]
     assert not sorry_lines, f"RelEnc{name} used sorry:\n" + "\n".join(sorry_lines)
+
+
+@pytest.mark.slow
+def test_a_long_update_builds(generate_lean_files):
+    """An `update` of 600 `let`s elaborates: Lean's default `maxRecDepth`
+    (512) runs out on a block of some 500, so the encoding raises it for a
+    long body (`codegen.encodings.common.def_header`)."""
+    r = lake_build("Certs.FunctionalLong")
+    assert r.returncode == 0, (
+        f"lake build Certs.FunctionalLong failed.\n"
+        f"stdout:\n{r.stdout[-2000:]}\nstderr:\n{r.stderr[-800:]}"
+    )

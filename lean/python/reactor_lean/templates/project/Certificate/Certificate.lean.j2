@@ -11,6 +11,9 @@
 {% if module_inline %}
 import Relational.ReactiveTS
 import Relational.ProofRules
+{% for module in module_imports %}
+import {{ module }}
+{% endfor %}
 {% for module in proofs.imports %}
 import {{ module }}
 {% endfor %}

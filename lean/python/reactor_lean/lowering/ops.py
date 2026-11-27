@@ -133,6 +133,9 @@ class Op:
     scalar: ScalarCell
     smt: SmtCell
     entrywise: bool = False
+    # The Mathlib modules its Lean forms need beyond what `Relational`
+    # imports: a module using the op imports them (`codegen.terms.lean_imports`).
+    lean_imports: tuple[str, ...] = ()
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -463,6 +466,11 @@ _ZERO = Unsupported(
     "the zero rate of change, of a `delay` block. No encoding here has "
     "continuous time."
 )
+
+
+# Where Mathlib defines `Real.sin` and `Real.cos`; `Relational` does not
+# import it.
+TRIGONOMETRIC = "Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic"
 
 
 def _not_asked_for(lean_form: str) -> Unsupported:
@@ -875,8 +883,23 @@ OPS: tuple[Op, ...] = (
     ),
     # ── transcendental functions of reals (the logic NRAT) ────────────
     # Mathlib has each as a total function (`Real.sqrt` is 0 below zero,
-    # `Real.log` is `log |x|`, ...), but nothing has asked for their Lean
-    # forms yet, so both Lean columns refuse them, as they do `Abs`.
+    # `Real.log` is `log |x|`, ...). `Sin` and `Cos` have Lean forms, which
+    # the nonlinear drone loops (Euler angles) asked for; nothing has asked
+    # for the others', so both Lean columns refuse them, as they do `Abs`.
+    *(
+        Op(
+            name,
+            ("real",),
+            mat=lambda a, lean=lean: mat_mk(f"{lean} ({a[0]} i j)", "i", "j"),
+            scalar=lambda a, lean=lean: f"({lean} {a[0]})",
+            smt=smt,
+            lean_imports=(TRIGONOMETRIC,),
+        )
+        for name, lean, smt in (
+            ("Sin", "Real.sin", _smt_real_unary("SINE")),
+            ("Cos", "Real.cos", _smt_real_unary("COSINE")),
+        )
+    ),
     *(
         Op(
             name,
@@ -889,8 +912,6 @@ OPS: tuple[Op, ...] = (
             ("Sqrt", "Real.sqrt", _smt_real_unary("SQRT")),
             ("Exp", "Real.exp", _smt_real_unary("EXPONENTIAL")),
             ("Log", "Real.log", Unsupported("cvc5 has no logarithm.")),
-            ("Sin", "Real.sin", _smt_real_unary("SINE")),
-            ("Cos", "Real.cos", _smt_real_unary("COSINE")),
             ("Tan", "Real.tan", _smt_real_unary("TANGENT")),
             ("Asin", "Real.arcsin", _smt_real_unary("ARCSINE")),
             ("Acos", "Real.arccos", _smt_real_unary("ARCCOSINE")),

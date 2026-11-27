@@ -14,6 +14,7 @@ from reactor import Var, Wire, X
 
 from reactor_lean.codegen.terms import build_tuple, translate_terms_lean, product_type
 from reactor_lean.codegen.context import LeanContext, bind_wires
+from reactor_lean.codegen.encodings.common import def_header
 from reactor_lean.lowering.elements import product_accessor
 
 
@@ -55,7 +56,8 @@ def _one_atom(ctx: LeanContext) -> str:
     noncomp = "noncomputable " if ctx.uses_real else ""
 
     init_dom = f"(extl_n: {product_type(ctx.extl_next)})"
-    lines.append(f"@[simp] {noncomp}def init {init_dom} : {cod} :=")
+    lines += def_header(f"@[simp] {noncomp}def init {init_dom} : {cod} :=",
+                        init_body)
     lines.append(init_body)
     lines.append("")
 
@@ -64,7 +66,8 @@ def _one_atom(ctx: LeanContext) -> str:
         f"(extl_l: {product_type(ctx.extl_latched)}) "
         f"(extl_n: {product_type(ctx.extl_next)})"
     )
-    lines.append(f"@[simp] {noncomp}def update {upd_dom} : {cod} :=")
+    lines += def_header(f"@[simp] {noncomp}def update {upd_dom} : {cod} :=",
+                        update_body)
     lines.append(update_body)
     lines.append("")
 
@@ -122,8 +125,8 @@ def _atom_defs(ctx: LeanContext, i: int, atom) -> "list[str]":
         params = _module_params(ctx, block) + extra
         body = translate_terms_lean(
             getattr(atom, block), bind_wires(params), outputs, ctx.constants)
-        lines.append(f"@[simp] {noncomp}def {block} {_signature(params)} : "
-                     f"{product_type(outputs)} :=")
+        lines += def_header(f"@[simp] {noncomp}def {block} {_signature(params)} : "
+                            f"{product_type(outputs)} :=", body)
         lines.append(body)
         lines.append("")
     lines += [f"end {atom_namespace(i)}", ""]

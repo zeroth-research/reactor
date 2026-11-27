@@ -20,12 +20,12 @@ with it — an emitter, or the reason there is none.
 
 import torch
 import pytest
-from reactor import Wire, Term, Module, Bool, Int, Word, Var, X, tensor
+from reactor import Wire, Term, Module, Bool, Int, Real, Word, Var, X, tensor
 from reactor.tensor import Havoc, Skip
 from reactor_lean import ModuleToLean4
 from reactor_lean.lowering.sorts import THEORIES, itype_name, theory_of
 from reactor_lean.codegen.context import LeanContext
-from reactor_lean.codegen.terms import lean_gaps
+from reactor_lean.codegen.terms import lean_gaps, lean_imports
 from reactor_lean.lowering import ops
 from reactor_lean.lowering.ops import (
     COLUMNS,
@@ -193,10 +193,10 @@ _KNOWN_GAPS = {
     *(("word.unsigned", name, c)
       for name in ("Div", "Extend", "Ge", "Gt", "Le", "Lt", "Shr")
       for c in _LEAN),
-    # The transcendental functions of reals: nothing has asked for their
-    # Lean forms, and cvc5 has no logarithm.
+    # The transcendental functions of reals but `Sin` and `Cos`: nothing has
+    # asked for their Lean forms, and cvc5 has no logarithm.
     *(("real", name, c)
-      for name in ("Sqrt", "Exp", "Log", "Sin", "Cos", "Tan", "Asin", "Acos",
+      for name in ("Sqrt", "Exp", "Log", "Tan", "Asin", "Acos",
                    "Atan", "Atan2", "Sinh", "Cosh", "Tanh")
       for c in _LEAN),
     ("real", "Log", "smt"),
@@ -286,6 +286,43 @@ def test_a_transcendental_function_encodes_for_cvc5(name, kinds):
     state = msmt.update_state(msmt.fresh_ctrl(), msmt.fresh_extl_l(), msmt.fresh_extl_n())
     for kind in kinds:
         assert kind in str(state[0]), str(state[0])
+
+
+@pytest.mark.parametrize("name, lean", [("Sin", "Real.sin"), ("Cos", "Real.cos")])
+@pytest.mark.parametrize("encoding", ["to_lean_functional", "to_lean_scalar"])
+def test_sine_and_cosine_have_lean_forms(name, lean, encoding):
+    """Mathlib's `Real.sin`, `Real.cos`, entry by entry on a matrix, and
+    `Relational` does not import them: a module using one imports Mathlib's
+    trigonometry, and one using neither does not."""
+    module = _real_function_module(name)
+    assert f"{lean} (ctrl i j)" in ModuleToLean4(module).to_lean_functional()
+    assert f"({lean} ctrl)" in ModuleToLean4(module).to_lean_scalar()
+    assert lean_gaps(LeanContext(module)) == []
+    assert lean_imports(LeanContext(module)) == [ops.TRIGONOMETRIC]
+    assert lean_imports(LeanContext(_word_ult_module())) == []
+
+
+def test_a_module_using_sine_imports_it_in_every_file_that_prints_it(tmp_path):
+    """The encodings of a project, and a `--cert-file` certificate, which
+    inlines the functional encoding."""
+    from reactor_lean.project.names import Layout
+    from reactor_lean.project.scaffold import ENCODINGS, write_encoding
+    from reactor_lean.proof.render import generate_standalone_cert_lean
+
+    module = _real_function_module("Sin")
+    m2l = ModuleToLean4(module)
+    layout = Layout(base="Sys", flat=True, directory=tmp_path)
+    for enc in ENCODINGS:
+        text = write_encoding(enc, m2l, layout, "m").read_text()
+        assert f"import {ops.TRIGONOMETRIC}\n" in text, enc.name
+    assert f"import {ops.TRIGONOMETRIC}\n" in generate_standalone_cert_lean(module)
+    assert "Trigonometric" not in generate_standalone_cert_lean(_real_half_module())
+
+
+def _real_half_module() -> Module:
+    x = Var(Real(S))
+    init = [Term(tensor.real.Const(torch.tensor([[0.5]])), [X(x)])]
+    return Module.sequential([x], init, [Term(Skip(Real(S)), [X(x)], [x])])
 
 
 def test_the_logarithm_is_refused_for_cvc5_with_its_reason():
