@@ -6,7 +6,8 @@
     another tool -- without touching it. What changes with the module and
     the certificate is `Data.lean` (the definitions) and `Proofs.lean`. A
     `--cert-file` certificate inlines all of them, the module too, under the
-    proofs' options. -#}
+    proofs' options. In a project of several claims the four files are in
+    the claim's directory (`cert_lib`), and their names in its `namespace`. -#}
 {% if module_inline %}
 import Relational.ReactiveTS
 import Relational.ProofRules
@@ -16,8 +17,8 @@ import {{ module }}
 {% else %}
 import Relational.ReactiveTS
 import Relational.ProofRules
-import Certificate.Module
-import Certificate.Proofs
+import {{ cert_lib }}.Module
+import {{ cert_lib }}.Proofs
 {% endif %}
 
 {{ linters_off }}
@@ -34,6 +35,10 @@ import Certificate.Proofs
 {{ inline_module }}
 
 {{ inline_proofs }}
+
+{% endif %}
+{% if namespace %}
+namespace {{ namespace }}
 
 {% endif %}
 noncomputable section
@@ -95,3 +100,7 @@ def buchi := rule_buchi
 {% endif %}
 
 end
+{% if namespace %}
+
+end {{ namespace }}
+{% endif %}

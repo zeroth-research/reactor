@@ -55,6 +55,28 @@ _ROOT = frozenset("""
 """.split())
 
 
+# What a project's files and namespaces are called (`project.names`, the
+# encodings' namespaces, this module's).
+_PROJECT = frozenset("""
+    Certificate System Data Module Proofs Reactive Rel Scalar ScalarRel Var
+    safety buchi init_inv step_inv inv_imp_P hrank hinv hP
+""".split())
+_PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def reserved(name: str) -> str:
+    """Why `name` cannot be a namespace of the certificate's own (a claim's,
+    in a project of several), or `""` when it can: it has to be a plain
+    identifier that neither Lean nor the generated files already use."""
+    if not _PLAIN.fullmatch(name):
+        return "a name is letters, digits and `_`, and starts with no digit"
+    if name in _KEYWORDS:
+        return "it is a Lean keyword"
+    if name in _ROOT or name in _PROJECT:
+        return "the generated Lean already uses that name"
+    return ""
+
+
 def lean_ident(name: str) -> str:
     """`name` as a Lean identifier: itself when it is one, else quoted, `«name»`."""
     if _IDENT.fullmatch(name) and name not in _KEYWORDS:

@@ -86,7 +86,34 @@ def rm_def(extl_type: str, ctrl_type: str, noncomputable: bool = False) -> str:
     ])
 
 
-def cert_file(stem: str) -> str:
-    """The certificate library's file `stem`, relative to the project."""
-    return f"{CERT_LIB}/{stem}.lean"
+# The library's root file, which imports the certificate: the one
+# certificate, or, of a project of several claims, each claim's.
+CERT_ROOT = f"{CERT_LIB}.lean"
+
+
+def cert_lib(claim: "str | None" = None) -> str:
+    """The Lean module the certificate's files are under: the library, or,
+    for the claim `claim` of a project of several, the claim's own
+    directory in it."""
+    return f"{CERT_LIB}.{claim}" if claim else CERT_LIB
+
+
+def cert_file(stem: str, claim: "str | None" = None) -> str:
+    """The certificate library's file `stem`, relative to the project; of
+    the claim `claim`, in a project of several."""
+    return f"{cert_lib(claim).replace('.', '/')}/{stem}.lean"
+
+
+def claims_in(project_dir: Path) -> tuple[str, ...]:
+    """The claims the project at `project_dir` carries, when it carries
+    several by name (`reactor --claims`): each a directory of the
+    certificate library holding its own certificate. None for a project of
+    one certificate."""
+    root = project_dir / CERT_LIB
+    if not root.is_dir():
+        return ()
+    return tuple(sorted(
+        d.name for d in root.iterdir()
+        if d.is_dir() and (d / f"{CERTIFICATE}.lean").is_file()
+    ))
 

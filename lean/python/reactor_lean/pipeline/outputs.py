@@ -5,7 +5,7 @@ certificate (`standalone`, `--cert-file`). Both prove the obligations by
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ..cli import Settings
@@ -23,6 +23,7 @@ from ..proof.render import (
     LeanCertificate,
     ProofScripts,
     certificate_files,
+    claims_files,
     generate_standalone_cert_lean,
 )
 
@@ -59,15 +60,25 @@ def generate(settings: Settings, module, ctx: LeanContext,
              lean_cert: "LeanCertificate | None",
              source: "inputs.SourceText", *,
              lakefile: "LakefileParts | None" = None,
-             proofs: ProofScripts = SORRY) -> Path:
+             proofs: ProofScripts = SORRY,
+             claims: "Mapping[str, LeanCertificate | None] | None" = None,
+             ) -> Path:
     """The Lean project, with the certificate as it stands, proved by
     `proofs`.
 
     `lakefile` is what a caller adds to the lakefile; the lakefile is
-    written here, with the rest of the project.
+    written here, with the rest of the project. With `claims`, several
+    claims by name, the project carries a certificate for each
+    (`proof.render.claims_files`) instead of `lean_cert`'s, every
+    obligation proved by `sorry`.
     """
     print(".. Generating lean code")
-    certificate = certificate_files(ctx, lean_cert, proofs)
+    try:
+        certificate = (
+            certificate_files(ctx, lean_cert, proofs) if claims is None
+            else claims_files(ctx, claims))
+    except Refused as e:
+        raise SystemExit(f"error: {e}") from e
     try:
         return create_project(
             output_dir=settings.output_dir,

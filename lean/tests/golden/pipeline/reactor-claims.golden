@@ -1,0 +1,439 @@
+=== exit 0
+=== stdout
+module
+  interface
+    #N : Int(1, 1)
+  atom controls #N reads #N
+  init
+    #N := [[0]]
+Tensor[[1, 1], Int64] 
+    X(#N) := Skip #N
+  delay
+    d(#N) := Zero 
+  update
+    #N := [[1]]
+Tensor[[1, 1], Int64] 
+    #N := Add (#N, #N)
+    #N := [[10]]
+Tensor[[1, 1], Int64] 
+    #N := Eq (#N, #N)
+    #N := [[0]]
+Tensor[[1, 1], Int64] 
+    #N := Ite (#N, #N, #N)
+    X(#N) := Skip #N
+
+.. claim bounded: --safety, in internal names: (<= s0 9)
+.. claim bounded: --invariant, in internal names: (and (>= s0 0) (<= s0 9))
+.. claim resets: --buchi, in internal names: (= s0 0)
+.. claim resets: --invariant, in internal names: (and (>= s0 0) (<= s0 9))
+.. claim resets: --ranking, in internal names: (ite (= s0 0) 0 (- 10 s0))
+   wrote artifact property.smt (encoded)
+   wrote artifact inv.smt (encoded)
+   wrote artifact property.smt (encoded)
+   wrote artifact inv.smt (encoded)
+   wrote artifact ranking.smt (encoded)
+.. Generating lean code
+Created project directory: `<OUT>/G`
+Wrote system.txt
+Wrote system.py
+Wrote <OUT>/G/lakefile.toml
+Wrote <OUT>/G/lean-toolchain
+Wrote root module <OUT>/G/System.lean
+++ Generated <OUT>/G/System/System.lean ++
+++ Generated <OUT>/G/System/Module.lean ++
+++ Generated <OUT>/G/System/Rel.lean ++
+++ Generated <OUT>/G/System/Scalar.lean ++
+++ Generated <OUT>/G/System/ScalarRel.lean ++
+Wrote <OUT>/G/Certificate.lean
+Wrote <OUT>/G/Certificate/bounded/Data.lean
+Wrote <OUT>/G/Certificate/bounded/Module.lean
+Wrote <OUT>/G/Certificate/bounded/Proofs.lean
+Wrote <OUT>/G/Certificate/bounded/Certificate.lean
+Wrote <OUT>/G/Certificate/resets/Data.lean
+Wrote <OUT>/G/Certificate/resets/Module.lean
+Wrote <OUT>/G/Certificate/resets/Proofs.lean
+Wrote <OUT>/G/Certificate/resets/Certificate.lean
+
+DONE: Project created at: <OUT>/G
+
+Project ready at: <OUT>/G
+
+=== stderr
+
+=== Certificate/Data.lean
+(none)
+
+=== Certificate/Module.lean
+(none)
+
+=== Certificate/Proofs.lean
+(none)
+
+=== Certificate/Certificate.lean
+(none)
+
+=== artifacts/index.json
+(none)
+
+=== Certificate.lean
+import Certificate.bounded.Certificate
+import Certificate.resets.Certificate
+
+=== Certificate/bounded/Data.lean
+import Relational.ReactiveTS
+import Relational.ProofRules
+
+set_option linter.unusedVariables false
+set_option linter.unusedSimpArgs false
+set_option linter.unusedTactic false
+set_option linter.unreachableTactic false
+set_option linter.unnecessarySeqFocus false
+
+namespace bounded
+
+def init_pre (e : (Unit) × (Unit)) : Prop := True
+
+def update_pre (e : (Unit) × (Unit)) : Prop := True
+
+def inv : (Matrix (Fin 1) (Fin 1) Int) → Prop := fun s => (((s 0 0) ≥ (0 : Int)) ∧ ((s 0 0) ≤ (9 : Int)))
+
+def P : (Matrix (Fin 1) (Fin 1) Int) → Prop := fun s => ((s 0 0) ≤ (9 : Int))
+
+instance : DecidablePred P := fun s => by unfold P; first | infer_instance | dsimp; infer_instance
+
+
+end bounded
+
+=== Certificate/bounded/Module.lean
+import Relational.ReactiveTS
+import Relational.ProofRules
+import System.System
+import Certificate.bounded.Data
+
+set_option linter.unusedVariables false
+set_option linter.unusedSimpArgs false
+set_option linter.unusedTactic false
+set_option linter.unreachableTactic false
+set_option linter.unnecessarySeqFocus false
+
+namespace bounded
+
+noncomputable section
+
+def RM := ({
+    init := fun e => init e.2
+    update := fun x e => update x e.1 e.2
+    init_pre := init_pre
+    update_pre := update_pre
+} : ReactiveTS _ _)
+
+def lts := RM.toTS
+
+end
+
+end bounded
+
+=== Certificate/bounded/Proofs.lean
+import Relational.ReactiveTS
+import Relational.ProofRules
+import Certificate.bounded.Module
+
+set_option linter.unusedVariables false
+set_option linter.unusedSimpArgs false
+set_option linter.unusedTactic false
+set_option linter.unreachableTactic false
+set_option linter.unnecessarySeqFocus false
+
+namespace bounded
+
+theorem init_inv_proof : ∀ s, RM.init_pre s → inv (RM.init s) := by
+  sorry
+
+theorem step_inv_proof : ∀ s e, (RM.update_pre e ∧ inv s) → inv (RM.update s e) := by
+  sorry
+
+theorem inv_imp_P_proof : ∀ s, inv s → P s := by
+  sorry
+
+end bounded
+
+=== Certificate/bounded/Certificate.lean
+import Relational.ReactiveTS
+import Relational.ProofRules
+import Certificate.bounded.Module
+import Certificate.bounded.Proofs
+
+set_option linter.unusedVariables false
+set_option linter.unusedSimpArgs false
+set_option linter.unusedTactic false
+set_option linter.unreachableTactic false
+set_option linter.unnecessarySeqFocus false
+
+namespace bounded
+
+noncomputable section
+
+theorem init_inv : ∀ s, RM.init_pre s → inv (RM.init s) := by
+  exact init_inv_proof
+
+theorem step_inv : ∀ s e, (RM.update_pre e ∧ inv s) → inv (RM.update s e) := by
+  exact step_inv_proof
+
+theorem hinv' : lts.StateSet_isInductiveInitial inv := by
+  constructor
+  · intro s hs
+    unfold lts at hs; simp only [ReactiveTS.toTS, ReactiveTS.TS_init] at hs
+    obtain ⟨l, hpre, hl⟩ := hs
+    rw [← hl]
+    exact init_inv l hpre
+  · intro s s' ⟨hs, l, hstep⟩
+    unfold lts at hstep; simp only [ReactiveTS.toTS, ReactiveTS.TS_update] at hstep
+    rw [← hstep.2]
+    exact step_inv s l ⟨hstep.1, hs⟩
+
+theorem hinv : lts.StateSet_isInvariant inv := by
+  apply TS.StateSet_ind_init_is_inv lts
+  exact hinv'
+
+-- `G P`. The invariant does the work; all that is left is that it is a
+-- *strengthening* of the property. `StateSet_isInvariant` is
+-- `reachableSet ⊆ ·`, so a superset of an invariant is invariant too, and
+-- `rule_globally` turns that into `G (AP P)` on every trace.
+theorem inv_imp_P : ∀ s, inv s → P s := by
+  exact inv_imp_P_proof
+
+theorem hP : lts.StateSet_isInvariant P := by
+  intro s hs
+  exact inv_imp_P s (hinv hs)
+
+def safety := rule_globally
+  lts
+  P
+  hP
+
+end
+
+end bounded
+
+=== artifacts/bounded/index.json
+[
+  {
+    "derived_from": [],
+    "kind": "safety",
+    "language": "smt-src",
+    "module_digest": "<digest>",
+    "name": "property.smt",
+    "producer": "",
+    "prp": "(<= s0 9)",
+    "role": "property",
+    "seq": 1,
+    "status": "encoded",
+    "what": "The property this run was asked to prove, as it was given to `--safety` / `--buchi`.",
+    "why": ""
+  },
+  {
+    "derived_from": [],
+    "kind": "safety",
+    "language": "smt-src",
+    "module_digest": "<digest>",
+    "name": "inv.smt",
+    "producer": "",
+    "prp": "(<= s0 9)",
+    "role": "inv",
+    "seq": 2,
+    "status": "encoded",
+    "what": "The invariant the certificate is generated from.",
+    "why": ""
+  }
+]
+
+=== artifacts/bounded/inv.smt
+(and (>= s0 0) (<= s0 9))
+=== artifacts/bounded/property.smt
+(<= s0 9)
+=== Certificate/resets/Data.lean
+import Relational.ReactiveTS
+import Relational.ProofRules
+
+set_option linter.unusedVariables false
+set_option linter.unusedSimpArgs false
+set_option linter.unusedTactic false
+set_option linter.unreachableTactic false
+set_option linter.unnecessarySeqFocus false
+
+namespace resets
+
+def init_pre (e : (Unit) × (Unit)) : Prop := True
+
+def update_pre (e : (Unit) × (Unit)) : Prop := True
+
+def inv : (Matrix (Fin 1) (Fin 1) Int) → Prop := fun s => (((s 0 0) ≥ (0 : Int)) ∧ ((s 0 0) ≤ (9 : Int)))
+
+def P : (Matrix (Fin 1) (Fin 1) Int) → Prop := fun s => ((s 0 0) = (0 : Int))
+
+instance : DecidablePred P := fun s => by unfold P; first | infer_instance | dsimp; infer_instance
+
+def ranking : (Matrix (Fin 1) (Fin 1) Int) → Nat := fun s => (((if ((s 0 0) = (0 : Int)) then (0 : Int) else ((10 : Int) - (s 0 0))) : Int)).toNat
+
+end resets
+
+=== Certificate/resets/Module.lean
+import Relational.ReactiveTS
+import Relational.ProofRules
+import System.System
+import Certificate.resets.Data
+
+set_option linter.unusedVariables false
+set_option linter.unusedSimpArgs false
+set_option linter.unusedTactic false
+set_option linter.unreachableTactic false
+set_option linter.unnecessarySeqFocus false
+
+namespace resets
+
+noncomputable section
+
+def RM := ({
+    init := fun e => init e.2
+    update := fun x e => update x e.1 e.2
+    init_pre := init_pre
+    update_pre := update_pre
+} : ReactiveTS _ _)
+
+def lts := RM.toTS
+
+end
+
+end resets
+
+=== Certificate/resets/Proofs.lean
+import Relational.ReactiveTS
+import Relational.ProofRules
+import Certificate.resets.Module
+
+set_option linter.unusedVariables false
+set_option linter.unusedSimpArgs false
+set_option linter.unusedTactic false
+set_option linter.unreachableTactic false
+set_option linter.unnecessarySeqFocus false
+
+namespace resets
+
+theorem init_inv_proof : ∀ s, RM.init_pre s → inv (RM.init s) := by
+  sorry
+
+theorem step_inv_proof : ∀ s e, (RM.update_pre e ∧ inv s) → inv (RM.update s e) := by
+  sorry
+
+theorem hrank_proof : ∀ s s', (inv s ∧ ¬(P s) ∧ (∃ l, lts.Tr s l s')) →
+    ranking s' < ranking s := by
+  sorry
+
+end resets
+
+=== Certificate/resets/Certificate.lean
+import Relational.ReactiveTS
+import Relational.ProofRules
+import Certificate.resets.Module
+import Certificate.resets.Proofs
+
+set_option linter.unusedVariables false
+set_option linter.unusedSimpArgs false
+set_option linter.unusedTactic false
+set_option linter.unreachableTactic false
+set_option linter.unnecessarySeqFocus false
+
+namespace resets
+
+noncomputable section
+
+theorem init_inv : ∀ s, RM.init_pre s → inv (RM.init s) := by
+  exact init_inv_proof
+
+theorem step_inv : ∀ s e, (RM.update_pre e ∧ inv s) → inv (RM.update s e) := by
+  exact step_inv_proof
+
+theorem hinv' : lts.StateSet_isInductiveInitial inv := by
+  constructor
+  · intro s hs
+    unfold lts at hs; simp only [ReactiveTS.toTS, ReactiveTS.TS_init] at hs
+    obtain ⟨l, hpre, hl⟩ := hs
+    rw [← hl]
+    exact init_inv l hpre
+  · intro s s' ⟨hs, l, hstep⟩
+    unfold lts at hstep; simp only [ReactiveTS.toTS, ReactiveTS.TS_update] at hstep
+    rw [← hstep.2]
+    exact step_inv s l ⟨hstep.1, hs⟩
+
+theorem hinv : lts.StateSet_isInvariant inv := by
+  apply TS.StateSet_ind_init_is_inv lts
+  exact hinv'
+
+theorem hrank : ∀ s s', (inv s ∧ ¬(P s) ∧ (∃ l, lts.Tr s l s')) →
+    ranking s' < ranking s := by
+  exact hrank_proof
+
+def buchi := rule_buchi
+  lts
+  P
+  inv
+  hinv
+  ranking
+  hrank
+
+end
+
+end resets
+
+=== artifacts/resets/index.json
+[
+  {
+    "derived_from": [],
+    "kind": "buchi",
+    "language": "smt-src",
+    "module_digest": "<digest>",
+    "name": "property.smt",
+    "producer": "",
+    "prp": "(= s0 0)",
+    "role": "property",
+    "seq": 1,
+    "status": "encoded",
+    "what": "The property this run was asked to prove, as it was given to `--safety` / `--buchi`.",
+    "why": ""
+  },
+  {
+    "derived_from": [],
+    "kind": "buchi",
+    "language": "smt-src",
+    "module_digest": "<digest>",
+    "name": "inv.smt",
+    "producer": "",
+    "prp": "(= s0 0)",
+    "role": "inv",
+    "seq": 2,
+    "status": "encoded",
+    "what": "The invariant the certificate is generated from.",
+    "why": ""
+  },
+  {
+    "derived_from": [],
+    "kind": "buchi",
+    "language": "smt-src",
+    "module_digest": "<digest>",
+    "name": "ranking.smt",
+    "producer": "",
+    "prp": "(= s0 0)",
+    "role": "ranking",
+    "seq": 3,
+    "status": "encoded",
+    "what": "The ranking function the certificate is generated from.",
+    "why": ""
+  }
+]
+
+=== artifacts/resets/inv.smt
+(and (>= s0 0) (<= s0 9))
+=== artifacts/resets/property.smt
+(= s0 0)
+=== artifacts/resets/ranking.smt
+(ite (= s0 0) 0 (- 10 s0))

@@ -18,7 +18,7 @@ from ..codegen.context import LeanContext
 from ..codegen.encodings import ModuleToLean4
 from ..core.encodings import ENCODING_NAMES, FUNCTIONAL, MODULE
 from ..core.errors import Refused
-from .names import LINTERS_OFF, SYSTEM_LAYOUT, Layout
+from .names import CERT_ROOT, LINTERS_OFF, SYSTEM_LAYOUT, Layout
 from .templates import render
 from .lake_cache import lake_cache, use_lake_cache
 from .lakefile import (LEAN_TOOLCHAIN, LakefileParts, generate_lakefile,
@@ -254,7 +254,11 @@ def create_project(
     )
     print(f"Wrote {toolchain}")
 
-    (project_dir / "Certificate.lean").write_text(render("project/Certificate.lean.j2"))
+    # The certificate library's root imports the certificate. A caller
+    # whose `certificate` is several claims' hands over its own root, which
+    # imports each (`proof.render.claims_files`).
+    if CERT_ROOT not in certificate:
+        (project_dir / CERT_ROOT).write_text(render("project/Certificate.lean.j2"))
 
     # The `Certificate` lean_lib globs its submodules, so every file in
     # `Certificate/` is built -- including one this run did not write. A file

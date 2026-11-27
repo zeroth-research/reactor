@@ -35,6 +35,10 @@ The property goes under the flag of its proof rule:
 - `--buchi P` claims `G F P`, that `P` holds infinitely often. The
   certificate is an invariant and a ranking function.
 
+Several claims about the one module go in a file instead, `--claims FILE`,
+and one project carries them all: see [Several claims about one
+module](#several-claims-about-one-module---claims).
+
 `P` is SMT-LIB written in the input's names, and so are `--pre`,
 `--invariant` and `--ranking`. For example, `(X x)` is `x` after the round
 and `(X @intf.N)` is interface variable N by position. See [Writing a claim
@@ -106,6 +110,10 @@ not a cache, and `just` sets it to `.lake` at the top of this repository.
 
 The certificate in `Data.lean` is the one given by `--invariant` and
 `--ranking`; with none given, its predicates are `sorry`.
+
+With `--claims` the project has `System/` once and, in place of the four
+files of `Certificate/`, a directory `Certificate/<name>/` of the same four
+per claim.
 
 `--cert-file PATH.lean` writes a self-contained certificate instead, with
 the relational and scalar encodings beside it, and the run ends there.
@@ -207,7 +215,7 @@ layer.
 | `project/` | The generated project on disk: `names` (the files and modules it is made of), `templates` (the Jinja environment), `lakefile` (its dependencies), `lake_cache` (the built packages it can share), `main_lean` (the `--executable` program), and `scaffold`, which writes it (`create_project`, the `ENCODINGS` table), the certificate's files as the text it is handed |
 | `proof/` | The certificate as Lean: `render` (`render_certificate`, `LeanCertificate`, `ProofScripts`, the project's `certificate_files` and the `--cert-file` one), `from_smt` (a cvc5 term printed as Lean), `from_ir` (a `parse.Formula` printed as Lean, in the same words) |
 | `inputs/` | The input formats, one `InputAdapter` each (`python`, `smv`), and `names`, which translates a claim's names to the internal ones and back |
-| `cli/` | The command line: `parser` (the flags, one `add_*` per group), `checks` (the rules about which go together, read off the rows), `settings` (`Settings`, what they are read into); `parse_args` runs the three |
+| `cli/` | The command line: `parser` (the flags, one `add_*` per group), `checks` (the rules about which go together, read off the rows), `claims` (the file `--claims` names, read into `ClaimSpec`s), `settings` (`Settings`, what they are read into); `parse_args` runs them |
 | `pipeline/` | `uv run reactor`: `main` runs the stages in order -- `claim` (the module and what is to be proved of it), `certificate` (the module's Lean form, `artifacts/`, the certificate rendered), `outputs` (the project, `--cert-file`) |
 
 ---
@@ -459,6 +467,14 @@ files:
 is the `--cert-file` certificate: all four in one file, the module inlined,
 under the proofs' options.
 
+`certificate_files(..., claim=NAME)` renders the same four for one claim of
+a project of several: under `Certificate/NAME/`, importing each other
+there, and with everything after the options inside `namespace NAME`.
+`claims_files(ctx, {name: lean_cert})` is all of them, with the library's
+root `Certificate.lean`, which imports each claim's certificate. The text
+between `namespace` and `end` is byte for byte what a run of the claim
+alone writes (`tests/test_claims.py`).
+
 **Wire bindings in certificates:**  State is accessed as `s`, externals as
 `e.1` (latched) and `e.2` (next).
 
@@ -638,6 +654,92 @@ path/NameScalarRel.lean      # scalar-relational encoding + equivalence theorems
 
 (the last three only those `--encodings` selects)
 
+### Several claims about one module (`--claims`)
+
+A module usually has more than one property worth proving: a state that
+stays in a box, a set returned to infinitely often, the same under another
+assumption on the inputs. `--claims FILE` states them all, and the run
+writes one project: the module once, and a certificate per claim.
+
+```toml
+# claims.toml (or .json: {"pre": ..., "claims": {"<name>": {...}}})
+pre = "(>= (X n) 0)"            # optional: for every claim that gives none
+
+[claims.nonneg]
+safety = "(>= (X x) 0)"
+invariant = "(>= (X x) 0)"
+
+[claims.reaches_zero]
+buchi = "(= (X x) 0)"
+invariant = "(>= (X x) 0)"
+ranking = "(X x)"
+
+[claims.small]
+safety = "(<= (X x) 5)"
+invariant = "(<= (X x) 5)"
+pre = "(<= (X n) 5)"            # this claim's own assumption on the inputs
+```
+
+```bash
+uv run reactor mymodule.py --claims claims.toml -o out/ -p MyProject
+```
+
+A claim's keys are the flags of a run of that claim alone, with their
+meaning and their rules: `safety` or `buchi` (exactly one), `invariant`,
+`ranking` (`buchi` only), `pre`. So `--safety`, `--buchi`, `--pre`,
+`--invariant` and `--ranking` are refused beside `--claims`, and so is
+`--cert-file`, which writes one claim as one file. A predicate left out is
+the placeholder it is in a run of one claim.
+
+```
+MyProject/
+  System.lean, System/            the module, once
+  Certificate.lean                imports every claim's certificate
+  Certificate/
+    nonneg/                       one directory per claim, the four files
+      Data.lean                   nonneg.init_pre, .update_pre, .inv, .P
+      Module.lean                 nonneg.RM, nonneg.lts
+      Proofs.lean                 nonneg.init_inv_proof, .step_inv_proof,
+                                  .inv_imp_P_proof -- each `sorry`
+      Certificate.lean            nonneg.safety
+    reaches_zero/                 ... reaches_zero.hrank_proof,
+                                  reaches_zero.buchi
+    small/                        ... small.safety
+  artifacts/nonneg/, artifacts/reaches_zero/, artifacts/small/
+```
+
+A claim's name is its directory and the Lean namespace everything of its
+certificate is in, so the names inside are the ones a certificate always
+has: the theorem is `<name>.safety` or `<name>.buchi`, its obligations
+`<name>.init_inv_proof`, `<name>.step_inv_proof` and
+`<name>.inv_imp_P_proof` or `<name>.hrank_proof`, in
+`Certificate/<name>/Proofs.lean`. A prover fills one claim's `Proofs.lean`
+without touching another's, and `lake build Certificate.<name>.Certificate`
+builds that claim alone; `lake build` builds them all, and `import
+Certificate` gives every theorem. Each claim has its own workspace,
+`artifacts/<name>/`.
+
+A name is letters, digits and `_`; not a Lean keyword, nor a name the
+generated Lean uses (`inv`, `RM`, `init`, `Var`, `Certificate`, ...), which
+inside the namespace would mean the claim's own definition; and no two
+differ by case alone. A name that is a namespace of Mathlib's (`Set`) can
+collide with a declaration there, which the build reports.
+
+**Preconditions are per claim.** `--pre` does not change the module: `init`
+and `update` in `System/` are total functions of the state and the inputs.
+It enters in `RM`, the `ReactiveTS` the certificate is stated over, as
+`init_pre` and `update_pre`, which restrict the inputs a trace may read;
+and `RM` is the certificate's (`Certificate/Module.lean`), not the
+system's. So each claim has its own `RM` and `lts` over the one `init` and
+`update`, and two claims with different preconditions are two theorems
+about the same functions under different assumptions on the environment:
+`small.safety` quantifies over the traces of `small.lts`, and says so in
+its statement. Nothing is shared between claims that a precondition could
+leak through, and no claim's theorem assumes another's. What the project
+does not state is a theorem that combines them; a conjunction of two
+claims under one precondition is a third claim, with the conjunction as
+its property.
+
 ### Safety or Büchi
 
 The property comes in under one of two flags, and the choice is not a label:
@@ -670,6 +772,7 @@ The distinction is not academic. Countdown starts at 100 and counts down, so
 | `-d` / `--module-def` | `module` | Name of the factory function in the Python file (python input only) |
 | `--safety` | — | SMT-LIB 2 Bool over `(X @intf.0)..(X @intf.N-1)` (or names, see below), to hold in every reachable state (`G P`) |
 | `--buchi` | — | SMT-LIB 2 Bool over `(X @intf.0)..(X @intf.N-1)` (or names, see below), to hold infinitely often (`G (F P)`) |
+| `--claims` | — | A TOML or JSON file of several claims by name, each with its own `safety`/`buchi`, `invariant`, `ranking`, `pre`; one project, a certificate per claim ([above](#several-claims-about-one-module---claims)). Instead of the five flags around this row |
 | `--invariant` | — | SMT-LIB 2 Bool invariant |
 | `--ranking` | — | SMT-LIB 2 Int ranking (`--buchi` only) |
 | `--cert-file` | — | Write standalone `.lean` file instead of full project |

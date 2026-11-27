@@ -1,6 +1,7 @@
 """What the run is about: the module, read from its input (`load`), and
-the claim -- the one the flags ask (`claim_from_flags`), or the one the
-input states (`stated_claim`).
+the claim -- the one the flags ask (`claim_from_flags`), the one the
+input states (`stated_claim`), or the several a claims file states
+(`claims_from_file`).
 """
 
 from __future__ import annotations
@@ -43,7 +44,15 @@ def claim_from_flags(
     if not (settings.prp or settings.pre or settings.invariant
             or settings.ranking):
         return None, Certificate()
-    prp_flag = "--safety" if settings.is_safety else "--buchi"
+    return _internal_claim(settings, names)
+
+
+def _internal_claim(spec, names: "inputs.Names", *,
+                    of: str = "") -> "tuple[Claim, Certificate]":
+    """The claim `spec` gives in the input's names (`Settings`, or a
+    `cli.claims.ClaimSpec`), and its certificate, in the internal ones;
+    `of` says whose flags they are, for a claim that has a name."""
+    prp_flag = "--safety" if spec.kind == "safety" else "--buchi"
 
     def internal(text: "str | None", flag: str) -> "str | None":
         if not text:
@@ -51,15 +60,27 @@ def claim_from_flags(
         try:
             spelled = inputs.to_internal(text, names, flag)
         except inputs.ClaimError as e:
-            raise SystemExit(f"error: {e}") from e
-        print(f".. {flag}, in internal names: {spelled}")
+            raise SystemExit(f"error: {of}{e}") from e
+        print(f".. {of}{flag}, in internal names: {spelled}")
         return spelled
 
-    prp = internal(settings.prp, prp_flag)
-    pre = internal(settings.pre, "--pre")
-    claim = Claim(prp=prp, kind=settings.kind, init_pre=pre, update_pre=pre, names=names)
-    return claim, Certificate(internal(settings.invariant, "--invariant"),
-                              internal(settings.ranking, "--ranking"))
+    prp = internal(spec.prp, prp_flag)
+    pre = internal(spec.pre, "--pre")
+    claim = Claim(prp=prp, kind=spec.kind, init_pre=pre, update_pre=pre, names=names)
+    return claim, Certificate(internal(spec.invariant, "--invariant"),
+                              internal(spec.ranking, "--ranking"))
+
+
+def claims_from_file(
+    settings: Settings, names: "inputs.Names",
+) -> "dict[str, tuple[Claim, Certificate]]":
+    """The claims `--claims`' file states, by name and in its order: each
+    as `claim_from_flags` reads the one claim of a run, and printed in the
+    internal names under its own."""
+    return {
+        spec.name: _internal_claim(spec, names, of=f"claim {spec.name}: ")
+        for spec in settings.claims
+    }
 
 
 def stated_claim(settings: Settings, problem: "inputs.Problem",
@@ -79,16 +100,18 @@ def stated_claim(settings: Settings, problem: "inputs.Problem",
     stated = problem.claims
     chosen = settings.input_opts.get("spec")
     listing = "; ".join(f"{i}: {c.where}" for i, c in enumerate(stated, 1))
-    if settings.prp:
+    several = getattr(settings, "claims", None) is not None
+    if settings.prp or several:
+        given = "--claims" if several else "--safety/--buchi"
         if chosen is not None:
             raise SystemExit(
                 "error: --spec chooses one of the input's properties, and "
-                "--safety/--buchi already gives the claim"
+                f"{given} already gives the claim"
             )
         if stated:
             raise SystemExit(
                 f"error: {problem.source.path} states its own property "
-                f"({listing}); pass no --safety/--buchi to prove it, or "
+                f"({listing}); pass no {given} to prove it, or "
                 "remove it to prove another"
             )
         return settings

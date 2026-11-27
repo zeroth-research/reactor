@@ -5,8 +5,16 @@
 import Relational.ReactiveTS
 import Relational.ProofRules
 import System.System
-import Certificate.Data
+import {{ cert_lib }}.Data
 
 {{ linters_off }}
 
+{% if namespace %}
+namespace {{ namespace }}
+
+{% endif %}
 {% include "project/Certificate/_module.lean.j2" %}
+{% if namespace %}
+
+end {{ namespace }}
+{% endif %}

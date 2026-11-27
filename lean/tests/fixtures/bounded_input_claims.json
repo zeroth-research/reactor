@@ -1,0 +1,19 @@
+{
+  "pre": "(>= (X @extl.0) 0)",
+  "claims": {
+    "nonneg": {
+      "safety": "(>= (X @intf.0) 0)",
+      "invariant": "(>= (X @intf.0) 0)"
+    },
+    "small": {
+      "safety": "(<= (X @intf.0) 5)",
+      "invariant": "(<= (X @intf.0) 5)",
+      "pre": "(<= (X @extl.0) 5)"
+    },
+    "reaches_zero": {
+      "buchi": "(= (X @intf.0) 0)",
+      "invariant": "(>= (X @intf.0) 0)",
+      "ranking": "(X @intf.0)"
+    }
+  }
+}

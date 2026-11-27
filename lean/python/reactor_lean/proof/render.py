@@ -10,7 +10,7 @@ over as `ProofScripts`.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -20,10 +20,10 @@ from reactor_lean.core.certificate import LeanAnswer
 from reactor_lean.core.errors import PredicateRefused, Refused
 from reactor_lean.codegen.context import LeanContext
 from reactor_lean.project.names import (
-    CERTIFICATE, DATA, MODULE, PROOFS, cert_file,
+    CERT_ROOT, CERTIFICATE, DATA, MODULE, PROOFS, cert_file, cert_lib,
 )
 from reactor_lean.project.templates import render
-from .var_names import NAMESPACE, VarNames
+from .var_names import NAMESPACE, VarNames, reserved
 
 if TYPE_CHECKING:
     from reactor import Module
@@ -171,9 +171,19 @@ def _cert_def_context(ctx: LeanContext, lean_cert: LeanCertificate) -> dict:
     )
 
 
+def _claim_context(claim: str | None) -> dict:
+    """What places a certificate's file in the project: at the library's
+    root with its names at the top level, or, for the claim `claim` of a
+    project of several, in the claim's directory with its names in the
+    claim's namespace."""
+    return dict(namespace=claim, cert_lib=cert_lib(claim))
+
+
 def generate_data_lean(
     ctx: LeanContext,
     lean_cert: LeanCertificate | None = None,
+    *,
+    claim: str | None = None,
 ) -> str:
     """Generate Certificate/Data.lean: init_pre, update_pre, inv, P, ranking.
 
@@ -191,6 +201,7 @@ def generate_data_lean(
     return render(
         "project/Certificate/Data.lean.j2",
         **_cert_def_context(ctx, lean_cert or LeanCertificate()),
+        **_claim_context(claim),
     )
 
 
@@ -237,15 +248,17 @@ class ProofScripts:
 SORRY = ProofScripts()
 
 
-def generate_module_lean() -> str:
+def generate_module_lean(*, claim: str | None = None) -> str:
     """Generate Certificate/Module.lean: `RM` and `lts`, the same text for
     every module and certificate."""
-    return render("project/Certificate/Module.lean.j2")
+    return render("project/Certificate/Module.lean.j2", **_claim_context(claim))
 
 
 def generate_proofs_lean(
     lean_cert: LeanCertificate | None = None,
     proofs: ProofScripts = SORRY,
+    *,
+    claim: str | None = None,
 ) -> str:
     """Generate Certificate/Proofs.lean: each obligation of `lean_cert`'s
     kind stated again, and proved by `proofs`."""
@@ -253,6 +266,7 @@ def generate_proofs_lean(
         "project/Certificate/Proofs.lean.j2",
         is_safety=(lean_cert or LeanCertificate()).is_safety,
         proofs=proofs,
+        **_claim_context(claim),
     )
 
 
@@ -262,6 +276,7 @@ def generate_certificate_lean(
     *,
     module_inline: str | None = None,
     proofs: ProofScripts = SORRY,
+    claim: str | None = None,
 ) -> str:
     """Generate Certificate.lean: the certificate.
 
@@ -295,13 +310,14 @@ def generate_certificate_lean(
         is_safety=lean_cert.is_safety,
         module_inline=module_inline,
         proofs=proofs,
+        **_claim_context(claim),
         **inline,
     )
 
 
 def certificate_files(
     ctx: LeanContext, lean_cert: LeanCertificate | None = None,
-    proofs: ProofScripts = SORRY,
+    proofs: ProofScripts = SORRY, *, claim: str | None = None,
 ) -> dict[str, str]:
     """The project's four certificate files by project-relative path: the
     definitions (`Data.lean`); `RM` and `lts` over them (`Module.lean`), the
@@ -314,13 +330,78 @@ def certificate_files(
     Rendered together because they are rewritten together: a definitions
     file left over from other predicates no longer matches the proofs, and
     the certificate follows the kind of the property they are for.
+
+    `claim` names the claim, in a project of several (`claims_files`): the
+    same four files in the claim's directory, `Certificate/<claim>/`, their
+    names in the namespace `<claim>`.
     """
     return {
-        cert_file(DATA): generate_data_lean(ctx, lean_cert),
-        cert_file(MODULE): generate_module_lean(),
-        cert_file(PROOFS): generate_proofs_lean(lean_cert, proofs),
-        cert_file(CERTIFICATE): generate_certificate_lean(ctx, lean_cert),
+        cert_file(DATA, claim): generate_data_lean(ctx, lean_cert, claim=claim),
+        cert_file(MODULE, claim): generate_module_lean(claim=claim),
+        cert_file(PROOFS, claim): generate_proofs_lean(
+            lean_cert, proofs, claim=claim),
+        cert_file(CERTIFICATE, claim): generate_certificate_lean(
+            ctx, lean_cert, claim=claim),
     }
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# Several claims about one module
+# ══════════════════════════════════════════════════════════════════════════
+
+
+def check_claim_names(names: "Iterable[str]") -> None:
+    """Refuse a claim name the project cannot carry.
+
+    A claim's name is its directory under `Certificate/` and the Lean
+    namespace its certificate is in, so it is a plain identifier; not a
+    name the certificate or the encodings already use, which inside that
+    namespace would mean the claim's own definition (`RM.init_pre` in a
+    namespace `RM`); and no two differ by case alone, which one file system
+    in two cannot tell apart.
+    """
+    seen: dict[str, str] = {}
+    for name in names:
+        why = reserved(name)
+        if why:
+            raise Refused(f"a claim cannot be named `{name}`: {why}")
+        other = seen.setdefault(name.casefold(), name)
+        if other != name:
+            raise Refused(
+                f"the claims `{other}` and `{name}` differ by case alone, "
+                "and each is a directory of the project")
+
+
+def certificate_root(claims: "Iterable[str]") -> str:
+    """`Certificate.lean` of a project of several claims: it imports each
+    claim's certificate, so `import Certificate` gives every theorem."""
+    return "".join(f"import {cert_lib(c)}.{CERTIFICATE}\n" for c in claims)
+
+
+def claims_files(
+    ctx: LeanContext,
+    certs: "Mapping[str, LeanCertificate | None]",
+    proofs: "Mapping[str, ProofScripts] | None" = None,
+) -> dict[str, str]:
+    """The certificate library of a project of several claims about one
+    module, by project-relative path: for each claim of `certs`, by name,
+    the four files `certificate_files` renders, in `Certificate/<name>/`
+    and in the namespace `<name>`; and the library's root, which imports
+    them all.
+
+    Every claim is about the project's one `System/`: its `RM` is the
+    module's `init` and `update` under the claim's own preconditions, so
+    two claims that assume different things of the inputs are two
+    `ReactiveTS` over the same functions. A claim's proofs are `proofs`'
+    for its name, and `sorry` without one.
+    """
+    check_claim_names(certs)
+    proofs = proofs or {}
+    files = {CERT_ROOT: certificate_root(certs)}
+    for name, lean_cert in certs.items():
+        files.update(certificate_files(
+            ctx, lean_cert, proofs.get(name, SORRY), claim=name))
+    return files
 
 
 def generate_standalone_cert_lean(

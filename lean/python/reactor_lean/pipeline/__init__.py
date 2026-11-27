@@ -3,6 +3,8 @@
 `main` runs the stages in order. `claim` reads the module and what is to
 be proved of it; `certificate` checks the module and renders the
 certificate; `outputs` writes the project, or the one file asked for.
+`several` is the same for the claims of a `--claims` file: one project,
+the module once and a certificate per claim.
 
 The certificate states its obligations and proves each by `sorry`: the
 proofs are a prover's to write, into `Certificate/Proofs.lean`, which
@@ -39,6 +41,18 @@ Supply the certificate's predicates::
         --invariant "(<= (X x) 10)" --ranking "(- 10 (X x))" \\
         -o out/ -p MyProject
 
+Several claims about the module go in one project, each with a certificate
+under its own name (``Certificate/<name>/``, the theorem ``<name>.safety``
+or ``<name>.buchi``)::
+
+    uv run reactor mymodule.py --claims claims.toml -o out/ -p MyProject
+
+where ``claims.toml`` has a table per claim, its keys the flags above::
+
+    [claims.bounded]
+    safety = "(<= (X x) 100)"
+    invariant = "(<= (X x) 100)"
+
 Module file format
 ------------------
 The file must expose a callable named ``module`` (override with ``-d``) that
@@ -66,6 +80,7 @@ returns a :class:`reactor.Module`::
 
 from __future__ import annotations
 
+import functools
 import sys
 
 from ..cli import parse_args
@@ -73,7 +88,9 @@ from ..core.errors import Refused
 from ..project.lake_cache import lake_cache
 from ..project.lakefile import reactlib_checkout
 from .certificate import lean_context, record_predicates, render, workspace
-from .claim import claim_from_flags, load, stated_claim
+from ..proof.render import check_claim_names
+from ..smt.encoding import ModuleEncoding
+from .claim import claim_from_flags, claims_from_file, load, stated_claim
 from .outputs import generate, standalone
 
 
@@ -95,6 +112,10 @@ def main():
     settings = stated_claim(settings, problem, argv)
     module = problem.module
     print(module)
+    if settings.claims is not None:
+        project_dir = several(settings, problem)
+        print(f"\nProject ready at: {project_dir}")
+        return
     claim, given = claim_from_flags(settings, problem.names)
     try:
         ctx = lean_context(module, settings.encodings)
@@ -120,3 +141,34 @@ def main():
 
     project_dir = generate(settings, module, ctx, lean_cert, problem.source)
     print(f"\nProject ready at: {project_dir}")
+
+
+def several(settings, problem):
+    """`--claims`: the project of several claims about the module. The
+    module is written once; each claim is read, recorded in a workspace of
+    its own (`artifacts/<name>/`) and rendered as a run of it alone would,
+    and written under its name. Returns the project's directory."""
+    module = problem.module
+    try:
+        check_claim_names(spec.name for spec in settings.claims)
+        ctx = lean_context(module, settings.encodings)
+    except Refused as e:
+        raise SystemExit(f"error: {e}") from e
+    claims = claims_from_file(settings, problem.names)
+
+    # The module is encoded once, for whichever claims the cvc5 parser
+    # reads, and not at all when it reads none.
+    smt = functools.cache(lambda: ModuleEncoding(module))
+    project_dir = settings.output_dir / settings.project_name
+    certs = {}
+    for name, (claim, given) in claims.items():
+        store = workspace(project_dir, module, claim, kind=claim.kind,
+                          mode=settings.artifacts, name=name)
+        record_predicates(store, claim, given)
+        try:
+            certs[name] = render(
+                smt if settings.parser == "cvc5" else module, claim, given,
+                parser=settings.parser)
+        except Refused as e:
+            raise SystemExit(f"error: claim {name}: {e}") from e
+    return generate(settings, module, ctx, None, problem.source, claims=certs)

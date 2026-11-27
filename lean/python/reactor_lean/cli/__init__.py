@@ -23,6 +23,7 @@ from .checks import (
     check_outputs,
     input_adapter,
 )
+from .claims import check_claims
 from .parser import build_parser
 from .settings import Settings
 
@@ -42,12 +43,13 @@ def parse_args(argv: "list[str] | None" = None, *,
 
     check_blanks(parser, args)
     check_claim_flags(parser, args)
+    claims = check_claims(parser, args)
 
     adapter = input_adapter(parser, args)
     check_input_options(parser, args, adapter)
 
     settings = Settings(**settings_fields(args, adapter), parser=args.parser,
-                        encodings=args.encodings)
+                        encodings=args.encodings, claims=claims)
     settings.claim_deferred = claim_deferred(settings, adapter, defer_claim)
     check_outputs(parser, settings)
     return settings
@@ -82,5 +84,5 @@ def claim_deferred(settings, adapter: "InputAdapter | None",
     property: the checks that need the claim wait until it is read."""
     return bool(
         defer_claim and adapter is not None and adapter.states_claims
-        and not settings.prp
+        and not settings.prp and getattr(settings, "claims", None) is None
     )

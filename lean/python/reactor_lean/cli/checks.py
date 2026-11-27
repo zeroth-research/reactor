@@ -119,6 +119,13 @@ def check_outputs(parser: argparse.ArgumentParser, settings: Settings, *,
     # `artifacts/` lives in the project, so a run that writes a file and
     # returns has none. Said rather than ignored: the flag asks for
     # cross-run behaviour that this invocation cannot have.
+    # A standalone certificate is one file of top-level names, which holds
+    # one claim.
+    if getattr(settings, "claims", None) is not None and settings.cert_file:
+        parser.error(
+            "--claims is incompatible with --cert-file: the claims are "
+            "written into one project, each in its own namespace, and that "
+            "writes the certificate of one claim as one file")
     for flag, value in (("--cert-file", settings.cert_file), *one_file):
         if settings.artifacts != "use" and value:
             parser.error(

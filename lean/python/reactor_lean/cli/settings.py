@@ -39,6 +39,11 @@ class Settings:
     # what a selected one imports, are written whether named or not.
     encodings: tuple[str, ...] = ENCODING_NAMES
 
+    # `--claims`: several claims about the module, each with its own
+    # certificate (`cli.claims.ClaimSpec`); `None` for a run of one claim,
+    # which the fields above state.
+    claims: "tuple | None" = None
+
     # No --safety/--buchi, and the input's format can state its own
     # property: the checks that need the claim wait until it is read
     # (`pipeline.claim.stated_claim` parses the command line again with it).

@@ -29,6 +29,10 @@ examples:
   # the certificate's predicates: its obligations are stated, and proved by `sorry`
   uv run reactor mymodule.py --buchi "(= (X @intf.0) 0)" --invariant "(<= (X @intf.0) 100)" --ranking "(X @intf.0)" \\
       -o out/ -p MyProject
+
+  # several claims about the module, in one project: each claim of claims.toml
+  # gets `Certificate/<name>/` and the theorem `<name>.safety` or `<name>.buchi`
+  uv run reactor mymodule.py --claims claims.toml -o out/ -p MyProject
 """
 
 
@@ -60,6 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_input(parser)
     add_claim(parser)
+    add_claims(parser)
     add_outputs(parser)
     add_encodings(parser)
     add_parser_choice(parser)
@@ -230,6 +235,32 @@ def add_claim(parser: argparse.ArgumentParser) -> None:
             "'(ite (X @intf.5) (ite (X @intf.4) 1 2) 0)'."
         ),
     )
+
+
+def add_claims(parser: argparse.ArgumentParser, *, one: str = "") -> None:
+    """Several claims about the one module, from a file. `one` is what a
+    command that works on one claim at a time says of `--claim NAME`,
+    which it then takes too."""
+    parser.add_argument(
+        "--claims",
+        default=None,
+        metavar="FILE",
+        help=(
+            "Several claims about the one module, each with its own "
+            "certificate, from a TOML or JSON file (by suffix): a table "
+            "`claims` of one table per claim by name, whose keys are the "
+            "flags of a run of one claim -- `safety` or `buchi`, "
+            "`invariant`, `ranking`, `pre` -- and a top-level `pre` for "
+            "the claims that give none. One project is generated: the "
+            "module once (`System/`), and each claim NAME's certificate in "
+            "`Certificate/NAME/`, its definitions, obligations and theorem "
+            "in the namespace `NAME` (`NAME.safety` or `NAME.buchi`). "
+            "Instead of --safety/--buchi, --pre, --invariant and --ranking. "
+            "Example: `[claims.bounded]` with `safety = \"(<= (X x) 10)\"`."
+        ),
+    )
+    if one:
+        parser.add_argument("--claim", default=None, metavar="NAME", help=one)
 
 
 def add_outputs(parser: argparse.ArgumentParser) -> None:

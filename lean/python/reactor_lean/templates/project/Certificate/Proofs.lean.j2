@@ -2,7 +2,7 @@
     scripts need is imported after what the statements need. -#}
 import Relational.ReactiveTS
 import Relational.ProofRules
-import Certificate.Module
+import {{ cert_lib }}.Module
 {% for module in proofs.imports %}
 import {{ module }}
 {% endfor %}
@@ -13,4 +13,12 @@ import {{ module }}
 {{ proofs.options }}
 {% endif %}
 
+{% if namespace %}
+namespace {{ namespace }}
+
+{% endif %}
 {% include "project/Certificate/_proofs.lean.j2" %}
+{% if namespace %}
+
+end {{ namespace }}
+{% endif %}

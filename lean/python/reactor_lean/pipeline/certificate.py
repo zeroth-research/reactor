@@ -60,7 +60,7 @@ def record_predicates(store, claim: "Claim | None", cert: Certificate, *,
 
 def workspace(project_dir: Path, module, claim: "Claim | None", *,
               kind: str, mode: str = "use",
-              producer: str = "") -> ArtifactStore:
+              producer: str = "", name: str = "") -> ArtifactStore:
     """The project's `artifacts/`, as this run sees it.
 
     `artifacts/` outlives the run that wrote it, so a sequence of runs in
@@ -69,10 +69,12 @@ def workspace(project_dir: Path, module, claim: "Claim | None", *,
     found for another property, another proof rule or another module is not
     about this run, and `usable()` says so rather than silently omitting it.
     `mode` is `--artifacts`; `producer` names what writes, if anything
-    other than the run itself does.
+    other than the run itself does. `name` is the claim's, in a project of
+    several: each has a workspace of its own, `artifacts/<name>/`, since
+    what a run found for one claim is not about another.
     """
     store = ArtifactStore(
-        dir=project_dir / ARTIFACTS_DIR,
+        dir=project_dir / ARTIFACTS_DIR / name,
         module_digest=module_digest(module),
         kind=kind,
         prp=(claim.prp if claim else None) or "",

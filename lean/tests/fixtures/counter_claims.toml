@@ -1,0 +1,11 @@
+# Two claims about `counter.py`, which counts 0..9 and starts over: one of
+# each proof rule, with the one invariant.
+
+[claims.bounded]
+safety = "(<= (X @intf.0) 9)"
+invariant = "(and (>= (X @intf.0) 0) (<= (X @intf.0) 9))"
+
+[claims.resets]
+buchi = "(= (X @intf.0) 0)"
+invariant = "(and (>= (X @intf.0) 0) (<= (X @intf.0) 9))"
+ranking = "(ite (= (X @intf.0) 0) 0 (- 10 (X @intf.0)))"

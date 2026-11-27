@@ -3,4 +3,12 @@ import Relational.ProofRules
 
 {{ linters_off }}
 
+{% if namespace %}
+namespace {{ namespace }}
+
+{% endif %}
 {% include "project/Certificate/_defs.lean.j2" %}
+{% if namespace %}
+
+end {{ namespace }}
+{% endif %}

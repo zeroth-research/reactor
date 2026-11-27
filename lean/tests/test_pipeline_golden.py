@@ -40,6 +40,7 @@ from reactor_lean.parse import PARSERS
 from reactor_lean.pipeline.certificate import render
 from reactor_lean.codegen.context import LeanContext
 from reactor_lean.project.lake_cache import LAKE_CACHE_ENV
+from reactor_lean.project.names import cert_file, claims_in
 from testdata import FIXTURES, TESTS, dense, fixture
 
 pytest.importorskip("cvc5")
@@ -213,13 +214,18 @@ RUNS = [
         "--cert-file", "{out}/Cert.lean",
     ]),
     ("unreadable_property", COUNTER, ["--buchi", "(= (X @intf.0)"]),
+    # Several claims about one module, in one project: a safety and a Buchi
+    # claim; and three whose preconditions differ, the file's and a
+    # claim's own.
+    ("claims", COUNTER, ["--claims", "{fix}/counter_claims.toml"]),
+    ("claims_pre", BOUNDED, ["--claims", "{fix}/bounded_input_claims.json"]),
 ]
 
 # `ModuleSMT`s built per run: the cvc5 parser reads the predicates against
 # one encoding of the module, built once. The native parser builds none.
 ENCODINGS = {
     "bare": 0, "supplied": 1, "supplied_pre": 1, "cert_file": 1,
-    "unreadable_property": 1,
+    "unreadable_property": 1, "claims": 1, "claims_pre": 1,
 }
 
 # The runs whose transcript is the parser's own: what it says of a
@@ -258,7 +264,8 @@ def _transcript(monkeypatch, capsys, tmp_path, fixture, args) -> str:
     from reactor_lean.pipeline import main
 
     out = tmp_path / "out"
-    argv = [a.replace("{out}", str(out)) for a in args]
+    argv = [a.replace("{out}", str(out)).replace("{fix}", str(FIXTURES))
+            for a in args]
     monkeypatch.setattr(sys, "argv", [
         "reactor", str(FIXTURES / f"{fixture}.py"), *argv,
         "-o", str(out), "-p", "G",
@@ -287,13 +294,27 @@ def _transcript(monkeypatch, capsys, tmp_path, fixture, args) -> str:
     ]
     if (out / "Cert.lean").exists():
         parts += ["=== Cert.lean", (out / "Cert.lean").read_text()]
+    # A project of several claims: the library's root, and each claim's
+    # certificate and workspace, in its own directory.
+    claims = claims_in(project)
+    if claims:
+        parts += ["=== Certificate.lean", read("Certificate.lean")]
+    for claim in claims:
+        for stem in ("Data", "Module", "Proofs", "Certificate"):
+            rel = cert_file(stem, claim)
+            parts += [f"=== {rel}", read(rel)]
+        store = project / "artifacts" / claim
+        parts += [f"=== artifacts/{claim}/index.json", _index(store / "index.json")]
+        for path in sorted(store.iterdir()):
+            if path.name not in ("index.json", "README.md"):
+                parts += [f"=== artifacts/{claim}/{path.name}", path.read_text()]
     # Every file the run left in `artifacts/` but the two the index already
     # pins: the SMT-LIB it asked (`system.smt2`, `obligation-*.smt2`), what
     # it found and the notes it left.
     store = project / "artifacts"
     if store.is_dir():
         for path in sorted(store.iterdir()):
-            if path.name not in ("index.json", "README.md"):
+            if path.is_file() and path.name not in ("index.json", "README.md"):
                 parts += [f"=== artifacts/{path.name}", path.read_text()]
     return _normalise("\n".join(parts), out)
 
