@@ -237,10 +237,8 @@ def add_claim(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def add_claims(parser: argparse.ArgumentParser, *, one: str = "") -> None:
-    """Several claims about the one module, from a file. `one` is what a
-    command that works on one claim at a time says of `--claim NAME`,
-    which it then takes too."""
+def add_claims(parser: argparse.ArgumentParser) -> None:
+    """Several claims about the one module, from a file."""
     parser.add_argument(
         "--claims",
         default=None,
@@ -255,12 +253,12 @@ def add_claims(parser: argparse.ArgumentParser, *, one: str = "") -> None:
             "module once (`System/`), and each claim NAME's certificate in "
             "`Certificate/NAME/`, its definitions, obligations and theorem "
             "in the namespace `NAME` (`NAME.safety` or `NAME.buchi`). "
+            "The project records the claims in `claims.json`, from which "
+            "`verith --project DIR --claim NAME` reads one. "
             "Instead of --safety/--buchi, --pre, --invariant and --ranking. "
             "Example: `[claims.bounded]` with `safety = \"(<= (X x) 10)\"`."
         ),
     )
-    if one:
-        parser.add_argument("--claim", default=None, metavar="NAME", help=one)
 
 
 def add_outputs(parser: argparse.ArgumentParser) -> None:

@@ -92,6 +92,30 @@ project with its proofs ([The proofs](#the-proofs-verithproofs)), as
 with files (`fbk-proveit`) writes them into the project instead, and adds
 what its row declares to the project's lakefile.
 
+A project of several claims (`reactor --claims FILE`, one certificate per
+claim under `Certificate/<name>/`) records its claims, each whole, in
+`claims.json`, and is proved a claim at a time: `--project DIR --claim
+NAME` reads the claim from the project, as if its flags had been given.
+The flags that state a claim (`--safety`, `--buchi`, `--pre`,
+`--invariant`, `--ranking`) are refused beside such a project, and
+`--claim` without `--project`; a run of one claim takes its flags, as
+always. The certificate and its proofs are written into
+`Certificate/NAME/` and nothing else of `Certificate/` is touched, the
+route reads and writes `artifacts/NAME/`, and `--build-cert` builds
+`Certificate.NAME.Certificate` alone, failing on a `sorry` of that claim
+whatever the others still hold. Without `--claim`, each claim of the
+project is run in turn. A route that answers with files of its own
+(`fbk-proveit`) is refused for a claim of several. `certify` takes one
+claim: for several, run `reactor --claims` and then `verith`.
+
+```bash
+uv run reactor mymodule.py --claims claims.toml -o out/ -p MyProject
+uv run verith mymodule.py --project out/MyProject --build-cert
+# or one claim, its certificate inferred
+uv run verith mymodule.py --claim reaches_zero \
+    --infer houdini --project out/MyProject --build-cert
+```
+
 `--json` prints one object on stdout -- `route`, `kind`, `returns`,
 `invariant` and `ranking` in the input's names, `smt` in the internal ones,
 `lean` for a route that answers in Lean, `files` for one that answers with

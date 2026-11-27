@@ -142,6 +142,18 @@ def _claims(data) -> tuple[ClaimSpec, ...]:
     return tuple(specs)
 
 
+def claims_document(claims: "tuple[ClaimSpec, ...]") -> dict:
+    """`claims` as a claims file states them, `read_claims` reading them
+    back: each claim whole (its `pre` the file's, if it gave none), in
+    their order."""
+    return {"claims": {
+        spec.name: {k: v for k, v in ((spec.kind, spec.prp), ("pre", spec.pre),
+                                      ("invariant", spec.invariant),
+                                      ("ranking", spec.ranking)) if v}
+        for spec in claims
+    }}
+
+
 def check_claims(parser: argparse.ArgumentParser,
                  args) -> "tuple[ClaimSpec, ...] | None":
     """The claims of `--claims`' file, or `None` without the flag. The file

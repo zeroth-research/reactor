@@ -298,7 +298,8 @@ def _transcript(monkeypatch, capsys, tmp_path, fixture, args) -> str:
     # certificate and workspace, in its own directory.
     claims = claims_in(project)
     if claims:
-        parts += ["=== Certificate.lean", read("Certificate.lean")]
+        parts += ["=== Certificate.lean", read("Certificate.lean"),
+                  "=== claims.json", read("claims.json")]
     for claim in claims:
         for stem in ("Data", "Module", "Proofs", "Certificate"):
             rel = cert_file(stem, claim)

@@ -55,6 +55,7 @@ Wrote <OUT>/G/Certificate/resets/Proofs.lean
 Wrote <OUT>/G/Certificate/resets/Certificate.lean
 
 DONE: Project created at: <OUT>/G
+Wrote <OUT>/G/claims.json
 
 Project ready at: <OUT>/G
 
@@ -78,6 +79,21 @@ Project ready at: <OUT>/G
 === Certificate.lean
 import Certificate.bounded.Certificate
 import Certificate.resets.Certificate
+
+=== claims.json
+{
+  "claims": {
+    "bounded": {
+      "safety": "(<= (X @intf.0) 9)",
+      "invariant": "(and (>= (X @intf.0) 0) (<= (X @intf.0) 9))"
+    },
+    "resets": {
+      "buchi": "(= (X @intf.0) 0)",
+      "invariant": "(and (>= (X @intf.0) 0) (<= (X @intf.0) 9))",
+      "ranking": "(ite (= (X @intf.0) 0) 0 (- 10 (X @intf.0)))"
+    }
+  }
+}
 
 === Certificate/bounded/Data.lean
 import Relational.ReactiveTS

@@ -44,6 +44,7 @@ from reactor_lean.cli.checks import (
     check_input_options,
     input_adapter,
 )
+from reactor_lean.cli.claims import KEYS, ClaimsFileError
 from reactor_lean.cli.parser import add_claim, add_input
 from reactor_lean.core.certificate import Claim
 from reactor_lean.core.errors import Refused
@@ -52,8 +53,10 @@ from reactor_lean.pipeline.certificate import (
     record_predicates,
     workspace,
 )
-from reactor_lean.pipeline.claim import claim_from_flags, load, stated_claim
+from reactor_lean.pipeline.claim import (claim_from_flags, load,
+                                         project_claims, stated_claim)
 from reactor_lean.project.lakefile import LakefileParts
+from reactor_lean.project.names import claims_in
 from reactor_lean.project.scaffold import write_lakefile
 
 from .common.encoding import lazy
@@ -136,6 +139,8 @@ class Settings:
     route_config: object | None = None
 
     project: Path | None = None         # `--project`
+    # `--claim`: the claim the run is about, of a project of several.
+    claim: str | None = None
     artifacts: str = "use"              # "use" | "ignore" | "reset"
     json: bool = False
 
@@ -173,6 +178,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_input(parser, project=False)
     add_claim(parser)
+    parser.add_argument(
+        "--claim",
+        default=None,
+        metavar="NAME",
+        help=(
+            "The claim the run is about, of a project of several claims "
+            "(`reactor --claims`), by name: the project records each "
+            "claim whole, so the claim's flags are not given beside it. "
+            "The certificate and its proofs are written into the claim's "
+            "`Certificate/NAME/`, the route reads and writes its "
+            f"`{ARTIFACTS_DIR}/NAME/`, and --build-cert builds it alone. "
+            "Requires --project; without --claim, each claim of the "
+            "project in turn."
+        ),
+    )
     add_routes(parser)
     parser.add_argument(
         "--project",
@@ -218,6 +238,7 @@ def parse_args(argv: "list[str] | None" = None, *,
 
     check_blanks(parser, args)
     resolve_aliases(parser, args)
+    take_claim(parser, args)
     check_claim_flags(parser, args)
     check_budget(parser, args)
 
@@ -240,6 +261,7 @@ def parse_args(argv: "list[str] | None" = None, *,
         invariant=args.invariant,
         ranking=args.ranking,
         project=Path(args.project) if args.project else None,
+        claim=args.claim,
         artifacts=args.artifacts,
         json=args.json,
         **proof_fields(args),
@@ -257,6 +279,63 @@ def parse_args(argv: "list[str] | None" = None, *,
             check_given(parser, settings)
     resolve_route(parser, settings)
     return settings
+
+
+def take_claim(parser: argparse.ArgumentParser, args) -> None:
+    """`--claim NAME`: the claim NAME of the project `--project` names, as
+    the project records it, put where its flags would have put it, so
+    every rule about the flags applies to it unchanged. A project of
+    several claims states each whole, so a flag stating part of one is
+    refused beside it."""
+    if args.project is None:
+        if args.claim:
+            parser.error(
+                "--claim names a claim of the project --project names, and "
+                "no --project was given")
+        return
+    claims = _project_claims(parser, Path(args.project))
+    if not claims:
+        return                          # `check_project` says what is wrong
+    beside = [f"--{k}" for k in KEYS if getattr(args, k, None)]
+    if beside:
+        verb = "is" if len(beside) == 1 else "are"
+        parser.error(
+            f"{', '.join(beside)} {verb} given beside --project "
+            f"{args.project}, which carries several claims and states each "
+            f"whole: name one with --claim NAME, and not its flags")
+    spec = {spec.name: spec for spec in claims}.get(args.claim)
+    if spec is None:
+        return                          # `check_project` says what is wrong
+    args.safety = spec.prp if spec.kind == "safety" else None
+    args.buchi = spec.prp if spec.kind == "buchi" else None
+    args.pre, args.invariant, args.ranking = spec.pre, spec.invariant, spec.ranking
+
+
+def _project_claims(parser: argparse.ArgumentParser, project: Path):
+    """The claims the project carries; none of a project of one
+    certificate, or of a directory that is no project."""
+    try:
+        return project_claims(project)
+    except ClaimsFileError as e:
+        parser.error(f"--project {project}: {e}")
+
+
+def each_claim(argv: list[str]) -> list[list[str]]:
+    """The runs a command line asks for: itself, or, given --project of
+    several claims and no --claim, one per claim of the project, in its
+    order."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not args.project or args.claim:
+        return [argv]
+    claims = _project_claims(parser, Path(args.project))
+    if not claims:
+        return [argv]
+    if args.json:
+        parser.error(
+            f"--json prints one answer, and --project {args.project} carries "
+            f"several claims: choose one with --claim NAME")
+    return [[*argv, "--claim", spec.name] for spec in claims]
 
 
 def check_given(parser: argparse.ArgumentParser, settings: Settings) -> None:
@@ -308,6 +387,27 @@ def check_project(parser: argparse.ArgumentParser, settings: Settings) -> None:
             f"--project {project} is not a generated Lean project: it has no "
             f"lakefile.toml"
         )
+    # A project of several claims (`reactor --claims`) has a certificate
+    # per claim, and the run writes one.
+    carried = claims_in(project)
+    if settings.claim is None and carried:
+        parser.error(
+            f"--project {project} carries several claims "
+            f"({', '.join(carried)}): choose one with --claim NAME"
+        )
+    if settings.claim is not None and settings.claim not in carried:
+        parser.error(
+            f"--claim {settings.claim}: --project {project} carries "
+            + (f"the claims {', '.join(carried)}" if carried else
+               "one certificate and no named claims; generate it with "
+               "`reactor --claims`")
+        )
+    if settings.claim is not None and route is not None and route.owns:
+        parser.error(
+            f"--infer {route.name} writes files of its own into the "
+            f"project, as the certificate of its one claim: it cannot "
+            f"answer for a claim of several (--claim)"
+        )
 
 
 def project_handle(settings: Settings, module,
@@ -340,7 +440,8 @@ def project_handle(settings: Settings, module,
         raise SystemExit(f"error: {e}") from e
     store = workspace(project, module, claim, kind=settings.kind,
                       mode=settings.artifacts,
-                      producer=route.name if route else "")
+                      producer=route.name if route else "",
+                      name=settings.claim or "")
     # The lakefile `reactor` generates carries no route's libraries or
     # requires, nor the hammer the proofs call; what this run needs is
     # added now, before the route writes the files that need it.
@@ -355,7 +456,8 @@ def project_handle(settings: Settings, module,
         except Refused as e:            # a bad `$REACTLIB` or Lake cache
             raise SystemExit(f"error: {e}") from e
     return ProjectHandle(dir=project, name=project.name, ctx=ctx,
-                         artifacts=store, **declared(route))
+                         claim=settings.claim, artifacts=store,
+                         **declared(route))
 
 
 def same_module(a: str, b: str) -> bool:
@@ -421,9 +523,15 @@ def show_answer(settings: Settings, result: InferResult,
 
 def main(argv: "list[str] | None" = None) -> None:
     argv = sys.argv[1:] if argv is None else list(argv)
-    settings = parse_args(argv)
-    if not settings.json:
+    runs = each_claim(argv)
+    for argv in runs:
+        settings = parse_args(argv)
+        if settings.json:
+            break
+        if len(runs) > 1:
+            print(f".. claim {settings.claim}")
         infer(settings, argv)
+    else:
         return
     # stdout is the answer's alone; everything else is the log.
     with contextlib.redirect_stdout(sys.stderr):
@@ -458,5 +566,5 @@ def infer(settings: Settings, argv: list[str]):
     if route is not None and not settings.json:
         show_answer(settings, result, problem.names)
     if settings.build_cert:
-        build_cert(handle.dir, lean_cert)
+        build_cert(handle.dir, lean_cert, settings.claim)
     return settings, result, problem.names

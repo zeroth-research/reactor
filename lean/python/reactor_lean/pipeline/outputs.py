@@ -15,7 +15,7 @@ from ..core.encodings import ENCODING_NAMES
 from ..core.errors import Refused
 from .. import inputs
 from ..project.lakefile import LakefileParts
-from ..project.names import CERT_LIB
+from ..project.names import CERT_LIB, CLAIMS_FILE
 from ..project.scaffold import (Layout, create_project, selected_encodings,
                                 write_encoding)
 from ..proof.render import (
@@ -79,6 +79,11 @@ def generate(settings: Settings, module, ctx: LeanContext,
             else claims_files(ctx, claims))
     except Refused as e:
         raise SystemExit(f"error: {e}") from e
+    project_dir = settings.output_dir / settings.project_name
+    # A run of one claim leaves no record of several an earlier run in
+    # this `-o` wrote; a run of several writes its own afterwards.
+    if claims is None:
+        (project_dir / CLAIMS_FILE).unlink(missing_ok=True)
     try:
         return create_project(
             output_dir=settings.output_dir,
@@ -88,8 +93,7 @@ def generate(settings: Settings, module, ctx: LeanContext,
             certificate=certificate,
             source=source,
             lakefile=lakefile,
-            remove=stale_certificate_files(
-                settings.output_dir / settings.project_name, certificate),
+            remove=stale_certificate_files(project_dir, certificate),
             ctx=ctx,
             encodings=settings.encodings,
         )

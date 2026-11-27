@@ -52,6 +52,9 @@ class ProjectHandle:
     dir: Path | None            # `None`: `verith` run without `--project`
     name: str
     ctx: "LeanContext"          # built by `create_project`; not built again
+    # The claim the run is about, in a project of several (`reactor
+    # --claims`): its certificate is the one under `Certificate/<claim>/`.
+    claim: str | None = None
     # What the route declared (`declared`); nothing without a route.
     reads: frozenset[str] = frozenset()    # ENCODINGS suffixes
     owns: tuple[str, ...] = ()             # project-relative paths
@@ -126,8 +129,9 @@ class ProjectHandle:
 
         from .proofs import hammer_files
 
-        write_files(self.dir, {**certificate_files(self.ctx, lean_cert, proofs),
-                               **hammer_files()})
+        write_files(self.dir, {
+            **certificate_files(self.ctx, lean_cert, proofs, claim=self.claim),
+            **hammer_files()})
 
     # --- writing more than that -----------------------------------------
 

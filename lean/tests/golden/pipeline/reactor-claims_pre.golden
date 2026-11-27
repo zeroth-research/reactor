@@ -64,6 +64,7 @@ Wrote <OUT>/G/Certificate/reaches_zero/Proofs.lean
 Wrote <OUT>/G/Certificate/reaches_zero/Certificate.lean
 
 DONE: Project created at: <OUT>/G
+Wrote <OUT>/G/claims.json
 
 Project ready at: <OUT>/G
 
@@ -88,6 +89,28 @@ Project ready at: <OUT>/G
 import Certificate.nonneg.Certificate
 import Certificate.small.Certificate
 import Certificate.reaches_zero.Certificate
+
+=== claims.json
+{
+  "claims": {
+    "nonneg": {
+      "safety": "(>= (X @intf.0) 0)",
+      "pre": "(>= (X @extl.0) 0)",
+      "invariant": "(>= (X @intf.0) 0)"
+    },
+    "small": {
+      "safety": "(<= (X @intf.0) 5)",
+      "pre": "(<= (X @extl.0) 5)",
+      "invariant": "(<= (X @intf.0) 5)"
+    },
+    "reaches_zero": {
+      "buchi": "(= (X @intf.0) 0)",
+      "pre": "(>= (X @extl.0) 0)",
+      "invariant": "(>= (X @intf.0) 0)",
+      "ranking": "(X @intf.0)"
+    }
+  }
+}
 
 === Certificate/nonneg/Data.lean
 import Relational.ReactiveTS

@@ -1,14 +1,18 @@
 """What the run is about: the module, read from its input (`load`), and
 the claim -- the one the flags ask (`claim_from_flags`), the one the
 input states (`stated_claim`), or the several a claims file states
-(`claims_from_file`).
+(`claims_from_file`) and the project records (`project_claims`).
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
+from pathlib import Path
 
 from ..cli import Settings, parse_args
+from ..cli.claims import ClaimSpec, claims_document, read_claims
+from ..project.names import CLAIMS_FILE
 from ..core.certificate import Certificate, Claim
 from .. import inputs
 
@@ -81,6 +85,24 @@ def claims_from_file(
         spec.name: _internal_claim(spec, names, of=f"claim {spec.name}: ")
         for spec in settings.claims
     }
+
+
+def write_project_claims(project_dir: Path,
+                         claims: "tuple[ClaimSpec, ...]") -> Path:
+    """Record `claims` in the project they were generated into, as its
+    `CLAIMS_FILE`: so the project says what each of its certificates is a
+    certificate of, and `verith --claim NAME` reads the claim from it."""
+    path = project_dir / CLAIMS_FILE
+    path.write_text(json.dumps(claims_document(claims), indent=2) + "\n")
+    return path
+
+
+def project_claims(project_dir: Path) -> "tuple[ClaimSpec, ...]":
+    """The claims the project at `project_dir` records, in their order:
+    none for a project of one certificate. A record that is not a claims
+    file is `cli.claims.ClaimsFileError`."""
+    path = project_dir / CLAIMS_FILE
+    return read_claims(path) if path.is_file() else ()
 
 
 def stated_claim(settings: Settings, problem: "inputs.Problem",

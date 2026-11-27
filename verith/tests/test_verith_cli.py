@@ -222,3 +222,127 @@ def test_an_llm_route_reads_the_project_it_is_given(capsys, monkeypatch,
     assert code == 0, err
     assert ".. The certificate, in Lean:" in out
     assert "inv := fun s => (s 0 0) ≥ 0" in out
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# A project of several claims (`reactor --claims`)
+# ══════════════════════════════════════════════════════════════════════════
+
+INV = "(and (>= (X @intf.0) 0) (<= (X @intf.0) 9))"
+CLAIMS = {
+    "bounded": {"safety": "(<= (X @intf.0) 9)", "invariant": INV},
+    "resets": {"buchi": "(= (X @intf.0) 0)", "invariant": INV,
+               "ranking": "(ite (= (X @intf.0) 0) 0 (- 10 (X @intf.0)))"},
+}
+
+
+def _claims(tmp_path, claims=CLAIMS) -> Path:
+    path = tmp_path / "claims.json"
+    path.write_text(json.dumps({"claims": claims}))
+    return path
+
+
+def _several(monkeypatch, capsys, tmp_path, claims=CLAIMS) -> tuple[Path, Path]:
+    """The claims file and the project `reactor --claims` generates."""
+    path = _claims(tmp_path, claims)
+    reactor(monkeypatch, capsys, COUNTER, "--claims", path,
+            "-o", tmp_path, "-p", "P")
+    return path, tmp_path / "P"
+
+
+def _sorries(project: Path, claim: str) -> int:
+    return (project / "Certificate" / claim / "Proofs.lean").read_text().count("sorry")
+
+
+def test_the_project_records_its_claims(capsys, monkeypatch, tmp_path):
+    _, project = _several(monkeypatch, capsys, tmp_path)
+    assert json.loads((project / "claims.json").read_text()) == {"claims": CLAIMS}
+
+
+def test_one_claim_of_several_is_proved_in_its_own_directory(
+        capsys, monkeypatch, tmp_path):
+    _, project = _several(monkeypatch, capsys, tmp_path)
+    before = {p: p.read_text() for p in (project / "Certificate").rglob("*.lean")}
+    code, out, err = verith(capsys, COUNTER, "--claim", "resets",
+                            "--project", project)
+    assert code == 0, err
+    assert ".. --buchi, in internal names: (= s0 0)" in out
+    changed = {p.relative_to(project).as_posix()
+               for p, text in before.items() if p.read_text() != text}
+    assert changed == {"Certificate/resets/Proofs.lean"}
+    proofs = (project / "Certificate/resets/Proofs.lean").read_text()
+    assert "sorry" not in proofs
+    assert "import Certificate.resets.Module\n" in proofs
+    assert "import ZerothHammer" in proofs
+    # the macros the proofs share are the claim's own
+    assert proofs.index("namespace resets") < proofs.index('macro "simp_mat"')
+    assert proofs.endswith("\nend resets\n")
+    assert _sorries(project, "bounded") == 3
+    assert (project / "ZerothHammer.lean").is_file()
+    assert not (project / "Certificate" / "Proofs.lean").exists()
+
+
+def test_without_a_claim_named_each_is_proved_in_turn(
+        capsys, monkeypatch, tmp_path):
+    _, project = _several(monkeypatch, capsys, tmp_path)
+    code, out, err = verith(capsys, COUNTER, "--project", project)
+    assert code == 0, err
+    assert out.index(".. claim bounded") < out.index(".. claim resets")
+    assert _sorries(project, "bounded") == _sorries(project, "resets") == 0
+
+
+def test_a_route_answers_for_one_claim_of_several(capsys, monkeypatch, tmp_path):
+    """The route is given the claim's property and its own workspace, and
+    its answer is written as the claim's certificate."""
+    claims = {"bounded": CLAIMS["bounded"],
+              "resets": {"buchi": CLAIMS["resets"]["buchi"]}}
+    _, project = _several(monkeypatch, capsys, tmp_path, claims)
+    data = (project / "Certificate/resets/Data.lean").read_text()
+    assert "def ranking (s : " in data and "sorry" in data
+    code, out, err = verith(capsys, COUNTER, "--claim", "resets",
+                            "--infer", "houdini", "--project", project)
+    assert code == 0, err
+    assert shown_flags(out)[0][0] == "--invariant"
+    assert "sorry" not in (project / "Certificate/resets/Data.lean").read_text()
+    assert _sorries(project, "resets") == 0
+    index = json.loads((project / "artifacts/resets/index.json").read_text())
+    assert {"inv", "ranking"} <= {e["role"] for e in index}
+    assert not (project / "artifacts/index.json").exists()
+    assert _sorries(project, "bounded") == 3
+
+
+@pytest.mark.parametrize("argv, why", [
+    (("--project", "{p}", "--json"), "--json prints one answer"),
+    (("--claim", "none", "--project", "{p}"),
+     "--claim none: --project {p} carries the claims bounded, resets"),
+    (("--claim", "resets", "--buchi", "true", "--project", "{p}"),
+     "--buchi is given beside --project {p}, which carries several claims"),
+    (("--buchi", "true", "--invariant", "true", "--ranking", "0",
+      "--project", "{p}"),
+     "--buchi, --invariant, --ranking are given beside --project {p}"),
+    (("--claim", "resets", "--invariant", "true", "--project", "{p}"),
+     "--invariant is given beside --project {p}"),
+    (("--buchi", "true", "--infer", "houdini", "--claim", "resets"),
+     "--claim names a claim of the project --project names, and no "
+     "--project was given"),
+    (("--claims", "{c}", "--claim", "resets", "--project", "{p}"),
+     "unrecognized arguments: --claims"),
+    (("--claim", "resets", "--infer", "fbk-proveit", "--proveit-dir", "{p}",
+      "--project", "{p}"), "cannot answer for a claim of several"),
+])
+def test_a_claim_is_one_the_project_has(
+        capsys, monkeypatch, tmp_path, argv, why):
+    path, project = _several(monkeypatch, capsys, tmp_path)
+    fill = lambda a: a.replace("{c}", str(path)).replace("{p}", str(project))
+    code, _, err = verith(capsys, COUNTER, *map(fill, argv))
+    assert code == 2, err
+    assert fill(why) in err
+
+
+def test_a_project_of_one_certificate_has_no_named_claims(
+        capsys, monkeypatch, tmp_path):
+    reactor(monkeypatch, capsys, COUNTER, *BUCHI, "-o", tmp_path, "-p", "P")
+    code, _, err = verith(capsys, COUNTER, *BUCHI, "--claim", "resets",
+                          "--project", tmp_path / "P")
+    assert code == 2
+    assert "carries one certificate and no named claims" in err

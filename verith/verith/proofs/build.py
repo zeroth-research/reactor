@@ -8,7 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from reactor_lean.project.names import CERT_LIB
+from reactor_lean.project.names import CERT_LIB, CERTIFICATE, cert_file, cert_lib
 
 
 class LakeBuildError(RuntimeError):
@@ -41,8 +41,10 @@ def stream(cmd: list[str], *, cwd: Path) -> tuple[int, str]:
     return proc.wait(), "".join(chunks)
 
 
-def build_certificate(project_dir: Path) -> None:
-    """`lake build` the certificate of a generated project.
+def build_certificate(project_dir: Path, claim: "str | None" = None) -> None:
+    """`lake build` the certificate of a generated project; of a project
+    of several claims (`reactor --claims`), the certificate of `claim`
+    alone, whatever the others' proofs are.
 
     `lake update` runs first: a freshly generated project has no manifest at
     all, and one left by an earlier run predates this run's lakefile --
@@ -58,7 +60,11 @@ def build_certificate(project_dir: Path) -> None:
     0 -- which would make "built" mean nothing.
     """
     cached = (project_dir / ".lake" / "packages").is_symlink()
-    cmds = [["lake", "build", CERT_LIB]]
+    # One claim's certificate is a module of the library, and its files
+    # the ones under its directory.
+    target = f"{cert_lib(claim)}.{CERTIFICATE}" if claim else CERT_LIB
+    files = cert_file("", claim).removesuffix(".lean")
+    cmds = [["lake", "build", target]]
     if not cached:
         cmds.insert(0, ["lake", "update"])
     for cmd in cmds:
@@ -73,14 +79,14 @@ def build_certificate(project_dir: Path) -> None:
             )
 
     unproved = [l for l in out.splitlines()
-                if "sorry" in l and f"{CERT_LIB}/" in l]
+                if "sorry" in l and files in l]
     if unproved:
         raise LakeBuildError(
             f"the certificate compiles but is not proved: "
             f"{len(unproved)} obligation(s) left as `sorry`\n"
             + "\n".join(f"  {l.strip()}" for l in unproved[:5])
         )
-    print(f"Certificate built: lake build Certificate in {project_dir}")
+    print(f"Certificate built: lake build {target} in {project_dir}")
 
 
 # A declaration whose elaboration fails is never added to the environment,

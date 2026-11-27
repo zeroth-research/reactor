@@ -175,6 +175,8 @@ def test_the_project_carries_the_module_once_and_a_certificate_per_claim(
         tmp_path):
     project = _run(tmp_path)
     assert claims_in(project) == ("bounded", "resets")
+    # The project records the claims, each whole.
+    assert read_claims(project / "claims.json") == read_claims(COUNTER_CLAIMS)
     assert sorted(p.relative_to(project).as_posix()
                   for p in (project / "Certificate").rglob("*.lean")) == [
         f"Certificate/{claim}/{stem}.lean"
@@ -222,6 +224,11 @@ def test_a_claims_certificate_is_the_one_of_a_run_of_it_alone(tmp_path):
 def test_each_claim_is_about_the_module_under_its_own_preconditions(tmp_path):
     project = _run(tmp_path, BOUNDED, BOUNDED_CLAIMS)
     assert claims_in(project) == ("nonneg", "reaches_zero", "small")
+    # The file's `pre` is recorded in each claim that gave none.
+    assert {c.name: c.pre for c in read_claims(project / "claims.json")} == {
+        c.name: c.pre for c in read_claims(BOUNDED_CLAIMS)}
+    assert "(>= (X @extl.0) 0)" in json.loads(
+        (project / "claims.json").read_text())["claims"]["nonneg"]["pre"]
     data = {c: (project / f"Certificate/{c}/Data.lean").read_text()
             for c in claims_in(project)}
     assert "fun e => ((e.2 0 0) ≥ (0 : Int))" in data["nonneg"]
@@ -249,6 +256,7 @@ def test_a_run_leaves_no_certificate_of_another_kind_of_run(tmp_path):
                 "-o", str(tmp_path), "-p", "P")
     assert r.returncode == 0, r.stderr
     assert claims_in(project) == ()
+    assert not (project / "claims.json").exists()
     assert (project / "Certificate.lean").read_text() == "import Certificate.Certificate\n"
     assert (project / "Certificate/Data.lean").is_file()
     assert not list((project / "Certificate").glob("*/*.lean"))

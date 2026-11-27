@@ -106,8 +106,10 @@ def prove(smt, ctx: "LeanContext", claim: "Claim | None",
     return proof_scripts(ctx, lean_cert, q, printed, verbatim)
 
 
-def build_cert(project_dir: Path, lean_cert: "LeanCertificate | None") -> None:
-    """`--build-cert`, once the certificate is written.
+def build_cert(project_dir: Path, lean_cert: "LeanCertificate | None",
+               claim: "str | None" = None) -> None:
+    """`--build-cert`, once the certificate is written; `claim` names the
+    one built, in a project of several.
 
     `lean_cert` is what the project's certificate was generated from, or
     `None` when its files came from elsewhere. The predicates are re-checked
@@ -129,7 +131,7 @@ def build_cert(project_dir: Path, lean_cert: "LeanCertificate | None") -> None:
             )
     print(f".. Building the certificate in {project_dir}")
     try:
-        build_certificate(project_dir)
+        build_certificate(project_dir, *([claim] if claim else []))
     except LakeBuildError as e:
         raise SystemExit(f"error: --build-cert: {e}") from e
 

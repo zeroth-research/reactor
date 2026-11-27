@@ -113,7 +113,7 @@ The certificate in `Data.lean` is the one given by `--invariant` and
 
 With `--claims` the project has `System/` once and, in place of the four
 files of `Certificate/`, a directory `Certificate/<name>/` of the same four
-per claim.
+per claim, and the claims in `claims.json`.
 
 `--cert-file PATH.lean` writes a self-contained certificate instead, with
 the relational and scalar encodings beside it, and the run ends there.
@@ -706,6 +706,7 @@ MyProject/
                                   reaches_zero.buchi
     small/                        ... small.safety
   artifacts/nonneg/, artifacts/reaches_zero/, artifacts/small/
+  claims.json                     the claims, each whole
 ```
 
 A claim's name is its directory and the Lean namespace everything of its
@@ -718,6 +719,13 @@ without touching another's, and `lake build Certificate.<name>.Certificate`
 builds that claim alone; `lake build` builds them all, and `import
 Certificate` gives every theorem. Each claim has its own workspace,
 `artifacts/<name>/`.
+
+The project records its claims in `claims.json`, a claims file as
+`--claims` reads it with each claim whole (the file's top-level `pre` put
+in each claim that gives none), so the project says what each certificate
+is a certificate of, and `verith --project MyProject --claim NAME` reads
+the claim from there. A run of one claim in the same `-o` removes it with
+the claims' directories.
 
 A name is letters, digits and `_`; not a Lean keyword, nor a name the
 generated Lean uses (`inv`, `RM`, `init`, `Var`, `Certificate`, ...), which

@@ -10,6 +10,7 @@ same names, and `tests/test_lean_names.py` holds the two together.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -104,16 +105,19 @@ def cert_file(stem: str, claim: "str | None" = None) -> str:
     return f"{cert_lib(claim).replace('.', '/')}/{stem}.lean"
 
 
-def claims_in(project_dir: Path) -> tuple[str, ...]:
-    """The claims the project at `project_dir` carries, when it carries
-    several by name (`reactor --claims`): each a directory of the
-    certificate library holding its own certificate. None for a project of
-    one certificate."""
-    root = project_dir / CERT_LIB
-    if not root.is_dir():
-        return ()
-    return tuple(sorted(
-        d.name for d in root.iterdir()
-        if d.is_dir() and (d / f"{CERTIFICATE}.lean").is_file()
-    ))
+# The claims of a project of several (`reactor --claims`), at its root: the
+# claims file `reactor` read, each claim stated whole (a top-level `pre`
+# put in each claim that gives none), so the project says what each of its
+# certificates is a certificate of. A project of one certificate has none.
+CLAIMS_FILE = "claims.json"
 
+
+def claims_in(project_dir: Path) -> tuple[str, ...]:
+    """The names of the claims the project at `project_dir` carries, when
+    it carries several (`reactor --claims`), sorted: each has its
+    certificate in its own directory of the certificate library. None for
+    a project of one certificate."""
+    path = project_dir / CLAIMS_FILE
+    if not path.is_file():
+        return ()
+    return tuple(sorted(json.loads(path.read_text())["claims"]))

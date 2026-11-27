@@ -90,7 +90,8 @@ from ..project.lakefile import reactlib_checkout
 from .certificate import lean_context, record_predicates, render, workspace
 from ..proof.render import check_claim_names
 from ..smt.encoding import ModuleEncoding
-from .claim import claim_from_flags, claims_from_file, load, stated_claim
+from .claim import (claim_from_flags, claims_from_file, load, stated_claim,
+                    write_project_claims)
 from .outputs import generate, standalone
 
 
@@ -147,7 +148,9 @@ def several(settings, problem):
     """`--claims`: the project of several claims about the module. The
     module is written once; each claim is read, recorded in a workspace of
     its own (`artifacts/<name>/`) and rendered as a run of it alone would,
-    and written under its name. Returns the project's directory."""
+    and written under its name; the claims are recorded in the project
+    (`CLAIMS_FILE`), for `verith --claim`. Returns the project's
+    directory."""
     module = problem.module
     try:
         check_claim_names(spec.name for spec in settings.claims)
@@ -171,4 +174,7 @@ def several(settings, problem):
                 parser=settings.parser)
         except Refused as e:
             raise SystemExit(f"error: claim {name}: {e}") from e
-    return generate(settings, module, ctx, None, problem.source, claims=certs)
+    project_dir = generate(settings, module, ctx, None, problem.source,
+                           claims=certs)
+    print(f"Wrote {write_project_claims(project_dir, settings.claims)}")
+    return project_dir
