@@ -33,12 +33,21 @@ def test_a_claim_reads_in_internal_names(surface, internal):
     ("X(x+1)", r"`X` applies to a variable: `X\(v\)`"),
     ("(>= (X @intf.5) 0)", r"the module has 2 interface variable\(s\)"),
     ("(X y)", "`y` is not a variable"),
+    # A name like any other, which `NAMED` does not give.
+    ("(X s)", "`s` is not a variable"),
+    ("X(e)", "`e` is not a variable"),
     ("(>= @foo 1)", "`@foo` is not a positional name"),
     ("(>= (X x) #z1)", r"cannot read .*: no SMT-LIB token starts at `#z1"),
 ])
 def test_a_claim_that_names_nothing_is_refused(surface, why):
     with pytest.raises(ClaimError, match=r"^--safety: .*" + why):
         to_internal(surface, NAMED, "--safety")
+
+
+def test_s_e_and_el_are_names_like_any_other():
+    names = Names(("s", None), ("el",))
+    assert to_internal("(and (>= (X s) 0) el (X el))", names, "--safety") == \
+        "(and (>= s0 0) el0 e0)"
 
 
 def test_an_operator_is_never_read_as_a_variable():
@@ -118,6 +127,8 @@ def test_each_block_can_have_its_own_assumption(tmp_path):
 def test_a_bad_claim_or_name_is_an_error_line(tmp_path):
     for args in (
         (str(FIXTURES / "twobit_lia.py"), "--buchi", "(not s0)"),
+        (str(FIXTURES / "twobit_lia.py"), "--buchi", "(not s)"),
+        (str(FIXTURES / "twobit_lia.py"), "--buchi", "Not(s)"),
         (str(FIXTURES / "twobit_named.py"), "--buchi", "(not lo)"),
         (str(FIXTURES / "twobit_named.py"), "-d", "stray", "--buchi", "true"),
     ):

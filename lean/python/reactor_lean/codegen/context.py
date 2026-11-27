@@ -42,8 +42,9 @@ class LeanContext:
         for term in self.atom.update:
             self.constants.intern(term)
 
-        # Modules that use Float/Real require `noncomputable` on defs that
-        # compare or branch on real-typed values (Real lacks decidable equality).
+        # A module that computes with Reals has its definitions
+        # `noncomputable`: Mathlib's `Real` divides and decides its
+        # comparisons classically, which Lean cannot compile.
         self.uses_real = any_float_wire(
             self.extl_latched,
             self.extl_next,

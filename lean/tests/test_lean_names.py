@@ -5,7 +5,7 @@ has."""
 import re
 
 from reactor_cli import reactor
-from reactor_lean.cli import lake_module_prefix
+from reactor_lean.cli import lake_module_path
 from reactor_lean.codegen.context import LeanContext
 from reactor_lean.parse import load
 from reactor_lean.project.names import CERT_LIB, SYSTEM_LAYOUT
@@ -63,8 +63,8 @@ def test_a_cert_file_in_a_lake_project_imports_by_its_module_name(tmp_path):
                 assert (tmp_path / (mod.replace(".", "/") + ".lean")).exists()
 
 
-def test_the_module_prefix_is_the_path_from_the_lakefile(tmp_path):
-    assert lake_module_prefix(tmp_path) == ""
+def test_the_module_path_is_the_path_from_the_lakefile(tmp_path):
+    assert lake_module_path(tmp_path) == ()
     (tmp_path / "lakefile.lean").write_text("")
-    assert lake_module_prefix(tmp_path) == ""
-    assert lake_module_prefix(tmp_path / "A" / "B") == "A.B."
+    assert lake_module_path(tmp_path) == ()
+    assert lake_module_path(tmp_path / "A" / "B") == ("A", "B")

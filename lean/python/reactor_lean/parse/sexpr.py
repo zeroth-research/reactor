@@ -48,6 +48,10 @@ _TOKEN = re.compile(r"""
 _SYMBOL_CHARS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789~!@$%^&*_-+=<>.?/")
 
+# The literals a symbol character may not follow, and what each is.
+_LITERALS = {"numeral": "numeral", "decimal": "numeral",
+             "binary": "bit-vector literal", "hex": "bit-vector literal"}
+
 
 def lex(src: str) -> "list[re.Match]":
     """The tokens of `src`, whitespace and comments left out, as matches:
@@ -63,12 +67,13 @@ def lex(src: str) -> "list[re.Match]":
         if kind != "ws":
             out.append(m)
         at = m.end()
-        # `007` and `1x` are not a numeral and something after it.
-        if kind in ("numeral", "decimal") and at < len(src) and src[at] in _SYMBOL_CHARS:
+        # `007` and `1x` are not a numeral and something after it, nor
+        # `#b012` a bit-vector and `2`.
+        if kind in _LITERALS and at < len(src) and src[at] in _SYMBOL_CHARS:
             end = at
             while end < len(src) and src[end] in _SYMBOL_CHARS:
                 end += 1
-            raise Unreadable(f"`{src[m.start():end]}` is no numeral")
+            raise Unreadable(f"`{src[m.start():end]}` is no {_LITERALS[kind]}")
     return out
 
 

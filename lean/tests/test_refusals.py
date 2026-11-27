@@ -129,9 +129,12 @@ def test_a_cert_file_sibling_that_cannot_be_written(tmp_path):
 
 
 @pytest.mark.parametrize("path, why", [
-    ("my-cert.lean", "which is no Lean module name"),
-    ("2cert.lean", "which is no Lean module name"),
-    ("my-certs/Cert.lean", "which is no Lean module name"),
+    ("my-cert.lean", "part `my-cert` is no Lean module name"),
+    ("2cert.lean", "part `2cert` is no Lean module name"),
+    ("my-certs/Cert.lean", "part `my-certs` is no Lean module name"),
+    # Lake would look for `My/Cert.lean`.
+    ("My.Cert.lean", "part `My.Cert` is no Lean module name"),
+    ("Certs.v2/Cert.lean", "part `Certs.v2` is no Lean module name"),
     ("Cert", "is no `.lean` file"),
     ("Cert.txt", "is no `.lean` file"),
 ])
@@ -139,8 +142,9 @@ def test_a_cert_file_that_gives_no_lean_module_name_writes_nothing(tmp_path,
                                                                     path, why):
     """The encodings beside the certificate import it by its module name,
     which a file or directory name that is no Lean name does not give
-    (`import out.my-cert` does not parse), and Lake finds a module only in
-    a `.lean` file."""
+    (`import out.my-cert` does not parse, `import out.My.Cert` is
+    `out/My/Cert.lean`), and Lake finds a module only in a `.lean`
+    file."""
     (tmp_path / "lakefile.toml").write_text("")
     out = tmp_path / "out"
     err = _refused(reactor(COUNTER, "--cert-file", str(out / path)))

@@ -273,9 +273,9 @@ def translate_terms_scalar(
             # A 1x1 element of whatever is read: its flat slot.
             in_wire, op = term.read[0], term.itype
             expr = flat_slots[in_wire.id][op.row * wire_shape(in_wire).n + op.col]
-        elif wire_shape(write_wire).is_scalar and scalar_emitter(term.itype) is not None:
-            input_exprs = [wire_expr[w.id] for w in term.read]
-            expr = scalar_emitter(term.itype)(input_exprs)
+        elif (wire_shape(write_wire).is_scalar
+              and (emit := scalar_emitter(term.itype)) is not None):
+            expr = emit([wire_expr[w.id] for w in term.read])
         else:
             # The `mat` column holds the matrix forms, which apply operands
             # to `0 0`. Scalar-bound reads must be lifted first: a matrix

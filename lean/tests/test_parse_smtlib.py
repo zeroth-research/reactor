@@ -79,6 +79,8 @@ READ = [
     "(= s3 5)",
     "(distinct 5 s3)",
     "(= s3 -3)",
+    "(= s3 15)",
+    "(= s3 -8)",
     "(= s3 #b0101)",
     "(= s3 (_ bv5 4))",
     "(= (ite s1 s3 #b0000) 5)",
@@ -155,6 +157,11 @@ def test_the_python_syntax_reads_no_bit_vector_operation_either(src):
         parse_predicate(ModuleWires.of(MODULE), src)
 
 
+def test_the_python_syntax_wraps_no_numeral_into_a_bit_vector_either():
+    with pytest.raises(Unreadable, match="`16` is no 4-bit value"):
+        parse_predicate(ModuleWires.of(MODULE), "s3[0][0] == 16")
+
+
 @pytest.mark.parametrize("src, why", [
     ("(> s0 0) (< s0 5)", "text after the expression"),
     ("(> s0 0))", "text after the expression"),
@@ -164,6 +171,12 @@ def test_the_python_syntax_reads_no_bit_vector_operation_either(src):
     ("()", "no term"),
     ("(> s9 0)", "`s9` is not declared"),
     ("(> s0 007)", "`007` is no numeral"),
+    ("(= s3 #b012)", "`#b012` is no bit-vector literal"),
+    ("(= s3 #x5g)", "`#x5g` is no bit-vector literal"),
+    # `s3` has 4 bits: not wrapped to 0 and 7.
+    ("(= s3 16)", "`16` is no 4-bit value"),
+    ("(= s3 -9)", "`-9` is no 4-bit value"),
+    ("(= s3 (_ bv16 4))", "`16` is no 4-bit value"),
     ("(+ s0 s1)", "arithmetic"),
     ("(ite s1 s2 1)", "branches are Real and Int"),
     ("(= s3 (_ bv5 8))", "compares \\(_ BitVec 4\\) with \\(_ BitVec 8\\)"),

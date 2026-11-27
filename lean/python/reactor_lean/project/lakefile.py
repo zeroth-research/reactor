@@ -1,6 +1,6 @@
 """The project's lakefile: the dependencies every project requires
-(Mathlib, Cslib, and the ReactLib repository's `ReactLib`) at the
-revisions it pins.
+(Cslib, which brings Mathlib, and the ReactLib repository's `ReactLib`)
+at the revisions it pins.
 """
 
 from __future__ import annotations

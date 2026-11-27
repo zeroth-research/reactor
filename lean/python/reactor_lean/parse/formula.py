@@ -124,6 +124,11 @@ class Builder:
                           [], Real(SCALAR), key=("Real", value))
 
     def bitvec(self, width: int, value: int) -> Wire:
+        # A numeral is a value of the width read unsigned or signed (`-1`
+        # is all ones); one outside both is refused, not wrapped into it.
+        if 0 < width <= 64 and not -(1 << (width - 1)) <= value < 1 << width:
+            raise Unreadable(f"`{value}` is no {width}-bit value, signed or "
+                             f"unsigned")
         value %= 1 << width
         if not 0 < width <= 64 or value >= 1 << 63:
             raise Unreadable(f"`{value}` at {width} bits: a bit-vector constant "

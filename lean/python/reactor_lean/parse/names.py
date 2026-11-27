@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from ..errors import Refused, Unreadable
 from . import sexpr
 
-_INTERNAL = re.compile(r"(s|e|el)(\d+)?")
+_INTERNAL = re.compile(r"(s|e|el)(\d+)")
 _POSITIONAL = re.compile(r"@(intf|extl)\.(\d+)")
 _KINDS = {"intf": "ctrl", "extl": "extl"}
 _RESERVED = frozenset({"X", "true", "false", "True", "False"})
@@ -136,7 +136,7 @@ class _Reader:
         if m:
             raise self.fail(
                 f"`{name}` is not a name here; positional names are "
-                f"{_respell(m.group(1), int(m.group(2) or 0))}")
+                f"{_respell(m.group(1), int(m.group(2)))}")
         return None
 
     def internal(self, name: str, *, after: bool) -> str | None:

@@ -174,9 +174,10 @@ def standalone(cert_file: str, ctx: LeanContext,
     """`--cert-file`: a self-contained certificate and its sibling encodings.
 
     No project: the predicates are the ones supplied. The encodings import
-    the certificate by its Lake module name, so a path that gives it none
-    (`my-cert.lean`, `MyCert` with no `.lean`) is refused before anything
-    is written.
+    the certificate by its Lake module name, which is its path from the
+    lakefile, a part to each directory and the file's stem; so a path that
+    gives it none (`my-cert.lean`, `My.Cert.lean`, `MyCert` with no
+    `.lean`) is refused before anything is written.
     """
     out = Path(cert_file)
     if out.suffix != ".lean":
@@ -184,15 +185,19 @@ def standalone(cert_file: str, ctx: LeanContext,
             f"error: --cert-file: {out} is no `.lean` file, and Lake reads "
             "the module the encodings beside it import only from one"
         )
-    layout = Layout(base=out.stem, prefix=lake_module_prefix(out.parent),
-                    flat=True, directory=out.parent)
-    module_name = layout.lean_module("")
-    if not all(_LEAN_NAME.fullmatch(part) for part in module_name.split(".")):
+    parts = (*lake_module_path(out.parent), out.stem)
+    # A part is checked as it stands: a dot in one would be read as a
+    # second part, which Lake would look for one directory down.
+    bad = next((p for p in parts if not _LEAN_NAME.fullmatch(p)), None)
+    if bad is not None:
         raise SystemExit(
-            f"error: --cert-file: the encodings beside it would import it as "
-            f"`{module_name}`, which is no Lean module name: each part is "
-            "letters, digits and `_`, not beginning with a digit"
+            f"error: --cert-file: the encodings beside it would import it by "
+            f"its path `{'/'.join(parts)}`, whose part `{bad}` is no Lean "
+            "module name: a part is letters, digits and `_`, not beginning "
+            "with a digit"
         )
+    layout = Layout(base=out.stem, prefix="".join(f"{p}." for p in parts[:-1]),
+                    flat=True, directory=out.parent)
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(generate_standalone_cert_lean(ctx, lean_cert))
@@ -218,16 +223,16 @@ def standalone(cert_file: str, ctx: LeanContext,
 _LEAN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
-def lake_module_prefix(directory: Path) -> str:
-    """What Lake prefixes the module of a file in `directory` with: the
-    file's path from the nearest directory above that has a lakefile, so
-    `Certs.` in `tests/lean/Certs/` under `tests/lean/lakefile.toml`.
-    Nothing when no directory above has one."""
+def lake_module_path(directory: Path) -> tuple[str, ...]:
+    """The parts Lake prefixes the module of a file in `directory` with:
+    the directories from the nearest one above that has a lakefile, so
+    `("Certs",)` in `tests/lean/Certs/` under `tests/lean/lakefile.toml`.
+    None when no directory above has one."""
     directory = directory.resolve()
     for root in (directory, *directory.parents):
         if any((root / f).is_file() for f in ("lakefile.lean", "lakefile.toml")):
-            return "".join(f"{p}." for p in directory.relative_to(root).parts)
-    return ""
+            return directory.relative_to(root).parts
+    return ()
 
 
 def generate(settings: Settings, ctx: LeanContext,

@@ -130,8 +130,8 @@ def mat_from_scalars(slots: list[str], shape: MatShape) -> str:
     after `fin_cases`; a `Fin.cons` chain does not reduce there (a numeral
     index is not syntactically `Fin.succ`, and neither `Fin.cons_succ`,
     `Fin.cons` unfolding nor the `Matrix.cons_val_*` set rewrites it), while
-    a `match` does. It is also the form `tensor_to_lean_def` already emits
-    for constants, whose side of those goals always reduced.
+    a `match` does. `tensor_to_lean_def` builds the constants with it too,
+    so their side of those goals reduces the same way.
     """
     if shape.is_scalar:
         assert len(slots) == 1
@@ -141,8 +141,8 @@ def mat_from_scalars(slots: list[str], shape: MatShape) -> str:
     arms = " ".join(
         f"| {i}, {j} => {slots[i * n + j]}" for i in range(m) for j in range(n)
     )
-    # Catch-all for the same reason as `tensor_to_lean_def`: Lean cannot see
-    # that `0..k-1` exhausts `Fin k` for larger k.
+    # A catch-all, though the arms cover every index: Lean cannot see that
+    # `0..k-1` exhausts `Fin k` for larger k.
     return mat_mk(f"match i, j with {arms} | _, _ => {slots[0]}", "i", "j")
 
 

@@ -192,19 +192,24 @@ layer.
 
 ## Type Mapping (`lowering/sorts.py`)
 
-`dtype_to_lean_type(wire, simple_types=False)` maps wire types to Lean:
+`dtype_to_lean_type(wire, simple_types=False)` maps a wire's sort to Lean.
+A sort has a shape `[m, n]` and an element type, which `lean_elem_type`
+prints: `Bool`, `Int`, `Real` (the module's floats, read as reals) or
+`(BitVec w)` for a word of `w` bits.
 
-| Python DType | Lean type (default) | Lean type (`simple_types=True`) |
+| Sort | Lean type (default) | Lean type (`simple_types=True`) |
 |---|---|---|
-| `Bool` (scalar) | `(Matrix (Fin 1) (Fin 1) Bool)` | `Bool` |
-| `Int` (scalar) | `(Matrix (Fin 1) (Fin 1) Int)` | `Int` |
-| `Float` (scalar) | `(Matrix (Fin 1) (Fin 1) Real)` | `Real` |
-| `Int` shape `[n]` | `(Matrix (Fin 1) (Fin n) Int)` | — |
-| `Int` shape `[m,n]` | `(Matrix (Fin m) (Fin n) Int)` | — |
+| `Bool([1, 1])` | `(Matrix (Fin 1) (Fin 1) Bool)` | `Bool` |
+| `Int([1, 1])` | `(Matrix (Fin 1) (Fin 1) Int)` | `Int` |
+| `Real([1, 1])` | `(Matrix (Fin 1) (Fin 1) Real)` | `Real` |
+| `Word(w, [1, 1])` | `(Matrix (Fin 1) (Fin 1) (BitVec w))` | `(BitVec w)` |
+| any, `[m, n]` | `(Matrix (Fin m) (Fin n) T)` | the same |
 
 All intermediate values are Mathlib's `Matrix (Fin m) (Fin n) T`, even when
-scalar.  This keeps the algebra uniform.  Float-typed modules require
-`noncomputable` on all definitions because `Real` lacks decidable equality.
+scalar.  This keeps the algebra uniform.  A module that computes with `Real`
+has every definition of its blocks `noncomputable`: Mathlib's `Real` divides
+and decides its comparisons classically, which Lean cannot compile (a
+constant `1.5` is `((3 : Real) / 2)`).
 
 **`product_accessor(pos, total)`** builds right-nested product accessors:
 - `total=1` → `""` (value itself)
@@ -219,14 +224,16 @@ Created once per module; shared across all code generators.  It extracts:
 
 - `extl_latched`, `extl_next`, `ctrl_latched`, `ctrl_next` — the four wire
   groups.
-- `constants` — a `ConstantRegistry` that assigns top-level `@[simp] def c0`
-  names to non-scalar `Tensor` constants (scalar tensors are inlined at use).
+- `constants` — a `ConstantRegistry` that gives each matrix constant, and
+  each 1×1 `Real` one, a top-level `@[simp, reducible] def c0`; a 1×1
+  `Bool`, `Int` or word constant is inlined where it is read.
 - `init_groups`, `update_groups` — what each block reads, as
   `(name, wires)` groups in the order every encoding binds them:
   `extl_n` for `init`; `ctrl`, `extl_l`, `extl_n` for `update`.
 - `init_wire_names`, `update_wire_names` — `dict[wire_id, lean_accessor]`
   mapping each input wire to its Lean expression (e.g. `"ctrl.1"`).
-- `uses_real` — True if any wire is Float-typed (triggers `noncomputable`).
+- `uses_real` — True if any wire is `Real`; then `noncomputable`, what each
+  definition of the blocks starts with, is `"noncomputable "`.
 
 `bind_wires(params)` builds the wire-id → accessor dict from a list of
 `(param_name, [wire, ...])` pairs.
@@ -570,8 +577,9 @@ The distinction is not academic. Countdown starts at 100 and counts down, so
 ### Writing a claim on the command line
 
 `--safety`, `--buchi`, the `--extl-assume` flags, `--invariant` and
-`--ranking` are written in the reactive module's own terms. The bare names `s0`, `e0`, `el0` (and the
-Python-DSL aliases `s`, `e`, `el`) are refused there.
+`--ranking` are written in the reactive module's own terms. The internal
+names `s0`, `e0`, `el0`, … are refused there; `s`, `e` or `el` alone is a
+name like any other, which the module may give.
 
 | surface (SMT-LIB) | surface (Python DSL) | means |
 |---|---|---|

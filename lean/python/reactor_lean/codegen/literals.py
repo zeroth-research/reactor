@@ -10,6 +10,7 @@ import torch
 from reactor import Bool, Int, Real, Term, Wire, Word
 from ..errors import Refused
 from ..lowering.sorts import Sort, decimal_fraction, dtype_to_lean_type, itype_name, lean_elem_type, mat_mk, wire_shape
+from ..lowering.elements import mat_from_scalars
 
 
 # ======================================================================
@@ -104,11 +105,13 @@ def tensor_to_lean_def(name: str, tensor, wire: Wire) -> str:
     """
     Generate a top-level Lean definition for a constant tensor.
 
-    E.g.:
-        @[simp, reducible] def A : (Matrix (Fin 3) (Fin 2) Int) := Matrix.mk fun i j =>
-          match i, j with
-          | 0, 0 => 0 | 0, 1 => 1
-          ...
+    E.g., on one line:
+        @[simp, reducible] def A : (Matrix (Fin 3) (Fin 2) Int) :=
+          (Matrix.mk fun i j => match i, j with | 0, 0 => 0 | 0, 1 => 1 ...)
+
+    Its entries are matched on the indices, as `mat_from_scalars` builds
+    any matrix from its entries, and for the same reason: the scalar
+    encoding's proofs reduce it at each concrete index.
 
     A Real one is `noncomputable`: `lean_real` writes `1.5` as
     `((3 : Real) / 2)`, and Lean cannot compile a definition that divides
@@ -123,29 +126,11 @@ def tensor_to_lean_def(name: str, tensor, wire: Wire) -> str:
     """
     shape = wire_shape(wire)
     noncomp = "noncomputable " if isinstance(wire.dtype, Real) else ""
-
-    if shape.is_scalar:
-        val = lean_literal(wire.dtype, tensor.item())
-        ty = dtype_to_lean_type(wire)
-        assert ty.startswith("(Matrix (Fin 1) (Fin 1) "), ty
-        return f"@[simp, reducible] {noncomp}def {name} : {ty} := {mat_mk(val)}\n"
-
-    # Matrix constant
-    lines = [f"@[simp, reducible] {noncomp}def {name} : {dtype_to_lean_type(wire)} := Matrix.mk fun i j =>"]
-    lines.append("  match i, j with")
-
     data = tensor.reshape(shape.m, shape.n)
-    for i in range(shape.m):
-        row_entries = []
-        for j in range(shape.n):
-            val = lean_literal(wire.dtype, data[i, j].item())
-            row_entries.append(f"| {i}, {j} => {val}")
-        lines.append("  " + " ".join(row_entries))
-    # Catch-all: enumerated arms already cover all indices, but Lean can't
-    # verify `0..k-1` exhausts `Fin k` for large k.
-    lines.append(f"  | _, _ => {lean_literal(wire.dtype, 0)}")
-
-    return "\n".join(lines) + "\n"
+    slots = [lean_literal(wire.dtype, data[i, j].item())
+             for i in range(shape.m) for j in range(shape.n)]
+    return (f"@[simp, reducible] {noncomp}def {name} : "
+            f"{dtype_to_lean_type(wire)} := {mat_from_scalars(slots, shape)}\n")
 
 
 def tensor_to_lean_inline(tensor, wire: Wire) -> str:

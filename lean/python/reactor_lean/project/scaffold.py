@@ -38,15 +38,12 @@ from .main_lean import generate_main_lean
 # ══════════════════════════════════════════════════════════════════════════
 
 
-
-
 @dataclass(frozen=True)
 class Encoding:
     """One Lean file: what names it, what it says, what it needs, who prints it."""
 
     suffix: str                 # appended to the layout's base; "" is the base
     title: str                  # header comment, "<title> of reactive module `X`"
-    core: str                   # the `Relational` module it is written against
     needs: tuple[str, ...]      # suffixes of the sibling encodings it imports
     producer: Callable[[ModuleToLean4], str]    # prints it
     cert_file: bool = True      # also written by the `--cert-file` route
@@ -57,22 +54,23 @@ ENCODINGS: tuple[Encoding, ...] = (
     # `--cert-file` route gets its own copy inlined into the standalone
     # certificate by `generate_standalone_cert_lean`, so it is not written
     # again there.
-    Encoding("", "Functional encoding", "Relational.Mat", (),
+    Encoding("", "Functional encoding", (),
              ModuleToLean4.to_lean_functional, cert_file=False),
-    Encoding("Rel", "Matrix-domain relational encoding", "Relational.Mat", ("",),
+    Encoding("Rel", "Matrix-domain relational encoding", ("",),
              ModuleToLean4.to_lean_mat_rel),
-    Encoding("Scalar", "Scalar encoding", "Relational.Mat", ("",),
+    Encoding("Scalar", "Scalar encoding", ("",),
              ModuleToLean4.to_lean_scalar),
-    Encoding("ScalarRel", "Scalar-relational encoding", "Relational.Mat",
-             ("Scalar",), ModuleToLean4.to_lean_rel),
+    Encoding("ScalarRel", "Scalar-relational encoding", ("Scalar",),
+             ModuleToLean4.to_lean_rel),
 )
 
 
 def write_encoding(
     enc: Encoding, m2l: "ModuleToLean4", layout: Layout, module_name: str
 ) -> Path:
-    """Print one encoding and write it where `layout` says it goes."""
-    imports = [enc.core] + [layout.lean_module(s) for s in enc.needs]
+    """Print one encoding and write it where `layout` says it goes. Each
+    is written against ReactLib's `Relational.Mat`."""
+    imports = ["Relational.Mat"] + [layout.lean_module(s) for s in enc.needs]
     path = layout.path(enc.suffix)
     path.write_text(
         f"/- {enc.title} of reactive module `{module_name}` -/\n"
