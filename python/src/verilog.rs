@@ -2,7 +2,7 @@
 //! `verilog` crate (synthesizable subset, 2-state, one round per time step).
 //!
 //! [`translate`] parses, elaborates and translates a design, rewrites it into
-//! the ops of `theory::bv` and returns the module with the names and roles of
+//! the operations of `theory::word` and returns the module with the names and roles of
 //! its variables. Words are evaluated by `reactor.eval` as `int64` tensors
 //! holding the unsigned value, which is right only below 64 bits, so a design
 //! with a wider word is refused.
@@ -12,7 +12,7 @@ use crate::var::Var;
 use ::verilog::ast::{Error, ErrorKind, Override};
 use ::verilog::lower::Translation;
 use ::verilog::rm_sim::{Sim, Valuation};
-use ::verilog::{BitVec, any, constant, elab, frontend, lower, qfbv};
+use ::verilog::{BitVec, constant, elab, export, frontend, lower, qfbv};
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::exceptions::PyUserWarning;
@@ -21,7 +21,6 @@ use pyo3::types::PyDict;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
 use std::path::PathBuf;
-use theory::bv::BV;
 
 create_exception!(
     verilog,
@@ -78,16 +77,16 @@ pub(crate) fn module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
 /// A translated design.
 struct Loaded {
     t: Translation,
-    d: any::Desugared,
-    /// The variable of the desugared module of each named variable.
-    names: BTreeMap<String, any::Var>,
+    b: qfbv::Bridged,
+    /// The variable of the bridged module of each named variable.
+    names: BTreeMap<String, qfbv::Var>,
     /// Warnings, located, in the order v2rm prints them.
     warnings: Vec<String>,
 }
 
 /// Parses, elaborates and translates the design in `paths` with top module
 /// `top` (the one no module instantiates if none) and the parameter values
-/// `params` (as `-G NAME=VALUE`), then bridges and desugars it. Errors are
+/// `params` (as `-G NAME=VALUE`), then bridges it into the SMT-LIB bit-vector ops. Errors are
 /// located in their files.
 fn load(
     paths: &[PathBuf],
@@ -151,25 +150,28 @@ fn load(
         warnings.push(format!("{}:{}: warning: {}", file.display(), w.span, w.msg));
     }
     let b = qfbv::bridge(&t).map_err(located)?;
-    let d = any::desugar(&b).map_err(located)?;
     let mut names = BTreeMap::new();
     for (name, var) in &t.vars {
-        if let Some(v) = b.vars.get(var).and_then(|v| d.vars.get(v)) {
+        if let Some(v) = b.vars.get(var) {
             names.insert(name.clone(), *v);
         }
     }
-    narrow(&d)?;
+    narrow(&b)?;
     Ok(Loaded {
         t,
-        d,
+        b,
         names,
         warnings,
     })
 }
 
-/// Fails, as not supported, if a wire of `d` has [`LIMIT`] bits or more,
+/// Fails, as not supported, if a word of `d` has [`LIMIT`] bits or more,
 /// naming the variables and local signals that do.
-fn narrow(d: &any::Desugared) -> Result<(), Error> {
+fn narrow(d: &qfbv::Bridged) -> Result<(), Error> {
+    let width = |s: &qfbv::Sort| match s {
+        qfbv::Sort::Word(w) => *w,
+        qfbv::Sort::Bool => 1,
+    };
     let m = &d.module;
     let mut wide = BTreeSet::new();
     for v in m
@@ -178,17 +180,17 @@ fn narrow(d: &any::Desugared) -> Result<(), Error> {
         .chain(m.intf().iter())
         .chain(m.prvt().iter())
     {
-        if v.dtype().width() >= LIMIT {
-            wide.insert(format!("`{}` ({} bits)", d.name(v), v.dtype().width()));
+        if width(v.dtype()) >= LIMIT {
+            wide.insert(format!("`{}` ({} bits)", d.name(v), width(v.dtype())));
         }
     }
     let mut locals = 0;
     for a in m.atoms() {
         for t in a.init().iter().chain(a.update().iter()) {
             for w in t.write() {
-                if w.dtype().width() >= LIMIT {
+                if width(w.dtype()) >= LIMIT {
                     match d.wire_names.get(w) {
-                        Some(n) => _ = wide.insert(format!("`{n}` ({} bits)", w.dtype().width())),
+                        Some(n) => _ = wide.insert(format!("`{n}` ({} bits)", width(w.dtype()))),
                         None => locals += 1,
                     }
                 }
@@ -235,7 +237,7 @@ fn load_big(
     top: Option<String>,
     params: Vec<(String, String)>,
 ) -> PyResult<Loaded> {
-    let result = py.allow_threads(move || {
+    let result = py.detach(move || {
         let thread = std::thread::Builder::new()
             .name("verilog".to_string())
             .stack_size(STACK);
@@ -261,12 +263,11 @@ fn exception(e: Error) -> PyErr {
     }
 }
 
-/// The constant op of the word `value` of `width` bits: a 1×1 `int64`
+/// The matrix of the constant word `value` of `width` bits: a 1×1 `int64`
 /// tensor (the value fits, since words are narrower than [`LIMIT`]).
-fn constant(value: u64, width: usize) -> BV {
+fn constant(value: u64, width: usize) -> theory::torch::Tensor {
     debug_assert!(width < LIMIT);
-    let tensor = tch::Tensor::from_slice(&[value as i64]).view([1, 1]);
-    BV::Const(theory::PyTensor { tensor })
+    theory::torch::Tensor(tch::Tensor::from_slice(&[value as i64]).view([1, 1]))
 }
 
 /// Translates the design in `files` (a path or a list of paths) with top
@@ -291,12 +292,12 @@ fn translate<'py>(
 ) -> PyResult<(Module, Bound<'py, PyDict>, Bound<'py, PyDict>)> {
     let (paths, params) = arguments(files, params)?;
     let l = load_big(py, paths, top, params)?;
-    let e = any::export(&l.d, constant).map_err(exception)?;
+    let e = export::export(&l.b, constant).map_err(exception)?;
     let names = PyDict::new(py);
     let roles = PyDict::new(py);
-    let m = &l.d.module;
+    let m = &l.b.module;
     for (name, v) in &l.names {
-        names.set_item(name, Var::from(e.vars[v]))?;
+        names.set_item(name, Var::from(e.vars[v].clone()))?;
         let role = if m.extl().contains(v) {
             if l.t.clocks.contains(name) {
                 "clock"
@@ -323,7 +324,7 @@ fn translate<'py>(
 }
 
 /// For tests: runs the translation of the design (as [`translate`]) in the
-/// crate's own simulator, before the rewriting into `theory::bv`. `rounds`
+/// crate's own simulator, before the rewriting into `theory::word`. `rounds`
 /// gives, per round, the next value of every external variable by name;
 /// returns, per round, the next value of every variable by name.
 #[pyfunction]

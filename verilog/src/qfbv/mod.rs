@@ -41,6 +41,16 @@ pub enum Sort {
     Bool,
 }
 
+/// Words are discrete; their rate of change is a value of the same sort,
+/// always zero (the derivative wire of a variable is never used).
+impl base::differentiable::Differentiable for Sort {
+    type Tangent = Sort;
+
+    fn tangent(self) -> Sort {
+        self
+    }
+}
+
 impl fmt::Display for Sort {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

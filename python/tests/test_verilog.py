@@ -5,8 +5,8 @@ The designs: the examples of the `verilog` crate, and the small designs its
 tests accept, if they were written out by running
 `V2RM_SNIPPETS=$PWD/target/v2rm-snippets cargo test -p verilog` in the
 repository root. Designs that `reactor.eval` cannot run are skipped, with
-the reason: words of 64 bits or more, `HAVOC` terms (`eval_itype` has no
-case for them), and written-out test designs that load a memory file their
+the reason: words of 64 bits or more, `Havoc` terms (`eval_itype` gives
+them zeros, not the value of a nondeterministic choice), and written-out test designs that load a memory file their
 test made in a temporary directory.
 """
 
@@ -19,7 +19,7 @@ import pytest
 import torch
 
 import reactor.verilog as verilog
-from reactor import X
+from reactor import Havoc, X
 from reactor.eval import execute_init, execute_update
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,7 +38,7 @@ def designs():
 
 def _havoc(module):
     return any(
-        "havoc" in type(t.itype).__name__.lower()
+        isinstance(t.itype, Havoc)
         for a in module.atoms
         for t in list(a.init) + list(a.update)
     )
@@ -75,7 +75,7 @@ def _run_eval(module, names, rounds):
 def test_eval_matches_rm_sim(path):
     module, names, roles = _translate(path)
     if _havoc(module):
-        pytest.skip("HAVOC term: reactor.eval cannot evaluate it")
+        pytest.skip("Havoc term: reactor.eval does not choose its value")
     rand = random.Random(zlib.crc32(path.read_bytes()))
     rounds = [
         {
@@ -92,7 +92,7 @@ def test_eval_matches_rm_sim(path):
 
 
 def _width(var):
-    return var.dtype[0]
+    return var.dtype.width
 
 
 def _write(tmp_path, text):
