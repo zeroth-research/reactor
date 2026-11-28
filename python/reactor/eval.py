@@ -22,6 +22,10 @@ Division by zero never raises an error: a real gives an infinity or NaN, as floa
 point does; an integer gives the quotient 0 and the remainder `x`; a word gives the
 quotient of all ones, or of -1 or 1 by the sign of `x` when signed, and the remainder `x`.
 
+The distributions of `reactor.random` are sampled by those of `torch.distributions`, which
+check the range of their parameters, from torch's global generator, which
+`torch.manual_seed` seeds.
+
 Disclaimer: the evaluator is not faithful to the semantics of the theories, which is
 that of SMT-LIB2, and so it is potentially unsound: a run it computes may be no run of
 the system, and a property that holds of every run it computes may fail of the system.
@@ -61,6 +65,7 @@ from .word import unsigned as _wu
 from . import zero as _zz
 from . import enum as _en
 from . import event as _ev
+from . import random as _rd
 
 __all__ = ["eval_itype", "execute_init", "execute_update", "read_wire", "getattr_wire"]
 
@@ -349,6 +354,16 @@ def eval_itype(itype, read, out_sort=None):
         # difference of two values of it, are both the exclusive or of their booleans ---
         case _ev.Xor():
             return [r[0] ^ r[1]]
+
+        # --- distributions: sampled pointwise, each entry independently, by those of
+        # `torch.distributions`, which raise a `ValueError` for a parameter out of its
+        # range; they sample booleans and counts as floating point, converted here ---
+        case _rd.Bernoulli():
+            return [torch.distributions.Bernoulli(probs=r[0]).sample().bool()]
+        case _rd.Exponential():
+            return [torch.distributions.Exponential(r[0]).sample()]
+        case _rd.Poisson():
+            return [torch.distributions.Poisson(r[0]).sample().to(torch.int64)]
 
     raise RuntimeError(f"cannot evaluate op: {itype}")
 

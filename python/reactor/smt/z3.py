@@ -16,6 +16,11 @@ An enumeration is a Z3 enumeration sort, a datatype whose constants are its memb
 declared once for each enumeration, and a value of it a `[1, 1]` matrix of one entry.
 The sort and its members are named as they are written, `Enum3` and `Enum3.idle`: plain
 SMT-LIB2 symbols, distinct for the members of two enumerations of the same names.
+
+A distribution of `reactor.random` is the nondeterministic choice of a value in its support,
+as `Havoc` is of any value: a Bernoulli sample is true unless `p <= 0` and false unless
+`p >= 1`, an exponential one is any non-negative real, and a Poisson one any non-negative
+integer. Its probabilities are lost.
 """
 
 import z3 as _z3
@@ -38,6 +43,7 @@ from ..word import signed as _ws
 from ..word import unsigned as _wu
 from .. import zero as _zz
 from .. import enum as _en
+from .. import random as _rd
 import numpy as _np
 import operator
 
@@ -119,6 +125,19 @@ def interpret(itype):
             raise RuntimeError("Zero writes the singleton sort, which is never encoded")
         case _rl.Zero([Real(shape)]):
             return lambda: _zeros(Real(shape))
+
+        # distributions: the nondeterministic choice of a value in the support
+        case _rd.Bernoulli([Real(shape)]):
+            choice = _np.frompyfunc(lambda p, c: _z3.If(p <= 0, False, _z3.If(p >= 1, True, c)), 2, 1)
+            return lambda p: choice(p, fresh(Bool(shape), "BERNOULLI"))
+        case _rd.Exponential([Real(shape)]):
+            # the absolute value of an arbitrary real: any non-negative one
+            choice = _np.frompyfunc(lambda x: _z3.If(x < 0, -x, x), 1, 1)
+            return lambda rate: choice(fresh(Real(shape), "EXPONENTIAL"))
+        case _rd.Poisson([Real(shape)]):
+            # the absolute value of an arbitrary integer: any non-negative one
+            choice = _np.frompyfunc(lambda x: _z3.If(x < 0, -x, x), 1, 1)
+            return lambda rate: choice(fresh(Int(shape), "POISSON"))
 
         # constants
         case _bl.Truth(t):
