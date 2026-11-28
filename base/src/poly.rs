@@ -261,9 +261,9 @@ impl<G: std::fmt::Display> std::fmt::Display for Poly<G> {
 }
 
 /// The boundary of a morphism: its domain, [`dom`](Self::dom), and its
-/// codomain, [`cod`](Self::cod), both polynomials over the base types `G`,
-/// compared structurally when type-checking (see *Equality* in the
-/// [module documentation](crate::poly)).
+/// codomain, [`cod`](Self::cod), both polynomials over the base types
+/// [`Gen`](Self::Gen), compared structurally when type-checking (see
+/// *Equality* in the [module documentation](crate::poly)).
 ///
 /// When both sides are a single tuple, implement the
 /// [monomial boundary](crate::mono::Boundary) instead: this one then
@@ -271,12 +271,16 @@ impl<G: std::fmt::Display> std::fmt::Display for Poly<G> {
 ///
 /// `dom` and `cod` return by value on purpose: the boundary is computed
 /// from the morphism on demand, so implementors need not store it.
-pub trait Boundary<G> {
+pub trait Boundary {
+    /// The base types, the generators of the polynomials: one type for each
+    /// morphism, as its sorts (for a theory's operations).
+    type Gen;
+
     /// The domain: the type of the morphism's inputs.
-    fn dom(&self) -> Poly<G>;
+    fn dom(&self) -> Poly<Self::Gen>;
 
     /// The codomain: the type of the morphism's outputs.
-    fn cod(&self) -> Poly<G>;
+    fn cod(&self) -> Poly<Self::Gen>;
 }
 
 /// A [monomial boundary](crate::mono::Boundary) is the polynomial boundary
@@ -285,12 +289,14 @@ pub trait Boundary<G> {
 /// A type with a polynomial boundary of several variants, or of none,
 /// implements [`Boundary`] directly instead, which coherence allows as long
 /// as it does not also implement the monomial one.
-impl<G, B: crate::mono::Boundary<G>> Boundary<G> for B {
-    fn dom(&self) -> Poly<G> {
+impl<B: crate::mono::Boundary> Boundary for B {
+    type Gen = B::Gen;
+
+    fn dom(&self) -> Poly<B::Gen> {
         crate::mono::Boundary::dom(self).into()
     }
 
-    fn cod(&self) -> Poly<G> {
+    fn cod(&self) -> Poly<B::Gen> {
         crate::mono::Boundary::cod(self).into()
     }
 }

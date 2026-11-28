@@ -305,7 +305,9 @@ fn a_sum_of_one_variant_is_that_product() {
 /// one `y`.
 struct Fold(usize);
 
-impl base::mono::Boundary<char> for Fold {
+impl base::mono::Boundary for Fold {
+    type Gen = char;
+
     fn dom(&self) -> Mono<char> {
         mono!['x'; self.0]
     }
@@ -319,7 +321,9 @@ impl base::mono::Boundary<char> for Fold {
 /// directly next to the blanket implementation: it writes `x` or nothing.
 struct Guard;
 
-impl base::poly::Boundary<char> for Guard {
+impl base::poly::Boundary for Guard {
+    type Gen = char;
+
     fn dom(&self) -> Poly<char> {
         poly(&["x"])
     }
@@ -350,7 +354,7 @@ fn a_polynomial_boundary_is_implemented_directly() {
 
 #[test]
 fn boundaries_are_dyn_compatible() {
-    let ops: [&dyn base::poly::Boundary<char>; 2] = [&Fold(1), &Guard];
+    let ops: [&dyn base::poly::Boundary<Gen = char>; 2] = [&Fold(1), &Guard];
     let cods: Vec<String> = ops.iter().map(|op| op.cod().to_string()).collect();
     assert_eq!(cods, ["y", "x ⊕ I"]);
 }

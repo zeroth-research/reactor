@@ -9,7 +9,7 @@ it applies the SMT-LIB2 operation independently to each entry, with the
 same semantics, and its documentation gives the SMT-LIB2 term it
 computes on one entry.
 
-Every operation carries enough information to compute its [`Boundary`]:
+Every operation carries enough information to compute its [`Boundary`](base::mono::Boundary):
 pointwise operations carry the `width` and the shape `[m, n]` of their
 arguments, as `Op(width, m, n)`, and indexed operations put their indices
 first, as SMT-LIB2 does with `(_ op i)`. The operations whose meaning
@@ -54,7 +54,7 @@ use crate::Matrix;
 use crate::zero::Real0;
 use base::differentiable::Differentiable;
 use base::mono;
-use base::mono::{Boundary, Mono};
+use base::mono::Mono;
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
@@ -187,6 +187,8 @@ impl<T: Matrix> Num<T> {
         mono![Word::new_unchecked(self.width, self.tensor.shape()).into()]
     }
 }
+
+impl_boundary!(Num<T: Matrix>, Words);
 
 impl<T> Num<T> {
     /// The tensor holding the constant.
@@ -543,307 +545,7 @@ pub enum BV<T> {
     UGe(unsigned::Ge),
 }
 
-impl<T: Matrix> Boundary<Words> for BV<T> {
-    fn dom(&self) -> Mono<Words> {
-        match self {
-            BV::Num(op) => Boundary::dom(op),
-            BV::Concat(op) => Boundary::dom(op),
-            BV::Extract(op) => Boundary::dom(op),
-            BV::Repeat(op) => Boundary::dom(op),
-            BV::Not(op) => Boundary::dom(op),
-            BV::And(op) => Boundary::dom(op),
-            BV::Or(op) => Boundary::dom(op),
-            BV::Xor(op) => Boundary::dom(op),
-            BV::Nand(op) => Boundary::dom(op),
-            BV::Nor(op) => Boundary::dom(op),
-            BV::Xnor(op) => Boundary::dom(op),
-            BV::Neg(op) => Boundary::dom(op),
-            BV::Ite(op) => Boundary::dom(op),
-            BV::BroadcastIte(op) => Boundary::dom(op),
-            BV::Add(op) => Boundary::dom(op),
-            BV::Sub(op) => Boundary::dom(op),
-            BV::Mul(op) => Boundary::dom(op),
-            BV::Shl(op) => Boundary::dom(op),
-            BV::RotateLeft(op) => Boundary::dom(op),
-            BV::RotateRight(op) => Boundary::dom(op),
-            BV::Eq(op) => Boundary::dom(op),
-            BV::Ne(op) => Boundary::dom(op),
-            BV::SDiv(op) => Boundary::dom(op),
-            BV::Abs(op) => Boundary::dom(op),
-            BV::SRem(op) => Boundary::dom(op),
-            BV::SMod(op) => Boundary::dom(op),
-            BV::AShr(op) => Boundary::dom(op),
-            BV::SignExtend(op) => Boundary::dom(op),
-            BV::SLt(op) => Boundary::dom(op),
-            BV::SLe(op) => Boundary::dom(op),
-            BV::SGt(op) => Boundary::dom(op),
-            BV::SGe(op) => Boundary::dom(op),
-            BV::UDiv(op) => Boundary::dom(op),
-            BV::URem(op) => Boundary::dom(op),
-            BV::LShr(op) => Boundary::dom(op),
-            BV::ZeroExtend(op) => Boundary::dom(op),
-            BV::ULt(op) => Boundary::dom(op),
-            BV::ULe(op) => Boundary::dom(op),
-            BV::UGt(op) => Boundary::dom(op),
-            BV::UGe(op) => Boundary::dom(op),
-        }
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        match self {
-            BV::Num(op) => Boundary::cod(op),
-            BV::Concat(op) => Boundary::cod(op),
-            BV::Extract(op) => Boundary::cod(op),
-            BV::Repeat(op) => Boundary::cod(op),
-            BV::Not(op) => Boundary::cod(op),
-            BV::And(op) => Boundary::cod(op),
-            BV::Or(op) => Boundary::cod(op),
-            BV::Xor(op) => Boundary::cod(op),
-            BV::Nand(op) => Boundary::cod(op),
-            BV::Nor(op) => Boundary::cod(op),
-            BV::Xnor(op) => Boundary::cod(op),
-            BV::Neg(op) => Boundary::cod(op),
-            BV::Ite(op) => Boundary::cod(op),
-            BV::BroadcastIte(op) => Boundary::cod(op),
-            BV::Add(op) => Boundary::cod(op),
-            BV::Sub(op) => Boundary::cod(op),
-            BV::Mul(op) => Boundary::cod(op),
-            BV::Shl(op) => Boundary::cod(op),
-            BV::RotateLeft(op) => Boundary::cod(op),
-            BV::RotateRight(op) => Boundary::cod(op),
-            BV::Eq(op) => Boundary::cod(op),
-            BV::Ne(op) => Boundary::cod(op),
-            BV::SDiv(op) => Boundary::cod(op),
-            BV::Abs(op) => Boundary::cod(op),
-            BV::SRem(op) => Boundary::cod(op),
-            BV::SMod(op) => Boundary::cod(op),
-            BV::AShr(op) => Boundary::cod(op),
-            BV::SignExtend(op) => Boundary::cod(op),
-            BV::SLt(op) => Boundary::cod(op),
-            BV::SLe(op) => Boundary::cod(op),
-            BV::SGt(op) => Boundary::cod(op),
-            BV::SGe(op) => Boundary::cod(op),
-            BV::UDiv(op) => Boundary::cod(op),
-            BV::URem(op) => Boundary::cod(op),
-            BV::LShr(op) => Boundary::cod(op),
-            BV::ZeroExtend(op) => Boundary::cod(op),
-            BV::ULt(op) => Boundary::cod(op),
-            BV::ULe(op) => Boundary::cod(op),
-            BV::UGt(op) => Boundary::cod(op),
-            BV::UGe(op) => Boundary::cod(op),
-        }
-    }
-}
-
-impl<T: Matrix> Boundary<Words> for Num<T> {
-    fn dom(&self) -> Mono<Words> {
-        Num::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Num::cod(self)
-    }
-}
-
-impl Boundary<Words> for Concat {
-    fn dom(&self) -> Mono<Words> {
-        Concat::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Concat::cod(self)
-    }
-}
-
-impl Boundary<Words> for Extract {
-    fn dom(&self) -> Mono<Words> {
-        Extract::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Extract::cod(self)
-    }
-}
-
-impl Boundary<Words> for Repeat {
-    fn dom(&self) -> Mono<Words> {
-        Repeat::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Repeat::cod(self)
-    }
-}
-
-impl Boundary<Words> for Not {
-    fn dom(&self) -> Mono<Words> {
-        Not::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Not::cod(self)
-    }
-}
-
-impl Boundary<Words> for And {
-    fn dom(&self) -> Mono<Words> {
-        And::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        And::cod(self)
-    }
-}
-
-impl Boundary<Words> for Or {
-    fn dom(&self) -> Mono<Words> {
-        Or::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Or::cod(self)
-    }
-}
-
-impl Boundary<Words> for Xor {
-    fn dom(&self) -> Mono<Words> {
-        Xor::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Xor::cod(self)
-    }
-}
-
-impl Boundary<Words> for Nand {
-    fn dom(&self) -> Mono<Words> {
-        Nand::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Nand::cod(self)
-    }
-}
-
-impl Boundary<Words> for Nor {
-    fn dom(&self) -> Mono<Words> {
-        Nor::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Nor::cod(self)
-    }
-}
-
-impl Boundary<Words> for Xnor {
-    fn dom(&self) -> Mono<Words> {
-        Xnor::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Xnor::cod(self)
-    }
-}
-
-impl Boundary<Words> for Neg {
-    fn dom(&self) -> Mono<Words> {
-        Neg::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Neg::cod(self)
-    }
-}
-
-impl Boundary<Words> for Add {
-    fn dom(&self) -> Mono<Words> {
-        Add::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Add::cod(self)
-    }
-}
-
-impl Boundary<Words> for Sub {
-    fn dom(&self) -> Mono<Words> {
-        Sub::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Sub::cod(self)
-    }
-}
-
-impl Boundary<Words> for Mul {
-    fn dom(&self) -> Mono<Words> {
-        Mul::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Mul::cod(self)
-    }
-}
-
-impl Boundary<Words> for Shl {
-    fn dom(&self) -> Mono<Words> {
-        Shl::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Shl::cod(self)
-    }
-}
-
-impl Boundary<Words> for RotateLeft {
-    fn dom(&self) -> Mono<Words> {
-        RotateLeft::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        RotateLeft::cod(self)
-    }
-}
-
-impl Boundary<Words> for RotateRight {
-    fn dom(&self) -> Mono<Words> {
-        RotateRight::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        RotateRight::cod(self)
-    }
-}
-
-impl Boundary<Words> for Eq {
-    fn dom(&self) -> Mono<Words> {
-        Eq::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Eq::cod(self)
-    }
-}
-
-impl Boundary<Words> for Ne {
-    fn dom(&self) -> Mono<Words> {
-        Ne::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Ne::cod(self)
-    }
-}
-
-impl Boundary<Words> for Ite {
-    fn dom(&self) -> Mono<Words> {
-        Ite::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Words> {
-        Ite::cod(self)
-    }
-}
+impl_boundary!(BV<T: Matrix>, Words; Num, Concat, Extract, Repeat, Not, And, Or, Xor, Nand, Nor, Xnor, Neg, Ite, BroadcastIte, Add, Sub, Mul, Shl, RotateLeft, RotateRight, Eq, Ne, SDiv, Abs, SRem, SMod, AShr, SignExtend, SLt, SLe, SGt, SGe, UDiv, URem, LShr, ZeroExtend, ULt, ULe, UGt, UGe);
 
 /// Operations on words read in two's complement, whose meaning depends on
 /// signedness; the others are in the parent module.
@@ -851,7 +553,7 @@ pub mod signed {
     use super::{Word, Words};
     use crate::bool::Bool;
     use base::mono;
-    use base::mono::{Boundary, Mono};
+    use base::mono::Mono;
     use derive_more::Display;
     #[cfg(feature = "pyo3")]
     use pyo3::prelude::*;
@@ -1003,106 +705,6 @@ pub mod signed {
         shape: [usize; 2],
     }
 
-    impl Boundary<Words> for Div {
-        fn dom(&self) -> Mono<Words> {
-            Div::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Div::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Rem {
-        fn dom(&self) -> Mono<Words> {
-            Rem::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Rem::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Mod {
-        fn dom(&self) -> Mono<Words> {
-            Mod::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Mod::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Shr {
-        fn dom(&self) -> Mono<Words> {
-            Shr::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Shr::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Extend {
-        fn dom(&self) -> Mono<Words> {
-            Extend::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Extend::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Lt {
-        fn dom(&self) -> Mono<Words> {
-            Lt::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Lt::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Le {
-        fn dom(&self) -> Mono<Words> {
-            Le::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Le::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Gt {
-        fn dom(&self) -> Mono<Words> {
-            Gt::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Gt::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Ge {
-        fn dom(&self) -> Mono<Words> {
-            Ge::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Ge::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Abs {
-        fn dom(&self) -> Mono<Words> {
-            Abs::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Abs::cod(self)
-        }
-    }
-
     impl Div {
         /// The operation reading the words of `dom`; fails unless they are equal.
         pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -1157,6 +759,8 @@ pub mod signed {
         }
     }
 
+    impl_boundary!(Div, Words);
+
     impl Abs {
         /// The operation reading the words of `dom`.
         pub fn with_dom(dom: [Word; 1]) -> Result<Self, crate::Error> {
@@ -1210,6 +814,8 @@ pub mod signed {
         }
     }
 
+    impl_boundary!(Abs, Words);
+
     impl Rem {
         /// The operation reading the words of `dom`; fails unless they are equal.
         pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -1262,6 +868,8 @@ pub mod signed {
             mono![Word::new_unchecked(self.width, self.shape).into()]
         }
     }
+
+    impl_boundary!(Rem, Words);
 
     impl Mod {
         /// The operation reading the words of `dom`; fails unless they are equal.
@@ -1316,6 +924,8 @@ pub mod signed {
         }
     }
 
+    impl_boundary!(Mod, Words);
+
     impl Shr {
         /// The operation reading the words of `dom`; fails unless they are equal.
         pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -1368,6 +978,8 @@ pub mod signed {
             mono![Word::new_unchecked(self.width, self.shape).into()]
         }
     }
+
+    impl_boundary!(Shr, Words);
 
     impl Extend {
         /// The operation of indices `i`, reading the words of `dom`.
@@ -1443,6 +1055,8 @@ pub mod signed {
         }
     }
 
+    impl_boundary!(Extend, Words);
+
     impl Lt {
         /// The operation reading the words of `dom`; fails unless they are equal.
         pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -1486,6 +1100,8 @@ pub mod signed {
             mono![Bool::new_unchecked(self.shape).into()]
         }
     }
+
+    impl_boundary!(Lt, Words);
 
     impl Le {
         /// The operation reading the words of `dom`; fails unless they are equal.
@@ -1531,6 +1147,8 @@ pub mod signed {
         }
     }
 
+    impl_boundary!(Le, Words);
+
     impl Gt {
         /// The operation reading the words of `dom`; fails unless they are equal.
         pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -1575,6 +1193,8 @@ pub mod signed {
         }
     }
 
+    impl_boundary!(Gt, Words);
+
     impl Ge {
         /// The operation reading the words of `dom`; fails unless they are equal.
         pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -1618,6 +1238,8 @@ pub mod signed {
             mono![Bool::new_unchecked(self.shape).into()]
         }
     }
+
+    impl_boundary!(Ge, Words);
 }
 
 /// Operations on words read in binary, whose meaning depends on
@@ -1626,7 +1248,7 @@ pub mod unsigned {
     use super::{Word, Words};
     use crate::bool::Bool;
     use base::mono;
-    use base::mono::{Boundary, Mono};
+    use base::mono::Mono;
     use derive_more::Display;
     #[cfg(feature = "pyo3")]
     use pyo3::prelude::*;
@@ -1747,86 +1369,6 @@ pub mod unsigned {
         shape: [usize; 2],
     }
 
-    impl Boundary<Words> for Div {
-        fn dom(&self) -> Mono<Words> {
-            Div::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Div::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Rem {
-        fn dom(&self) -> Mono<Words> {
-            Rem::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Rem::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Shr {
-        fn dom(&self) -> Mono<Words> {
-            Shr::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Shr::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Extend {
-        fn dom(&self) -> Mono<Words> {
-            Extend::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Extend::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Lt {
-        fn dom(&self) -> Mono<Words> {
-            Lt::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Lt::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Le {
-        fn dom(&self) -> Mono<Words> {
-            Le::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Le::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Gt {
-        fn dom(&self) -> Mono<Words> {
-            Gt::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Gt::cod(self)
-        }
-    }
-
-    impl Boundary<Words> for Ge {
-        fn dom(&self) -> Mono<Words> {
-            Ge::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Ge::cod(self)
-        }
-    }
-
     impl Div {
         /// The operation reading the words of `dom`; fails unless they are equal.
         pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -1881,6 +1423,8 @@ pub mod unsigned {
         }
     }
 
+    impl_boundary!(Div, Words);
+
     impl Rem {
         /// The operation reading the words of `dom`; fails unless they are equal.
         pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -1934,6 +1478,8 @@ pub mod unsigned {
         }
     }
 
+    impl_boundary!(Rem, Words);
+
     impl Shr {
         /// The operation reading the words of `dom`; fails unless they are equal.
         pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -1986,6 +1532,8 @@ pub mod unsigned {
             mono![Word::new_unchecked(self.width, self.shape).into()]
         }
     }
+
+    impl_boundary!(Shr, Words);
 
     impl Extend {
         /// The operation of indices `i`, reading the words of `dom`.
@@ -2061,6 +1609,8 @@ pub mod unsigned {
         }
     }
 
+    impl_boundary!(Extend, Words);
+
     impl Lt {
         /// The operation reading the words of `dom`; fails unless they are equal.
         pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -2104,6 +1654,8 @@ pub mod unsigned {
             mono![Bool::new_unchecked(self.shape).into()]
         }
     }
+
+    impl_boundary!(Lt, Words);
 
     impl Le {
         /// The operation reading the words of `dom`; fails unless they are equal.
@@ -2149,6 +1701,8 @@ pub mod unsigned {
         }
     }
 
+    impl_boundary!(Le, Words);
+
     impl Gt {
         /// The operation reading the words of `dom`; fails unless they are equal.
         pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -2193,6 +1747,8 @@ pub mod unsigned {
         }
     }
 
+    impl_boundary!(Gt, Words);
+
     impl Ge {
         /// The operation reading the words of `dom`; fails unless they are equal.
         pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -2236,6 +1792,8 @@ pub mod unsigned {
             mono![Bool::new_unchecked(self.shape).into()]
         }
     }
+
+    impl_boundary!(Ge, Words);
 }
 
 /// Extracts an operation of fixed-size bit-vectors from a Python object,
@@ -2440,6 +1998,8 @@ impl Concat {
     }
 }
 
+impl_boundary!(Concat, Words);
+
 impl Extract {
     /// The operation of indices `i`, `j`, reading the words of `dom`.
     pub fn with_dom(i: usize, j: usize, dom: [Word; 1]) -> Result<Self, crate::Error> {
@@ -2501,6 +2061,8 @@ impl Extract {
         self.j
     }
 }
+
+impl_boundary!(Extract, Words);
 
 impl Repeat {
     /// The operation of indices `i`, reading the words of `dom`.
@@ -2579,6 +2141,8 @@ impl Repeat {
     }
 }
 
+impl_boundary!(Repeat, Words);
+
 impl Not {
     /// The operation reading the words of `dom`.
     pub fn with_dom(dom: [Word; 1]) -> Result<Self, crate::Error> {
@@ -2631,6 +2195,8 @@ impl Not {
         mono![Word::new_unchecked(self.width, self.shape).into()]
     }
 }
+
+impl_boundary!(Not, Words);
 
 impl And {
     /// The operation reading the words of `dom`; fails unless they are equal.
@@ -2685,6 +2251,8 @@ impl And {
     }
 }
 
+impl_boundary!(And, Words);
+
 impl Or {
     /// The operation reading the words of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -2737,6 +2305,8 @@ impl Or {
         mono![Word::new_unchecked(self.width, self.shape).into()]
     }
 }
+
+impl_boundary!(Or, Words);
 
 impl Xor {
     /// The operation reading the words of `dom`; fails unless they are equal.
@@ -2791,6 +2361,8 @@ impl Xor {
     }
 }
 
+impl_boundary!(Xor, Words);
+
 impl Nand {
     /// The operation reading the words of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -2843,6 +2415,8 @@ impl Nand {
         mono![Word::new_unchecked(self.width, self.shape).into()]
     }
 }
+
+impl_boundary!(Nand, Words);
 
 impl Nor {
     /// The operation reading the words of `dom`; fails unless they are equal.
@@ -2897,6 +2471,8 @@ impl Nor {
     }
 }
 
+impl_boundary!(Nor, Words);
+
 impl Xnor {
     /// The operation reading the words of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -2949,6 +2525,8 @@ impl Xnor {
         mono![Word::new_unchecked(self.width, self.shape).into()]
     }
 }
+
+impl_boundary!(Xnor, Words);
 
 impl Neg {
     /// The operation reading the words of `dom`.
@@ -3002,6 +2580,8 @@ impl Neg {
         mono![Word::new_unchecked(self.width, self.shape).into()]
     }
 }
+
+impl_boundary!(Neg, Words);
 
 impl Ite {
     /// The choice reading the boolean condition and the branches of `dom`;
@@ -3071,6 +2651,8 @@ impl Ite {
     }
 }
 
+impl_boundary!(Ite, Words);
+
 impl Add {
     /// The operation reading the words of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -3123,6 +2705,8 @@ impl Add {
         mono![Word::new_unchecked(self.width, self.shape).into()]
     }
 }
+
+impl_boundary!(Add, Words);
 
 impl Sub {
     /// The operation reading the words of `dom`; fails unless they are equal.
@@ -3177,6 +2761,8 @@ impl Sub {
     }
 }
 
+impl_boundary!(Sub, Words);
+
 impl Mul {
     /// The operation reading the words of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -3230,6 +2816,8 @@ impl Mul {
     }
 }
 
+impl_boundary!(Mul, Words);
+
 impl Shl {
     /// The operation reading the words of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -3282,6 +2870,8 @@ impl Shl {
         mono![Word::new_unchecked(self.width, self.shape).into()]
     }
 }
+
+impl_boundary!(Shl, Words);
 
 impl RotateLeft {
     /// The operation of indices `i`, reading the words of `dom`.
@@ -3343,6 +2933,8 @@ impl RotateLeft {
     }
 }
 
+impl_boundary!(RotateLeft, Words);
+
 impl RotateRight {
     /// The operation of indices `i`, reading the words of `dom`.
     pub fn with_dom(i: usize, dom: [Word; 1]) -> Result<Self, crate::Error> {
@@ -3402,6 +2994,8 @@ impl RotateRight {
         self.i
     }
 }
+
+impl_boundary!(RotateRight, Words);
 
 impl Eq {
     /// The operation reading the words of `dom`; fails unless they are equal.
@@ -3447,6 +3041,8 @@ impl Eq {
     }
 }
 
+impl_boundary!(Eq, Words);
+
 impl Ne {
     /// The operation reading the words of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Word; 2]) -> Result<Self, crate::Error> {
@@ -3491,6 +3087,8 @@ impl Ne {
     }
 }
 
+impl_boundary!(Ne, Words);
+
 /// The operations of the theory that broadcast a scalar operand, of the
 /// shape `[1, 1]`, to the shape of the others; the others are in the parent
 /// module.
@@ -3511,16 +3109,6 @@ pub mod broadcast {
     pub struct Ite {
         width: usize,
         shape: [usize; 2],
-    }
-
-    impl Boundary<Words> for Ite {
-        fn dom(&self) -> Mono<Words> {
-            Ite::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Words> {
-            Ite::cod(self)
-        }
     }
 
     impl Ite {
@@ -3590,4 +3178,6 @@ pub mod broadcast {
             mono![Word::new_unchecked(self.width, self.shape).into()]
         }
     }
+
+    impl_boundary!(Ite, Words);
 }

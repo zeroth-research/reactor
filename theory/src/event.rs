@@ -40,7 +40,7 @@ use crate::bool::Bool;
 use crate::zero::Real0;
 use base::differentiable::Differentiable;
 use base::mono;
-use base::mono::{Boundary, Mono};
+use base::mono::Mono;
 use derive_more::Display;
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
@@ -147,16 +147,6 @@ impl Xor {
     }
 }
 
-impl Boundary<Bools> for Xor {
-    fn dom(&self) -> Mono<Bools> {
-        Xor::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Bools> {
-        Xor::cod(self)
-    }
-}
-
 #[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
 impl Xor {
     /// Python builds it from its domain `dom`, two values of the same event, or
@@ -187,3 +177,5 @@ impl Xor {
         mono![self.cod]
     }
 }
+
+impl_boundary!(Xor, Bools);

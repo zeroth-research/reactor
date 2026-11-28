@@ -71,7 +71,9 @@ impl Ops {
     }
 }
 
-impl Boundary<Sort> for Ops {
+impl Boundary for Ops {
+    type Gen = Sort;
+
     fn dom(&self) -> Poly<Sort> {
         self.dom.iter().copied().collect::<Mono<_>>().into()
     }
@@ -108,7 +110,7 @@ pub fn function<T, D, U>(
     read: impl IntoIterator<Item = U>,
 ) -> Result<Term<T, Sort>, String>
 where
-    T: Typed + Boundary<Sort>,
+    T: Typed + Boundary<Gen = Sort>,
     D: Into<Wire<Sort>>,
     U: Into<Wire<Sort>>,
 {
@@ -119,7 +121,7 @@ where
 /// `Term::constant` of `itype` typed by the sorts of its wires.
 pub fn constant<T, D>(itype: T, write: impl IntoIterator<Item = D>) -> Result<Term<T, Sort>, String>
 where
-    T: Typed + Boundary<Sort>,
+    T: Typed + Boundary<Gen = Sort>,
     D: Into<Wire<Sort>>,
 {
     let write = wires(write);

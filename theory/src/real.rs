@@ -2,7 +2,7 @@
 # Real arithmetic
 
 Defines one type per operation on the sort [`Real`] of real matrices. Every operation reads and writes real matrices, and carries enough
-information to compute its [`Boundary`]:
+information to compute its [`Boundary`](base::mono::Boundary):
 
 - [`Num`] — a constant real matrix literal.
 - [`Scale`] — the pointwise product `C ⊙ x` with a constant real matrix `C`.
@@ -38,7 +38,7 @@ use super::bool::Bool;
 use crate::Matrix;
 use base::differentiable::Differentiable;
 use base::mono;
-use base::mono::{Boundary, Mono};
+use base::mono::Mono;
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
@@ -179,6 +179,8 @@ impl<T: Matrix> Num<T> {
     }
 }
 
+impl_boundary!(Num<T: Matrix>, Real);
+
 impl<T> Num<T> {
     /// The tensor holding the constant.
     pub fn tensor(&self) -> &T {
@@ -242,6 +244,8 @@ impl<T: Matrix> Scale<T> {
         mono![Real::with_degree(self.tensor.shape(), self.degree)]
     }
 }
+
+impl_boundary!(Scale<T: Matrix>, Real);
 
 impl<T> Scale<T> {
     /// The tensor holding the constant `C`.
@@ -386,6 +390,8 @@ impl<T: Matrix> Linear<T> {
     }
 }
 
+impl_boundary!(Linear<T: Matrix>, Real);
+
 impl<T> Linear<T> {
     /// The tensor of `A`.
     pub fn a(&self) -> &T {
@@ -457,6 +463,8 @@ impl<T: Matrix> Affine<T> {
         mono![Real::with_degree(self.b.shape(), self.degree)]
     }
 }
+
+impl_boundary!(Affine<T: Matrix>, Real);
 
 impl<T> Affine<T> {
     /// The tensor of `A`.
@@ -782,374 +790,20 @@ pub enum NRA<T> {
     Ne(Ne),
 }
 
-impl<T: Matrix> Boundary<Reals> for NRA<T> {
-    fn dom(&self) -> Mono<Reals> {
-        match self {
-            NRA::Num(op) => Boundary::dom(op).map(Reals::from),
-            NRA::Scale(op) => Boundary::dom(op).map(Reals::from),
-            NRA::Add(op) => Boundary::dom(op).map(Reals::from),
-            NRA::Sub(op) => Boundary::dom(op).map(Reals::from),
-            NRA::Mul(op) => Boundary::dom(op).map(Reals::from),
-            NRA::Div(op) => Boundary::dom(op).map(Reals::from),
-            NRA::Linear(op) => Boundary::dom(op).map(Reals::from),
-            NRA::Affine(op) => Boundary::dom(op).map(Reals::from),
-            NRA::ReLU(op) => Boundary::dom(op).map(Reals::from),
-            NRA::Abs(op) => Boundary::dom(op).map(Reals::from),
-            NRA::Neg(op) => Boundary::dom(op).map(Reals::from),
-            NRA::Zero(op) => Boundary::dom(op).map(Reals::from),
-            NRA::Argmax(op) => Boundary::dom(op).map(Reals::from),
-            NRA::Min(op) => Boundary::dom(op).map(Reals::from),
-            NRA::Max(op) => Boundary::dom(op).map(Reals::from),
-            NRA::Transpose(op) => Boundary::dom(op).map(Reals::from),
-            NRA::MatMul(op) => Boundary::dom(op).map(Reals::from),
-            NRA::Lt(op) => Boundary::dom(op),
-            NRA::Ite(op) => Boundary::dom(op),
-            NRA::BroadcastIte(op) => Boundary::dom(op),
-            NRA::Le(op) => Boundary::dom(op),
-            NRA::Gt(op) => Boundary::dom(op),
-            NRA::Ge(op) => Boundary::dom(op),
-            NRA::Eq(op) => Boundary::dom(op),
-            NRA::Ne(op) => Boundary::dom(op),
-        }
-    }
-
-    fn cod(&self) -> Mono<Reals> {
-        match self {
-            NRA::Num(op) => Boundary::cod(op).map(Reals::from),
-            NRA::Scale(op) => Boundary::cod(op).map(Reals::from),
-            NRA::Add(op) => Boundary::cod(op).map(Reals::from),
-            NRA::Sub(op) => Boundary::cod(op).map(Reals::from),
-            NRA::Mul(op) => Boundary::cod(op).map(Reals::from),
-            NRA::Div(op) => Boundary::cod(op).map(Reals::from),
-            NRA::Linear(op) => Boundary::cod(op).map(Reals::from),
-            NRA::Affine(op) => Boundary::cod(op).map(Reals::from),
-            NRA::ReLU(op) => Boundary::cod(op).map(Reals::from),
-            NRA::Abs(op) => Boundary::cod(op).map(Reals::from),
-            NRA::Neg(op) => Boundary::cod(op).map(Reals::from),
-            NRA::Zero(op) => Boundary::cod(op).map(Reals::from),
-            NRA::Argmax(op) => Boundary::cod(op).map(Reals::from),
-            NRA::Min(op) => Boundary::cod(op).map(Reals::from),
-            NRA::Max(op) => Boundary::cod(op).map(Reals::from),
-            NRA::Transpose(op) => Boundary::cod(op).map(Reals::from),
-            NRA::MatMul(op) => Boundary::cod(op).map(Reals::from),
-            NRA::Lt(op) => Boundary::cod(op),
-            NRA::Ite(op) => Boundary::cod(op),
-            NRA::BroadcastIte(op) => Boundary::cod(op),
-            NRA::Le(op) => Boundary::cod(op),
-            NRA::Gt(op) => Boundary::cod(op),
-            NRA::Ge(op) => Boundary::cod(op),
-            NRA::Eq(op) => Boundary::cod(op),
-            NRA::Ne(op) => Boundary::cod(op),
-        }
-    }
-}
-impl<T: Matrix> Boundary<Reals> for LRA<T> {
-    fn dom(&self) -> Mono<Reals> {
-        match self {
-            LRA::Num(op) => Boundary::dom(op).map(Reals::from),
-            LRA::Scale(op) => Boundary::dom(op).map(Reals::from),
-            LRA::Add(op) => Boundary::dom(op).map(Reals::from),
-            LRA::Sub(op) => Boundary::dom(op).map(Reals::from),
-            LRA::Linear(op) => Boundary::dom(op).map(Reals::from),
-            LRA::Affine(op) => Boundary::dom(op).map(Reals::from),
-            LRA::ReLU(op) => Boundary::dom(op).map(Reals::from),
-            LRA::Abs(op) => Boundary::dom(op).map(Reals::from),
-            LRA::Neg(op) => Boundary::dom(op).map(Reals::from),
-            LRA::Zero(op) => Boundary::dom(op).map(Reals::from),
-            LRA::Argmax(op) => Boundary::dom(op).map(Reals::from),
-            LRA::Min(op) => Boundary::dom(op).map(Reals::from),
-            LRA::Max(op) => Boundary::dom(op).map(Reals::from),
-            LRA::Transpose(op) => Boundary::dom(op).map(Reals::from),
-            LRA::Lt(op) => Boundary::dom(op),
-            LRA::Ite(op) => Boundary::dom(op),
-            LRA::BroadcastIte(op) => Boundary::dom(op),
-            LRA::Le(op) => Boundary::dom(op),
-            LRA::Gt(op) => Boundary::dom(op),
-            LRA::Ge(op) => Boundary::dom(op),
-            LRA::Eq(op) => Boundary::dom(op),
-            LRA::Ne(op) => Boundary::dom(op),
-        }
-    }
-
-    fn cod(&self) -> Mono<Reals> {
-        match self {
-            LRA::Num(op) => Boundary::cod(op).map(Reals::from),
-            LRA::Scale(op) => Boundary::cod(op).map(Reals::from),
-            LRA::Add(op) => Boundary::cod(op).map(Reals::from),
-            LRA::Sub(op) => Boundary::cod(op).map(Reals::from),
-            LRA::Linear(op) => Boundary::cod(op).map(Reals::from),
-            LRA::Affine(op) => Boundary::cod(op).map(Reals::from),
-            LRA::ReLU(op) => Boundary::cod(op).map(Reals::from),
-            LRA::Abs(op) => Boundary::cod(op).map(Reals::from),
-            LRA::Neg(op) => Boundary::cod(op).map(Reals::from),
-            LRA::Zero(op) => Boundary::cod(op).map(Reals::from),
-            LRA::Argmax(op) => Boundary::cod(op).map(Reals::from),
-            LRA::Min(op) => Boundary::cod(op).map(Reals::from),
-            LRA::Max(op) => Boundary::cod(op).map(Reals::from),
-            LRA::Transpose(op) => Boundary::cod(op).map(Reals::from),
-            LRA::Lt(op) => Boundary::cod(op),
-            LRA::Ite(op) => Boundary::cod(op),
-            LRA::BroadcastIte(op) => Boundary::cod(op),
-            LRA::Le(op) => Boundary::cod(op),
-            LRA::Gt(op) => Boundary::cod(op),
-            LRA::Ge(op) => Boundary::cod(op),
-            LRA::Eq(op) => Boundary::cod(op),
-            LRA::Ne(op) => Boundary::cod(op),
-        }
-    }
-}
-
-impl<T: Matrix> Boundary<Real> for Num<T> {
-    fn dom(&self) -> Mono<Real> {
-        Num::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        Num::cod(self)
-    }
-}
+impl_boundary!(NRA<T: Matrix>, Reals; Num, Scale, Add, Sub, Mul, Div, Linear, Affine, ReLU, Abs, Neg, Zero, Argmax, Min, Max, Transpose, MatMul, Lt, Ite, BroadcastIte, Le, Gt, Ge, Eq, Ne);
+impl_boundary!(LRA<T: Matrix>, Reals; Num, Scale, Add, Sub, Linear, Affine, ReLU, Abs, Neg, Zero, Argmax, Min, Max, Transpose, Lt, Ite, BroadcastIte, Le, Gt, Ge, Eq, Ne);
 
 /// The product with `C` of shape `[m, n]` maps `[m, n]` matrices to `[m, n]`
 /// matrices.
-impl<T: Matrix> Boundary<Real> for Scale<T> {
-    fn dom(&self) -> Mono<Real> {
-        Scale::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        Scale::cod(self)
-    }
-}
-
-impl Boundary<Real> for Add {
-    fn dom(&self) -> Mono<Real> {
-        Add::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        Add::cod(self)
-    }
-}
-
-impl Boundary<Real> for Sub {
-    fn dom(&self) -> Mono<Real> {
-        Sub::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        Sub::cod(self)
-    }
-}
-
 /// Takes matrices of degrees `p` and `q` to one of degree `p + q`.
-impl Boundary<Real> for Mul {
-    fn dom(&self) -> Mono<Real> {
-        Mul::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        Mul::cod(self)
-    }
-}
-
 /// Takes matrices of degrees `p` and `q` to one of degree `p - q`.
-impl Boundary<Real> for Div {
-    fn dom(&self) -> Mono<Real> {
-        Div::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        Div::cod(self)
-    }
-}
-
 /// With `A` of shape `[m, n]`, the map takes `x` of shape `[n, k]` to a
 /// matrix of shape `[m, k]`.
-impl<T: Matrix> Boundary<Real> for Linear<T> {
-    fn dom(&self) -> Mono<Real> {
-        Linear::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        Linear::cod(self)
-    }
-}
-
 /// With `A` of shape `[m, n]` and `B` of shape `[m, k]`, the map takes `x`
 /// of shape `[n, k]` to a matrix of shape `[m, k]`.
-impl<T: Matrix> Boundary<Real> for Affine<T> {
-    fn dom(&self) -> Mono<Real> {
-        Affine::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        Affine::cod(self)
-    }
-}
-
-impl Boundary<Real> for Zero {
-    fn dom(&self) -> Mono<Real> {
-        Zero::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        Zero::cod(self)
-    }
-}
-
-impl Boundary<Real> for Neg {
-    fn dom(&self) -> Mono<Real> {
-        Neg::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        Neg::cod(self)
-    }
-}
-
-impl Boundary<Real> for Abs {
-    fn dom(&self) -> Mono<Real> {
-        Abs::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        Abs::cod(self)
-    }
-}
-
-impl Boundary<Real> for ReLU {
-    fn dom(&self) -> Mono<Real> {
-        ReLU::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        ReLU::cod(self)
-    }
-}
-
-impl Boundary<Real> for Min {
-    fn dom(&self) -> Mono<Real> {
-        Min::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        Min::cod(self)
-    }
-}
-
-impl Boundary<Real> for Max {
-    fn dom(&self) -> Mono<Real> {
-        Max::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        Max::cod(self)
-    }
-}
-
 /// Takes a matrix of shape `[m, n]` to one of shape `[n, m]`.
-impl Boundary<Real> for Transpose {
-    fn dom(&self) -> Mono<Real> {
-        Transpose::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        Transpose::cod(self)
-    }
-}
-
 /// Takes matrices of shapes `[m, n]` and `[n, k]`, and degrees `p` and `q`,
 /// to one of shape `[m, k]` and degree `p + q`.
-impl Boundary<Real> for MatMul {
-    fn dom(&self) -> Mono<Real> {
-        MatMul::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        MatMul::cod(self)
-    }
-}
-
-impl Boundary<Reals> for Lt {
-    fn dom(&self) -> Mono<Reals> {
-        Lt::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Reals> {
-        Lt::cod(self)
-    }
-}
-
-impl Boundary<Reals> for Le {
-    fn dom(&self) -> Mono<Reals> {
-        Le::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Reals> {
-        Le::cod(self)
-    }
-}
-
-impl Boundary<Reals> for Gt {
-    fn dom(&self) -> Mono<Reals> {
-        Gt::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Reals> {
-        Gt::cod(self)
-    }
-}
-
-impl Boundary<Reals> for Ge {
-    fn dom(&self) -> Mono<Reals> {
-        Ge::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Reals> {
-        Ge::cod(self)
-    }
-}
-
-impl Boundary<Reals> for Eq {
-    fn dom(&self) -> Mono<Reals> {
-        Eq::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Reals> {
-        Eq::cod(self)
-    }
-}
-
-impl Boundary<Reals> for Ne {
-    fn dom(&self) -> Mono<Reals> {
-        Ne::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Reals> {
-        Ne::cod(self)
-    }
-}
-
-impl Boundary<Real> for Argmax {
-    fn dom(&self) -> Mono<Real> {
-        Argmax::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real> {
-        Argmax::cod(self)
-    }
-}
-
-impl Boundary<Reals> for Ite {
-    fn dom(&self) -> Mono<Reals> {
-        Ite::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Reals> {
-        Ite::cod(self)
-    }
-}
-
 /// Extracts an operation of real arithmetic from a Python object, trying
 /// each operation in turn: those carrying no data through their own
 /// classes, and [`Num`], [`Scale`], [`Linear`] and [`Affine`] through the extraction that the
@@ -1304,6 +958,8 @@ impl Add {
     }
 }
 
+impl_boundary!(Add, Real);
+
 impl Sub {
     /// The operation reading the real matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Real; 2]) -> Result<Self, crate::Error> {
@@ -1356,6 +1012,8 @@ impl Sub {
         mono![Real::with_degree(self.shape, self.degree)]
     }
 }
+
+impl_boundary!(Sub, Real);
 
 impl Mul {
     /// The operation reading the real matrices of `dom`; fails unless they are of the same shape.
@@ -1416,6 +1074,8 @@ impl Mul {
     }
 }
 
+impl_boundary!(Mul, Real);
+
 impl Div {
     /// The operation reading the real matrices of `dom`; fails unless they are of the same shape.
     pub fn with_dom(dom: [Real; 2]) -> Result<Self, crate::Error> {
@@ -1475,6 +1135,8 @@ impl Div {
     }
 }
 
+impl_boundary!(Div, Real);
+
 impl Zero {
     /// The operation writing the real matrix of `cod`.
     pub fn with_cod(cod: [Real; 1]) -> Result<Self, crate::Error> {
@@ -1518,6 +1180,8 @@ impl Zero {
     }
 }
 
+impl_boundary!(Zero, Real);
+
 impl Neg {
     /// The operation reading the real matrix of `dom`.
     pub fn with_dom(dom: [Real; 1]) -> Result<Self, crate::Error> {
@@ -1570,6 +1234,8 @@ impl Neg {
         mono![Real::with_degree(self.shape, self.degree)]
     }
 }
+
+impl_boundary!(Neg, Real);
 
 impl Abs {
     /// The operation reading the real matrix of `dom`.
@@ -1624,6 +1290,8 @@ impl Abs {
     }
 }
 
+impl_boundary!(Abs, Real);
+
 impl ReLU {
     /// The operation reading the real matrix of `dom`.
     pub fn with_dom(dom: [Real; 1]) -> Result<Self, crate::Error> {
@@ -1676,6 +1344,8 @@ impl ReLU {
         mono![Real::with_degree(self.shape, self.degree)]
     }
 }
+
+impl_boundary!(ReLU, Real);
 
 impl Argmax {
     /// The operation reading the real matrix of `dom`.
@@ -1721,6 +1391,8 @@ impl Argmax {
     }
 }
 
+impl_boundary!(Argmax, Real);
+
 impl Min {
     /// The operation reading the real matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Real; 2]) -> Result<Self, crate::Error> {
@@ -1774,6 +1446,8 @@ impl Min {
     }
 }
 
+impl_boundary!(Min, Real);
+
 impl Max {
     /// The operation reading the real matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Real; 2]) -> Result<Self, crate::Error> {
@@ -1826,6 +1500,8 @@ impl Max {
         mono![Real::with_degree(self.shape, self.degree)]
     }
 }
+
+impl_boundary!(Max, Real);
 
 impl Transpose {
     /// The operation reading the real matrix of `dom`.
@@ -1883,6 +1559,8 @@ impl Transpose {
         )]
     }
 }
+
+impl_boundary!(Transpose, Real);
 
 impl MatMul {
     /// The product of the real matrices of `dom`; fails unless the columns of
@@ -1946,6 +1624,8 @@ impl MatMul {
     }
 }
 
+impl_boundary!(MatMul, Real);
+
 impl Lt {
     /// The operation reading the real matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Real; 2]) -> Result<Self, crate::Error> {
@@ -1989,6 +1669,8 @@ impl Lt {
         mono![Bool::new_unchecked(self.shape).into()]
     }
 }
+
+impl_boundary!(Lt, Reals);
 
 impl Ite {
     /// The choice reading the boolean condition and the branches of `dom`;
@@ -2058,6 +1740,8 @@ impl Ite {
     }
 }
 
+impl_boundary!(Ite, Reals);
+
 impl Le {
     /// The operation reading the real matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Real; 2]) -> Result<Self, crate::Error> {
@@ -2101,6 +1785,8 @@ impl Le {
         mono![Bool::new_unchecked(self.shape).into()]
     }
 }
+
+impl_boundary!(Le, Reals);
 
 impl Gt {
     /// The operation reading the real matrices of `dom`; fails unless they are equal.
@@ -2146,6 +1832,8 @@ impl Gt {
     }
 }
 
+impl_boundary!(Gt, Reals);
+
 impl Ge {
     /// The operation reading the real matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Real; 2]) -> Result<Self, crate::Error> {
@@ -2189,6 +1877,8 @@ impl Ge {
         mono![Bool::new_unchecked(self.shape).into()]
     }
 }
+
+impl_boundary!(Ge, Reals);
 
 impl Eq {
     /// The operation reading the real matrices of `dom`; fails unless they are equal.
@@ -2234,6 +1924,8 @@ impl Eq {
     }
 }
 
+impl_boundary!(Eq, Reals);
+
 impl Ne {
     /// The operation reading the real matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Real; 2]) -> Result<Self, crate::Error> {
@@ -2278,6 +1970,8 @@ impl Ne {
     }
 }
 
+impl_boundary!(Ne, Reals);
+
 /// The operations of the theory that broadcast a scalar operand, of the
 /// shape `[1, 1]`, to the shape of the others; the others are in the parent
 /// module.
@@ -2300,16 +1994,6 @@ pub mod broadcast {
     pub struct Ite {
         shape: [usize; 2],
         degree: u8,
-    }
-
-    impl Boundary<Reals> for Ite {
-        fn dom(&self) -> Mono<Reals> {
-            Ite::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Reals> {
-            Ite::cod(self)
-        }
     }
 
     impl Ite {
@@ -2379,4 +2063,6 @@ pub mod broadcast {
             mono![Real::with_degree(self.shape, self.degree).into()]
         }
     }
+
+    impl_boundary!(Ite, Reals);
 }

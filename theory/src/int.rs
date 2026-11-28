@@ -3,7 +3,7 @@
 
 Defines one type per operation on the sort [`Int`] of integer matrices. Every
 operation reads and writes integer matrices, and carries enough
-information to compute its [`Boundary`]:
+information to compute its [`Boundary`](base::mono::Boundary):
 
 - [`Num`] — a constant integer matrix literal.
 - [`Scale`] — the pointwise product `C ⊙ x` with a constant integer matrix `C`.
@@ -40,7 +40,7 @@ use crate::Matrix;
 use crate::zero::Real0;
 use base::differentiable::Differentiable;
 use base::mono;
-use base::mono::{Boundary, Mono};
+use base::mono::Mono;
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
@@ -150,6 +150,8 @@ impl<T: Matrix> Num<T> {
     }
 }
 
+impl_boundary!(Num<T: Matrix>, Int);
+
 impl<T> Num<T> {
     /// The tensor holding the constant.
     pub fn tensor(&self) -> &T {
@@ -203,6 +205,8 @@ impl<T: Matrix> Scale<T> {
         mono![Int::new_unchecked(self.tensor.shape())]
     }
 }
+
+impl_boundary!(Scale<T: Matrix>, Int);
 
 impl<T> Scale<T> {
     /// The tensor holding the constant `C`.
@@ -329,6 +333,8 @@ impl<T: Matrix> Linear<T> {
     }
 }
 
+impl_boundary!(Linear<T: Matrix>, Int);
+
 impl<T> Linear<T> {
     /// The tensor of `A`.
     pub fn a(&self) -> &T {
@@ -390,6 +396,8 @@ impl<T: Matrix> Affine<T> {
         mono![Int::new_unchecked(self.b.shape())]
     }
 }
+
+impl_boundary!(Affine<T: Matrix>, Int);
 
 impl<T> Affine<T> {
     /// The tensor of `A`.
@@ -658,369 +666,17 @@ pub enum NIA<T> {
     Ne(Ne),
 }
 
-impl<T: Matrix> Boundary<Ints> for NIA<T> {
-    fn dom(&self) -> Mono<Ints> {
-        match self {
-            NIA::Num(op) => Boundary::dom(op).map(Ints::from),
-            NIA::Scale(op) => Boundary::dom(op).map(Ints::from),
-            NIA::Add(op) => Boundary::dom(op).map(Ints::from),
-            NIA::Sub(op) => Boundary::dom(op).map(Ints::from),
-            NIA::Mul(op) => Boundary::dom(op).map(Ints::from),
-            NIA::Div(op) => Boundary::dom(op).map(Ints::from),
-            NIA::Mod(op) => Boundary::dom(op).map(Ints::from),
-            NIA::Linear(op) => Boundary::dom(op).map(Ints::from),
-            NIA::Affine(op) => Boundary::dom(op).map(Ints::from),
-            NIA::ReLU(op) => Boundary::dom(op).map(Ints::from),
-            NIA::Abs(op) => Boundary::dom(op).map(Ints::from),
-            NIA::Neg(op) => Boundary::dom(op).map(Ints::from),
-            NIA::Argmax(op) => Boundary::dom(op).map(Ints::from),
-            NIA::Min(op) => Boundary::dom(op).map(Ints::from),
-            NIA::Max(op) => Boundary::dom(op).map(Ints::from),
-            NIA::Transpose(op) => Boundary::dom(op).map(Ints::from),
-            NIA::MatMul(op) => Boundary::dom(op).map(Ints::from),
-            NIA::Lt(op) => Boundary::dom(op),
-            NIA::Ite(op) => Boundary::dom(op),
-            NIA::BroadcastIte(op) => Boundary::dom(op),
-            NIA::Le(op) => Boundary::dom(op),
-            NIA::Gt(op) => Boundary::dom(op),
-            NIA::Ge(op) => Boundary::dom(op),
-            NIA::Eq(op) => Boundary::dom(op),
-            NIA::Ne(op) => Boundary::dom(op),
-        }
-    }
-
-    fn cod(&self) -> Mono<Ints> {
-        match self {
-            NIA::Num(op) => Boundary::cod(op).map(Ints::from),
-            NIA::Scale(op) => Boundary::cod(op).map(Ints::from),
-            NIA::Add(op) => Boundary::cod(op).map(Ints::from),
-            NIA::Sub(op) => Boundary::cod(op).map(Ints::from),
-            NIA::Mul(op) => Boundary::cod(op).map(Ints::from),
-            NIA::Div(op) => Boundary::cod(op).map(Ints::from),
-            NIA::Mod(op) => Boundary::cod(op).map(Ints::from),
-            NIA::Linear(op) => Boundary::cod(op).map(Ints::from),
-            NIA::Affine(op) => Boundary::cod(op).map(Ints::from),
-            NIA::ReLU(op) => Boundary::cod(op).map(Ints::from),
-            NIA::Abs(op) => Boundary::cod(op).map(Ints::from),
-            NIA::Neg(op) => Boundary::cod(op).map(Ints::from),
-            NIA::Argmax(op) => Boundary::cod(op).map(Ints::from),
-            NIA::Min(op) => Boundary::cod(op).map(Ints::from),
-            NIA::Max(op) => Boundary::cod(op).map(Ints::from),
-            NIA::Transpose(op) => Boundary::cod(op).map(Ints::from),
-            NIA::MatMul(op) => Boundary::cod(op).map(Ints::from),
-            NIA::Lt(op) => Boundary::cod(op),
-            NIA::Ite(op) => Boundary::cod(op),
-            NIA::BroadcastIte(op) => Boundary::cod(op),
-            NIA::Le(op) => Boundary::cod(op),
-            NIA::Gt(op) => Boundary::cod(op),
-            NIA::Ge(op) => Boundary::cod(op),
-            NIA::Eq(op) => Boundary::cod(op),
-            NIA::Ne(op) => Boundary::cod(op),
-        }
-    }
-}
-impl<T: Matrix> Boundary<Ints> for LIA<T> {
-    fn dom(&self) -> Mono<Ints> {
-        match self {
-            LIA::Num(op) => Boundary::dom(op).map(Ints::from),
-            LIA::Scale(op) => Boundary::dom(op).map(Ints::from),
-            LIA::Add(op) => Boundary::dom(op).map(Ints::from),
-            LIA::Sub(op) => Boundary::dom(op).map(Ints::from),
-            LIA::Linear(op) => Boundary::dom(op).map(Ints::from),
-            LIA::Affine(op) => Boundary::dom(op).map(Ints::from),
-            LIA::ReLU(op) => Boundary::dom(op).map(Ints::from),
-            LIA::Abs(op) => Boundary::dom(op).map(Ints::from),
-            LIA::Neg(op) => Boundary::dom(op).map(Ints::from),
-            LIA::Argmax(op) => Boundary::dom(op).map(Ints::from),
-            LIA::Min(op) => Boundary::dom(op).map(Ints::from),
-            LIA::Max(op) => Boundary::dom(op).map(Ints::from),
-            LIA::Transpose(op) => Boundary::dom(op).map(Ints::from),
-            LIA::Lt(op) => Boundary::dom(op),
-            LIA::Ite(op) => Boundary::dom(op),
-            LIA::BroadcastIte(op) => Boundary::dom(op),
-            LIA::Le(op) => Boundary::dom(op),
-            LIA::Gt(op) => Boundary::dom(op),
-            LIA::Ge(op) => Boundary::dom(op),
-            LIA::Eq(op) => Boundary::dom(op),
-            LIA::Ne(op) => Boundary::dom(op),
-        }
-    }
-
-    fn cod(&self) -> Mono<Ints> {
-        match self {
-            LIA::Num(op) => Boundary::cod(op).map(Ints::from),
-            LIA::Scale(op) => Boundary::cod(op).map(Ints::from),
-            LIA::Add(op) => Boundary::cod(op).map(Ints::from),
-            LIA::Sub(op) => Boundary::cod(op).map(Ints::from),
-            LIA::Linear(op) => Boundary::cod(op).map(Ints::from),
-            LIA::Affine(op) => Boundary::cod(op).map(Ints::from),
-            LIA::ReLU(op) => Boundary::cod(op).map(Ints::from),
-            LIA::Abs(op) => Boundary::cod(op).map(Ints::from),
-            LIA::Neg(op) => Boundary::cod(op).map(Ints::from),
-            LIA::Argmax(op) => Boundary::cod(op).map(Ints::from),
-            LIA::Min(op) => Boundary::cod(op).map(Ints::from),
-            LIA::Max(op) => Boundary::cod(op).map(Ints::from),
-            LIA::Transpose(op) => Boundary::cod(op).map(Ints::from),
-            LIA::Lt(op) => Boundary::cod(op),
-            LIA::Ite(op) => Boundary::cod(op),
-            LIA::BroadcastIte(op) => Boundary::cod(op),
-            LIA::Le(op) => Boundary::cod(op),
-            LIA::Gt(op) => Boundary::cod(op),
-            LIA::Ge(op) => Boundary::cod(op),
-            LIA::Eq(op) => Boundary::cod(op),
-            LIA::Ne(op) => Boundary::cod(op),
-        }
-    }
-}
-
-impl<T: Matrix> Boundary<Int> for Num<T> {
-    fn dom(&self) -> Mono<Int> {
-        Num::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        Num::cod(self)
-    }
-}
+impl_boundary!(NIA<T: Matrix>, Ints; Num, Scale, Add, Sub, Mul, Div, Mod, Linear, Affine, ReLU, Abs, Neg, Argmax, Min, Max, Transpose, MatMul, Lt, Ite, BroadcastIte, Le, Gt, Ge, Eq, Ne);
+impl_boundary!(LIA<T: Matrix>, Ints; Num, Scale, Add, Sub, Linear, Affine, ReLU, Abs, Neg, Argmax, Min, Max, Transpose, Lt, Ite, BroadcastIte, Le, Gt, Ge, Eq, Ne);
 
 /// The product with `C` of shape `[m, n]` maps `[m, n]` matrices to `[m, n]`
 /// matrices.
-impl<T: Matrix> Boundary<Int> for Scale<T> {
-    fn dom(&self) -> Mono<Int> {
-        Scale::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        Scale::cod(self)
-    }
-}
-
-impl Boundary<Int> for Add {
-    fn dom(&self) -> Mono<Int> {
-        Add::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        Add::cod(self)
-    }
-}
-
-impl Boundary<Int> for Sub {
-    fn dom(&self) -> Mono<Int> {
-        Sub::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        Sub::cod(self)
-    }
-}
-
-impl Boundary<Int> for Mul {
-    fn dom(&self) -> Mono<Int> {
-        Mul::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        Mul::cod(self)
-    }
-}
-
-impl Boundary<Int> for Div {
-    fn dom(&self) -> Mono<Int> {
-        Div::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        Div::cod(self)
-    }
-}
-
-impl Boundary<Int> for Mod {
-    fn dom(&self) -> Mono<Int> {
-        Mod::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        Mod::cod(self)
-    }
-}
-
 /// With `A` of shape `[m, n]`, the map takes `x` of shape `[n, k]` to a
 /// matrix of shape `[m, k]`.
-impl<T: Matrix> Boundary<Int> for Linear<T> {
-    fn dom(&self) -> Mono<Int> {
-        Linear::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        Linear::cod(self)
-    }
-}
-
 /// With `A` of shape `[m, n]` and `B` of shape `[m, k]`, the map takes `x`
 /// of shape `[n, k]` to a matrix of shape `[m, k]`.
-impl<T: Matrix> Boundary<Int> for Affine<T> {
-    fn dom(&self) -> Mono<Int> {
-        Affine::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        Affine::cod(self)
-    }
-}
-
-impl Boundary<Int> for Neg {
-    fn dom(&self) -> Mono<Int> {
-        Neg::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        Neg::cod(self)
-    }
-}
-
-impl Boundary<Int> for Abs {
-    fn dom(&self) -> Mono<Int> {
-        Abs::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        Abs::cod(self)
-    }
-}
-
-impl Boundary<Int> for ReLU {
-    fn dom(&self) -> Mono<Int> {
-        ReLU::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        ReLU::cod(self)
-    }
-}
-
-impl Boundary<Int> for Min {
-    fn dom(&self) -> Mono<Int> {
-        Min::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        Min::cod(self)
-    }
-}
-
-impl Boundary<Int> for Max {
-    fn dom(&self) -> Mono<Int> {
-        Max::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        Max::cod(self)
-    }
-}
-
 /// Takes a matrix of shape `[m, n]` to one of shape `[n, m]`.
-impl Boundary<Int> for Transpose {
-    fn dom(&self) -> Mono<Int> {
-        Transpose::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        Transpose::cod(self)
-    }
-}
-
 /// Takes matrices of shapes `[m, n]` and `[n, k]` to one of shape `[m, k]`.
-impl Boundary<Int> for MatMul {
-    fn dom(&self) -> Mono<Int> {
-        MatMul::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        MatMul::cod(self)
-    }
-}
-
-impl Boundary<Ints> for Lt {
-    fn dom(&self) -> Mono<Ints> {
-        Lt::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Ints> {
-        Lt::cod(self)
-    }
-}
-
-impl Boundary<Ints> for Le {
-    fn dom(&self) -> Mono<Ints> {
-        Le::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Ints> {
-        Le::cod(self)
-    }
-}
-
-impl Boundary<Ints> for Gt {
-    fn dom(&self) -> Mono<Ints> {
-        Gt::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Ints> {
-        Gt::cod(self)
-    }
-}
-
-impl Boundary<Ints> for Ge {
-    fn dom(&self) -> Mono<Ints> {
-        Ge::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Ints> {
-        Ge::cod(self)
-    }
-}
-
-impl Boundary<Ints> for Eq {
-    fn dom(&self) -> Mono<Ints> {
-        Eq::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Ints> {
-        Eq::cod(self)
-    }
-}
-
-impl Boundary<Ints> for Ne {
-    fn dom(&self) -> Mono<Ints> {
-        Ne::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Ints> {
-        Ne::cod(self)
-    }
-}
-
-impl Boundary<Int> for Argmax {
-    fn dom(&self) -> Mono<Int> {
-        Argmax::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Int> {
-        Argmax::cod(self)
-    }
-}
-
-impl Boundary<Ints> for Ite {
-    fn dom(&self) -> Mono<Ints> {
-        Ite::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Ints> {
-        Ite::cod(self)
-    }
-}
-
 /// Extracts an operation of integer arithmetic from a Python object, trying
 /// each operation in turn: those carrying no data through their own
 /// classes, and [`Num`], [`Scale`], [`Linear`] and [`Affine`] through the extraction that the
@@ -1169,6 +825,8 @@ impl Add {
     }
 }
 
+impl_boundary!(Add, Int);
+
 impl Sub {
     /// The operation reading the integer matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Int; 2]) -> Result<Self, crate::Error> {
@@ -1215,6 +873,8 @@ impl Sub {
         mono![Int::new_unchecked(self.shape)]
     }
 }
+
+impl_boundary!(Sub, Int);
 
 impl Mul {
     /// The operation reading the integer matrices of `dom`; fails unless they are equal.
@@ -1263,6 +923,8 @@ impl Mul {
     }
 }
 
+impl_boundary!(Mul, Int);
+
 impl Div {
     /// The operation reading the integer matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Int; 2]) -> Result<Self, crate::Error> {
@@ -1309,6 +971,8 @@ impl Div {
         mono![Int::new_unchecked(self.shape)]
     }
 }
+
+impl_boundary!(Div, Int);
 
 impl Mod {
     /// The operation reading the integer matrices of `dom`; fails unless they are equal.
@@ -1357,6 +1021,8 @@ impl Mod {
     }
 }
 
+impl_boundary!(Mod, Int);
+
 impl Neg {
     /// The operation reading the integer matrix of `dom`.
     pub fn with_dom(dom: [Int; 1]) -> Result<Self, crate::Error> {
@@ -1403,6 +1069,8 @@ impl Neg {
         mono![Int::new_unchecked(self.shape)]
     }
 }
+
+impl_boundary!(Neg, Int);
 
 impl Abs {
     /// The operation reading the integer matrix of `dom`.
@@ -1451,6 +1119,8 @@ impl Abs {
     }
 }
 
+impl_boundary!(Abs, Int);
+
 impl ReLU {
     /// The operation reading the integer matrix of `dom`.
     pub fn with_dom(dom: [Int; 1]) -> Result<Self, crate::Error> {
@@ -1497,6 +1167,8 @@ impl ReLU {
         mono![Int::new_unchecked(self.shape)]
     }
 }
+
+impl_boundary!(ReLU, Int);
 
 impl Argmax {
     /// The operation reading the integer matrix of `dom`.
@@ -1539,6 +1211,8 @@ impl Argmax {
     }
 }
 
+impl_boundary!(Argmax, Int);
+
 impl Min {
     /// The operation reading the integer matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Int; 2]) -> Result<Self, crate::Error> {
@@ -1586,6 +1260,8 @@ impl Min {
     }
 }
 
+impl_boundary!(Min, Int);
+
 impl Max {
     /// The operation reading the integer matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Int; 2]) -> Result<Self, crate::Error> {
@@ -1632,6 +1308,8 @@ impl Max {
         mono![Int::new_unchecked(self.shape)]
     }
 }
+
+impl_boundary!(Max, Int);
 
 impl Transpose {
     /// The operation reading the integer matrix of `dom`.
@@ -1680,6 +1358,8 @@ impl Transpose {
         mono![Int::new_unchecked([self.shape[1], self.shape[0]])]
     }
 }
+
+impl_boundary!(Transpose, Int);
 
 impl MatMul {
     /// The product of the integer matrices of `dom`; fails unless the columns
@@ -1732,6 +1412,8 @@ impl MatMul {
     }
 }
 
+impl_boundary!(MatMul, Int);
+
 impl Lt {
     /// The operation reading the integer matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Int; 2]) -> Result<Self, crate::Error> {
@@ -1778,6 +1460,8 @@ impl Lt {
         mono![Bool::new_unchecked(self.shape).into()]
     }
 }
+
+impl_boundary!(Lt, Ints);
 
 impl Ite {
     /// The choice reading the boolean condition and the branches of `dom`;
@@ -1839,6 +1523,8 @@ impl Ite {
     }
 }
 
+impl_boundary!(Ite, Ints);
+
 impl Le {
     /// The operation reading the integer matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Int; 2]) -> Result<Self, crate::Error> {
@@ -1885,6 +1571,8 @@ impl Le {
         mono![Bool::new_unchecked(self.shape).into()]
     }
 }
+
+impl_boundary!(Le, Ints);
 
 impl Gt {
     /// The operation reading the integer matrices of `dom`; fails unless they are equal.
@@ -1933,6 +1621,8 @@ impl Gt {
     }
 }
 
+impl_boundary!(Gt, Ints);
+
 impl Ge {
     /// The operation reading the integer matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Int; 2]) -> Result<Self, crate::Error> {
@@ -1979,6 +1669,8 @@ impl Ge {
         mono![Bool::new_unchecked(self.shape).into()]
     }
 }
+
+impl_boundary!(Ge, Ints);
 
 impl Eq {
     /// The operation reading the integer matrices of `dom`; fails unless they are equal.
@@ -2027,6 +1719,8 @@ impl Eq {
     }
 }
 
+impl_boundary!(Eq, Ints);
+
 impl Ne {
     /// The operation reading the integer matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Int; 2]) -> Result<Self, crate::Error> {
@@ -2073,6 +1767,8 @@ impl Ne {
         mono![Bool::new_unchecked(self.shape).into()]
     }
 }
+
+impl_boundary!(Ne, Ints);
 
 /// The operations of the theory that broadcast a scalar operand, of the
 /// shape `[1, 1]`, to the shape of the others; the others are in the parent
@@ -2093,16 +1789,6 @@ pub mod broadcast {
     )]
     pub struct Ite {
         shape: [usize; 2],
-    }
-
-    impl Boundary<Ints> for Ite {
-        fn dom(&self) -> Mono<Ints> {
-            Ite::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Ints> {
-            Ite::cod(self)
-        }
     }
 
     impl Ite {
@@ -2164,4 +1850,6 @@ pub mod broadcast {
             mono![Int::new_unchecked(self.shape).into()]
         }
     }
+
+    impl_boundary!(Ite, Ints);
 }

@@ -27,7 +27,7 @@ zero matrix of the degree of the rate of change, written by
 */
 
 use base::differentiable::Differentiable;
-use base::mono::{Boundary, Mono};
+use base::mono::Mono;
 use derive_more::Display;
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
@@ -87,16 +87,6 @@ impl Differentiable for Real0 {
 pub struct Zero;
 
 /// Writes the only value of the sort [`Real0`].
-impl Boundary<Real0> for Zero {
-    fn dom(&self) -> Mono<Real0> {
-        Zero::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Real0> {
-        Zero::cod(self)
-    }
-}
-
 #[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
 impl Zero {
     /// Python builds it from nothing: its codomain, the singleton sort, carries no
@@ -128,3 +118,5 @@ impl Zero {
         base::mono![Real0]
     }
 }
+
+impl_boundary!(Zero, Real0);

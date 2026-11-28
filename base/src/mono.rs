@@ -175,18 +175,23 @@ impl<G: std::fmt::Display> std::fmt::Display for Mono<G> {
 
 /// The boundary of a morphism whose inputs and outputs are each a single
 /// tuple: its domain, [`dom`](Self::dom), and its codomain,
-/// [`cod`](Self::cod), both monomials over the base types `G`, as for an
-/// operation that reads and writes a fixed list of sorts.
+/// [`cod`](Self::cod), both monomials over the base types
+/// [`Gen`](Self::Gen), as for an operation that reads and writes a fixed list
+/// of sorts.
 ///
 /// It is a [polynomial boundary](crate::poly::Boundary) too, by a blanket
 /// implementation, of a single variant on either side.
 ///
 /// `dom` and `cod` return by value on purpose: the boundary is computed
 /// from the morphism on demand, so implementors need not store it.
-pub trait Boundary<G> {
+pub trait Boundary {
+    /// The base types, the generators of the monomials: one type for each
+    /// morphism, as its sorts (for a theory's operations).
+    type Gen;
+
     /// The domain: the tuple of the morphism's inputs.
-    fn dom(&self) -> Mono<G>;
+    fn dom(&self) -> Mono<Self::Gen>;
 
     /// The codomain: the tuple of the morphism's outputs.
-    fn cod(&self) -> Mono<G>;
+    fn cod(&self) -> Mono<Self::Gen>;
 }

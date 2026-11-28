@@ -15,7 +15,9 @@ enum Sort {
 /// The instruction of the tests, `Int ⊗ Bool → Int`.
 struct Gate;
 
-impl Boundary<Sort> for Gate {
+impl Boundary for Gate {
+    type Gen = Sort;
+
     fn dom(&self) -> Poly<Sort> {
         Mono::from_iter([Sort::Int, Sort::Bool]).into()
     }
