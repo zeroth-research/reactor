@@ -1,9 +1,9 @@
 //! Tests for `Op`, the operations of all theories, and `Any`, the sorts
 //! of all theories.
 
-use base::boundary::{Boundary, Poly};
 use base::differentiable::T;
 use base::mono;
+use base::poly::{Boundary, Poly};
 use theory::zero::Real0;
 use theory::{Any, Bools, Combinatorial, Differential, Matrix, Reals, Sequential};
 use theory::{bool::Bool, r#enum::Enum, event, event::Event, int::Int, real, real::Real};

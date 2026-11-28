@@ -3,7 +3,7 @@
 
 mod common;
 
-use base::boundary::{Boundary, Poly};
+use base::poly::{Boundary, Poly};
 use common::{
     Atom, Module, Ops, Sort, Typed, example_counter, example_peterson1, example_tiny1, mk_op,
 };

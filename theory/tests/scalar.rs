@@ -88,8 +88,8 @@ mod sort {
 
 /// Tests for `enum`.
 mod r#enum {
-    use base::boundary::{Boundary, Poly};
     use base::mono;
+    use base::poly::{Boundary, Poly};
     use theory::r#enum::*;
     // `Into`, the operation, shadows the trait of the prelude
     use std::convert::Into as _;
@@ -213,8 +213,8 @@ mod r#enum {
 
 /// Tests for `event`.
 mod event {
-    use base::boundary::Boundary;
     use base::mono;
+    use base::poly::Boundary;
     use theory::Bools;
     use theory::bool::Bool;
     use theory::event::Event;
@@ -279,8 +279,8 @@ mod event {
 /// Tests for the operations of the scalar theories in `Op`, the operations of
 /// all theories.
 mod op {
-    use base::boundary::{Boundary, Poly};
     use base::mono;
+    use base::poly::{Boundary, Poly};
     use theory::bool::Bool;
     use theory::{Any, Matrix};
     use theory::{r#enum, r#enum::Enum, event, event::Event};

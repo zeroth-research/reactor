@@ -31,10 +31,10 @@ one datatype, each enumeration a constraint of membership.
 use crate::Any;
 use crate::bool::Bool;
 use crate::zero::Real0;
-use base::boundary::Mono;
-use base::boundary::{Boundary, Poly};
 use base::differentiable::Differentiable;
 use base::mono;
+use base::mono::Mono;
+use base::poly::{Boundary, Poly};
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;

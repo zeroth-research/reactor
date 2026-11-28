@@ -38,10 +38,10 @@ sorts of the theory, rather than in [`Int`].
 use super::bool::Bool;
 use crate::Matrix;
 use crate::zero::Real0;
-use base::boundary::Mono;
-use base::boundary::{Boundary, Poly};
 use base::differentiable::Differentiable;
 use base::mono;
+use base::mono::Mono;
+use base::poly::{Boundary, Poly};
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;

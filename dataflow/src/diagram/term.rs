@@ -1,5 +1,6 @@
 use super::Wire;
-use base::boundary::{Boundary, Mono, Poly};
+use base::mono::Mono;
+use base::poly::{Boundary, Poly};
 use std::borrow::Cow;
 use std::fmt;
 

@@ -1,7 +1,7 @@
 //! The Python class of the constants of propositional logic.
 
 use crate::bool::Bool;
-use base::boundary::Mono;
+use base::mono::Mono;
 use pyo3::prelude::*;
 use pyo3_tch::PyTensor;
 

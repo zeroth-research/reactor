@@ -100,9 +100,9 @@ pub mod zero;
 pub use matrix::Matrix;
 
 use self::{bool::Bool, r#enum::Enum, event::Event, int::Int, real::Real, word::Word};
-use base::boundary::Mono;
-use base::boundary::{Boundary, Poly};
 use base::differentiable::Differentiable;
+use base::mono::Mono;
+use base::poly::{Boundary, Poly};
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::{exceptions::PyTypeError, prelude::*};

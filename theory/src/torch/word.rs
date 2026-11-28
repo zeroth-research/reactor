@@ -2,7 +2,7 @@
 
 use crate::Words;
 use crate::word::Word;
-use base::boundary::Mono;
+use base::mono::Mono;
 use pyo3::prelude::*;
 use pyo3_tch::PyTensor;
 
