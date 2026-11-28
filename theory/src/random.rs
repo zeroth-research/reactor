@@ -11,19 +11,25 @@ plain real matrices, of degree 0:
 - [`Exponential`] — reads the rates `λ` of an `[m, n]` real matrix, and
   writes the real matrix of the same shape, each entry exponentially
   distributed with the rate of its own entry of `λ`, of mean `1 / λ`.
+- [`Poisson`] — reads the rates `λ` of an `[m, n]` real matrix, and writes
+  the integer matrix of the same shape, each entry Poisson distributed with
+  the rate of its own entry of `λ`: the number of events in a unit of time,
+  of mean `λ`.
 
 The entries are sampled independently. The parameters are read, rather than
 held as constants, so that a distribution can depend on the state; their
 ranges, `0 ≤ p ≤ 1` and `λ > 0`, are not checked by the sorts.
 
 As [`Bernoulli`] writes booleans, its boundary is in [`Reals`], the sorts of
-the theory of reals, as that of the comparisons is; [`Op`] gathers the
-distributions, with their boundary in [`Reals`].
+the theory of reals, as that of the comparisons is; as [`Poisson`] writes
+integers, its boundary is in [`Nums`], the sorts of both kinds of numbers.
+[`Op`] gathers the distributions, with their boundary in [`Nums`].
 */
 
-use crate::Reals;
 use crate::bool::Bool;
+use crate::int::Int;
 use crate::real::Real;
+use crate::{Nums, Reals};
 use base::mono;
 use base::mono::Mono;
 use derive_more::{Display, From};
@@ -175,14 +181,84 @@ impl Exponential {
 
 impl_boundary!(Exponential, Real);
 
-/// The probability distributions, with their boundary in [`Reals`].
+/// The pointwise Poisson distribution: reads the rates `λ` of an `[m, n]`
+/// real matrix, and writes an `[m, n]` integer matrix, each entry
+/// independently Poisson distributed with the rate of its entry of `λ`.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Poisson")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.random")
+)]
+pub struct Poisson {
+    shape: [usize; 2],
+}
+
+impl Poisson {
+    /// The distribution reading the rates of `dom`; fails unless they are a
+    /// plain real matrix, of degree 0.
+    pub fn with_dom(dom: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = dom;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_dom(
+                "1 plain real matrix, of degree 0",
+                &dom,
+            ));
+        }
+        Ok(Poisson { shape: s.shape() })
+    }
+
+    /// The distribution writing the integer matrix of `cod`.
+    pub fn with_cod(cod: [Int; 1]) -> Result<Self, crate::Error> {
+        let [s] = cod;
+        Ok(Poisson { shape: s.shape() })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Poisson {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its domain `dom`; its codomain `cod`, when given, must be the one it
+    /// writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: Real, cod: Option<Int>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom([dom]), cod)
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple: the rates.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Nums> {
+        mono![Real::new_unchecked(self.shape).into()]
+    }
+
+    /// The sorts it writes, as a tuple: the samples.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Nums> {
+        mono![Int::new_unchecked(self.shape).into()]
+    }
+}
+
+impl_boundary!(Poisson, Nums);
+
+/// The probability distributions, with their boundary in [`Nums`].
 #[derive(Clone, Copy, PartialEq, Debug, Eq, From, Display)]
 pub enum Op {
     Bernoulli(Bernoulli),
     Exponential(Exponential),
+    Poisson(Poisson),
 }
 
-impl_boundary!(Op, Reals; Bernoulli, Exponential);
+impl_boundary!(Op, Nums; Bernoulli, Exponential, Poisson);
 
 /// Extracts a distribution from an instance of its class.
 #[cfg(feature = "pyo3")]
@@ -195,6 +271,9 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Op {
         }
         if let Ok(op) = ob.extract::<Exponential>() {
             return Ok(Op::Exponential(op));
+        }
+        if let Ok(op) = ob.extract::<Poisson>() {
+            return Ok(Op::Poisson(op));
         }
         Err(pyo3::exceptions::PyTypeError::new_err(format!(
             "expected a probability distribution, got {}",
@@ -214,6 +293,7 @@ impl<'py> IntoPyObject<'py> for Op {
         match self {
             Op::Bernoulli(op) => op.into_pyobject(py).map(Bound::into_any),
             Op::Exponential(op) => op.into_pyobject(py).map(Bound::into_any),
+            Op::Poisson(op) => op.into_pyobject(py).map(Bound::into_any),
         }
     }
 }

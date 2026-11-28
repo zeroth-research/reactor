@@ -7,8 +7,8 @@ propositional logic, and [`word`] for fixed-size bit-vectors, whose
 operations act on matrices; and [`event`] for the events, booleans whose change
 signals them, each its own sort, whose operations act on values of no shape and read and write
 the booleans of the shape `[1, 1]`. [`random`] holds the probability distributions,
-[`random::Bernoulli`] and [`random::Exponential`], which sample booleans
-and reals from parameters they read as reals. Each module defines the sort of its
+[`random::Bernoulli`], [`random::Exponential`] and [`random::Poisson`], which
+sample booleans, reals and integers from parameters they read as reals. Each module defines the sort of its
 theory, with its operations, which read and write the sorts of [`Any`] and
 compute their own boundary.
 
@@ -278,7 +278,7 @@ macro_rules! py_subset {
 }
 
 #[cfg(feature = "pyo3")]
-py_subset!(Bools, Reals, Ints, Words);
+py_subset!(Bools, Reals, Ints, Nums, Words);
 
 /// Converts a sort into an instance of its class.
 #[cfg(feature = "pyo3")]
@@ -656,6 +656,21 @@ impl<T> TryFrom<Op<T>> for LIA<T> {
                 .map_err(|_| "LIA holds the linear integer operations only".to_string()),
             Op::Bool(op) => Ok(LIA::Bool(op)),
             _ => Err("LIA holds integer and boolean operations only".to_string()),
+        }
+    }
+}
+
+/// The sorts of the reals embedded into those of both kinds of numbers,
+/// which `subenum` cannot express: it casts between `Any` and each subset,
+/// but not between two of them. The distributions of [`random`] read reals
+/// and write booleans, reals or integers, so their boundaries meet in
+/// [`Nums`].
+impl From<Reals> for Nums {
+    fn from(sort: Reals) -> Self {
+        match sort {
+            Reals::Real(s) => Nums::Real(s),
+            Reals::Bool(s) => Nums::Bool(s),
+            Reals::Zero(s) => Nums::Zero(s),
         }
     }
 }
