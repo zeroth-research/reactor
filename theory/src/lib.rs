@@ -101,8 +101,7 @@ pub use matrix::Matrix;
 
 use self::{bool::Bool, r#enum::Enum, event::Event, int::Int, real::Real, word::Word};
 use base::differentiable::Differentiable;
-use base::mono::Mono;
-use base::poly::{Boundary, Poly};
+use base::mono::{Boundary, Mono};
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::{exceptions::PyTypeError, prelude::*};
@@ -376,7 +375,7 @@ where
 {
     let op = op?;
     if let Some(c) = cod {
-        let expected: Poly<S> = base::mono![c.into()].into();
+        let expected: Mono<S> = base::mono![c.into()];
         if op.cod() != expected {
             return Err(Error(format!(
                 "the operation reading this domain writes {}, not {expected}",
@@ -388,22 +387,22 @@ where
 }
 
 impl Boundary<Any> for Havoc {
-    fn dom(&self) -> Poly<Any> {
-        Havoc::dom(self).into()
+    fn dom(&self) -> Mono<Any> {
+        Havoc::dom(self)
     }
 
-    fn cod(&self) -> Poly<Any> {
-        Havoc::cod(self).into()
+    fn cod(&self) -> Mono<Any> {
+        Havoc::cod(self)
     }
 }
 
 impl Boundary<Any> for Skip {
-    fn dom(&self) -> Poly<Any> {
-        Skip::dom(self).into()
+    fn dom(&self) -> Mono<Any> {
+        Skip::dom(self)
     }
 
-    fn cod(&self) -> Poly<Any> {
-        Skip::cod(self).into()
+    fn cod(&self) -> Mono<Any> {
+        Skip::cod(self)
     }
 }
 
@@ -533,7 +532,7 @@ impl<T: Matrix> Differential<Any> for Op<T> {
 
 /// The boundary of each operation, lifted into the sorts of all theories.
 impl<T: Matrix> Boundary<Any> for Op<T> {
-    fn dom(&self) -> Poly<Any> {
+    fn dom(&self) -> Mono<Any> {
         match self {
             Op::Real(op) => Boundary::dom(op).map(Any::from),
             Op::Int(op) => Boundary::dom(op).map(Any::from),
@@ -547,7 +546,7 @@ impl<T: Matrix> Boundary<Any> for Op<T> {
         }
     }
 
-    fn cod(&self) -> Poly<Any> {
+    fn cod(&self) -> Mono<Any> {
         match self {
             Op::Real(op) => Boundary::cod(op).map(Any::from),
             Op::Int(op) => Boundary::cod(op).map(Any::from),
@@ -735,19 +734,19 @@ impl From<Error> for pyo3::PyErr {
 /// The instructions of a theory that choose a value; as the other traits of
 /// the structural instructions, it carries their boundary, which the terms
 /// built of them check against their wires.
-pub trait Combinatorial<S>: Boundary<S> {
+pub trait Combinatorial<S>: base::poly::Boundary<S> {
     /// The itype that chooses an element within the range: reading nothing,
     /// and writing one value of `range`.
     fn havoc(range: &S) -> Self;
 }
 
-pub trait Sequential<S>: Boundary<S> {
+pub trait Sequential<S>: base::poly::Boundary<S> {
     /// The itype that copies a value within the range: reading one value of
     /// `range`, and writing one.
     fn skip(range: &S) -> Self;
 }
 
-pub trait Differential<S>: Boundary<S> {
+pub trait Differential<S>: base::poly::Boundary<S> {
     /// The itype that indicates zero derivative: reading nothing, and writing
     /// one value of `range`.
     fn zero(range: &S) -> Self;

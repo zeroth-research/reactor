@@ -27,8 +27,7 @@ zero matrix of the degree of the rate of change, written by
 */
 
 use base::differentiable::Differentiable;
-use base::mono::Mono;
-use base::poly::{Boundary, Poly};
+use base::mono::{Boundary, Mono};
 use derive_more::Display;
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
@@ -89,12 +88,12 @@ pub struct Zero;
 
 /// Writes the only value of the sort [`Real0`].
 impl Boundary<Real0> for Zero {
-    fn dom(&self) -> Poly<Real0> {
-        Zero::dom(self).into()
+    fn dom(&self) -> Mono<Real0> {
+        Zero::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real0> {
-        Zero::cod(self).into()
+    fn cod(&self) -> Mono<Real0> {
+        Zero::cod(self)
     }
 }
 

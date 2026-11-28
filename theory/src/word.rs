@@ -54,8 +54,7 @@ use crate::Matrix;
 use crate::zero::Real0;
 use base::differentiable::Differentiable;
 use base::mono;
-use base::mono::Mono;
-use base::poly::{Boundary, Poly};
+use base::mono::{Boundary, Mono};
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
@@ -545,7 +544,7 @@ pub enum BV<T> {
 }
 
 impl<T: Matrix> Boundary<Words> for BV<T> {
-    fn dom(&self) -> Poly<Words> {
+    fn dom(&self) -> Mono<Words> {
         match self {
             BV::Num(op) => Boundary::dom(op),
             BV::Concat(op) => Boundary::dom(op),
@@ -590,7 +589,7 @@ impl<T: Matrix> Boundary<Words> for BV<T> {
         }
     }
 
-    fn cod(&self) -> Poly<Words> {
+    fn cod(&self) -> Mono<Words> {
         match self {
             BV::Num(op) => Boundary::cod(op),
             BV::Concat(op) => Boundary::cod(op),
@@ -637,212 +636,212 @@ impl<T: Matrix> Boundary<Words> for BV<T> {
 }
 
 impl<T: Matrix> Boundary<Words> for Num<T> {
-    fn dom(&self) -> Poly<Words> {
-        Num::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Num::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Num::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Num::cod(self)
     }
 }
 
 impl Boundary<Words> for Concat {
-    fn dom(&self) -> Poly<Words> {
-        Concat::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Concat::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Concat::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Concat::cod(self)
     }
 }
 
 impl Boundary<Words> for Extract {
-    fn dom(&self) -> Poly<Words> {
-        Extract::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Extract::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Extract::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Extract::cod(self)
     }
 }
 
 impl Boundary<Words> for Repeat {
-    fn dom(&self) -> Poly<Words> {
-        Repeat::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Repeat::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Repeat::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Repeat::cod(self)
     }
 }
 
 impl Boundary<Words> for Not {
-    fn dom(&self) -> Poly<Words> {
-        Not::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Not::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Not::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Not::cod(self)
     }
 }
 
 impl Boundary<Words> for And {
-    fn dom(&self) -> Poly<Words> {
-        And::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        And::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        And::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        And::cod(self)
     }
 }
 
 impl Boundary<Words> for Or {
-    fn dom(&self) -> Poly<Words> {
-        Or::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Or::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Or::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Or::cod(self)
     }
 }
 
 impl Boundary<Words> for Xor {
-    fn dom(&self) -> Poly<Words> {
-        Xor::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Xor::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Xor::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Xor::cod(self)
     }
 }
 
 impl Boundary<Words> for Nand {
-    fn dom(&self) -> Poly<Words> {
-        Nand::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Nand::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Nand::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Nand::cod(self)
     }
 }
 
 impl Boundary<Words> for Nor {
-    fn dom(&self) -> Poly<Words> {
-        Nor::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Nor::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Nor::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Nor::cod(self)
     }
 }
 
 impl Boundary<Words> for Xnor {
-    fn dom(&self) -> Poly<Words> {
-        Xnor::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Xnor::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Xnor::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Xnor::cod(self)
     }
 }
 
 impl Boundary<Words> for Neg {
-    fn dom(&self) -> Poly<Words> {
-        Neg::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Neg::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Neg::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Neg::cod(self)
     }
 }
 
 impl Boundary<Words> for Add {
-    fn dom(&self) -> Poly<Words> {
-        Add::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Add::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Add::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Add::cod(self)
     }
 }
 
 impl Boundary<Words> for Sub {
-    fn dom(&self) -> Poly<Words> {
-        Sub::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Sub::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Sub::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Sub::cod(self)
     }
 }
 
 impl Boundary<Words> for Mul {
-    fn dom(&self) -> Poly<Words> {
-        Mul::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Mul::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Mul::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Mul::cod(self)
     }
 }
 
 impl Boundary<Words> for Shl {
-    fn dom(&self) -> Poly<Words> {
-        Shl::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Shl::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Shl::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Shl::cod(self)
     }
 }
 
 impl Boundary<Words> for RotateLeft {
-    fn dom(&self) -> Poly<Words> {
-        RotateLeft::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        RotateLeft::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        RotateLeft::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        RotateLeft::cod(self)
     }
 }
 
 impl Boundary<Words> for RotateRight {
-    fn dom(&self) -> Poly<Words> {
-        RotateRight::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        RotateRight::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        RotateRight::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        RotateRight::cod(self)
     }
 }
 
 impl Boundary<Words> for Eq {
-    fn dom(&self) -> Poly<Words> {
-        Eq::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Eq::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Eq::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Eq::cod(self)
     }
 }
 
 impl Boundary<Words> for Ne {
-    fn dom(&self) -> Poly<Words> {
-        Ne::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Ne::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Ne::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Ne::cod(self)
     }
 }
 
 impl Boundary<Words> for Ite {
-    fn dom(&self) -> Poly<Words> {
-        Ite::dom(self).into()
+    fn dom(&self) -> Mono<Words> {
+        Ite::dom(self)
     }
 
-    fn cod(&self) -> Poly<Words> {
-        Ite::cod(self).into()
+    fn cod(&self) -> Mono<Words> {
+        Ite::cod(self)
     }
 }
 
@@ -852,8 +851,7 @@ pub mod signed {
     use super::{Word, Words};
     use crate::bool::Bool;
     use base::mono;
-    use base::mono::Mono;
-    use base::poly::{Boundary, Poly};
+    use base::mono::{Boundary, Mono};
     use derive_more::Display;
     #[cfg(feature = "pyo3")]
     use pyo3::prelude::*;
@@ -1006,102 +1004,102 @@ pub mod signed {
     }
 
     impl Boundary<Words> for Div {
-        fn dom(&self) -> Poly<Words> {
-            Div::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Div::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Div::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Div::cod(self)
         }
     }
 
     impl Boundary<Words> for Rem {
-        fn dom(&self) -> Poly<Words> {
-            Rem::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Rem::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Rem::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Rem::cod(self)
         }
     }
 
     impl Boundary<Words> for Mod {
-        fn dom(&self) -> Poly<Words> {
-            Mod::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Mod::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Mod::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Mod::cod(self)
         }
     }
 
     impl Boundary<Words> for Shr {
-        fn dom(&self) -> Poly<Words> {
-            Shr::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Shr::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Shr::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Shr::cod(self)
         }
     }
 
     impl Boundary<Words> for Extend {
-        fn dom(&self) -> Poly<Words> {
-            Extend::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Extend::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Extend::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Extend::cod(self)
         }
     }
 
     impl Boundary<Words> for Lt {
-        fn dom(&self) -> Poly<Words> {
-            Lt::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Lt::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Lt::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Lt::cod(self)
         }
     }
 
     impl Boundary<Words> for Le {
-        fn dom(&self) -> Poly<Words> {
-            Le::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Le::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Le::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Le::cod(self)
         }
     }
 
     impl Boundary<Words> for Gt {
-        fn dom(&self) -> Poly<Words> {
-            Gt::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Gt::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Gt::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Gt::cod(self)
         }
     }
 
     impl Boundary<Words> for Ge {
-        fn dom(&self) -> Poly<Words> {
-            Ge::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Ge::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Ge::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Ge::cod(self)
         }
     }
 
     impl Boundary<Words> for Abs {
-        fn dom(&self) -> Poly<Words> {
-            Abs::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Abs::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Abs::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Abs::cod(self)
         }
     }
 
@@ -1628,8 +1626,7 @@ pub mod unsigned {
     use super::{Word, Words};
     use crate::bool::Bool;
     use base::mono;
-    use base::mono::Mono;
-    use base::poly::{Boundary, Poly};
+    use base::mono::{Boundary, Mono};
     use derive_more::Display;
     #[cfg(feature = "pyo3")]
     use pyo3::prelude::*;
@@ -1751,82 +1748,82 @@ pub mod unsigned {
     }
 
     impl Boundary<Words> for Div {
-        fn dom(&self) -> Poly<Words> {
-            Div::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Div::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Div::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Div::cod(self)
         }
     }
 
     impl Boundary<Words> for Rem {
-        fn dom(&self) -> Poly<Words> {
-            Rem::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Rem::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Rem::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Rem::cod(self)
         }
     }
 
     impl Boundary<Words> for Shr {
-        fn dom(&self) -> Poly<Words> {
-            Shr::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Shr::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Shr::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Shr::cod(self)
         }
     }
 
     impl Boundary<Words> for Extend {
-        fn dom(&self) -> Poly<Words> {
-            Extend::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Extend::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Extend::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Extend::cod(self)
         }
     }
 
     impl Boundary<Words> for Lt {
-        fn dom(&self) -> Poly<Words> {
-            Lt::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Lt::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Lt::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Lt::cod(self)
         }
     }
 
     impl Boundary<Words> for Le {
-        fn dom(&self) -> Poly<Words> {
-            Le::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Le::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Le::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Le::cod(self)
         }
     }
 
     impl Boundary<Words> for Gt {
-        fn dom(&self) -> Poly<Words> {
-            Gt::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Gt::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Gt::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Gt::cod(self)
         }
     }
 
     impl Boundary<Words> for Ge {
-        fn dom(&self) -> Poly<Words> {
-            Ge::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Ge::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Ge::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Ge::cod(self)
         }
     }
 
@@ -3517,12 +3514,12 @@ pub mod broadcast {
     }
 
     impl Boundary<Words> for Ite {
-        fn dom(&self) -> Poly<Words> {
-            Ite::dom(self).into()
+        fn dom(&self) -> Mono<Words> {
+            Ite::dom(self)
         }
 
-        fn cod(&self) -> Poly<Words> {
-            Ite::cod(self).into()
+        fn cod(&self) -> Mono<Words> {
+            Ite::cod(self)
         }
     }
 

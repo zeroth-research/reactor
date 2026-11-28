@@ -33,8 +33,7 @@ use crate::bool::Bool;
 use crate::zero::Real0;
 use base::differentiable::Differentiable;
 use base::mono;
-use base::mono::Mono;
-use base::poly::{Boundary, Poly};
+use base::mono::{Boundary, Mono};
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
@@ -431,57 +430,57 @@ pub enum Op {
 }
 
 impl Boundary<Any> for Sym {
-    fn dom(&self) -> Poly<Any> {
-        Sym::dom(self).into()
+    fn dom(&self) -> Mono<Any> {
+        Sym::dom(self)
     }
 
-    fn cod(&self) -> Poly<Any> {
-        Sym::cod(self).into()
+    fn cod(&self) -> Mono<Any> {
+        Sym::cod(self)
     }
 }
 
 impl Boundary<Any> for Into {
-    fn dom(&self) -> Poly<Any> {
-        Into::dom(self).into()
+    fn dom(&self) -> Mono<Any> {
+        Into::dom(self)
     }
 
-    fn cod(&self) -> Poly<Any> {
-        Into::cod(self).into()
+    fn cod(&self) -> Mono<Any> {
+        Into::cod(self)
     }
 }
 
 impl Boundary<Any> for Eq {
-    fn dom(&self) -> Poly<Any> {
-        Eq::dom(self).into()
+    fn dom(&self) -> Mono<Any> {
+        Eq::dom(self)
     }
 
-    fn cod(&self) -> Poly<Any> {
-        Eq::cod(self).into()
+    fn cod(&self) -> Mono<Any> {
+        Eq::cod(self)
     }
 }
 
 impl Boundary<Any> for Ne {
-    fn dom(&self) -> Poly<Any> {
-        Ne::dom(self).into()
+    fn dom(&self) -> Mono<Any> {
+        Ne::dom(self)
     }
 
-    fn cod(&self) -> Poly<Any> {
-        Ne::cod(self).into()
+    fn cod(&self) -> Mono<Any> {
+        Ne::cod(self)
     }
 }
 
 impl Boundary<Any> for Ite {
-    fn dom(&self) -> Poly<Any> {
-        Ite::dom(self).into()
+    fn dom(&self) -> Mono<Any> {
+        Ite::dom(self)
     }
 
-    fn cod(&self) -> Poly<Any> {
-        Ite::cod(self).into()
+    fn cod(&self) -> Mono<Any> {
+        Ite::cod(self)
     }
 }
 
 impl Boundary<Any> for Op {
-    fn dom(&self) -> Poly<Any> {
+    fn dom(&self) -> Mono<Any> {
         match self {
             Op::Sym(op) => Boundary::dom(op),
             Op::Into(op) => Boundary::dom(op),
@@ -491,7 +490,7 @@ impl Boundary<Any> for Op {
         }
     }
 
-    fn cod(&self) -> Poly<Any> {
+    fn cod(&self) -> Mono<Any> {
         match self {
             Op::Sym(op) => Boundary::cod(op),
             Op::Into(op) => Boundary::cod(op),
