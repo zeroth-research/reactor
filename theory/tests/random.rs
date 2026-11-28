@@ -5,7 +5,8 @@ use base::differentiable::T;
 use base::mono;
 use base::mono::Boundary;
 use theory::bool::Bool;
-use theory::random::{Bernoulli, Exponential};
+use theory::int::Int;
+use theory::random::{Bernoulli, Exponential, Poisson};
 use theory::real::Real;
 
 #[test]
@@ -32,16 +33,27 @@ fn exponential_samples_reals_of_the_shape_of_its_rates() {
 }
 
 #[test]
+fn poisson_samples_integers_of_the_shape_of_its_rates() {
+    let rate = Real::new_unchecked([3, 2]);
+    let op = Poisson::with_dom([rate]).unwrap();
+    assert_eq!(op.dom(), mono![rate.into()]);
+    assert_eq!(op.cod(), mono![Int::new_unchecked([3, 2]).into()]);
+    assert_eq!(op, Poisson::with_cod([Int::new_unchecked([3, 2])]).unwrap());
+    assert_eq!(op.to_string(), "Poisson");
+}
+
+#[test]
 fn the_parameters_and_samples_are_plain_reals() {
     let rate = T(Real::new_unchecked([1, 1]));
     assert!(Bernoulli::with_dom([rate]).is_err());
     assert!(Exponential::with_dom([rate]).is_err());
     assert!(Exponential::with_cod([rate]).is_err());
+    assert!(Poisson::with_dom([rate]).is_err());
 }
 
 #[test]
 fn the_distributions_are_operations_of_rand_and_of_all_theories() {
-    use theory::{Any, Matrix, Op, Reals};
+    use theory::{Any, Matrix, Nums, Op};
 
     /// A matrix carrying its shape only, enough to compute boundaries.
     struct Mat([usize; 2]);
@@ -54,10 +66,12 @@ fn the_distributions_are_operations_of_rand_and_of_all_theories() {
 
     let p = Real::new_unchecked([2, 2]);
     let op = theory::random::Op::from(Bernoulli::with_dom([p]).unwrap());
-    assert_eq!(op.dom(), mono![Reals::from(p)]);
+    assert_eq!(op.dom(), mono![Nums::from(p)]);
     assert_eq!(op.cod(), mono![Bool::new_unchecked([2, 2]).into()]);
+    let op = theory::random::Op::from(Poisson::with_dom([p]).unwrap());
+    assert_eq!(op.cod(), mono![Int::new_unchecked([2, 2]).into()]);
     let op = theory::random::Op::from(Exponential::with_dom([p]).unwrap());
-    assert_eq!(op.cod(), mono![Reals::from(p)]);
+    assert_eq!(op.cod(), mono![Nums::from(p)]);
     let op: Op<Mat> = op.into();
     assert_eq!(op.dom(), mono![Any::from(p)]);
     assert_eq!(op.cod(), mono![Any::from(p)]);
