@@ -2,7 +2,7 @@
 
 #![cfg(feature = "torch")]
 
-use base::boundary::Boundary;
+use base::poly::Boundary;
 use pyo3::prelude::*;
 use pyo3_tch::PyTensor;
 use theory::torch::*;
@@ -143,7 +143,7 @@ fn constants_extract_from_the_class_of_their_theory() {
             .call1((&ints, sort(py, Word::new_unchecked(8, [2, 3]))))
             .unwrap();
         let op = constant.extract::<theory::word::Num<Tensor>>().unwrap();
-        let cod: base::boundary::Poly<theory::Words> =
+        let cod: base::poly::Poly<theory::Words> =
             base::mono![Word::new_unchecked(8, [2, 3]).into()].into();
         assert_eq!(op.cod(), cod);
     });
@@ -420,7 +420,8 @@ fn constants_are_built_from_matrices_only() {
 
 #[test]
 fn boundaries_convert_to_python_tuples_of_tuples() {
-    use base::boundary::{Mono, Poly};
+    use base::mono::Mono;
+    use base::poly::Poly;
     use pyo3::types::PyTuple;
     prepare_python_with_torch();
     Python::attach(|py| {

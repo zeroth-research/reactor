@@ -52,10 +52,10 @@ comparisons, `=` and `distinct` write booleans, as in SMT-LIB2.
 use super::bool::Bool;
 use crate::Matrix;
 use crate::zero::Real0;
-use base::boundary::Mono;
-use base::boundary::{Boundary, Poly};
 use base::differentiable::Differentiable;
 use base::mono;
+use base::mono::Mono;
+use base::poly::{Boundary, Poly};
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
@@ -851,9 +851,9 @@ impl Boundary<Words> for Ite {
 pub mod signed {
     use super::{Word, Words};
     use crate::bool::Bool;
-    use base::boundary::Mono;
-    use base::boundary::{Boundary, Poly};
     use base::mono;
+    use base::mono::Mono;
+    use base::poly::{Boundary, Poly};
     use derive_more::Display;
     #[cfg(feature = "pyo3")]
     use pyo3::prelude::*;
@@ -1627,9 +1627,9 @@ pub mod signed {
 pub mod unsigned {
     use super::{Word, Words};
     use crate::bool::Bool;
-    use base::boundary::Mono;
-    use base::boundary::{Boundary, Poly};
     use base::mono;
+    use base::mono::Mono;
+    use base::poly::{Boundary, Poly};
     use derive_more::Display;
     #[cfg(feature = "pyo3")]
     use pyo3::prelude::*;

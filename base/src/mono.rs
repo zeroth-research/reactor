@@ -1,0 +1,174 @@
+//! Monomials: product types, the tuples of words of base types.
+//!
+//! A monomial over base types `G` is built by `⊗` from them and the unit
+//! type `I`:
+//!
+//! - `⊗`, the product: a value of `x ⊗ y` is a value of `x` *and* a value of
+//!   `y`, i.e., the tuple `(x, y)`;
+//! - `I`, the unit type: the empty product, with exactly one value, like `()`.
+//!
+//! # Representation
+//!
+//! A [`Mono`] is a list of base types. Concatenation on lists is associative
+//! and thus admits a normal form. Operation `⊗` on monomials concatenates
+//! their words, so [`Mono`]s are kept in normal form, with the empty word as
+//! `I`.
+//!
+//! # Equality
+//!
+//! Monomials are compared structurally: two monomials are equal iff they are
+//! the same word of base types. Monomials that are isomorphic but not
+//! structurally equal are different: `x ⊗ y` is not `y ⊗ x`.
+//!
+//! Sums of monomials are [polynomials](crate::poly).
+
+/// A product type: the tuple of a word of base types, `g₁ ⊗ … ⊗ gₙ`. A value
+/// has one component of each base type, in order, all at once; the
+/// components are positional, as in an anonymous tuple. The empty word is
+/// the unit type `I`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mono<G>(Vec<G>);
+
+impl<G> Mono<G> {
+    /// The unit type `I`: the empty tuple. It has exactly one value, and it
+    /// is the unit of `⊗`.
+    pub fn unit() -> Self {
+        Self(Vec::new())
+    }
+
+    /// Whether it is the unit type `I`: the empty tuple, of no base types. A
+    /// product type is never the empty type `0`, so it has no `is_zero`.
+    pub fn is_unit(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The base types of the tuple, in order.
+    pub fn iter(&self) -> std::slice::Iter<'_, G> {
+        self.0.iter()
+    }
+
+    /// The base types of the tuple, in order, as a slice: so that a tuple of
+    /// a given length can be matched by a slice pattern, as `[x, y]`.
+    pub fn as_slice(&self) -> &[G] {
+        &self.0
+    }
+
+    /// The tuple type with `f` applied to each base type, in order. With
+    /// `f = H::from`, this converts the base types, which a `From` impl
+    /// between monomials cannot do, as it would overlap with `From<T> for T`.
+    pub fn map<H>(self, f: impl FnMut(G) -> H) -> Mono<H> {
+        Mono(self.0.into_iter().map(f).collect())
+    }
+}
+
+impl<G> IntoIterator for Mono<G> {
+    type Item = G;
+    type IntoIter = std::vec::IntoIter<G>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a, G> IntoIterator for &'a Mono<G> {
+    type Item = &'a G;
+    type IntoIter = std::slice::Iter<'a, G>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+/// A word of base types is the tuple type of them, in order.
+impl<G> FromIterator<G> for Mono<G> {
+    fn from_iter<I: IntoIterator<Item = G>>(word: I) -> Self {
+        Self(word.into_iter().collect())
+    }
+}
+
+/// Creates a [`Mono`] from its base types, with the same forms as [`vec!`]:
+///
+/// - `mono![]` is the unit type `I`;
+/// - `mono![x, y, z]` is the tuple type `x ⊗ y ⊗ z`, in order;
+/// - `mono![x; n]` is the tuple type `x ⊗ … ⊗ x` of `n` copies of `x`,
+///   which must implement [`Clone`].
+#[macro_export]
+macro_rules! mono {
+    () => {
+        $crate::mono::Mono::unit()
+    };
+    ($elem:expr; $n:expr) => {
+        <$crate::mono::Mono<_> as ::core::iter::FromIterator<_>>::from_iter(
+            ::std::vec![$elem; $n],
+        )
+    };
+    ($($x:expr),+ $(,)?) => {
+        <$crate::mono::Mono<_> as ::core::iter::FromIterator<_>>::from_iter(
+            [$($x),+],
+        )
+    };
+}
+
+impl<G> std::ops::Mul for Mono<G> {
+    type Output = Mono<G>;
+
+    /// `⊗` of tuple types: the tuple type with the components of `self`
+    /// followed by those of `other`.
+    fn mul(mut self, other: Self) -> Mono<G> {
+        self.0.extend(other.0);
+        self
+    }
+}
+
+// The `Product` impls below fold with `⊗` from its unit, so that empty
+// products are `I`. Because `G` is generic, a `Mono` may itself be a base
+// type, and then more than one impl applies: name the base type of the
+// result, as in `.product::<Mono<Sort>>()`, rather than leaving it as
+// `Mono<_>`.
+
+/// `⊗` of base types: their tuple type, in order. The empty product is `I`.
+impl<G> std::iter::Product<G> for Mono<G> {
+    fn product<I: Iterator<Item = G>>(factors: I) -> Self {
+        Self(factors.collect())
+    }
+}
+
+/// `⊗` of tuple types: the tuple type with their components concatenated,
+/// in order. The empty product is `I`.
+impl<G> std::iter::Product for Mono<G> {
+    fn product<I: Iterator<Item = Self>>(factors: I) -> Self {
+        Self(factors.flat_map(|m| m.0).collect())
+    }
+}
+
+/// A product type is the Python tuple of its base types, in order: `x ⊗ y`
+/// is `(x, y)`, and the unit `I` the empty tuple `()`.
+#[cfg(feature = "pyo3")]
+impl<'py, G> pyo3::IntoPyObject<'py> for Mono<G>
+where
+    G: pyo3::IntoPyObject<'py>,
+{
+    type Target = pyo3::types::PyTuple;
+    type Output = pyo3::Bound<'py, pyo3::types::PyTuple>;
+    type Error = pyo3::PyErr;
+
+    fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+        pyo3::types::PyTuple::new(py, self.0)
+    }
+}
+
+/// Prints the base types joined by `⊗`, or `I` for the unit type.
+impl<G: std::fmt::Display> std::fmt::Display for Mono<G> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.0.is_empty() {
+            return f.write_str("I");
+        }
+        for (i, g) in self.iter().enumerate() {
+            if i > 0 {
+                f.write_str(" ⊗ ")?;
+            }
+            write!(f, "{g}")?;
+        }
+        Ok(())
+    }
+}

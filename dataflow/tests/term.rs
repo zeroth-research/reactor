@@ -1,7 +1,8 @@
 //! Tests for terms: their wires are checked against the boundary of their
 //! instruction.
 
-use base::boundary::{Boundary, Mono, Poly};
+use base::mono::Mono;
+use base::poly::{Boundary, Poly};
 use dataflow::diagram::{Term, Wire};
 
 /// The sorts of the tests.

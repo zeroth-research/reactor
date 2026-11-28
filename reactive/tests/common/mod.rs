@@ -2,8 +2,9 @@
 //! uninterpreted `Ops` theory and the example modules built over it.
 #![allow(dead_code)]
 
-use base::boundary::{Boundary, Mono, Poly};
 use base::differentiable::Differentiable;
+use base::mono::Mono;
+use base::poly::{Boundary, Poly};
 use dataflow::diagram::Term;
 use dataflow::diagram::Wire;
 use reactive::var::{Var, X};
