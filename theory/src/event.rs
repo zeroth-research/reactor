@@ -38,9 +38,10 @@ In SMT-LIB2, an event is a `Bool`, and [`Xor`] is `xor`.
 use crate::Bools;
 use crate::bool::Bool;
 use crate::zero::Real0;
-use base::boundary::{Boundary, Mono, Poly};
 use base::differentiable::Differentiable;
 use base::mono;
+use base::mono::Mono;
+use base::poly::{Boundary, Poly};
 use derive_more::Display;
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;

@@ -26,9 +26,9 @@ zero matrix of the degree of the rate of change, written by
 [`real::Zero`](crate::real::Zero).
 */
 
-use base::boundary::Mono;
-use base::boundary::{Boundary, Poly};
 use base::differentiable::Differentiable;
+use base::mono::Mono;
+use base::poly::{Boundary, Poly};
 use derive_more::Display;
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;

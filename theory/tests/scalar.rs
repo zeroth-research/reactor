@@ -36,8 +36,8 @@ mod sort {
 
 /// Tests for `event`.
 mod event {
-    use base::boundary::Boundary;
     use base::mono;
+    use base::poly::Boundary;
     use theory::Bools;
     use theory::bool::Bool;
     use theory::event::Event;
@@ -102,8 +102,8 @@ mod event {
 /// Tests for the operations of the scalar theory in `Op`, the operations of
 /// all theories.
 mod op {
-    use base::boundary::Boundary;
     use base::mono;
+    use base::poly::Boundary;
     use theory::bool::Bool;
     use theory::{Any, Matrix};
     use theory::{event, event::Event};

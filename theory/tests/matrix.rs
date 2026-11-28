@@ -13,8 +13,8 @@ fn tangent(n: u8, s: Real) -> Real {
 /// Tests for `Op` and the logics.
 mod op {
     use super::tangent;
-    use base::boundary::{Boundary, Poly};
     use base::differentiable::T;
+    use base::poly::{Boundary, Poly};
     use theory::*;
 
     /// A tensor carrying its shape only, enough to compute boundaries.
@@ -835,8 +835,8 @@ mod op {
 
 /// Tests for `bool`.
 mod bool {
-    use base::boundary::{Boundary, Poly};
     use base::mono;
+    use base::poly::{Boundary, Poly};
     use theory::bool::Bool;
     use theory::bool::*;
 
@@ -966,8 +966,8 @@ mod bool {
 
 /// Tests for `int`.
 mod int {
-    use base::boundary::{Boundary, Poly};
     use base::mono;
+    use base::poly::{Boundary, Poly};
     use theory::int::*;
     use theory::{Ints, bool::Bool, int::Int};
 
@@ -1193,9 +1193,9 @@ mod int {
 /// Tests for `real`.
 mod real {
     use super::tangent;
-    use base::boundary::{Boundary, Poly};
     use base::differentiable::T;
     use base::mono;
+    use base::poly::{Boundary, Poly};
     use theory::real::*;
     use theory::{Reals, bool::Bool, real::Real};
 
@@ -1695,8 +1695,8 @@ mod sort {
 
 /// Tests for `word`.
 mod word {
-    use base::boundary::{Boundary, Poly};
     use base::mono;
+    use base::poly::{Boundary, Poly};
     use theory::word::*;
     use theory::{Words, bool::Bool, word::Word};
 
@@ -2035,8 +2035,9 @@ mod word {
 /// Tests for the `with_dom` constructors: each builds the operation whose
 /// domain is the one given, and fails on a domain of no instance.
 mod with_dom {
-    use base::boundary::{Boundary, Mono, Poly};
     use base::differentiable::T;
+    use base::mono::Mono;
+    use base::poly::{Boundary, Poly};
     use theory::*;
     use theory::{bool::Bool, int::Int, real::Real, word::Word};
 
@@ -2182,8 +2183,9 @@ mod with_dom {
 /// codomain is the one given, when the codomain determines it, and fails on
 /// a codomain of no instance.
 mod with_cod {
-    use base::boundary::{Boundary, Mono, Poly};
     use base::differentiable::T;
+    use base::mono::Mono;
+    use base::poly::{Boundary, Poly};
     use theory::*;
     use theory::{bool::Bool, int::Int, real::Real, word::Word};
 

@@ -1,7 +1,8 @@
-//! Tests for boundaries: polynomials of `⊗`-monomials under `⊕` and `⊗`.
+//! Tests for polynomials: sums of `⊗`-monomials under `⊕`.
 
-use base::boundary::{Mono, Poly};
 use base::mono;
+use base::mono::Mono;
+use base::poly::Poly;
 
 /// A monomial over single-character objects: `mono("xy")` is `x ⊗ y`.
 fn mono(word: &str) -> Mono<char> {
@@ -15,41 +16,17 @@ fn poly(words: &[&str]) -> Poly<char> {
 }
 
 #[test]
-fn boundaries() {
-    // ⊗ of monomials is concatenation, with the unit I
+fn a_product_is_a_sum_of_one_variant() {
     let xy = Mono::from_iter(['x']) * Mono::from_iter(['y']);
     assert_eq!(
-        Poly::from(xy.clone()),
+        Poly::from(xy),
         Poly::from_iter([Mono::from_iter(['x', 'y'])])
     );
-    assert_eq!(xy.clone() * Mono::unit(), xy);
-
-    // operator syntax: x * y = xy
-    assert_eq!(
-        Mono::from_iter(['x']) * Mono::from_iter(['y']),
-        Mono::from_iter(['x', 'y'])
-    );
-}
-
-#[test]
-fn mono_macro_works_like_vec() {
-    // the empty form is the unit I
-    assert_eq!(mono![], Mono::<char>::unit());
-    // a list of base types is their product, in order, trailing comma allowed
-    assert_eq!(mono!['x', 'y', 'z'], mono("xyz"));
-    assert_eq!(mono!['x', 'y',], mono("xy"));
-    // the repeat form is the product of n copies
-    assert_eq!(mono!['x'; 3], mono("xxx"));
-    assert_eq!(mono!['x'; 0], Mono::unit());
 }
 
 #[test]
 fn map_applies_to_each_base_type_in_order() {
-    // on a monomial, each base type is mapped, in order
-    assert_eq!(mono("xyz").map(|c| c.to_ascii_uppercase()), mono("XYZ"));
-    assert_eq!(Mono::<char>::unit().map(|c| c as u32), Mono::unit());
-
-    // on a polynomial, each variant is mapped, keeping the sum's shape
+    // each variant is mapped, keeping the sum's shape
     assert_eq!(
         poly(&["xy", "", "z"]).map(|c| c.to_ascii_uppercase()),
         poly(&["XY", "", "Z"])
@@ -59,19 +36,6 @@ fn map_applies_to_each_base_type_in_order() {
     // with `From`, it converts the base types
     let p: Poly<u32> = poly(&["ab"]).map(u32::from);
     assert_eq!(p, Poly::from(mono!['a' as u32, 'b' as u32]));
-}
-
-#[test]
-fn concatenation_of_monomials() {
-    // ⊗ of two monomials is a monomial: its word is the first word followed
-    // by the second
-    let (m, n) = (mono("xy"), mono("zwv"));
-    let mn = m.clone() * n.clone();
-    assert_eq!(mn, mono("xyzwv"));
-    assert_eq!(
-        mn.iter().collect::<Vec<_>>(),
-        m.iter().chain(n.iter()).collect::<Vec<_>>()
-    );
 }
 
 #[test]
@@ -91,16 +55,7 @@ fn addition_of_polynomials() {
 }
 
 #[test]
-fn unit_on_both_sides() {
-    // I is the unit of ⊗ on both sides
-    let m = mono("xy");
-    assert_eq!(Mono::unit() * m.clone(), m);
-    assert_eq!(m.clone() * Mono::unit(), m);
-
-    // the empty word is I, and I ⊗ I = I
-    assert_eq!(mono(""), Mono::unit());
-    assert_eq!(Mono::unit() * mono(""), Mono::unit());
-
+fn unit() {
     // the sum of the empty word alone is I
     assert_eq!(poly(&[""]), Poly::unit());
 }
@@ -122,9 +77,6 @@ fn zero_on_both_sides() {
 fn associativity() {
     let (p, q, r) = (poly(&["a", "b"]), poly(&["c", "d"]), poly(&["e", "f"]));
     assert_eq!((p.clone() + q.clone()) + r.clone(), p + (q + r));
-
-    let (x, y, z) = (mono("ab"), mono("c"), mono("de"));
-    assert_eq!((x.clone() * y.clone()) * z.clone(), x * (y * z));
 }
 
 #[test]
@@ -134,9 +86,6 @@ fn equality_is_structural() {
 
     // ⊕ does not commute: the order of the alternatives is tracked
     assert_ne!(poly(&["x"]) + poly(&["y"]), poly(&["y"]) + poly(&["x"]));
-
-    // nor does ⊗: words are ordered
-    assert_ne!(mono("x") * mono("y"), mono("y") * mono("x"));
 
     // the impossible boundary 0 is not the empty boundary I
     assert_ne!(Poly::<char>::zero(), Poly::unit());
@@ -156,16 +105,6 @@ fn collecting_nothing() {
 
 #[test]
 fn iteration_preserves_order() {
-    // a monomial iterates over its word in order, by reference or by value
-    let m = mono("xyz");
-    assert_eq!(m.iter().collect::<String>(), "xyz");
-    let mut word = String::new();
-    for g in &m {
-        word.push(*g);
-    }
-    assert_eq!(word, "xyz");
-    assert_eq!(m.clone().into_iter().collect::<Mono<char>>(), m);
-
     // a polynomial iterates over its summands in order, unit monomials
     // included
     let p = poly(&["xy", "", "z"]);
@@ -181,35 +120,6 @@ fn iteration_preserves_order() {
     // 0 has no summands, I has one
     assert_eq!(Poly::<char>::zero().iter().count(), 0);
     assert_eq!(Poly::<char>::unit().iter().count(), 1);
-}
-
-#[test]
-fn products_fold_with_tensor() {
-    // a product of base types is their tuple, in order
-    assert_eq!("xyz".chars().product::<Mono<char>>(), mono("xyz"));
-
-    // a product of monomials is their ⊗, in order
-    let (x, y, z) = (mono("x"), mono("yw"), mono("z"));
-    assert_eq!(
-        [x.clone(), y.clone(), z.clone()]
-            .into_iter()
-            .product::<Mono<char>>(),
-        x.clone() * y.clone() * z.clone()
-    );
-    assert_ne!(
-        [y.clone(), x.clone()].into_iter().product::<Mono<char>>(),
-        [x, y].into_iter().product::<Mono<char>>()
-    );
-
-    // the empty product is I, from base types and from monomials alike
-    assert_eq!(
-        std::iter::empty::<char>().product::<Mono<char>>(),
-        Mono::unit()
-    );
-    assert_eq!(
-        std::iter::empty::<Mono<char>>().product::<Mono<char>>(),
-        Mono::unit()
-    );
 }
 
 #[test]
@@ -256,7 +166,6 @@ fn sums_fold_with_plus() {
 fn display() {
     assert_eq!(Poly::<char>::zero().to_string(), "0");
     assert_eq!(Poly::<char>::unit().to_string(), "I");
-    assert_eq!(Mono::<char>::unit().to_string(), "I");
     assert_eq!(Poly::from(mono("xy")).to_string(), "x ⊗ y");
     assert_eq!(poly(&["xz", "yz"]).to_string(), "(x ⊗ z) ⊕ (y ⊗ z)");
     // the unit monomial is printed also as a summand
@@ -264,26 +173,13 @@ fn display() {
 }
 
 #[test]
-fn display_of_products() {
-    // a single base type is printed alone, without ⊗
-    assert_eq!(mono("x").to_string(), "x");
-
-    // a monomial prints its whole word, in order, repeats included, and
-    // without parentheses
-    assert_eq!(mono("xy").to_string(), "x ⊗ y");
-    assert_eq!(mono("xyz").to_string(), "x ⊗ y ⊗ z");
-    assert_eq!(mono("zyx").to_string(), "z ⊗ y ⊗ x");
-    assert_eq!(mono("xxyx").to_string(), "x ⊗ x ⊗ y ⊗ x");
-
+fn display_of_a_single_product() {
     // a monomial and its injection into polynomials print the same: the only
     // summand is not put in parentheses
     let m = mono("uvw");
     assert_eq!(Poly::from(m.clone()).to_string(), m.to_string());
     assert_eq!(poly(&["uvw"]).to_string(), "u ⊗ v ⊗ w");
     assert_eq!(poly(&["u"]).to_string(), "u");
-
-    // ⊗ prints as joining the words, with no parentheses
-    assert_eq!((mono("xy") * mono("zw")).to_string(), "x ⊗ y ⊗ z ⊗ w");
 }
 
 #[test]
@@ -351,7 +247,6 @@ fn display_of_sums_of_products() {
 fn display_uses_display_of_base_types() {
     // base types print with their own Display, here multi-letter names
     let pair: Mono<&str> = Mono::from_iter(["Real", "Real"]);
-    assert_eq!(pair.to_string(), "Real ⊗ Real");
     assert_eq!(Poly::from(pair.clone()).to_string(), "Real ⊗ Real");
 
     let p: Poly<&str> = [
@@ -370,9 +265,6 @@ fn display_uses_display_of_base_types() {
 
 #[test]
 fn the_units_and_zero_are_told_apart() {
-    assert!(Mono::<char>::unit().is_unit() && mono("").is_unit());
-    assert!(!mono("x").is_unit());
-
     let (unit, zero) = (Poly::<char>::unit(), Poly::<char>::zero());
     assert!(unit.is_unit() && !unit.is_zero());
     assert!(zero.is_zero() && !zero.is_unit());
@@ -383,8 +275,6 @@ fn the_units_and_zero_are_told_apart() {
 
 #[test]
 fn as_slice_borrows_in_order() {
-    assert_eq!(mono("xyz").as_slice(), ['x', 'y', 'z']);
-    assert_eq!(Mono::<char>::unit().as_slice(), [] as [char; 0]);
     let p = poly(&["xy", "z"]);
     assert_eq!(p.as_slice(), [mono("xy"), mono("z")]);
     assert!(Poly::<char>::zero().as_slice().is_empty());

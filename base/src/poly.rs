@@ -1,5 +1,5 @@
-//! Boundaries: the types of inputs and outputs (the domain and codomain)
-//! of morphism-like objects.
+//! Polynomials and boundaries: the types of inputs and outputs (the domain
+//! and codomain) of morphism-like objects.
 //!
 //! The boundary of a morphism is its domain and codomain. We represent the
 //! domain and codomain as *polynomials over types*. "Polynomial" is meant
@@ -11,7 +11,7 @@
 //! constructors and the type units. The constructors are
 //!
 //! - `⊗`, the product: a value of `x ⊗ y` is a value of `x` *and* a value of
-//!   `y`, i.e., the tuple `(x, y)`;
+//!   `y`, i.e., the tuple `(x, y)` (see [monomials](mod@crate::mono));
 //! - `⊕`, the sum: a value of `x ⊕ y` is a value of `x` *or* a value of `y`,
 //!   i.e., the variant, like `enum { A(x), B(y) }`.
 //!
@@ -40,101 +40,16 @@
 //! Types that are isomorphic but not structurally equal are different: `x ⊕ y`
 //! is not `y ⊕ x`, `x ⊗ y` is not `y ⊗ x`, and `I ⊕ I` is not `I`.
 
-/// A product type: the tuple of a word of base types, `g₁ ⊗ … ⊗ gₙ`. A value
-/// has one component of each base type, in order, all at once; the
-/// components are positional, as in an anonymous tuple. The empty word is
-/// the unit type `I`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mono<G>(Vec<G>);
+use crate::mono::Mono;
 
 /// A polynomial type: a sum of product types, `m₁ ⊕ … ⊕ mₖ`. A value is a
 /// value of exactly one of the summands. This is like a
 /// Rust enum whose variants are tuples, except that the variants are
 /// anonymous and told apart by position, so their order is part of the type
-/// (see *Equality* in the [module documentation](crate::boundary)). The
+/// (see *Equality* in the [module documentation](crate::poly)). The
 /// empty sum is the empty type `0`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Poly<G>(Vec<Mono<G>>);
-
-impl<G> Mono<G> {
-    /// The unit type `I`: the empty tuple. It has exactly one value, and it
-    /// is the unit of `⊗`.
-    pub fn unit() -> Self {
-        Self(Vec::new())
-    }
-
-    /// Whether it is the unit type `I`: the empty tuple, of no base types. A
-    /// product type is never the empty type `0`, so it has no `is_zero`.
-    pub fn is_unit(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// The base types of the tuple, in order.
-    pub fn iter(&self) -> std::slice::Iter<'_, G> {
-        self.0.iter()
-    }
-
-    /// The base types of the tuple, in order, as a slice: so that a tuple of
-    /// a given length can be matched by a slice pattern, as `[x, y]`.
-    pub fn as_slice(&self) -> &[G] {
-        &self.0
-    }
-
-    /// The tuple type with `f` applied to each base type, in order. With
-    /// `f = H::from`, this converts the base types, which a `From` impl
-    /// between monomials cannot do, as it would overlap with `From<T> for T`.
-    pub fn map<H>(self, f: impl FnMut(G) -> H) -> Mono<H> {
-        Mono(self.0.into_iter().map(f).collect())
-    }
-}
-
-impl<G> IntoIterator for Mono<G> {
-    type Item = G;
-    type IntoIter = std::vec::IntoIter<G>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl<'a, G> IntoIterator for &'a Mono<G> {
-    type Item = &'a G;
-    type IntoIter = std::slice::Iter<'a, G>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
-    }
-}
-
-/// A word of base types is the tuple type of them, in order.
-impl<G> FromIterator<G> for Mono<G> {
-    fn from_iter<I: IntoIterator<Item = G>>(word: I) -> Self {
-        Self(word.into_iter().collect())
-    }
-}
-
-/// Creates a [`Mono`] from its base types, with the same forms as [`vec!`]:
-///
-/// - `mono![]` is the unit type `I`;
-/// - `mono![x, y, z]` is the tuple type `x ⊗ y ⊗ z`, in order;
-/// - `mono![x; n]` is the tuple type `x ⊗ … ⊗ x` of `n` copies of `x`,
-///   which must implement [`Clone`].
-#[macro_export]
-macro_rules! mono {
-    () => {
-        $crate::boundary::Mono::unit()
-    };
-    ($elem:expr; $n:expr) => {
-        <$crate::boundary::Mono<_> as ::core::iter::FromIterator<_>>::from_iter(
-            ::std::vec![$elem; $n],
-        )
-    };
-    ($($x:expr),+ $(,)?) => {
-        <$crate::boundary::Mono<_> as ::core::iter::FromIterator<_>>::from_iter(
-            [$($x),+],
-        )
-    };
-}
 
 /// A product type is a sum type with a single variant.
 impl<G> From<Mono<G>> for Poly<G> {
@@ -169,17 +84,6 @@ impl<G> FromIterator<Mono<G>> for Poly<G> {
     }
 }
 
-impl<G> std::ops::Mul for Mono<G> {
-    type Output = Mono<G>;
-
-    /// `⊗` of tuple types: the tuple type with the components of `self`
-    /// followed by those of `other`.
-    fn mul(mut self, other: Self) -> Mono<G> {
-        self.0.extend(other.0);
-        self
-    }
-}
-
 impl<G> std::ops::Add for Mono<G> {
     type Output = Poly<G>;
 
@@ -211,9 +115,7 @@ impl<G> Poly<G> {
     pub fn is_unit(&self) -> bool {
         matches!(self.0.as_slice(), [m] if m.is_unit())
     }
-}
 
-impl<G> Poly<G> {
     /// The variants of the sum, each a product type, in order.
     pub fn iter(&self) -> std::slice::Iter<'_, Mono<G>> {
         self.0.iter()
@@ -284,32 +186,17 @@ impl<G> std::ops::Add for Poly<G> {
 //     }
 // }
 
-// The `Sum` and `Product` impls below fold with `⊕` and `⊗` from their
-// units, so that empty sums are `0` and empty products are `I`. Because
-// `G` is generic, a `Mono` or a `Poly` may itself be a base type, and then
-// more than one impl applies: name the base type of the result, as in
-// `.product::<Mono<Sort>>()`, rather than leaving it as `Mono<_>`.
-
-/// `⊗` of base types: their tuple type, in order. The empty product is `I`.
-impl<G> std::iter::Product<G> for Mono<G> {
-    fn product<I: Iterator<Item = G>>(factors: I) -> Self {
-        Self(factors.collect())
-    }
-}
-
-/// `⊗` of tuple types: the tuple type with their components concatenated,
-/// in order. The empty product is `I`.
-impl<G> std::iter::Product for Mono<G> {
-    fn product<I: Iterator<Item = Self>>(factors: I) -> Self {
-        Self(factors.flat_map(|m| m.0).collect())
-    }
-}
+// The `Sum` impls below fold with `⊕` from its unit, so that empty sums are
+// `0`. Because `G` is generic, a `Mono` or a `Poly` may itself be a base
+// type, and then more than one impl applies: name the base type of the
+// result, as in `.sum::<Poly<Sort>>()`, rather than leaving it as
+// `Poly<_>`.
 
 /// `⊕` of base types: the sum type with one variant for each, a tuple of
 /// that base type alone, in order. The empty sum is `0`.
 impl<G> std::iter::Sum<G> for Poly<G> {
     fn sum<I: Iterator<Item = G>>(summands: I) -> Self {
-        Self(summands.map(|g| Mono(vec![g])).collect())
+        Self(summands.map(|g| std::iter::once(g).collect()).collect())
     }
 }
 
@@ -326,23 +213,6 @@ impl<G> std::iter::Sum<Mono<G>> for Poly<G> {
 impl<G> std::iter::Sum for Poly<G> {
     fn sum<I: Iterator<Item = Self>>(summands: I) -> Self {
         Self(summands.flat_map(|p| p.0).collect())
-    }
-}
-
-/// Prints the base types joined by `⊗`, or `I` for the unit type.
-/// A product type is the Python tuple of its base types, in order: `x ⊗ y`
-/// is `(x, y)`, and the unit `I` the empty tuple `()`.
-#[cfg(feature = "pyo3")]
-impl<'py, G> pyo3::IntoPyObject<'py> for Mono<G>
-where
-    G: pyo3::IntoPyObject<'py>,
-{
-    type Target = pyo3::types::PyTuple;
-    type Output = pyo3::Bound<'py, pyo3::types::PyTuple>;
-    type Error = pyo3::PyErr;
-
-    fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
-        pyo3::types::PyTuple::new(py, self.0)
     }
 }
 
@@ -365,21 +235,6 @@ where
     }
 }
 
-impl<G: std::fmt::Display> std::fmt::Display for Mono<G> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.0.is_empty() {
-            return f.write_str("I");
-        }
-        for (i, g) in self.iter().enumerate() {
-            if i > 0 {
-                f.write_str(" ⊗ ")?;
-            }
-            write!(f, "{g}")?;
-        }
-        Ok(())
-    }
-}
-
 /// Prints the variants joined by `⊕`, or `0` for the empty type. Among two
 /// or more variants, those of two or more base types are put in parentheses
 /// (`(x ⊗ y) ⊕ z`); a single variant is printed as a [`Mono`] (`x ⊗ y`).
@@ -393,7 +248,7 @@ impl<G: std::fmt::Display> std::fmt::Display for Poly<G> {
                     if i > 0 {
                         f.write_str(" ⊕ ")?;
                     }
-                    if m.0.len() > 1 {
+                    if m.as_slice().len() > 1 {
                         write!(f, "({m})")?;
                     } else {
                         write!(f, "{m}")?;
@@ -412,7 +267,7 @@ impl<G: std::fmt::Display> std::fmt::Display for Poly<G> {
 /// construction. Type-checking is checking equality of types: an
 /// application is well-formed iff its boundary equals the morphism's,
 /// structurally (see *Equality* in the
-/// [module documentation](crate::boundary)).
+/// [module documentation](crate::poly)).
 ///
 /// `dom` and `cod` return by value on purpose: the boundary is computed
 /// from the morphism on demand, so implementors need not store it.
