@@ -16,9 +16,11 @@ cols])`, `word.Word(width, [rows, cols])`, `event.Event()`, a
 new event, each its own sort, and `enum.Enum("idle", "busy")`, a new enumeration of
 the members of these names, each its own sort too, which gives its members, the
 operations `enum.Member`, as its attributes, `e.idle`, and by their names, `e["idle"]`) and its
-operations, each built from the parameters its sorts do not determine, then its domain,
-a single sort bare and several as a list, and optionally its codomain, which must
-agree (`real.Add([x, y])`, `word.Extract(i, j, x)`); an operation that reads nothing is
+operations, and `random` holds the probability distributions, which read their
+parameters as reals (`random.Bernoulli(p)`, `random.Exponential(rate)`,
+`random.Poisson(rate)`). Each operation is built from the parameters its sorts do not
+determine, then its domain, a single sort bare and several as a list, and optionally its
+codomain, which must agree (`real.Add([x, y])`, `word.Extract(i, j, x)`); an operation that reads nothing is
 built from its codomain (`real.Zero(x)`, `Havoc(x)`, `enum.Member("idle", e)`), except `zero.Zero()`, whose
 codomain, the singleton sort, carries no information. Its getters `dom` and `cod` give
 the sorts of its domain and codomain as tuples, `(x,)` for one and `()` for none, and
@@ -52,6 +54,7 @@ bool: ModuleType
 word: ModuleType
 event: ModuleType
 enum: ModuleType
+random: ModuleType
 
 
 class Havoc:

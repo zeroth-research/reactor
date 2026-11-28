@@ -16,7 +16,9 @@ are split by *operation family* (the sort picks the class):
 The operations are those of the namespace of the operands' sort, ``reactor.real``,
 ``.int``, ``.bool``, ``.word``, ``.enum`` or ``.event``, built from the operands' sorts,
 their domain: ``x + y`` on ``Real([2, 3])`` builds ``real.Add([Real([2, 3]), Real([2, 3])])``, and writes the sort of
-its codomain.
+its codomain. The distributions of ``reactor.random`` are functions: ``bernoulli(p)`` samples
+a ``BExpr`` from the probabilities of an ``RExpr``, ``exponential(rate)`` an ``RExpr`` from
+its rates, and ``poisson(rate)`` an ``IExpr`` from its rates.
 
 An ``Expr`` itself is a pure handle — it stores its wire, the ``next`` wire (for a
 variable), and, for a constant, its tensor ``value``. It does **not** hold the term: terms
@@ -74,6 +76,7 @@ from .word import unsigned as _wu
 from . import zero as _zz
 from . import enum as _en
 from . import event as _ev
+from . import random as _rd
 from .reactor import Term, Wire, Var
 
 __all__ = [
@@ -96,6 +99,9 @@ __all__ = [
     "relu",
     "argmax",
     "recv",
+    "bernoulli",
+    "exponential",
+    "poisson",
     "Havoc",
 ]
 
@@ -983,3 +989,37 @@ def argmax(e: Expr) -> Expr:
             return e._unary(_ii.Argmax(e.dtype))
         case _:
             raise TypeError(f"argmax() needs a Real or Int operand, got {e.dtype}")
+
+
+def bernoulli(p) -> "BExpr":
+    """A boolean matrix of the shape of `p`, each entry sampled independently, true with
+    the probability of its entry of `p`, a plain real; a raw `p`, a number, a list or a
+    tensor, is a real constant, of its own shape."""
+    if not isinstance(p, Expr):
+        p = expr(p, sort=Real)
+    if not isinstance(p, RExpr):
+        raise TypeError(f"bernoulli() needs a Real operand, got {p!r}")
+    return p._unary(_rd.Bernoulli(p.dtype))
+
+
+def exponential(rate) -> "RExpr":
+    """A real matrix of the shape of `rate`, each entry sampled independently from the
+    exponential distribution of its entry of `rate`, a plain real, of mean ``1 / rate``; a
+    raw `rate`, a number, a list or a tensor, is a real constant, of its own shape."""
+    if not isinstance(rate, Expr):
+        rate = expr(rate, sort=Real)
+    if not isinstance(rate, RExpr):
+        raise TypeError(f"exponential() needs a Real operand, got {rate!r}")
+    return rate._unary(_rd.Exponential(rate.dtype))
+
+
+def poisson(rate) -> "IExpr":
+    """An integer matrix of the shape of `rate`, each entry sampled independently from the
+    Poisson distribution of its entry of `rate`, a plain real: the number of events in a
+    unit of time, of mean `rate`; a raw `rate`, a number, a list or a tensor, is a real
+    constant, of its own shape."""
+    if not isinstance(rate, Expr):
+        rate = expr(rate, sort=Real)
+    if not isinstance(rate, RExpr):
+        raise TypeError(f"poisson() needs a Real operand, got {rate!r}")
+    return rate._unary(_rd.Poisson(rate.dtype))
