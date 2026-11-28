@@ -260,22 +260,37 @@ impl<G: std::fmt::Display> std::fmt::Display for Poly<G> {
     }
 }
 
-/// The boundary of a morphism: the type of its inputs,
-/// [`dom`](Self::dom), and the type of its outputs, [`cod`](Self::cod), both
-/// polynomials over the base types `G` (for a theory's operations, its
-/// sorts). Boundaries are total: an ill-formed morphism does not exist, by
-/// construction. Type-checking is checking equality of types: an
-/// application is well-formed iff its boundary equals the morphism's,
-/// structurally (see *Equality* in the
+/// The boundary of a morphism: its domain, [`dom`](Self::dom), and its
+/// codomain, [`cod`](Self::cod), both polynomials over the base types `G`,
+/// compared structurally when type-checking (see *Equality* in the
 /// [module documentation](crate::poly)).
+///
+/// When both sides are a single tuple, implement the
+/// [monomial boundary](crate::mono::Boundary) instead: this one then
+/// follows by a blanket implementation, of a single variant on either side.
 ///
 /// `dom` and `cod` return by value on purpose: the boundary is computed
 /// from the morphism on demand, so implementors need not store it.
-/// Caching should be implemented only if this becomes a critical path.
 pub trait Boundary<G> {
     /// The domain: the type of the morphism's inputs.
     fn dom(&self) -> Poly<G>;
 
     /// The codomain: the type of the morphism's outputs.
     fn cod(&self) -> Poly<G>;
+}
+
+/// A [monomial boundary](crate::mono::Boundary) is the polynomial boundary
+/// of a single variant on either side.
+///
+/// A type with a polynomial boundary of several variants, or of none,
+/// implements [`Boundary`] directly instead, which coherence allows as long
+/// as it does not also implement the monomial one.
+impl<G, B: crate::mono::Boundary<G>> Boundary<G> for B {
+    fn dom(&self) -> Poly<G> {
+        crate::mono::Boundary::dom(self).into()
+    }
+
+    fn cod(&self) -> Poly<G> {
+        crate::mono::Boundary::cod(self).into()
+    }
 }
