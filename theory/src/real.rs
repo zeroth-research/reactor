@@ -38,8 +38,7 @@ use super::bool::Bool;
 use crate::Matrix;
 use base::differentiable::Differentiable;
 use base::mono;
-use base::mono::Mono;
-use base::poly::{Boundary, Poly};
+use base::mono::{Boundary, Mono};
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
@@ -784,7 +783,7 @@ pub enum NRA<T> {
 }
 
 impl<T: Matrix> Boundary<Reals> for NRA<T> {
-    fn dom(&self) -> Poly<Reals> {
+    fn dom(&self) -> Mono<Reals> {
         match self {
             NRA::Num(op) => Boundary::dom(op).map(Reals::from),
             NRA::Scale(op) => Boundary::dom(op).map(Reals::from),
@@ -814,7 +813,7 @@ impl<T: Matrix> Boundary<Reals> for NRA<T> {
         }
     }
 
-    fn cod(&self) -> Poly<Reals> {
+    fn cod(&self) -> Mono<Reals> {
         match self {
             NRA::Num(op) => Boundary::cod(op).map(Reals::from),
             NRA::Scale(op) => Boundary::cod(op).map(Reals::from),
@@ -845,7 +844,7 @@ impl<T: Matrix> Boundary<Reals> for NRA<T> {
     }
 }
 impl<T: Matrix> Boundary<Reals> for LRA<T> {
-    fn dom(&self) -> Poly<Reals> {
+    fn dom(&self) -> Mono<Reals> {
         match self {
             LRA::Num(op) => Boundary::dom(op).map(Reals::from),
             LRA::Scale(op) => Boundary::dom(op).map(Reals::from),
@@ -872,7 +871,7 @@ impl<T: Matrix> Boundary<Reals> for LRA<T> {
         }
     }
 
-    fn cod(&self) -> Poly<Reals> {
+    fn cod(&self) -> Mono<Reals> {
         match self {
             LRA::Num(op) => Boundary::cod(op).map(Reals::from),
             LRA::Scale(op) => Boundary::cod(op).map(Reals::from),
@@ -901,253 +900,253 @@ impl<T: Matrix> Boundary<Reals> for LRA<T> {
 }
 
 impl<T: Matrix> Boundary<Real> for Num<T> {
-    fn dom(&self) -> Poly<Real> {
-        Num::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        Num::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        Num::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        Num::cod(self)
     }
 }
 
 /// The product with `C` of shape `[m, n]` maps `[m, n]` matrices to `[m, n]`
 /// matrices.
 impl<T: Matrix> Boundary<Real> for Scale<T> {
-    fn dom(&self) -> Poly<Real> {
-        Scale::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        Scale::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        Scale::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        Scale::cod(self)
     }
 }
 
 impl Boundary<Real> for Add {
-    fn dom(&self) -> Poly<Real> {
-        Add::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        Add::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        Add::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        Add::cod(self)
     }
 }
 
 impl Boundary<Real> for Sub {
-    fn dom(&self) -> Poly<Real> {
-        Sub::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        Sub::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        Sub::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        Sub::cod(self)
     }
 }
 
 /// Takes matrices of degrees `p` and `q` to one of degree `p + q`.
 impl Boundary<Real> for Mul {
-    fn dom(&self) -> Poly<Real> {
-        Mul::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        Mul::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        Mul::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        Mul::cod(self)
     }
 }
 
 /// Takes matrices of degrees `p` and `q` to one of degree `p - q`.
 impl Boundary<Real> for Div {
-    fn dom(&self) -> Poly<Real> {
-        Div::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        Div::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        Div::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        Div::cod(self)
     }
 }
 
 /// With `A` of shape `[m, n]`, the map takes `x` of shape `[n, k]` to a
 /// matrix of shape `[m, k]`.
 impl<T: Matrix> Boundary<Real> for Linear<T> {
-    fn dom(&self) -> Poly<Real> {
-        Linear::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        Linear::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        Linear::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        Linear::cod(self)
     }
 }
 
 /// With `A` of shape `[m, n]` and `B` of shape `[m, k]`, the map takes `x`
 /// of shape `[n, k]` to a matrix of shape `[m, k]`.
 impl<T: Matrix> Boundary<Real> for Affine<T> {
-    fn dom(&self) -> Poly<Real> {
-        Affine::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        Affine::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        Affine::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        Affine::cod(self)
     }
 }
 
 impl Boundary<Real> for Zero {
-    fn dom(&self) -> Poly<Real> {
-        Zero::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        Zero::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        Zero::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        Zero::cod(self)
     }
 }
 
 impl Boundary<Real> for Neg {
-    fn dom(&self) -> Poly<Real> {
-        Neg::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        Neg::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        Neg::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        Neg::cod(self)
     }
 }
 
 impl Boundary<Real> for Abs {
-    fn dom(&self) -> Poly<Real> {
-        Abs::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        Abs::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        Abs::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        Abs::cod(self)
     }
 }
 
 impl Boundary<Real> for ReLU {
-    fn dom(&self) -> Poly<Real> {
-        ReLU::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        ReLU::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        ReLU::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        ReLU::cod(self)
     }
 }
 
 impl Boundary<Real> for Min {
-    fn dom(&self) -> Poly<Real> {
-        Min::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        Min::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        Min::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        Min::cod(self)
     }
 }
 
 impl Boundary<Real> for Max {
-    fn dom(&self) -> Poly<Real> {
-        Max::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        Max::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        Max::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        Max::cod(self)
     }
 }
 
 /// Takes a matrix of shape `[m, n]` to one of shape `[n, m]`.
 impl Boundary<Real> for Transpose {
-    fn dom(&self) -> Poly<Real> {
-        Transpose::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        Transpose::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        Transpose::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        Transpose::cod(self)
     }
 }
 
 /// Takes matrices of shapes `[m, n]` and `[n, k]`, and degrees `p` and `q`,
 /// to one of shape `[m, k]` and degree `p + q`.
 impl Boundary<Real> for MatMul {
-    fn dom(&self) -> Poly<Real> {
-        MatMul::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        MatMul::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        MatMul::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        MatMul::cod(self)
     }
 }
 
 impl Boundary<Reals> for Lt {
-    fn dom(&self) -> Poly<Reals> {
-        Lt::dom(self).into()
+    fn dom(&self) -> Mono<Reals> {
+        Lt::dom(self)
     }
 
-    fn cod(&self) -> Poly<Reals> {
-        Lt::cod(self).into()
+    fn cod(&self) -> Mono<Reals> {
+        Lt::cod(self)
     }
 }
 
 impl Boundary<Reals> for Le {
-    fn dom(&self) -> Poly<Reals> {
-        Le::dom(self).into()
+    fn dom(&self) -> Mono<Reals> {
+        Le::dom(self)
     }
 
-    fn cod(&self) -> Poly<Reals> {
-        Le::cod(self).into()
+    fn cod(&self) -> Mono<Reals> {
+        Le::cod(self)
     }
 }
 
 impl Boundary<Reals> for Gt {
-    fn dom(&self) -> Poly<Reals> {
-        Gt::dom(self).into()
+    fn dom(&self) -> Mono<Reals> {
+        Gt::dom(self)
     }
 
-    fn cod(&self) -> Poly<Reals> {
-        Gt::cod(self).into()
+    fn cod(&self) -> Mono<Reals> {
+        Gt::cod(self)
     }
 }
 
 impl Boundary<Reals> for Ge {
-    fn dom(&self) -> Poly<Reals> {
-        Ge::dom(self).into()
+    fn dom(&self) -> Mono<Reals> {
+        Ge::dom(self)
     }
 
-    fn cod(&self) -> Poly<Reals> {
-        Ge::cod(self).into()
+    fn cod(&self) -> Mono<Reals> {
+        Ge::cod(self)
     }
 }
 
 impl Boundary<Reals> for Eq {
-    fn dom(&self) -> Poly<Reals> {
-        Eq::dom(self).into()
+    fn dom(&self) -> Mono<Reals> {
+        Eq::dom(self)
     }
 
-    fn cod(&self) -> Poly<Reals> {
-        Eq::cod(self).into()
+    fn cod(&self) -> Mono<Reals> {
+        Eq::cod(self)
     }
 }
 
 impl Boundary<Reals> for Ne {
-    fn dom(&self) -> Poly<Reals> {
-        Ne::dom(self).into()
+    fn dom(&self) -> Mono<Reals> {
+        Ne::dom(self)
     }
 
-    fn cod(&self) -> Poly<Reals> {
-        Ne::cod(self).into()
+    fn cod(&self) -> Mono<Reals> {
+        Ne::cod(self)
     }
 }
 
 impl Boundary<Real> for Argmax {
-    fn dom(&self) -> Poly<Real> {
-        Argmax::dom(self).into()
+    fn dom(&self) -> Mono<Real> {
+        Argmax::dom(self)
     }
 
-    fn cod(&self) -> Poly<Real> {
-        Argmax::cod(self).into()
+    fn cod(&self) -> Mono<Real> {
+        Argmax::cod(self)
     }
 }
 
 impl Boundary<Reals> for Ite {
-    fn dom(&self) -> Poly<Reals> {
-        Ite::dom(self).into()
+    fn dom(&self) -> Mono<Reals> {
+        Ite::dom(self)
     }
 
-    fn cod(&self) -> Poly<Reals> {
-        Ite::cod(self).into()
+    fn cod(&self) -> Mono<Reals> {
+        Ite::cod(self)
     }
 }
 
@@ -2304,12 +2303,12 @@ pub mod broadcast {
     }
 
     impl Boundary<Reals> for Ite {
-        fn dom(&self) -> Poly<Reals> {
-            Ite::dom(self).into()
+        fn dom(&self) -> Mono<Reals> {
+            Ite::dom(self)
         }
 
-        fn cod(&self) -> Poly<Reals> {
-            Ite::cod(self).into()
+        fn cod(&self) -> Mono<Reals> {
+            Ite::cod(self)
         }
     }
 

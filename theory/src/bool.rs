@@ -21,8 +21,7 @@ use crate::Matrix;
 use crate::zero::Real0;
 use base::differentiable::Differentiable;
 use base::mono;
-use base::mono::Mono;
-use base::poly::{Boundary, Poly};
+use base::mono::{Boundary, Mono};
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
@@ -243,7 +242,7 @@ pub enum Prop<T> {
 }
 
 impl<T: Matrix> Boundary<Bool> for Prop<T> {
-    fn dom(&self) -> Poly<Bool> {
+    fn dom(&self) -> Mono<Bool> {
         match self {
             Prop::Truth(op) => Boundary::dom(op),
             Prop::And(op) => Boundary::dom(op),
@@ -259,7 +258,7 @@ impl<T: Matrix> Boundary<Bool> for Prop<T> {
         }
     }
 
-    fn cod(&self) -> Poly<Bool> {
+    fn cod(&self) -> Mono<Bool> {
         match self {
             Prop::Truth(op) => Boundary::cod(op),
             Prop::And(op) => Boundary::cod(op),
@@ -277,82 +276,82 @@ impl<T: Matrix> Boundary<Bool> for Prop<T> {
 }
 
 impl<T: Matrix> Boundary<Bool> for Truth<T> {
-    fn dom(&self) -> Poly<Bool> {
-        Truth::dom(self).into()
+    fn dom(&self) -> Mono<Bool> {
+        Truth::dom(self)
     }
 
-    fn cod(&self) -> Poly<Bool> {
-        Truth::cod(self).into()
+    fn cod(&self) -> Mono<Bool> {
+        Truth::cod(self)
     }
 }
 
 impl Boundary<Bool> for And {
-    fn dom(&self) -> Poly<Bool> {
-        And::dom(self).into()
+    fn dom(&self) -> Mono<Bool> {
+        And::dom(self)
     }
 
-    fn cod(&self) -> Poly<Bool> {
-        And::cod(self).into()
+    fn cod(&self) -> Mono<Bool> {
+        And::cod(self)
     }
 }
 
 impl Boundary<Bool> for Or {
-    fn dom(&self) -> Poly<Bool> {
-        Or::dom(self).into()
+    fn dom(&self) -> Mono<Bool> {
+        Or::dom(self)
     }
 
-    fn cod(&self) -> Poly<Bool> {
-        Or::cod(self).into()
+    fn cod(&self) -> Mono<Bool> {
+        Or::cod(self)
     }
 }
 
 impl Boundary<Bool> for Xor {
-    fn dom(&self) -> Poly<Bool> {
-        Xor::dom(self).into()
+    fn dom(&self) -> Mono<Bool> {
+        Xor::dom(self)
     }
 
-    fn cod(&self) -> Poly<Bool> {
-        Xor::cod(self).into()
+    fn cod(&self) -> Mono<Bool> {
+        Xor::cod(self)
     }
 }
 
 impl Boundary<Bool> for Not {
-    fn dom(&self) -> Poly<Bool> {
-        Not::dom(self).into()
+    fn dom(&self) -> Mono<Bool> {
+        Not::dom(self)
     }
 
-    fn cod(&self) -> Poly<Bool> {
-        Not::cod(self).into()
+    fn cod(&self) -> Mono<Bool> {
+        Not::cod(self)
     }
 }
 
 impl Boundary<Bool> for Eq {
-    fn dom(&self) -> Poly<Bool> {
-        Eq::dom(self).into()
+    fn dom(&self) -> Mono<Bool> {
+        Eq::dom(self)
     }
 
-    fn cod(&self) -> Poly<Bool> {
-        Eq::cod(self).into()
+    fn cod(&self) -> Mono<Bool> {
+        Eq::cod(self)
     }
 }
 
 impl Boundary<Bool> for Ne {
-    fn dom(&self) -> Poly<Bool> {
-        Ne::dom(self).into()
+    fn dom(&self) -> Mono<Bool> {
+        Ne::dom(self)
     }
 
-    fn cod(&self) -> Poly<Bool> {
-        Ne::cod(self).into()
+    fn cod(&self) -> Mono<Bool> {
+        Ne::cod(self)
     }
 }
 
 impl Boundary<Bool> for Ite {
-    fn dom(&self) -> Poly<Bool> {
-        Ite::dom(self).into()
+    fn dom(&self) -> Mono<Bool> {
+        Ite::dom(self)
     }
 
-    fn cod(&self) -> Poly<Bool> {
-        Ite::cod(self).into()
+    fn cod(&self) -> Mono<Bool> {
+        Ite::cod(self)
     }
 }
 
@@ -763,12 +762,12 @@ pub mod broadcast {
     }
 
     impl Boundary<Bool> for Ite {
-        fn dom(&self) -> Poly<Bool> {
-            Ite::dom(self).into()
+        fn dom(&self) -> Mono<Bool> {
+            Ite::dom(self)
         }
 
-        fn cod(&self) -> Poly<Bool> {
-            Ite::cod(self).into()
+        fn cod(&self) -> Mono<Bool> {
+            Ite::cod(self)
         }
     }
 
@@ -908,12 +907,12 @@ pub mod reduce {
     }
 
     impl Boundary<Bool> for And {
-        fn dom(&self) -> Poly<Bool> {
-            And::dom(self).into()
+        fn dom(&self) -> Mono<Bool> {
+            And::dom(self)
         }
 
-        fn cod(&self) -> Poly<Bool> {
-            And::cod(self).into()
+        fn cod(&self) -> Mono<Bool> {
+            And::cod(self)
         }
     }
 
@@ -972,12 +971,12 @@ pub mod reduce {
     }
 
     impl Boundary<Bool> for Or {
-        fn dom(&self) -> Poly<Bool> {
-            Or::dom(self).into()
+        fn dom(&self) -> Mono<Bool> {
+            Or::dom(self)
         }
 
-        fn cod(&self) -> Poly<Bool> {
-            Or::cod(self).into()
+        fn cod(&self) -> Mono<Bool> {
+            Or::cod(self)
         }
     }
 
