@@ -300,3 +300,57 @@ fn a_sum_of_one_variant_is_that_product() {
     // and the conversions round-trip
     assert_eq!(Mono::try_from(Poly::from(mono("xyz"))), Ok(mono("xyz")));
 }
+
+/// An operation of a monomial boundary: it reads `n` copies of `x` and writes
+/// one `y`.
+struct Fold(usize);
+
+impl base::mono::Boundary<char> for Fold {
+    fn dom(&self) -> Mono<char> {
+        mono!['x'; self.0]
+    }
+
+    fn cod(&self) -> Mono<char> {
+        mono!['y']
+    }
+}
+
+/// An operation of a polynomial boundary of two variants, implemented
+/// directly next to the blanket implementation: it writes `x` or nothing.
+struct Guard;
+
+impl base::poly::Boundary<char> for Guard {
+    fn dom(&self) -> Poly<char> {
+        poly(&["x"])
+    }
+
+    fn cod(&self) -> Poly<char> {
+        poly(&["x", ""])
+    }
+}
+
+#[test]
+fn a_monomial_boundary_is_a_polynomial_boundary_of_one_variant() {
+    use base::poly::Boundary;
+    let f = Fold(2);
+    assert_eq!(f.dom(), poly(&["xx"]));
+    assert_eq!(f.cod(), poly(&["y"]));
+    assert_eq!(Fold(0).dom(), Poly::unit());
+    // and it agrees with the monomial boundary, injected
+    assert_eq!(f.dom(), Poly::from(base::mono::Boundary::dom(&f)));
+    assert_eq!(f.cod(), Poly::from(base::mono::Boundary::cod(&f)));
+}
+
+#[test]
+fn a_polynomial_boundary_is_implemented_directly() {
+    use base::poly::Boundary;
+    assert_eq!(Guard.dom(), poly(&["x"]));
+    assert_eq!(Guard.cod().to_string(), "x ⊕ I");
+}
+
+#[test]
+fn boundaries_are_dyn_compatible() {
+    let ops: [&dyn base::poly::Boundary<char>; 2] = [&Fold(1), &Guard];
+    let cods: Vec<String> = ops.iter().map(|op| op.cod().to_string()).collect();
+    assert_eq!(cods, ["y", "x ⊕ I"]);
+}
