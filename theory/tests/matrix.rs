@@ -2054,7 +2054,7 @@ mod with_dom {
     fn reads<S, B>(op: B, dom: impl IntoIterator<Item = S>)
     where
         S: Clone + PartialEq + std::fmt::Debug,
-        B: Boundary<S>,
+        B: Boundary<Gen = S>,
     {
         let expected: Poly<S> = dom.into_iter().collect::<Mono<S>>().into();
         assert_eq!(op.dom(), expected);
@@ -2202,7 +2202,7 @@ mod with_cod {
     fn writes<S, B>(op: B, cod: impl IntoIterator<Item = S>)
     where
         S: Clone + PartialEq + std::fmt::Debug,
-        B: Boundary<S>,
+        B: Boundary<Gen = S>,
     {
         let expected: Poly<S> = cod.into_iter().collect::<Mono<S>>().into();
         assert_eq!(op.cod(), expected);

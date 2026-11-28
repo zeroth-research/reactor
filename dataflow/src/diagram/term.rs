@@ -46,7 +46,7 @@ impl<T, S> Term<T, S> {
 
 impl<T, S> Term<T, S>
 where
-    T: Boundary<S>,
+    T: Boundary<Gen = S>,
     S: Clone + Eq + fmt::Debug,
 {
     /// Fails if the term reads a wire it also writes, or unless the sorts of

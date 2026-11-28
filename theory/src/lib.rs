@@ -85,6 +85,54 @@ The subsets hold sorts that are `Copy`, and so are `Copy` too; [`Any`] is
 only `Clone`, so that it may hold sorts that are not.
 */
 
+/// Implements the monomial [`Boundary`](base::mono::Boundary) of an
+/// operation, over the sorts `$gen`, by its inherent `dom` and `cod`:
+/// `impl_boundary!(And, Bool)`. An operation generic over `T` takes the bound
+/// of its inherent `dom` and `cod`: `impl_boundary!(Truth<T: Matrix>, Bool)`.
+///
+/// Without an inherent `dom` or `cod`, the call would resolve to the trait
+/// method itself, and recurse forever: that is denied, as an error.
+///
+/// An enum of operations, with its variants listed after `;`, takes the
+/// boundary of the operation it holds, its sorts converted into `$gen`:
+/// `impl_boundary!(Prop<T: Matrix>, Bool; Truth, And, Or)`. A variant left
+/// out, or one that does not exist, is an error of the match.
+///
+/// Defined before the modules, so that all of them see it.
+macro_rules! impl_boundary {
+    ($op:ident $(<$t:ident: $bound:path>)?, $gen:ty; $($variant:ident),+ $(,)?) => {
+        impl$(<$t: $bound>)? ::base::mono::Boundary for $op$(<$t>)? {
+            type Gen = $gen;
+
+            fn dom(&self) -> ::base::mono::Mono<$gen> {
+                match self {
+                    $(Self::$variant(op) => ::base::mono::Boundary::dom(op).map(::core::convert::Into::into),)+
+                }
+            }
+
+            fn cod(&self) -> ::base::mono::Mono<$gen> {
+                match self {
+                    $(Self::$variant(op) => ::base::mono::Boundary::cod(op).map(::core::convert::Into::into),)+
+                }
+            }
+        }
+    };
+    ($op:ident $(<$t:ident: $bound:path>)?, $gen:ty) => {
+        #[deny(unconditional_recursion)]
+        impl$(<$t: $bound>)? ::base::mono::Boundary for $op$(<$t>)? {
+            type Gen = $gen;
+
+            fn dom(&self) -> ::base::mono::Mono<$gen> {
+                $op::dom(self)
+            }
+
+            fn cod(&self) -> ::base::mono::Mono<$gen> {
+                $op::cod(self)
+            }
+        }
+    };
+}
+
 pub mod bool;
 pub mod event;
 pub mod int;
@@ -99,7 +147,7 @@ pub use matrix::Matrix;
 
 use self::{bool::Bool, event::Event, int::Int, real::Real, word::Word};
 use base::differentiable::Differentiable;
-use base::mono::{Boundary, Mono};
+use base::mono::Mono;
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::{exceptions::PyTypeError, prelude::*};
@@ -360,7 +408,7 @@ pub(crate) fn same_sort<S: Copy + PartialEq + fmt::Display, const N: usize>(
 #[cfg(feature = "pyo3")]
 pub(crate) fn check_cod<Op, S, C>(op: Result<Op, Error>, cod: Option<C>) -> Result<Op, Error>
 where
-    Op: Boundary<S>,
+    Op: base::mono::Boundary<Gen = S>,
     S: Clone + PartialEq + fmt::Display,
     C: Into<S> + fmt::Display,
 {
@@ -375,26 +423,6 @@ where
         }
     }
     Ok(op)
-}
-
-impl Boundary<Any> for Havoc {
-    fn dom(&self) -> Mono<Any> {
-        Havoc::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Any> {
-        Havoc::cod(self)
-    }
-}
-
-impl Boundary<Any> for Skip {
-    fn dom(&self) -> Mono<Any> {
-        Skip::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Any> {
-        Skip::cod(self)
-    }
 }
 
 impl Havoc {
@@ -451,6 +479,8 @@ impl Havoc {
     }
 }
 
+impl_boundary!(Havoc, Any);
+
 #[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
 impl Skip {
     /// Python builds it from the parameters that its boundary does not determine,
@@ -483,6 +513,8 @@ impl Skip {
         base::mono![self.sort.clone()]
     }
 }
+
+impl_boundary!(Skip, Any);
 
 /// The nondeterministic choice of a value of any sort.
 impl<T: Matrix> Combinatorial<Any> for Op<T> {
@@ -521,34 +553,9 @@ impl<T: Matrix> Differential<Any> for Op<T> {
     }
 }
 
-/// The boundary of each operation, lifted into the sorts of all theories.
-impl<T: Matrix> Boundary<Any> for Op<T> {
-    fn dom(&self) -> Mono<Any> {
-        match self {
-            Op::Real(op) => Boundary::dom(op).map(Any::from),
-            Op::Int(op) => Boundary::dom(op).map(Any::from),
-            Op::Bool(op) => Boundary::dom(op).map(Any::from),
-            Op::Word(op) => Boundary::dom(op).map(Any::from),
-            Op::Event(op) => Boundary::dom(op).map(Any::from),
-            Op::Havoc(op) => Boundary::dom(op),
-            Op::Skip(op) => Boundary::dom(op),
-            Op::Zero(op) => Boundary::dom(op).map(Any::from),
-        }
-    }
 
-    fn cod(&self) -> Mono<Any> {
-        match self {
-            Op::Real(op) => Boundary::cod(op).map(Any::from),
-            Op::Int(op) => Boundary::cod(op).map(Any::from),
-            Op::Bool(op) => Boundary::cod(op).map(Any::from),
-            Op::Word(op) => Boundary::cod(op).map(Any::from),
-            Op::Event(op) => Boundary::cod(op).map(Any::from),
-            Op::Havoc(op) => Boundary::cod(op),
-            Op::Skip(op) => Boundary::cod(op),
-            Op::Zero(op) => Boundary::cod(op).map(Any::from),
-        }
-    }
-}
+// The boundary of each operation, lifted into the sorts of all theories.
+impl_boundary!(Op<T: Matrix>, Any; Real, Int, Bool, Word, Event, Havoc, Skip, Zero);
 
 /// Extracts an operation from a Python object, trying each theory in turn
 /// through its own extraction: real, integer, boolean, bit-vector
@@ -720,19 +727,19 @@ impl From<Error> for pyo3::PyErr {
 /// The instructions of a theory that choose a value; as the other traits of
 /// the structural instructions, it carries their boundary, which the terms
 /// built of them check against their wires.
-pub trait Combinatorial<S>: base::poly::Boundary<S> {
+pub trait Combinatorial<S>: base::poly::Boundary<Gen = S> {
     /// The itype that chooses an element within the range: reading nothing,
     /// and writing one value of `range`.
     fn havoc(range: &S) -> Self;
 }
 
-pub trait Sequential<S>: base::poly::Boundary<S> {
+pub trait Sequential<S>: base::poly::Boundary<Gen = S> {
     /// The itype that copies a value within the range: reading one value of
     /// `range`, and writing one.
     fn skip(range: &S) -> Self;
 }
 
-pub trait Differential<S>: base::poly::Boundary<S> {
+pub trait Differential<S>: base::poly::Boundary<Gen = S> {
     /// The itype that indicates zero derivative: reading nothing, and writing
     /// one value of `range`.
     fn zero(range: &S) -> Self;

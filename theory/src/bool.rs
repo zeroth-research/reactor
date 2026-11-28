@@ -3,7 +3,7 @@
 
 Defines one type per operation on the sort [`Bool`] of boolean matrices. Every
 operation reads and writes boolean matrices, and carries enough
-information to compute its [`Boundary`]:
+information to compute its [`Boundary`](base::mono::Boundary):
 
 - [`Truth`] — a constant boolean matrix literal.
 - [`And`], [`Or`], [`Xor`] — pointwise conjunction, disjunction and
@@ -21,7 +21,7 @@ use crate::Matrix;
 use crate::zero::Real0;
 use base::differentiable::Differentiable;
 use base::mono;
-use base::mono::{Boundary, Mono};
+use base::mono::Mono;
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
@@ -130,6 +130,8 @@ impl<T: Matrix> Truth<T> {
         mono![Bool::new_unchecked(self.tensor.shape())]
     }
 }
+
+impl_boundary!(Truth<T: Matrix>, Bool);
 
 impl<T> Truth<T> {
     /// The tensor holding the constant.
@@ -241,119 +243,7 @@ pub enum Prop<T> {
     ReduceOr(reduce::Or),
 }
 
-impl<T: Matrix> Boundary<Bool> for Prop<T> {
-    fn dom(&self) -> Mono<Bool> {
-        match self {
-            Prop::Truth(op) => Boundary::dom(op),
-            Prop::And(op) => Boundary::dom(op),
-            Prop::Or(op) => Boundary::dom(op),
-            Prop::Xor(op) => Boundary::dom(op),
-            Prop::Not(op) => Boundary::dom(op),
-            Prop::Eq(op) => Boundary::dom(op),
-            Prop::Ne(op) => Boundary::dom(op),
-            Prop::Ite(op) => Boundary::dom(op),
-            Prop::BroadcastIte(op) => Boundary::dom(op),
-            Prop::ReduceAnd(op) => Boundary::dom(op),
-            Prop::ReduceOr(op) => Boundary::dom(op),
-        }
-    }
-
-    fn cod(&self) -> Mono<Bool> {
-        match self {
-            Prop::Truth(op) => Boundary::cod(op),
-            Prop::And(op) => Boundary::cod(op),
-            Prop::Or(op) => Boundary::cod(op),
-            Prop::Xor(op) => Boundary::cod(op),
-            Prop::Not(op) => Boundary::cod(op),
-            Prop::Eq(op) => Boundary::cod(op),
-            Prop::Ne(op) => Boundary::cod(op),
-            Prop::Ite(op) => Boundary::cod(op),
-            Prop::BroadcastIte(op) => Boundary::cod(op),
-            Prop::ReduceAnd(op) => Boundary::cod(op),
-            Prop::ReduceOr(op) => Boundary::cod(op),
-        }
-    }
-}
-
-impl<T: Matrix> Boundary<Bool> for Truth<T> {
-    fn dom(&self) -> Mono<Bool> {
-        Truth::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Bool> {
-        Truth::cod(self)
-    }
-}
-
-impl Boundary<Bool> for And {
-    fn dom(&self) -> Mono<Bool> {
-        And::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Bool> {
-        And::cod(self)
-    }
-}
-
-impl Boundary<Bool> for Or {
-    fn dom(&self) -> Mono<Bool> {
-        Or::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Bool> {
-        Or::cod(self)
-    }
-}
-
-impl Boundary<Bool> for Xor {
-    fn dom(&self) -> Mono<Bool> {
-        Xor::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Bool> {
-        Xor::cod(self)
-    }
-}
-
-impl Boundary<Bool> for Not {
-    fn dom(&self) -> Mono<Bool> {
-        Not::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Bool> {
-        Not::cod(self)
-    }
-}
-
-impl Boundary<Bool> for Eq {
-    fn dom(&self) -> Mono<Bool> {
-        Eq::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Bool> {
-        Eq::cod(self)
-    }
-}
-
-impl Boundary<Bool> for Ne {
-    fn dom(&self) -> Mono<Bool> {
-        Ne::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Bool> {
-        Ne::cod(self)
-    }
-}
-
-impl Boundary<Bool> for Ite {
-    fn dom(&self) -> Mono<Bool> {
-        Ite::dom(self)
-    }
-
-    fn cod(&self) -> Mono<Bool> {
-        Ite::cod(self)
-    }
-}
+impl_boundary!(Prop<T: Matrix>, Bool; Truth, And, Or, Xor, Not, Eq, Ne, Ite, BroadcastIte, ReduceAnd, ReduceOr);
 
 /// Extracts an operation of propositional logic from a Python object,
 /// trying each operation in turn: those carrying no data through their own
@@ -458,6 +348,8 @@ impl And {
     }
 }
 
+impl_boundary!(And, Bool);
+
 impl Or {
     /// The operation reading the boolean matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Bool; 2]) -> Result<Self, crate::Error> {
@@ -505,6 +397,8 @@ impl Or {
     }
 }
 
+impl_boundary!(Or, Bool);
+
 impl Xor {
     /// The operation reading the boolean matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Bool; 2]) -> Result<Self, crate::Error> {
@@ -551,6 +445,8 @@ impl Xor {
         mono![Bool::new_unchecked(self.shape)]
     }
 }
+
+impl_boundary!(Xor, Bool);
 
 impl Not {
     /// The operation reading the boolean matrix of `dom`.
@@ -599,6 +495,8 @@ impl Not {
     }
 }
 
+impl_boundary!(Not, Bool);
+
 impl Eq {
     /// The operation reading the boolean matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Bool; 2]) -> Result<Self, crate::Error> {
@@ -646,6 +544,8 @@ impl Eq {
     }
 }
 
+impl_boundary!(Eq, Bool);
+
 impl Ne {
     /// The operation reading the boolean matrices of `dom`; fails unless they are equal.
     pub fn with_dom(dom: [Bool; 2]) -> Result<Self, crate::Error> {
@@ -692,6 +592,8 @@ impl Ne {
         mono![Bool::new_unchecked(self.shape)]
     }
 }
+
+impl_boundary!(Ne, Bool);
 
 impl Ite {
     /// The operation reading the boolean matrices of `dom`; fails unless they are equal.
@@ -740,6 +642,8 @@ impl Ite {
     }
 }
 
+impl_boundary!(Ite, Bool);
+
 /// The operations of the theory that broadcast a scalar operand, of the
 /// shape `[1, 1]`, to the shape of the others; the others are in the parent
 /// module.
@@ -759,16 +663,6 @@ pub mod broadcast {
     )]
     pub struct Ite {
         shape: [usize; 2],
-    }
-
-    impl Boundary<Bool> for Ite {
-        fn dom(&self) -> Mono<Bool> {
-            Ite::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Bool> {
-            Ite::cod(self)
-        }
     }
 
     impl Ite {
@@ -829,6 +723,8 @@ pub mod broadcast {
             mono![Bool::new_unchecked(self.shape)]
         }
     }
+
+    impl_boundary!(Ite, Bool);
 }
 
 /// The operations of the theory that reduce a matrix along an axis to a
@@ -906,16 +802,6 @@ pub mod reduce {
         }
     }
 
-    impl Boundary<Bool> for And {
-        fn dom(&self) -> Mono<Bool> {
-            And::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Bool> {
-            And::cod(self)
-        }
-    }
-
     #[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
     impl And {
         /// Python builds it from its axis, which its boundary does not
@@ -956,6 +842,8 @@ pub mod reduce {
         }
     }
 
+    impl_boundary!(And, Bool);
+
     impl Or {
         /// The reduction along `axis` of the boolean matrix of `dom`;
         /// fails unless `axis` is 0 or 1. Its codomain does not
@@ -967,16 +855,6 @@ pub mod reduce {
                 shape: s.shape(),
                 axis,
             })
-        }
-    }
-
-    impl Boundary<Bool> for Or {
-        fn dom(&self) -> Mono<Bool> {
-            Or::dom(self)
-        }
-
-        fn cod(&self) -> Mono<Bool> {
-            Or::cod(self)
         }
     }
 
@@ -1019,4 +897,6 @@ pub mod reduce {
             self.axis
         }
     }
+
+    impl_boundary!(Or, Bool);
 }

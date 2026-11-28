@@ -415,7 +415,9 @@ impl Combinatorial<Sort> for SeqOps {
     }
 }
 
-impl Boundary<Sort> for SeqOps {
+impl Boundary for SeqOps {
+    type Gen = Sort;
+
     fn dom(&self) -> Poly<Sort> {
         self.0.dom()
     }
@@ -425,7 +427,9 @@ impl Boundary<Sort> for SeqOps {
     }
 }
 
-impl Boundary<Sort> for DifOps {
+impl Boundary for DifOps {
+    type Gen = Sort;
+
     fn dom(&self) -> Poly<Sort> {
         self.0.dom()
     }
