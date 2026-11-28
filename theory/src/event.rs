@@ -147,7 +147,9 @@ impl Xor {
     }
 }
 
-impl Boundary<Bools> for Xor {
+impl Boundary for Xor {
+    type Gen = Bools;
+
     fn dom(&self) -> Mono<Bools> {
         Xor::dom(self)
     }

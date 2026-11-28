@@ -543,7 +543,9 @@ pub enum BV<T> {
     UGe(unsigned::Ge),
 }
 
-impl<T: Matrix> Boundary<Words> for BV<T> {
+impl<T: Matrix> Boundary for BV<T> {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         match self {
             BV::Num(op) => Boundary::dom(op),
@@ -635,7 +637,9 @@ impl<T: Matrix> Boundary<Words> for BV<T> {
     }
 }
 
-impl<T: Matrix> Boundary<Words> for Num<T> {
+impl<T: Matrix> Boundary for Num<T> {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Num::dom(self)
     }
@@ -645,7 +649,9 @@ impl<T: Matrix> Boundary<Words> for Num<T> {
     }
 }
 
-impl Boundary<Words> for Concat {
+impl Boundary for Concat {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Concat::dom(self)
     }
@@ -655,7 +661,9 @@ impl Boundary<Words> for Concat {
     }
 }
 
-impl Boundary<Words> for Extract {
+impl Boundary for Extract {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Extract::dom(self)
     }
@@ -665,7 +673,9 @@ impl Boundary<Words> for Extract {
     }
 }
 
-impl Boundary<Words> for Repeat {
+impl Boundary for Repeat {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Repeat::dom(self)
     }
@@ -675,7 +685,9 @@ impl Boundary<Words> for Repeat {
     }
 }
 
-impl Boundary<Words> for Not {
+impl Boundary for Not {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Not::dom(self)
     }
@@ -685,7 +697,9 @@ impl Boundary<Words> for Not {
     }
 }
 
-impl Boundary<Words> for And {
+impl Boundary for And {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         And::dom(self)
     }
@@ -695,7 +709,9 @@ impl Boundary<Words> for And {
     }
 }
 
-impl Boundary<Words> for Or {
+impl Boundary for Or {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Or::dom(self)
     }
@@ -705,7 +721,9 @@ impl Boundary<Words> for Or {
     }
 }
 
-impl Boundary<Words> for Xor {
+impl Boundary for Xor {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Xor::dom(self)
     }
@@ -715,7 +733,9 @@ impl Boundary<Words> for Xor {
     }
 }
 
-impl Boundary<Words> for Nand {
+impl Boundary for Nand {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Nand::dom(self)
     }
@@ -725,7 +745,9 @@ impl Boundary<Words> for Nand {
     }
 }
 
-impl Boundary<Words> for Nor {
+impl Boundary for Nor {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Nor::dom(self)
     }
@@ -735,7 +757,9 @@ impl Boundary<Words> for Nor {
     }
 }
 
-impl Boundary<Words> for Xnor {
+impl Boundary for Xnor {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Xnor::dom(self)
     }
@@ -745,7 +769,9 @@ impl Boundary<Words> for Xnor {
     }
 }
 
-impl Boundary<Words> for Neg {
+impl Boundary for Neg {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Neg::dom(self)
     }
@@ -755,7 +781,9 @@ impl Boundary<Words> for Neg {
     }
 }
 
-impl Boundary<Words> for Add {
+impl Boundary for Add {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Add::dom(self)
     }
@@ -765,7 +793,9 @@ impl Boundary<Words> for Add {
     }
 }
 
-impl Boundary<Words> for Sub {
+impl Boundary for Sub {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Sub::dom(self)
     }
@@ -775,7 +805,9 @@ impl Boundary<Words> for Sub {
     }
 }
 
-impl Boundary<Words> for Mul {
+impl Boundary for Mul {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Mul::dom(self)
     }
@@ -785,7 +817,9 @@ impl Boundary<Words> for Mul {
     }
 }
 
-impl Boundary<Words> for Shl {
+impl Boundary for Shl {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Shl::dom(self)
     }
@@ -795,7 +829,9 @@ impl Boundary<Words> for Shl {
     }
 }
 
-impl Boundary<Words> for RotateLeft {
+impl Boundary for RotateLeft {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         RotateLeft::dom(self)
     }
@@ -805,7 +841,9 @@ impl Boundary<Words> for RotateLeft {
     }
 }
 
-impl Boundary<Words> for RotateRight {
+impl Boundary for RotateRight {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         RotateRight::dom(self)
     }
@@ -815,7 +853,9 @@ impl Boundary<Words> for RotateRight {
     }
 }
 
-impl Boundary<Words> for Eq {
+impl Boundary for Eq {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Eq::dom(self)
     }
@@ -825,7 +865,9 @@ impl Boundary<Words> for Eq {
     }
 }
 
-impl Boundary<Words> for Ne {
+impl Boundary for Ne {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Ne::dom(self)
     }
@@ -835,7 +877,9 @@ impl Boundary<Words> for Ne {
     }
 }
 
-impl Boundary<Words> for Ite {
+impl Boundary for Ite {
+    type Gen = Words;
+
     fn dom(&self) -> Mono<Words> {
         Ite::dom(self)
     }
@@ -1003,7 +1047,9 @@ pub mod signed {
         shape: [usize; 2],
     }
 
-    impl Boundary<Words> for Div {
+    impl Boundary for Div {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Div::dom(self)
         }
@@ -1013,7 +1059,9 @@ pub mod signed {
         }
     }
 
-    impl Boundary<Words> for Rem {
+    impl Boundary for Rem {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Rem::dom(self)
         }
@@ -1023,7 +1071,9 @@ pub mod signed {
         }
     }
 
-    impl Boundary<Words> for Mod {
+    impl Boundary for Mod {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Mod::dom(self)
         }
@@ -1033,7 +1083,9 @@ pub mod signed {
         }
     }
 
-    impl Boundary<Words> for Shr {
+    impl Boundary for Shr {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Shr::dom(self)
         }
@@ -1043,7 +1095,9 @@ pub mod signed {
         }
     }
 
-    impl Boundary<Words> for Extend {
+    impl Boundary for Extend {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Extend::dom(self)
         }
@@ -1053,7 +1107,9 @@ pub mod signed {
         }
     }
 
-    impl Boundary<Words> for Lt {
+    impl Boundary for Lt {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Lt::dom(self)
         }
@@ -1063,7 +1119,9 @@ pub mod signed {
         }
     }
 
-    impl Boundary<Words> for Le {
+    impl Boundary for Le {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Le::dom(self)
         }
@@ -1073,7 +1131,9 @@ pub mod signed {
         }
     }
 
-    impl Boundary<Words> for Gt {
+    impl Boundary for Gt {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Gt::dom(self)
         }
@@ -1083,7 +1143,9 @@ pub mod signed {
         }
     }
 
-    impl Boundary<Words> for Ge {
+    impl Boundary for Ge {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Ge::dom(self)
         }
@@ -1093,7 +1155,9 @@ pub mod signed {
         }
     }
 
-    impl Boundary<Words> for Abs {
+    impl Boundary for Abs {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Abs::dom(self)
         }
@@ -1747,7 +1811,9 @@ pub mod unsigned {
         shape: [usize; 2],
     }
 
-    impl Boundary<Words> for Div {
+    impl Boundary for Div {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Div::dom(self)
         }
@@ -1757,7 +1823,9 @@ pub mod unsigned {
         }
     }
 
-    impl Boundary<Words> for Rem {
+    impl Boundary for Rem {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Rem::dom(self)
         }
@@ -1767,7 +1835,9 @@ pub mod unsigned {
         }
     }
 
-    impl Boundary<Words> for Shr {
+    impl Boundary for Shr {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Shr::dom(self)
         }
@@ -1777,7 +1847,9 @@ pub mod unsigned {
         }
     }
 
-    impl Boundary<Words> for Extend {
+    impl Boundary for Extend {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Extend::dom(self)
         }
@@ -1787,7 +1859,9 @@ pub mod unsigned {
         }
     }
 
-    impl Boundary<Words> for Lt {
+    impl Boundary for Lt {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Lt::dom(self)
         }
@@ -1797,7 +1871,9 @@ pub mod unsigned {
         }
     }
 
-    impl Boundary<Words> for Le {
+    impl Boundary for Le {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Le::dom(self)
         }
@@ -1807,7 +1883,9 @@ pub mod unsigned {
         }
     }
 
-    impl Boundary<Words> for Gt {
+    impl Boundary for Gt {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Gt::dom(self)
         }
@@ -1817,7 +1895,9 @@ pub mod unsigned {
         }
     }
 
-    impl Boundary<Words> for Ge {
+    impl Boundary for Ge {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Ge::dom(self)
         }
@@ -3513,7 +3593,9 @@ pub mod broadcast {
         shape: [usize; 2],
     }
 
-    impl Boundary<Words> for Ite {
+    impl Boundary for Ite {
+        type Gen = Words;
+
         fn dom(&self) -> Mono<Words> {
             Ite::dom(self)
         }

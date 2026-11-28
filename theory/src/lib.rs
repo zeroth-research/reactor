@@ -369,7 +369,7 @@ pub(crate) fn same_sort<S: Copy + PartialEq + fmt::Display, const N: usize>(
 #[cfg(feature = "pyo3")]
 pub(crate) fn check_cod<Op, S, C>(op: Result<Op, Error>, cod: Option<C>) -> Result<Op, Error>
 where
-    Op: Boundary<S>,
+    Op: Boundary<Gen = S>,
     S: Clone + PartialEq + fmt::Display,
     C: Into<S> + fmt::Display,
 {
@@ -386,7 +386,9 @@ where
     Ok(op)
 }
 
-impl Boundary<Any> for Havoc {
+impl Boundary for Havoc {
+    type Gen = Any;
+
     fn dom(&self) -> Mono<Any> {
         Havoc::dom(self)
     }
@@ -396,7 +398,9 @@ impl Boundary<Any> for Havoc {
     }
 }
 
-impl Boundary<Any> for Skip {
+impl Boundary for Skip {
+    type Gen = Any;
+
     fn dom(&self) -> Mono<Any> {
         Skip::dom(self)
     }
@@ -531,7 +535,9 @@ impl<T: Matrix> Differential<Any> for Op<T> {
 }
 
 /// The boundary of each operation, lifted into the sorts of all theories.
-impl<T: Matrix> Boundary<Any> for Op<T> {
+impl<T: Matrix> Boundary for Op<T> {
+    type Gen = Any;
+
     fn dom(&self) -> Mono<Any> {
         match self {
             Op::Real(op) => Boundary::dom(op).map(Any::from),
@@ -734,19 +740,19 @@ impl From<Error> for pyo3::PyErr {
 /// The instructions of a theory that choose a value; as the other traits of
 /// the structural instructions, it carries their boundary, which the terms
 /// built of them check against their wires.
-pub trait Combinatorial<S>: base::poly::Boundary<S> {
+pub trait Combinatorial<S>: base::poly::Boundary<Gen = S> {
     /// The itype that chooses an element within the range: reading nothing,
     /// and writing one value of `range`.
     fn havoc(range: &S) -> Self;
 }
 
-pub trait Sequential<S>: base::poly::Boundary<S> {
+pub trait Sequential<S>: base::poly::Boundary<Gen = S> {
     /// The itype that copies a value within the range: reading one value of
     /// `range`, and writing one.
     fn skip(range: &S) -> Self;
 }
 
-pub trait Differential<S>: base::poly::Boundary<S> {
+pub trait Differential<S>: base::poly::Boundary<Gen = S> {
     /// The itype that indicates zero derivative: reading nothing, and writing
     /// one value of `range`.
     fn zero(range: &S) -> Self;

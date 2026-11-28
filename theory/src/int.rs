@@ -658,7 +658,9 @@ pub enum NIA<T> {
     Ne(Ne),
 }
 
-impl<T: Matrix> Boundary<Ints> for NIA<T> {
+impl<T: Matrix> Boundary for NIA<T> {
+    type Gen = Ints;
+
     fn dom(&self) -> Mono<Ints> {
         match self {
             NIA::Num(op) => Boundary::dom(op).map(Ints::from),
@@ -719,7 +721,9 @@ impl<T: Matrix> Boundary<Ints> for NIA<T> {
         }
     }
 }
-impl<T: Matrix> Boundary<Ints> for LIA<T> {
+impl<T: Matrix> Boundary for LIA<T> {
+    type Gen = Ints;
+
     fn dom(&self) -> Mono<Ints> {
         match self {
             LIA::Num(op) => Boundary::dom(op).map(Ints::from),
@@ -773,7 +777,9 @@ impl<T: Matrix> Boundary<Ints> for LIA<T> {
     }
 }
 
-impl<T: Matrix> Boundary<Int> for Num<T> {
+impl<T: Matrix> Boundary for Num<T> {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         Num::dom(self)
     }
@@ -785,7 +791,9 @@ impl<T: Matrix> Boundary<Int> for Num<T> {
 
 /// The product with `C` of shape `[m, n]` maps `[m, n]` matrices to `[m, n]`
 /// matrices.
-impl<T: Matrix> Boundary<Int> for Scale<T> {
+impl<T: Matrix> Boundary for Scale<T> {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         Scale::dom(self)
     }
@@ -795,7 +803,9 @@ impl<T: Matrix> Boundary<Int> for Scale<T> {
     }
 }
 
-impl Boundary<Int> for Add {
+impl Boundary for Add {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         Add::dom(self)
     }
@@ -805,7 +815,9 @@ impl Boundary<Int> for Add {
     }
 }
 
-impl Boundary<Int> for Sub {
+impl Boundary for Sub {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         Sub::dom(self)
     }
@@ -815,7 +827,9 @@ impl Boundary<Int> for Sub {
     }
 }
 
-impl Boundary<Int> for Mul {
+impl Boundary for Mul {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         Mul::dom(self)
     }
@@ -825,7 +839,9 @@ impl Boundary<Int> for Mul {
     }
 }
 
-impl Boundary<Int> for Div {
+impl Boundary for Div {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         Div::dom(self)
     }
@@ -835,7 +851,9 @@ impl Boundary<Int> for Div {
     }
 }
 
-impl Boundary<Int> for Mod {
+impl Boundary for Mod {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         Mod::dom(self)
     }
@@ -847,7 +865,9 @@ impl Boundary<Int> for Mod {
 
 /// With `A` of shape `[m, n]`, the map takes `x` of shape `[n, k]` to a
 /// matrix of shape `[m, k]`.
-impl<T: Matrix> Boundary<Int> for Linear<T> {
+impl<T: Matrix> Boundary for Linear<T> {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         Linear::dom(self)
     }
@@ -859,7 +879,9 @@ impl<T: Matrix> Boundary<Int> for Linear<T> {
 
 /// With `A` of shape `[m, n]` and `B` of shape `[m, k]`, the map takes `x`
 /// of shape `[n, k]` to a matrix of shape `[m, k]`.
-impl<T: Matrix> Boundary<Int> for Affine<T> {
+impl<T: Matrix> Boundary for Affine<T> {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         Affine::dom(self)
     }
@@ -869,7 +891,9 @@ impl<T: Matrix> Boundary<Int> for Affine<T> {
     }
 }
 
-impl Boundary<Int> for Neg {
+impl Boundary for Neg {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         Neg::dom(self)
     }
@@ -879,7 +903,9 @@ impl Boundary<Int> for Neg {
     }
 }
 
-impl Boundary<Int> for Abs {
+impl Boundary for Abs {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         Abs::dom(self)
     }
@@ -889,7 +915,9 @@ impl Boundary<Int> for Abs {
     }
 }
 
-impl Boundary<Int> for ReLU {
+impl Boundary for ReLU {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         ReLU::dom(self)
     }
@@ -899,7 +927,9 @@ impl Boundary<Int> for ReLU {
     }
 }
 
-impl Boundary<Int> for Min {
+impl Boundary for Min {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         Min::dom(self)
     }
@@ -909,7 +939,9 @@ impl Boundary<Int> for Min {
     }
 }
 
-impl Boundary<Int> for Max {
+impl Boundary for Max {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         Max::dom(self)
     }
@@ -920,7 +952,9 @@ impl Boundary<Int> for Max {
 }
 
 /// Takes a matrix of shape `[m, n]` to one of shape `[n, m]`.
-impl Boundary<Int> for Transpose {
+impl Boundary for Transpose {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         Transpose::dom(self)
     }
@@ -931,7 +965,9 @@ impl Boundary<Int> for Transpose {
 }
 
 /// Takes matrices of shapes `[m, n]` and `[n, k]` to one of shape `[m, k]`.
-impl Boundary<Int> for MatMul {
+impl Boundary for MatMul {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         MatMul::dom(self)
     }
@@ -941,7 +977,9 @@ impl Boundary<Int> for MatMul {
     }
 }
 
-impl Boundary<Ints> for Lt {
+impl Boundary for Lt {
+    type Gen = Ints;
+
     fn dom(&self) -> Mono<Ints> {
         Lt::dom(self)
     }
@@ -951,7 +989,9 @@ impl Boundary<Ints> for Lt {
     }
 }
 
-impl Boundary<Ints> for Le {
+impl Boundary for Le {
+    type Gen = Ints;
+
     fn dom(&self) -> Mono<Ints> {
         Le::dom(self)
     }
@@ -961,7 +1001,9 @@ impl Boundary<Ints> for Le {
     }
 }
 
-impl Boundary<Ints> for Gt {
+impl Boundary for Gt {
+    type Gen = Ints;
+
     fn dom(&self) -> Mono<Ints> {
         Gt::dom(self)
     }
@@ -971,7 +1013,9 @@ impl Boundary<Ints> for Gt {
     }
 }
 
-impl Boundary<Ints> for Ge {
+impl Boundary for Ge {
+    type Gen = Ints;
+
     fn dom(&self) -> Mono<Ints> {
         Ge::dom(self)
     }
@@ -981,7 +1025,9 @@ impl Boundary<Ints> for Ge {
     }
 }
 
-impl Boundary<Ints> for Eq {
+impl Boundary for Eq {
+    type Gen = Ints;
+
     fn dom(&self) -> Mono<Ints> {
         Eq::dom(self)
     }
@@ -991,7 +1037,9 @@ impl Boundary<Ints> for Eq {
     }
 }
 
-impl Boundary<Ints> for Ne {
+impl Boundary for Ne {
+    type Gen = Ints;
+
     fn dom(&self) -> Mono<Ints> {
         Ne::dom(self)
     }
@@ -1001,7 +1049,9 @@ impl Boundary<Ints> for Ne {
     }
 }
 
-impl Boundary<Int> for Argmax {
+impl Boundary for Argmax {
+    type Gen = Int;
+
     fn dom(&self) -> Mono<Int> {
         Argmax::dom(self)
     }
@@ -1011,7 +1061,9 @@ impl Boundary<Int> for Argmax {
     }
 }
 
-impl Boundary<Ints> for Ite {
+impl Boundary for Ite {
+    type Gen = Ints;
+
     fn dom(&self) -> Mono<Ints> {
         Ite::dom(self)
     }
@@ -2095,7 +2147,9 @@ pub mod broadcast {
         shape: [usize; 2],
     }
 
-    impl Boundary<Ints> for Ite {
+    impl Boundary for Ite {
+        type Gen = Ints;
+
         fn dom(&self) -> Mono<Ints> {
             Ite::dom(self)
         }

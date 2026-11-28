@@ -782,7 +782,9 @@ pub enum NRA<T> {
     Ne(Ne),
 }
 
-impl<T: Matrix> Boundary<Reals> for NRA<T> {
+impl<T: Matrix> Boundary for NRA<T> {
+    type Gen = Reals;
+
     fn dom(&self) -> Mono<Reals> {
         match self {
             NRA::Num(op) => Boundary::dom(op).map(Reals::from),
@@ -843,7 +845,9 @@ impl<T: Matrix> Boundary<Reals> for NRA<T> {
         }
     }
 }
-impl<T: Matrix> Boundary<Reals> for LRA<T> {
+impl<T: Matrix> Boundary for LRA<T> {
+    type Gen = Reals;
+
     fn dom(&self) -> Mono<Reals> {
         match self {
             LRA::Num(op) => Boundary::dom(op).map(Reals::from),
@@ -899,7 +903,9 @@ impl<T: Matrix> Boundary<Reals> for LRA<T> {
     }
 }
 
-impl<T: Matrix> Boundary<Real> for Num<T> {
+impl<T: Matrix> Boundary for Num<T> {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         Num::dom(self)
     }
@@ -911,7 +917,9 @@ impl<T: Matrix> Boundary<Real> for Num<T> {
 
 /// The product with `C` of shape `[m, n]` maps `[m, n]` matrices to `[m, n]`
 /// matrices.
-impl<T: Matrix> Boundary<Real> for Scale<T> {
+impl<T: Matrix> Boundary for Scale<T> {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         Scale::dom(self)
     }
@@ -921,7 +929,9 @@ impl<T: Matrix> Boundary<Real> for Scale<T> {
     }
 }
 
-impl Boundary<Real> for Add {
+impl Boundary for Add {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         Add::dom(self)
     }
@@ -931,7 +941,9 @@ impl Boundary<Real> for Add {
     }
 }
 
-impl Boundary<Real> for Sub {
+impl Boundary for Sub {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         Sub::dom(self)
     }
@@ -942,7 +954,9 @@ impl Boundary<Real> for Sub {
 }
 
 /// Takes matrices of degrees `p` and `q` to one of degree `p + q`.
-impl Boundary<Real> for Mul {
+impl Boundary for Mul {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         Mul::dom(self)
     }
@@ -953,7 +967,9 @@ impl Boundary<Real> for Mul {
 }
 
 /// Takes matrices of degrees `p` and `q` to one of degree `p - q`.
-impl Boundary<Real> for Div {
+impl Boundary for Div {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         Div::dom(self)
     }
@@ -965,7 +981,9 @@ impl Boundary<Real> for Div {
 
 /// With `A` of shape `[m, n]`, the map takes `x` of shape `[n, k]` to a
 /// matrix of shape `[m, k]`.
-impl<T: Matrix> Boundary<Real> for Linear<T> {
+impl<T: Matrix> Boundary for Linear<T> {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         Linear::dom(self)
     }
@@ -977,7 +995,9 @@ impl<T: Matrix> Boundary<Real> for Linear<T> {
 
 /// With `A` of shape `[m, n]` and `B` of shape `[m, k]`, the map takes `x`
 /// of shape `[n, k]` to a matrix of shape `[m, k]`.
-impl<T: Matrix> Boundary<Real> for Affine<T> {
+impl<T: Matrix> Boundary for Affine<T> {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         Affine::dom(self)
     }
@@ -987,7 +1007,9 @@ impl<T: Matrix> Boundary<Real> for Affine<T> {
     }
 }
 
-impl Boundary<Real> for Zero {
+impl Boundary for Zero {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         Zero::dom(self)
     }
@@ -997,7 +1019,9 @@ impl Boundary<Real> for Zero {
     }
 }
 
-impl Boundary<Real> for Neg {
+impl Boundary for Neg {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         Neg::dom(self)
     }
@@ -1007,7 +1031,9 @@ impl Boundary<Real> for Neg {
     }
 }
 
-impl Boundary<Real> for Abs {
+impl Boundary for Abs {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         Abs::dom(self)
     }
@@ -1017,7 +1043,9 @@ impl Boundary<Real> for Abs {
     }
 }
 
-impl Boundary<Real> for ReLU {
+impl Boundary for ReLU {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         ReLU::dom(self)
     }
@@ -1027,7 +1055,9 @@ impl Boundary<Real> for ReLU {
     }
 }
 
-impl Boundary<Real> for Min {
+impl Boundary for Min {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         Min::dom(self)
     }
@@ -1037,7 +1067,9 @@ impl Boundary<Real> for Min {
     }
 }
 
-impl Boundary<Real> for Max {
+impl Boundary for Max {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         Max::dom(self)
     }
@@ -1048,7 +1080,9 @@ impl Boundary<Real> for Max {
 }
 
 /// Takes a matrix of shape `[m, n]` to one of shape `[n, m]`.
-impl Boundary<Real> for Transpose {
+impl Boundary for Transpose {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         Transpose::dom(self)
     }
@@ -1060,7 +1094,9 @@ impl Boundary<Real> for Transpose {
 
 /// Takes matrices of shapes `[m, n]` and `[n, k]`, and degrees `p` and `q`,
 /// to one of shape `[m, k]` and degree `p + q`.
-impl Boundary<Real> for MatMul {
+impl Boundary for MatMul {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         MatMul::dom(self)
     }
@@ -1070,7 +1106,9 @@ impl Boundary<Real> for MatMul {
     }
 }
 
-impl Boundary<Reals> for Lt {
+impl Boundary for Lt {
+    type Gen = Reals;
+
     fn dom(&self) -> Mono<Reals> {
         Lt::dom(self)
     }
@@ -1080,7 +1118,9 @@ impl Boundary<Reals> for Lt {
     }
 }
 
-impl Boundary<Reals> for Le {
+impl Boundary for Le {
+    type Gen = Reals;
+
     fn dom(&self) -> Mono<Reals> {
         Le::dom(self)
     }
@@ -1090,7 +1130,9 @@ impl Boundary<Reals> for Le {
     }
 }
 
-impl Boundary<Reals> for Gt {
+impl Boundary for Gt {
+    type Gen = Reals;
+
     fn dom(&self) -> Mono<Reals> {
         Gt::dom(self)
     }
@@ -1100,7 +1142,9 @@ impl Boundary<Reals> for Gt {
     }
 }
 
-impl Boundary<Reals> for Ge {
+impl Boundary for Ge {
+    type Gen = Reals;
+
     fn dom(&self) -> Mono<Reals> {
         Ge::dom(self)
     }
@@ -1110,7 +1154,9 @@ impl Boundary<Reals> for Ge {
     }
 }
 
-impl Boundary<Reals> for Eq {
+impl Boundary for Eq {
+    type Gen = Reals;
+
     fn dom(&self) -> Mono<Reals> {
         Eq::dom(self)
     }
@@ -1120,7 +1166,9 @@ impl Boundary<Reals> for Eq {
     }
 }
 
-impl Boundary<Reals> for Ne {
+impl Boundary for Ne {
+    type Gen = Reals;
+
     fn dom(&self) -> Mono<Reals> {
         Ne::dom(self)
     }
@@ -1130,7 +1178,9 @@ impl Boundary<Reals> for Ne {
     }
 }
 
-impl Boundary<Real> for Argmax {
+impl Boundary for Argmax {
+    type Gen = Real;
+
     fn dom(&self) -> Mono<Real> {
         Argmax::dom(self)
     }
@@ -1140,7 +1190,9 @@ impl Boundary<Real> for Argmax {
     }
 }
 
-impl Boundary<Reals> for Ite {
+impl Boundary for Ite {
+    type Gen = Reals;
+
     fn dom(&self) -> Mono<Reals> {
         Ite::dom(self)
     }
@@ -2302,7 +2354,9 @@ pub mod broadcast {
         degree: u8,
     }
 
-    impl Boundary<Reals> for Ite {
+    impl Boundary for Ite {
+        type Gen = Reals;
+
         fn dom(&self) -> Mono<Reals> {
             Ite::dom(self)
         }

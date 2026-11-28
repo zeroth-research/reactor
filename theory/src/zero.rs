@@ -87,7 +87,9 @@ impl Differentiable for Real0 {
 pub struct Zero;
 
 /// Writes the only value of the sort [`Real0`].
-impl Boundary<Real0> for Zero {
+impl Boundary for Zero {
+    type Gen = Real0;
+
     fn dom(&self) -> Mono<Real0> {
         Zero::dom(self)
     }

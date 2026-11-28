@@ -429,7 +429,9 @@ pub enum Op {
     Ite(Ite),
 }
 
-impl Boundary<Any> for Sym {
+impl Boundary for Sym {
+    type Gen = Any;
+
     fn dom(&self) -> Mono<Any> {
         Sym::dom(self)
     }
@@ -439,7 +441,9 @@ impl Boundary<Any> for Sym {
     }
 }
 
-impl Boundary<Any> for Into {
+impl Boundary for Into {
+    type Gen = Any;
+
     fn dom(&self) -> Mono<Any> {
         Into::dom(self)
     }
@@ -449,7 +453,9 @@ impl Boundary<Any> for Into {
     }
 }
 
-impl Boundary<Any> for Eq {
+impl Boundary for Eq {
+    type Gen = Any;
+
     fn dom(&self) -> Mono<Any> {
         Eq::dom(self)
     }
@@ -459,7 +465,9 @@ impl Boundary<Any> for Eq {
     }
 }
 
-impl Boundary<Any> for Ne {
+impl Boundary for Ne {
+    type Gen = Any;
+
     fn dom(&self) -> Mono<Any> {
         Ne::dom(self)
     }
@@ -469,7 +477,9 @@ impl Boundary<Any> for Ne {
     }
 }
 
-impl Boundary<Any> for Ite {
+impl Boundary for Ite {
+    type Gen = Any;
+
     fn dom(&self) -> Mono<Any> {
         Ite::dom(self)
     }
@@ -479,7 +489,9 @@ impl Boundary<Any> for Ite {
     }
 }
 
-impl Boundary<Any> for Op {
+impl Boundary for Op {
+    type Gen = Any;
+
     fn dom(&self) -> Mono<Any> {
         match self {
             Op::Sym(op) => Boundary::dom(op),

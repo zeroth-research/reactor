@@ -241,7 +241,9 @@ pub enum Prop<T> {
     ReduceOr(reduce::Or),
 }
 
-impl<T: Matrix> Boundary<Bool> for Prop<T> {
+impl<T: Matrix> Boundary for Prop<T> {
+    type Gen = Bool;
+
     fn dom(&self) -> Mono<Bool> {
         match self {
             Prop::Truth(op) => Boundary::dom(op),
@@ -275,7 +277,9 @@ impl<T: Matrix> Boundary<Bool> for Prop<T> {
     }
 }
 
-impl<T: Matrix> Boundary<Bool> for Truth<T> {
+impl<T: Matrix> Boundary for Truth<T> {
+    type Gen = Bool;
+
     fn dom(&self) -> Mono<Bool> {
         Truth::dom(self)
     }
@@ -285,7 +289,9 @@ impl<T: Matrix> Boundary<Bool> for Truth<T> {
     }
 }
 
-impl Boundary<Bool> for And {
+impl Boundary for And {
+    type Gen = Bool;
+
     fn dom(&self) -> Mono<Bool> {
         And::dom(self)
     }
@@ -295,7 +301,9 @@ impl Boundary<Bool> for And {
     }
 }
 
-impl Boundary<Bool> for Or {
+impl Boundary for Or {
+    type Gen = Bool;
+
     fn dom(&self) -> Mono<Bool> {
         Or::dom(self)
     }
@@ -305,7 +313,9 @@ impl Boundary<Bool> for Or {
     }
 }
 
-impl Boundary<Bool> for Xor {
+impl Boundary for Xor {
+    type Gen = Bool;
+
     fn dom(&self) -> Mono<Bool> {
         Xor::dom(self)
     }
@@ -315,7 +325,9 @@ impl Boundary<Bool> for Xor {
     }
 }
 
-impl Boundary<Bool> for Not {
+impl Boundary for Not {
+    type Gen = Bool;
+
     fn dom(&self) -> Mono<Bool> {
         Not::dom(self)
     }
@@ -325,7 +337,9 @@ impl Boundary<Bool> for Not {
     }
 }
 
-impl Boundary<Bool> for Eq {
+impl Boundary for Eq {
+    type Gen = Bool;
+
     fn dom(&self) -> Mono<Bool> {
         Eq::dom(self)
     }
@@ -335,7 +349,9 @@ impl Boundary<Bool> for Eq {
     }
 }
 
-impl Boundary<Bool> for Ne {
+impl Boundary for Ne {
+    type Gen = Bool;
+
     fn dom(&self) -> Mono<Bool> {
         Ne::dom(self)
     }
@@ -345,7 +361,9 @@ impl Boundary<Bool> for Ne {
     }
 }
 
-impl Boundary<Bool> for Ite {
+impl Boundary for Ite {
+    type Gen = Bool;
+
     fn dom(&self) -> Mono<Bool> {
         Ite::dom(self)
     }
@@ -761,7 +779,9 @@ pub mod broadcast {
         shape: [usize; 2],
     }
 
-    impl Boundary<Bool> for Ite {
+    impl Boundary for Ite {
+        type Gen = Bool;
+
         fn dom(&self) -> Mono<Bool> {
             Ite::dom(self)
         }
@@ -906,7 +926,9 @@ pub mod reduce {
         }
     }
 
-    impl Boundary<Bool> for And {
+    impl Boundary for And {
+        type Gen = Bool;
+
         fn dom(&self) -> Mono<Bool> {
             And::dom(self)
         }
@@ -970,7 +992,9 @@ pub mod reduce {
         }
     }
 
-    impl Boundary<Bool> for Or {
+    impl Boundary for Or {
+        type Gen = Bool;
+
         fn dom(&self) -> Mono<Bool> {
             Or::dom(self)
         }
