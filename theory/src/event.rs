@@ -40,8 +40,7 @@ use crate::bool::Bool;
 use crate::zero::Real0;
 use base::differentiable::Differentiable;
 use base::mono;
-use base::mono::Mono;
-use base::poly::{Boundary, Poly};
+use base::mono::{Boundary, Mono};
 use derive_more::Display;
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
@@ -149,12 +148,12 @@ impl Xor {
 }
 
 impl Boundary<Bools> for Xor {
-    fn dom(&self) -> Poly<Bools> {
-        Xor::dom(self).into()
+    fn dom(&self) -> Mono<Bools> {
+        Xor::dom(self)
     }
 
-    fn cod(&self) -> Poly<Bools> {
-        Xor::cod(self).into()
+    fn cod(&self) -> Mono<Bools> {
+        Xor::cod(self)
     }
 }
 
