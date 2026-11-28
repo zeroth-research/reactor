@@ -6,15 +6,18 @@ theory: [`real`] and [`int`] for arithmetic, [`bool`](mod@bool) for
 propositional logic, and [`word`] for fixed-size bit-vectors, whose
 operations act on matrices; and [`event`] for the events, booleans whose change
 signals them, each its own sort, whose operations act on values of no shape and read and write
-the booleans of the shape `[1, 1]`. Each module defines the sort of its
+the booleans of the shape `[1, 1]`. [`random`] holds the probability distributions,
+[`random::Bernoulli`] and [`random::Exponential`], which sample booleans
+and reals from parameters they read as reals. Each module defines the sort of its
 theory, with its operations, which read and write the sorts of [`Any`] and
 compute their own boundary.
 
 The operations are organised in two levels. Each theory module gathers its
 operations in an enum named after the logic of that theory alone:
-[`real::NRA`], [`int::NIA`], [`bool::Prop`], [`word::BV`] and
-[`enum::Op`](r#enum::Op), while the events have their one operation, [`event::Xor`]. The arithmetic ones mark their linear operations with a
-subenum named after the linear logic: [`real::LRA`] and [`int::LIA`].
+[`real::NRA`], [`int::NIA`], [`bool::Prop`], [`word::BV`],
+[`enum::Op`](r#enum::Op) and [`random::Op`], while the events have their one
+operation, [`event::Xor`]. The arithmetic ones mark their linear operations
+with a subenum named after the linear logic: [`real::LRA`] and [`int::LIA`].
 Here, [`Op`] holds the operations of all theories, one variant per
 theory, and each logic picks the theories it combines, restricting
 arithmetic to its linear operations where the logic is linear:
@@ -29,7 +32,8 @@ arithmetic to its linear operations where the logic is linear:
 | [`BV`] | [`word::BV`], [`bool::Prop`] | `QF_BV` |
 
 The structural operations, [`Havoc`], [`Skip`] and [`zero::Zero`], belong
-to no theory and so to no logic.
+to no theory and so to no logic. The distributions of [`random::Op`] belong
+to no logic either, as SMT-LIB2 has no randomness.
 
 The operations that carry data, the constants and the coefficients of the
 affine maps, hold it in matrices of a type `T` implementing [`Matrix`], over
@@ -140,6 +144,7 @@ pub mod r#enum;
 pub mod event;
 pub mod int;
 pub mod matrix;
+pub mod random;
 pub mod real;
 #[cfg(feature = "torch")]
 pub mod torch;
@@ -340,6 +345,7 @@ pub enum Op<T> {
     Word(word::BV<T>),
     Enum(r#enum::Op),
     Event(event::Xor),
+    Random(random::Op),
     Havoc(Havoc),
     Skip(Skip),
     Zero(zero::Zero),
@@ -567,13 +573,14 @@ impl<T: Matrix> Differential<Any> for Op<T> {
 }
 
 // The boundary of each operation, lifted into the sorts of all theories.
-impl_boundary!(Op<T: Matrix>, Any; Real, Int, Bool, Word, Enum, Event, Havoc, Skip, Zero);
+impl_boundary!(Op<T: Matrix>, Any; Real, Int, Bool, Word, Enum, Event, Random, Havoc, Skip, Zero);
 
 /// Extracts an operation from a Python object, trying each theory in turn
 /// through its own extraction: real, integer, boolean, bit-vector,
-/// enumeration and event operations, and then the structural ones. The operations of each theory
-/// are distinct Python classes, so at most one theory accepts a given
-/// object.
+/// enumeration and event operations, and distributions, and then the
+/// structural ones.
+/// The operations of each theory are distinct Python classes, so at most
+/// one theory accepts a given object.
 #[cfg(feature = "pyo3")]
 impl<'a, 'py, T> FromPyObject<'a, 'py> for Op<T>
 where
@@ -602,6 +609,9 @@ where
         }
         if let Ok(op) = ob.extract::<event::Xor>() {
             return Ok(Op::Event(op));
+        }
+        if let Ok(op) = ob.extract::<random::Op>() {
+            return Ok(Op::Random(op));
         }
         if let Ok(op) = ob.extract::<Havoc>() {
             return Ok(Op::Havoc(op));
