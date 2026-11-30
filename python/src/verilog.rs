@@ -12,7 +12,7 @@ use crate::var::Var;
 use ::verilog::ast::{Error, ErrorKind, Override};
 use ::verilog::lower::Translation;
 use ::verilog::rm_sim::{Sim, Valuation};
-use ::verilog::{BitVec, constant, elab, export, frontend, lower, qfbv};
+use ::verilog::{BitVec, constant, elab, export, frontend, lower, qfbv, smt};
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::exceptions::PyUserWarning;
@@ -66,6 +66,7 @@ pub(crate) fn module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     let m = PyModule::new(py, "verilog")?;
     m.add_function(wrap_pyfunction!(translate, &m)?)?;
     m.add_function(wrap_pyfunction!(simulate, &m)?)?;
+    m.add_function(wrap_pyfunction!(smt_round, &m)?)?;
     m.add("VerilogError", py.get_type::<VerilogError>())?;
     m.add("UserError", py.get_type::<UserError>())?;
     m.add("UnsupportedError", py.get_type::<UnsupportedError>())?;
@@ -368,4 +369,33 @@ fn simulate<'py>(
         out.push(values);
     }
     Ok(out)
+}
+
+/// For tests: one round of the translation of the design (as [`translate`]),
+/// before the rewriting into `theory::word`, as SMT-LIB text: `phase` is
+/// `"init"` (the first round) or `"update"` (every later one). The latched
+/// value of variable `v` is the constant `|*v|`, its next value `|X(v)|`;
+/// comments `; v2rm-latched|input|next NAME WIDTH` list the variables read
+/// and defined (the format of v2rm's `--smt-init` and `--smt`).
+#[pyfunction]
+#[pyo3(name = "_smt", signature = (files, phase, top = None, params = None))]
+fn smt_round<'py>(
+    py: Python<'py>,
+    files: &Bound<'py, PyAny>,
+    phase: &str,
+    top: Option<String>,
+    params: Option<&Bound<'py, PyDict>>,
+) -> PyResult<String> {
+    let phase = match phase {
+        "init" => smt::Phase::Init,
+        "update" => smt::Phase::Update,
+        _ => {
+            return Err(PyException::new_err(format!(
+                "phase `{phase}`: expected `init` or `update`"
+            )));
+        }
+    };
+    let (paths, params) = arguments(files, params)?;
+    let l = load_big(py, paths, top, params)?;
+    Ok(smt::round(&l.t, phase).text)
 }

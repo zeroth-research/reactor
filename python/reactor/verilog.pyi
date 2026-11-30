@@ -27,3 +27,10 @@ def _simulate(
     top: str | None = None,
     params: Mapping[str, int | str] | None = None,
 ) -> list[dict[str, int]]: ...
+
+def _smt(
+    files: Path | Sequence[Path],
+    phase: Literal["init", "update"],
+    top: str | None = None,
+    params: Mapping[str, int | str] | None = None,
+) -> str: ...
