@@ -6,7 +6,7 @@ import pytest
 
 from zrth import SPN, Clock, Event, Nat, Real, Var
 from zrth import Module as compose
-from zrth.petri import TIME, Arc, Place, Transition, fused
+from zrth.petri import TIME, Arc, Place, Transition, fused, place_fusion
 from zrth.simulate import Simulation, simulate
 from zrth.sugar import Module, X, d, exp, ite
 
@@ -344,6 +344,37 @@ def test_fused_places_rebuild_the_planned_net():
     for p, q in zip((A, B, C), (A2, B2, C2)):
         assert one.series(p.count) == two.series(q.count)
     assert two.series(B2.count)[-1] == 0 and two.series(C2.count)[-1] == 4
+
+
+def test_place_fusion_glues_two_closed_nets():
+    (planned, A, B, C), (TAB, A2, B_ab), (TBC, B_bc, C2) = _chain()
+    netAB, netBC = compose(TAB, A2, B_ab), compose(TBC, B_bc, C2)
+    glued = place_fusion(netAB, netBC, pairs=[(B_ab, B_bc)])
+    assert set(glued.prvt) == {TAB.clock, TBC.clock} and list(glued.extl) == [TIME]
+    assert B_bc.count not in set(glued.ctrl) and B_ab.count in set(glued.ctrl)
+    one, two = simulate(planned, horizon=15.0, seed=1), simulate(glued, horizon=15.0, seed=1)
+    assert one.times == two.times
+    for p, q in zip((A, B, C), (A2, B_ab, C2)):
+        assert one.series(p.count) == two.series(q.count)
+
+
+def test_place_fusion_checks_its_pairs():
+    _, (TAB, A2, B_ab), (TBC, B_bc, C2) = _chain()
+    netAB, netBC = compose(TAB, A2, B_ab), compose(TBC, B_bc, C2)
+    with pytest.raises(TypeError, match="not an output place"):
+        place_fusion(netAB, netBC, pairs=[(B_bc, B_ab)])
+    with pytest.raises(TypeError, match="not an input place"):
+        place_fusion(netAB, netBC, pairs=[(B_ab, C2)])
+    with pytest.raises(TypeError, match="of places"):
+        place_fusion(netAB, netBC, pairs=[(B_ab, TBC)])
+    with pytest.raises(ValueError, match="in 0 of the modules"):
+        place_fusion(netAB, pairs=[(B_ab, B_bc)])
+    with pytest.raises(ValueError, match="in 2 of the modules"):
+        place_fusion(netAB, netBC, netBC, pairs=[(B_ab, B_bc)])
+    with pytest.raises(ValueError, match="same module"):
+        place_fusion(compose(netAB, netBC), pairs=[(B_ab, B_bc)])
+    with pytest.raises(ValueError, match="two pairs"):
+        place_fusion(netAB, netBC, pairs=[(B_ab, B_bc), (B_ab, B_bc)])
 
 
 def test_fusing_checks_its_places():
