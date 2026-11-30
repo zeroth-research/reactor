@@ -26,10 +26,12 @@ LEAN_TOOLCHAIN = f"leanprover/lean4:{MATHLIB_REV}"
 # (`Relational.ReactiveTS` the module, `Relational.ProofRules` its proof
 # rules), and `Spec.*`, the LTL their proof rules are stated in; and `LeanAI`, the
 # `ai_solve` tactic.
-REACTLIB_URL = "https://github.com/zeroth-research/ReactLib"
+# Over ssh for now: the repository is private, and over https git asks
+# for a username and password.
+REACTLIB_URL = "git@github.com:zeroth-research/ReactLib.git"
 # A commit rather than a branch, so a project cannot drift from the
 # generator that wrote it.
-REACTLIB_REV = "e79db1d9759ec6c3c4800599b52e78f2ab38d998"  # compositional
+REACTLIB_REV = "858dfed6e117b23ce39e1340ffba6ca3a516432b"  # compositional
 REACTLIB_PACKAGES = ("ReactLib", "LeanAI")
 # A ReactLib checkout to require by path instead of from git, to work on
 # the libraries and the generator together.
