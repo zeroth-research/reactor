@@ -55,8 +55,8 @@ impl Atom {
         update: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let init = try_term_iter_cloned(&init)?;
-        let update = try_term_iter_cloned(&update)?;
+        let init = try_term_iter_cloned(init)?;
+        let update = try_term_iter_cloned(update)?;
 
         match reactive::Atom::sequential(vars.iter(), init, update) {
             Ok(base) => Ok(base.into()),
@@ -71,8 +71,8 @@ impl Atom {
         delay: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let init = try_term_iter_cloned(&init)?;
-        let delay = try_term_iter_cloned(&delay)?;
+        let init = try_term_iter_cloned(init)?;
+        let delay = try_term_iter_cloned(delay)?;
 
         match reactive::Atom::differential(vars.iter(), init, delay) {
             Ok(base) => Ok(base.into()),
@@ -88,9 +88,9 @@ impl Atom {
         delay: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let init = try_term_iter_cloned(&init)?;
-        let update = try_term_iter_cloned(&update)?;
-        let delay = try_term_iter_cloned(&delay)?;
+        let init = try_term_iter_cloned(init)?;
+        let update = try_term_iter_cloned(update)?;
+        let delay = try_term_iter_cloned(delay)?;
 
         match reactive::Atom::hybrid(vars.iter(), init, update, delay) {
             Ok(base) => Ok(base.into()),
@@ -101,7 +101,7 @@ impl Atom {
     #[staticmethod]
     fn jump(vars: &Bound<'_, PyAny>, update: &Bound<'_, PyAny>) -> PyResult<Self> {
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let update = try_term_iter_cloned(&update)?;
+        let update = try_term_iter_cloned(update)?;
 
         match reactive::Atom::jump(vars.iter(), update) {
             Ok(base) => Ok(base.into()),
@@ -116,8 +116,8 @@ impl Atom {
         delay: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let update = try_term_iter_cloned(&update)?;
-        let delay = try_term_iter_cloned(&delay)?;
+        let update = try_term_iter_cloned(update)?;
+        let delay = try_term_iter_cloned(delay)?;
 
         match reactive::Atom::uninitialized(vars.iter(), update, delay) {
             Ok(base) => Ok(base.into()),
@@ -128,7 +128,7 @@ impl Atom {
     #[staticmethod]
     fn constant(vars: &Bound<'_, PyAny>, init: &Bound<'_, PyAny>) -> PyResult<Self> {
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let init = try_term_iter_cloned(&init)?;
+        let init = try_term_iter_cloned(init)?;
 
         match reactive::Atom::constant(vars.iter(), init) {
             Ok(base) => Ok(base.into()),
@@ -149,7 +149,7 @@ impl Atom {
     #[staticmethod]
     fn flow(vars: &Bound<'_, PyAny>, delay: &Bound<'_, PyAny>) -> PyResult<Self> {
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let delay = try_term_iter_cloned(&delay)?;
+        let delay = try_term_iter_cloned(delay)?;
 
         match reactive::Atom::flow(vars.iter(), delay) {
             Ok(base) => Ok(base.into()),
@@ -160,7 +160,7 @@ impl Atom {
     #[staticmethod]
     fn combinatorial(vars: &Bound<'_, PyAny>, assign: &Bound<'_, PyAny>) -> PyResult<Self> {
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let assign = try_term_iter_cloned::<Op>(&assign)?;
+        let assign = try_term_iter_cloned::<Op>(assign)?;
 
         match reactive::Atom::combinatorial(vars.iter(), assign) {
             Ok(base) => Ok(base.into()),
