@@ -384,14 +384,19 @@ def _matmul(theory, a: Expr, b: Expr) -> Term:
 
 
 class BExpr(Expr):
+    def _connective(self, op, o):
+        if not isinstance(o, (Expr, bool, int, float, torch.Tensor)):
+            return NotImplemented
+        return self._binop(op, self.dtype, o)
+
     def __and__(self, o):
-        return self._binop(self._theory.And(), self.dtype, o)
+        return self._connective(self._theory.And(), o)
 
     def __or__(self, o):
-        return self._binop(self._theory.Or(), self.dtype, o)
+        return self._connective(self._theory.Or(), o)
 
     def __xor__(self, o):
-        return self._binop(self._theory.Xor(), self.dtype, o)
+        return self._connective(self._theory.Xor(), o)
 
     def __invert__(self):
         return self._unop(self._theory.Not())
