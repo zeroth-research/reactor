@@ -497,6 +497,26 @@ def test_a_light_follows_the_button_it_is_composed_with():
     assert trace == ["off", "off", "on", "on", "off", "off", "on"]
 
 
+class Pressed(sugar.Module):
+    """Whether the button is pressed in a step: whether its event changes, its next value
+    compared with its latched one."""
+
+    def update(self, pressed, press):
+        return X(press) != press
+
+
+def test_an_event_happens_when_its_next_value_differs_from_its_latched_one():
+    # `X(press) != press` is `recv(press)`: not Python's own comparison, by identity, the
+    # constant `True`
+    pressed, press, up = Var(Bool([1, 1])), Var(Event()), Var(Bool([1, 1]))
+    m = Module.compose(Button(ctrl=(press, up)), Pressed(ctrl=(pressed,), extl=(press,)))
+    state, trace = _init(m), []
+    for _ in range(5):
+        state = _update(m, _latch(m, state))
+        trace.append(bool(state[reactor.X(pressed)]))
+    assert trace == [False, True, False, True, False]
+
+
 def test_an_event_is_never_sent_by_a_module_with_no_update():
     class Never(sugar.Module):
         def init(self):

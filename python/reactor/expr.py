@@ -227,6 +227,12 @@ class Expr:
             "and & | ~ to combine predicates"
         )
 
+    def __eq__(self, o):
+        raise TypeError(f"the values of {self.dtype} have no comparison")
+
+    def __ne__(self, o):
+        raise TypeError(f"the values of {self.dtype} have no comparison")
+
     # --- build helpers (emit the term, writing a wire of the codomain of its operation,
     # and wrap that wire by its sort, with my signedness) ---
     def _nullary(self, op, *, value=None) -> "Expr":
@@ -627,6 +633,8 @@ class EExpr(Expr):
     by the boolean ``c``, flipped when it holds, which, returned for it, sends it on ``c``;
     and ``x ^ y`` is the difference of two values of it, a boolean. ``~e`` is ``e ^ True``,
     the event always sent, and ``recv(e)`` is ``X(e) ^ e``, whether it happens in this step.
+    Two values of it compare by their difference: ``x != y`` is ``x ^ y``, and ``x == y``
+    its negation, so that ``X(e) != e`` is ``recv(e)``.
     Each event is its own sort, so that the values of an event meet only its own: an event
     has no constants, and is shifted into no other event."""
 
@@ -643,6 +651,20 @@ class EExpr(Expr):
     def __invert__(self) -> "EExpr":
         """The event flipped, `e ^ True`: returned for it, it is sent."""
         return self ^ True
+
+    def __ne__(self, o) -> "BExpr":
+        return self._difference(o)
+
+    def __eq__(self, o) -> "BExpr":
+        return ~self._difference(o)
+
+    def _difference(self, o: "EExpr") -> "BExpr":
+        """The difference ``self ^ o``. Raises if `o` is not an ``Event``. """
+        if not isinstance(o, EExpr):
+            raise TypeError(
+                "an event compares only with another events; to flip it by a boolean `c`, write `e ^ c`"
+            )
+        return self ^ o
 
 
 # ---------------------------------------------------------------------------
