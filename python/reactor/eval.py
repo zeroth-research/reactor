@@ -19,9 +19,8 @@ The gap comes from the machine numbers that stand for the values of the theories
   infinities and produce NaNs, where the reals of SMT-LIB2 are exact and unbounded;
 - integers are `int64`, which wrap around past 64 bits, where the integers of SMT-LIB2
   are unbounded;
-- words are `int64` too, which fail to capture words longer than 64 bits: a word of
-  width `w >= 64` is not reduced modulo `2^w`, and one of width 64 is stored in two's
-  complement, so that its unsigned operations read it as signed.
+- words are `int64` too, which hold the words of fewer than 64 bits only: an operation
+  that reads or writes a word of 64 bits or more is rejected.
 
 Its results are exact only as long as no value leaves the range that these numbers
 represent exactly. Use an SMT solver, such as through `reactor.smt`, for exact answers.
@@ -56,12 +55,12 @@ __all__ = ["eval_itype", "execute_init", "execute_update", "read_wire", "getattr
 
 def _wrap(t, w):
     """`t` modulo `2^w`: the word of width `w` it stands for."""
-    return t & ((1 << w) - 1) if w < 64 else t
+    return t & ((1 << w) - 1)
 
 
 def _signed(t, w):
     """The words `t` of width `w` read in two's complement."""
-    return torch.where(t >= (1 << (w - 1)), t - (1 << w), t) if w < 64 else t
+    return torch.where(t >= (1 << (w - 1)), t - (1 << w), t)
 
 
 def _zeros(sort):
@@ -149,6 +148,11 @@ def eval_itype(itype, read, out_sort=None):
     `out_sort` is the write wire's sort, needed by the structural operations that
     write a value of it from nothing (`Havoc`).
     """
+    # words are stored as `int64`, and computed wrongly from 64 bits on
+    assert not any(isinstance(s, Word) and s.width >= 64 for s in (*itype.dom, *itype.cod)), (
+        f"cannot evaluate words of 64 bits or more: {itype}"
+    )
+
     r = read
     match itype:
         # --- structural ---

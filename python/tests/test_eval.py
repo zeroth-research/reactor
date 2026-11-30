@@ -214,6 +214,28 @@ def test_bv_add_masks_to_width(a, b, width, expected):
     assert got[0].flatten().tolist() == [expected]
 
 
+@pytest.mark.parametrize("width", [64, 100])
+def test_words_of_64_bits_or_more_are_rejected(width):
+    """Words are stored as `int64`, and computed wrongly from 64 bits on."""
+    sort = Word(width, [1, 1])
+    x, y = torch.tensor([[1 << 62]]), torch.tensor([[1 << 62]])
+    with pytest.raises(AssertionError, match="64 bits or more"):
+        eval_itype(word.Add([sort, sort]), [x, y])
+    # a comparison writes a boolean, and reads the words
+    with pytest.raises(AssertionError, match="64 bits or more"):
+        eval_itype(word.unsigned.Lt([sort, sort]), [x, y])
+    # a constant reads nothing, and writes the word
+    with pytest.raises(AssertionError, match="64 bits or more"):
+        eval_itype(Havoc(sort), [])
+
+
+def test_words_of_63_bits_are_evaluated():
+    sort = Word(63, [1, 1])
+    x = torch.tensor([[1 << 62]])
+    assert eval_itype(word.Add([sort, sort]), [x, x])[0].item() == 0
+    assert eval_itype(word.unsigned.Lt([sort, sort]), [x, torch.tensor([[1]])])[0].item() is False
+
+
 # ── comparisons ──────────────────────────────────────────────────────────────
 
 def test_comparisons():
