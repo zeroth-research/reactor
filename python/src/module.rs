@@ -121,8 +121,8 @@ impl Module {
         update: &Bound<'_, PyAny>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let init = try_term_iter_cloned(&init)?;
-        let update = try_term_iter_cloned(&update)?;
+        let init = try_term_iter_cloned(init)?;
+        let update = try_term_iter_cloned(update)?;
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
 
         if let Some(hide) = hide {
@@ -142,7 +142,7 @@ impl Module {
         assign: &Bound<'_, PyAny>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let assign = try_term_iter_cloned::<Op>(&assign)?;
+        let assign = try_term_iter_cloned::<Op>(assign)?;
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
         if let Some(hide) = hide {
             let atom =
@@ -162,8 +162,8 @@ impl Module {
         delay: &Bound<'_, PyAny>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let init = try_term_iter_cloned(&init)?;
-        let delay = try_term_iter_cloned(&delay)?;
+        let init = try_term_iter_cloned(init)?;
+        let delay = try_term_iter_cloned(delay)?;
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
         if let Some(hide) = hide {
             let atom = reactive::Atom::differential(vars.iter(), init, delay)
@@ -184,9 +184,9 @@ impl Module {
         delay: &Bound<'_, PyAny>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let init = try_term_iter_cloned(&init)?;
-        let update = try_term_iter_cloned(&update)?;
-        let delay = try_term_iter_cloned(&delay)?;
+        let init = try_term_iter_cloned(init)?;
+        let update = try_term_iter_cloned(update)?;
+        let delay = try_term_iter_cloned(delay)?;
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
         if let Some(hide) = hide {
             let atom = reactive::Atom::hybrid(vars.iter(), init, update, delay)
@@ -205,7 +205,7 @@ impl Module {
         update: &Bound<'_, PyAny>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let update = try_term_iter_cloned(&update)?;
+        let update = try_term_iter_cloned(update)?;
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
         if let Some(hide) = hide {
             let atom = reactive::Atom::jump(vars.iter(), update).map_err(PyException::new_err)?;
@@ -224,8 +224,8 @@ impl Module {
         delay: &Bound<'_, PyAny>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let update = try_term_iter_cloned(&update)?;
-        let delay = try_term_iter_cloned(&delay)?;
+        let update = try_term_iter_cloned(update)?;
+        let delay = try_term_iter_cloned(delay)?;
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
         if let Some(hide) = hide {
             let atom = reactive::Atom::uninitialized(vars.iter(), update, delay)
@@ -257,7 +257,7 @@ impl Module {
         delay: &Bound<'_, PyAny>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let delay = try_term_iter_cloned(&delay)?;
+        let delay = try_term_iter_cloned(delay)?;
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
         if let Some(hide) = hide {
             let atom = reactive::Atom::flow(vars.iter(), delay).map_err(PyException::new_err)?;
@@ -275,7 +275,7 @@ impl Module {
         init: &Bound<'_, PyAny>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let init = try_term_iter_cloned(&init)?;
+        let init = try_term_iter_cloned(init)?;
         let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
         if let Some(hide) = hide {
             let atom = reactive::Atom::constant(vars.iter(), init).map_err(PyException::new_err)?;
@@ -482,7 +482,7 @@ impl ModuleAtoms {
     fn __getitem__(&self, index: usize) -> PyResult<Atom> {
         let module = &self.module.get().base;
         let atoms = module.atoms();
-        let result = atoms.get(index).map(Clone::clone).map(Into::into);
+        let result = atoms.get(index).cloned().map(Into::into);
         result.ok_or(PyIndexError::new_err("index out of bounds"))
     }
 

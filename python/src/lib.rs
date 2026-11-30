@@ -377,6 +377,6 @@ where
         }
         write!(s, "{:?}", wire.borrow().typed()).unwrap(); // we know it's infallible
     }
-    s.push_str("]");
+    s.push(']');
     s
 }
