@@ -1,3 +1,7 @@
+# Load torch's libraries (libtorch_cpu, libc10, ...) before the extension module: the
+# extension then binds to them, rather than loading those of the environment it was
+# built in through its rpath, which would put two libtorch in one process and abort it.
+import torch as _torch  # noqa: F401
 from .reactor import *
 import sys as _sys
 

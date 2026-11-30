@@ -35,6 +35,9 @@ build-backend = "maturin"
 
 [tool.maturin]
 features = ["pyo3/extension-module"]
+# The extension links libtorch, which the `torch` package provides at run time (it is
+# imported first); repairing the wheel would bundle a second copy of libtorch into it.
+auditwheel = "skip"
 #python-source = "reactor"
 module-name = "reactor.reactor"
 
