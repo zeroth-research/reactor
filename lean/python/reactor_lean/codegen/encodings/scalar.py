@@ -16,8 +16,10 @@ from reactor_lean.lowering.sorts import (
 )
 from reactor_lean.lowering.elements import flat_size, mat_from_scalars, flat_layout
 from reactor_lean.codegen.context import LeanContext
+from reactor_lean.codegen.letshape import aux_names
+from reactor_lean.codegen.encodings.functional import functional_aux
 from reactor_lean.codegen.encodings.common import (
-    def_header,
+    emit_def,
     prepend_recon,
     scalar_bindings_with_recon,
     has_block,
@@ -132,6 +134,35 @@ def _argmax_scalar_def_lines(elem_ty: str, n: int) -> "list[str]":
     ]
 
 
+def _input_groups(ctx: LeanContext, block: str) -> "list[tuple[str, list]]":
+    if block == "init":
+        return [("extl_n", ctx.extl_next)]
+    return [
+        ("ctrl", ctx.ctrl_latched),
+        ("extl_l", ctx.extl_latched),
+        ("extl_n", ctx.extl_next),
+    ]
+
+
+def scalar_body(ctx: LeanContext, block: str) -> str:
+    """The body of `Scalar.<block>`, its matrix reconstructions included, as
+    printed before `ctx.shape` reshapes it."""
+    recon, bindings, flat = scalar_bindings_with_recon(_input_groups(ctx, block))
+    body = translate_terms_scalar(
+        getattr(ctx.atom, block),
+        bindings,
+        ctx.ctrl_next,
+        ctx.constants,
+        flat_slots=flat,
+    )
+    return prepend_recon(recon, body)
+
+
+def scalar_aux(ctx: LeanContext, block: str) -> "list[str]":
+    """The blocks `Scalar.<block>` is split into, qualified."""
+    return aux_names(ctx.shape, f"Scalar.{block}", scalar_body(ctx, block))
+
+
 def atom_to_lean_scalar(ctx: LeanContext) -> "tuple[str, list[tuple[str, int]]]":
     """Generate the scalar encoding inside ``namespace Scalar``.
 
@@ -190,47 +221,43 @@ def atom_to_lean_scalar(ctx: LeanContext) -> "tuple[str, list[tuple[str, int]]]"
     lines.append("")
 
     # 3. Scalar init / update
-    init_recon, init_bindings, init_flat = scalar_bindings_with_recon(
-        [("extl_n", ctx.extl_next)]
-    )
-    init_body = translate_terms_scalar(
-        atom.init,
-        init_bindings,
-        ctx.ctrl_next,
-        ctx.constants,
-        flat_slots=init_flat,
-    )
-    init_body = prepend_recon(init_recon, init_body)
-    lines += def_header(
-        f"@[simp] {noncomp}def init {_scalar_dom('extl_n', ctx.extl_next)} : {cod} :=",
-        init_body,
-    )
-    lines.append(init_body)
-    lines.append("")
-
-    update_recon, update_bindings_scalar, update_flat = scalar_bindings_with_recon(
-        [
-            ("ctrl", ctx.ctrl_latched),
-            ("extl_l", ctx.extl_latched),
-            ("extl_n", ctx.extl_next),
-        ]
-    )
-    update_body = translate_terms_scalar(
-        atom.update,
-        update_bindings_scalar,
-        ctx.ctrl_next,
-        ctx.constants,
-        flat_slots=update_flat,
-    )
+    decl = f"@[simp] {noncomp}def"
+    lines += emit_def(ctx, decl, "init", _scalar_dom("extl_n", ctx.extl_next),
+                      cod, scalar_body(ctx, "init"))
     upd_dom = " ".join(_scalar_dom(p, w) for p, w in input_groups)
-    update_body = prepend_recon(update_recon, update_body)
-    lines += def_header(f"@[simp] {noncomp}def update {upd_dom} : {cod} :=",
-                        update_body)
-    lines.append(update_body)
-    lines.append("")
+    lines += emit_def(ctx, decl, "update", upd_dom, cod,
+                      scalar_body(ctx, "update"))
 
     lines.append("end Scalar")
     return "\n".join(lines), argmax_variants
+
+
+def _split_cascade(cascade: "list[str]") -> "list[str]":
+    """The closing tactics of a `*_scalar_eq` whose definitions are split
+    into blocks (`letshape`), as two whole alternatives.
+
+    Unfolded, a split definition is the same term as an unsplit one but for
+    the auxiliary proofs its `Fin` literals carry (`update_b0._proof_1`
+    where it was `update._proof_1`), and that is enough for `simp` to stop
+    reading `Matrix.mk f 0 0` and `(if c then A else B) 0 0` in some of them:
+    the cascade then leaves an `if` it used to close. Splitting the `if`s
+    closes those, before the cascade in some modules and after it in others,
+    and doing it in the wrong one leaves goals neither closes; so each order
+    is tried whole, and the first that closes everything is kept.
+    """
+    body = [line[2:] for line in cascade]
+    split = "split_ifs <;> first | rfl | simp_all | omega | (dsimp only; simp_all)"
+    first = body + [f"all_goals try ({split})", "done"]
+    # `split_ifs` can leave a branch whose two conditions contradict, the
+    # functional and the scalar side's tests of one comparison
+    second = (["try (split_ifs <;> simp_all)"] + body
+              + ["all_goals try omega", "done"])
+
+    def alt(lines: "list[str]") -> "list[str]":
+        return ["  | (" + lines[0]] + ["     " + l for l in lines[1:-1]] + [
+            "     " + lines[-1] + ")"]
+
+    return ["  first"] + alt(first) + alt(second)
 
 
 def to_lean_scalar_equiv(
@@ -260,22 +287,15 @@ def to_lean_scalar_equiv(
         vars_ = [_var(b) for b in binders]
         scalar_call = f"Scalar.{func_name} {' '.join(scalar_args)}"
         rhs = f"Scalar.pack ({scalar_call})"
+        aux = scalar_aux(ctx, func_name) + functional_aux(ctx, func_name)
         simp_names = (
             ["Scalar.pack", f"Scalar.{func_name}", func_name]
+            + aux
             + simp_extras
             + argmax_eq_lemmas
             + ["Fin.cons_zero", "Fin.cons_succ"]
         )
-        return [
-            # `fin_cases` enumerates every index of every wire, so the cost
-            # grows with the state width: a 32-wide module exceeds the default
-            # budget. Raised per theorem rather than file-wide.
-            "set_option maxHeartbeats 2000000 in",
-            "set_option maxRecDepth 100000 in",
-            f"theorem {scalar_eq_name(func_name)} : ∀ {' '.join(binders)},",
-            f"    {func_name} {' '.join(vars_)} = {rhs} := by",
-            f"  intro {' '.join(vars_)}",
-            f"  simp only [{', '.join(simp_names)}]",
+        cascade = [
             "  try rfl",
             # Enumerate the matrix indices first. `Fin.fin_one_eq_zero` alone
             # only collapses a `Fin 1`, so a wire with several elements is
@@ -297,6 +317,20 @@ def to_lean_scalar_equiv(
             # the wire. Over every goal: with two or more wires `Prod.ext`
             # leaves one per component, each with its own copy of the residue.
             "  all_goals try simp [← Matrix_1_1_eq]",
+        ]
+        if aux:
+            cascade = _split_cascade(cascade)
+        return [
+            # `fin_cases` enumerates every index of every wire, so the cost
+            # grows with the state width: a 32-wide module exceeds the default
+            # budget. Raised per theorem rather than file-wide.
+            "set_option maxHeartbeats 2000000 in",
+            "set_option maxRecDepth 100000 in",
+            f"theorem {scalar_eq_name(func_name)} : ∀ {' '.join(binders)},",
+            f"    {func_name} {' '.join(vars_)} = {rhs} := by",
+            f"  intro {' '.join(vars_)}",
+            f"  simp only [{', '.join(simp_names)}]",
+            *cascade,
         ]
 
     input_groups = [

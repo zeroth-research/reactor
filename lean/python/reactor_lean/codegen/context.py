@@ -6,6 +6,7 @@ from reactor import Atom, Module, Real, Var, Wire, X
 from ..core.errors import Refused
 from ..lowering.elements import product_accessor
 from .literals import ConstantRegistry
+from .letshape import PLAIN, LetShape
 
 
 class LeanContext:
@@ -22,8 +23,10 @@ class LeanContext:
     (`atom`).
     """
 
-    def __init__(self, module: Module):
+    def __init__(self, module: Module, shape: LetShape = PLAIN):
         self.module = module
+        # how every encoding prints its blocks of `let`s (`letshape`)
+        self.shape = shape
         self.atoms: list[Atom] = list(module.atoms)
 
         self.extl_latched: list[Var] = list(module.extl)

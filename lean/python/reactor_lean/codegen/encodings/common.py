@@ -3,6 +3,7 @@
 from reactor_lean.lowering.sorts import dtype_to_lean_type, wire_shape
 from reactor_lean.lowering.elements import FlatLayout, product_accessor, mat_from_scalars, flat_layout
 from reactor_lean.codegen.terms import build_tuple, product_type_scalar
+from reactor_lean.codegen.letshape import shape_def
 
 
 # Lean elaborates a block of `let`s recursively, about one level of
@@ -14,12 +15,33 @@ from reactor_lean.codegen.terms import build_tuple, product_type_scalar
 LONG_BODY = 256
 
 
-def def_header(header: str, body: str) -> "list[str]":
-    """`header`, preceded by a raised `maxRecDepth` when `body` is long."""
+def def_header(header: str, body: str, weight: "int | None" = None) -> "list[str]":
+    """`header`, preceded by a raised `maxRecDepth` when `body` is long.
+
+    `weight` is the terms the body computes when `letshape` inlined some of
+    them into others (`shape_def`): Lean's compiler names every subterm
+    again, so a computable definition of few `let`s but many terms is as
+    long to it as the unshaped one was. A `noncomputable` one is not
+    compiled, and counts its `let`s alone."""
     lets = sum(1 for line in body.splitlines() if line.lstrip().startswith("let "))
-    if lets > LONG_BODY:
+    compiled = weight is not None and "noncomputable" not in header
+    if lets > LONG_BODY or (compiled and weight > LONG_BODY):
         return ["set_option maxRecDepth 100000 in", header]
     return [header]
+
+
+def emit_def(ctx, decl: str, name: str, binders: str, cod: str,
+             body: str) -> "list[str]":
+    """`decl name binders : cod := body`, printed in the context's
+    `LetShape`: the blocks it is split into first, each followed by a blank
+    line, as the definition is."""
+    lines: list[str] = []
+    defs, _ = shape_def(ctx.shape, decl, name, binders, cod, body)
+    for header, text, weight in defs:
+        lines += def_header(header, text, weight)
+        lines.append(text)
+        lines.append("")
+    return lines
 
 
 def has_block(ctx, block: str) -> bool:

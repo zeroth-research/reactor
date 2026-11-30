@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ..core.letshape import LetShape
 from ..inputs import InputAdapter
 from .checks import (
     check_blanks,
@@ -49,10 +50,16 @@ def parse_args(argv: "list[str] | None" = None, *,
     check_input_options(parser, args, adapter)
 
     settings = Settings(**settings_fields(args, adapter), parser=args.parser,
-                        encodings=args.encodings, claims=claims)
+                        encodings=args.encodings, claims=claims,
+                        let_shape=let_shape(args))
     settings.claim_deferred = claim_deferred(settings, adapter, defer_claim)
     check_outputs(parser, settings)
     return settings
+
+
+def let_shape(args) -> LetShape:
+    """`--lean-inline` and `--lean-split`, as the `LetShape` they ask for."""
+    return LetShape(inline=args.lean_inline, split=args.lean_split)
 
 
 def settings_fields(args, adapter: "InputAdapter | None") -> dict:

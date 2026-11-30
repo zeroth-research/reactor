@@ -67,6 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_claims(parser)
     add_outputs(parser)
     add_encodings(parser)
+    add_let_shape(parser)
     add_parser_choice(parser)
     return parser
 
@@ -102,6 +103,39 @@ def add_encodings(parser: argparse.ArgumentParser) -> None:
             f"of several atoms has the {FUNCTIONAL} encoding alone, so it "
             f"needs `--encodings {FUNCTIONAL}`. With --cert-file the "
             f"{FUNCTIONAL} encoding is inlined in the certificate."
+        ),
+    )
+
+
+def positive_int(text: str) -> int:
+    n = int(text)
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"{text} is not a positive number")
+    return n
+
+
+def add_let_shape(parser: argparse.ArgumentParser) -> None:
+    """How the encodings print a block of terms, one `let` each: Lean
+    elaborates the `let`s nested, and a long block runs out of depth."""
+    parser.add_argument(
+        "--lean-inline",
+        action="store_true",
+        help=(
+            "Substitute a `let` whose value is a name, a projection, a "
+            "constant or a literal at its uses, and one used once at its "
+            "use (to a bounded nesting); a `let` used twice or more is kept."
+        ),
+    )
+    parser.add_argument(
+        "--lean-split",
+        type=positive_int,
+        metavar="N",
+        default=None,
+        help=(
+            "Split a definition of more than N `let`s into blocks of at most "
+            "N, each a definition `<name>_b<k>` of its own, cut where the "
+            "fewest values cross; the definition is the chain of their calls. "
+            "Independent of --lean-inline, which runs first."
         ),
     )
 

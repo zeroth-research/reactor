@@ -34,6 +34,9 @@ relate its slots to the module semantically instead.
 from dataclasses import dataclass
 from typing import Callable
 
+from reactor_lean.codegen.letshape import PLAIN, LetShape, shape_def
+from reactor_lean.codegen.encodings.common import def_header
+
 
 @dataclass(frozen=True)
 class RelSyntax:
@@ -86,6 +89,9 @@ class RelBlock:
     ref: str = ""
     ref_binders: str = ""
     ref_args: str = ""
+    # The blocks `ref` is split into (`letshape`), which its proofs unfold
+    # with it.
+    ref_aux: "tuple[str, ...]" = ()
 
 
 def _decl(opener: str, name: str, *binders: str, ty: str) -> str:
@@ -103,7 +109,8 @@ def _apply(head: str, *args: str) -> str:
     return " ".join([head, *[a for a in args if a]])
 
 
-def _eq_theorem(syn: RelSyntax, blk: RelBlock, i: int) -> "list[str]":
+def _eq_theorem(syn: RelSyntax, blk: RelBlock, i: int,
+                aux: "list[str]") -> "list[str]":
     """`body_i … = (ref …)[slot i]`, the theorem that ties one slot to its source.
 
     `rfl` closes it whenever the two sides were produced by the same body
@@ -111,7 +118,7 @@ def _eq_theorem(syn: RelSyntax, blk: RelBlock, i: int) -> "list[str]":
     where a 1×1 `Matrix` meets a scalar and the equality is only propositional.
     """
     name = f"{blk.body_name}_{i}"
-    lemmas = ", ".join([blk.ref, name, *syn.eq_simp])
+    lemmas = ", ".join([blk.ref, *blk.ref_aux, name, *aux, *syn.eq_simp])
     return [
         f"theorem {name}_eq : ∀ {blk.ref_binders},",
         f"    {name} {blk.ref_args} = "
@@ -127,7 +134,7 @@ def _eq_theorem(syn: RelSyntax, blk: RelBlock, i: int) -> "list[str]":
 
 
 def emit_rel_block(
-    syn: RelSyntax, blk: RelBlock, bodies: "list[str]"
+    syn: RelSyntax, blk: RelBlock, bodies: "list[str]", shape: LetShape = PLAIN
 ) -> "list[str]":
     """Emit one block: the bodies, their `*_eq` theorems, the relations, the conjunction.
 
@@ -138,19 +145,23 @@ def emit_rel_block(
     n = len(bodies)
     slots = blk.slots or tuple(range(n))
     lines: "list[str]" = []
+    aux: "dict[int, list[str]]" = {}
 
     for pos, body in enumerate(bodies):
         i = slots[pos]
-        lines.append(
-            f"{syn.body_decl} {blk.body_name}_{i}{blk.binders[pos]} "
-            f": {syn.slot_ty(i)} :="
-        )
-        lines.append(body)
-        lines.append("")
+        defs, aux[i] = shape_def(shape, syn.body_decl, f"{blk.body_name}_{i}",
+                                 blk.binders[pos], syn.slot_ty(i), body)
+        for header, text, weight in defs:
+            if not shape.is_plain:
+                lines.extend(def_header(header, text, weight))
+            else:
+                lines.append(header)
+            lines.append(text)
+            lines.append("")
 
     if blk.ref:
         for i in slots:
-            lines.extend(_eq_theorem(syn, blk, i))
+            lines.extend(_eq_theorem(syn, blk, i, aux[i]))
 
     for pos, i in enumerate(slots):
         lines.append(

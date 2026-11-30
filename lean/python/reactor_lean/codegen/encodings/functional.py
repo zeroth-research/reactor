@@ -14,8 +14,9 @@ from reactor import Var, Wire, X
 
 from reactor_lean.codegen.terms import build_tuple, translate_terms_lean, product_type
 from reactor_lean.codegen.context import LeanContext, bind_wires
-from reactor_lean.codegen.encodings.common import def_header
+from reactor_lean.codegen.encodings.common import emit_def
 from reactor_lean.lowering.elements import product_accessor
+from reactor_lean.codegen.letshape import aux_names
 
 
 def constants_block(ctx: LeanContext) -> str:
@@ -35,41 +36,37 @@ def atom_to_lean_functional(ctx: LeanContext) -> str:
     return _composed(ctx)
 
 
+def functional_body(ctx: LeanContext, block: str) -> str:
+    """The body of a module of one atom's `block` ("init" or "update"),
+    as printed before `ctx.shape` reshapes it: what `letshape.aux_names`
+    is asked about by a proof that unfolds it."""
+    names = ctx.init_wire_names if block == "init" else ctx.update_wire_names
+    return translate_terms_lean(
+        getattr(ctx.atom, block), names, ctx.ctrl_next, ctx.constants)
+
+
+def functional_aux(ctx: LeanContext, block: str) -> "list[str]":
+    """The blocks the functional `block` is split into, by their names:
+    what a `simp only` that unfolds it lists beside it."""
+    return aux_names(ctx.shape, block, functional_body(ctx, block))
+
+
 def _one_atom(ctx: LeanContext) -> str:
-    atom = ctx.atom
-
-    init_body = translate_terms_lean(
-        atom.init,
-        ctx.init_wire_names,
-        ctx.ctrl_next,
-        ctx.constants,
-    )
-    update_body = translate_terms_lean(
-        atom.update,
-        ctx.update_wire_names,
-        ctx.ctrl_next,
-        ctx.constants,
-    )
-
     lines = []
     cod = product_type(ctx.ctrl_next)
-    noncomp = "noncomputable " if ctx.uses_real else ""
+    decl = f"@[simp] {'noncomputable ' if ctx.uses_real else ''}def"
 
     init_dom = f"(extl_n: {product_type(ctx.extl_next)})"
-    lines += def_header(f"@[simp] {noncomp}def init {init_dom} : {cod} :=",
-                        init_body)
-    lines.append(init_body)
-    lines.append("")
+    lines += emit_def(ctx, decl, "init", init_dom, cod,
+                      functional_body(ctx, "init"))
 
     upd_dom = (
         f"(ctrl: {product_type(ctx.ctrl_latched)}) "
         f"(extl_l: {product_type(ctx.extl_latched)}) "
         f"(extl_n: {product_type(ctx.extl_next)})"
     )
-    lines += def_header(f"@[simp] {noncomp}def update {upd_dom} : {cod} :=",
-                        update_body)
-    lines.append(update_body)
-    lines.append("")
+    lines += emit_def(ctx, decl, "update", upd_dom, cod,
+                      functional_body(ctx, "update"))
 
     return "\n".join(lines)
 
@@ -125,10 +122,8 @@ def _atom_defs(ctx: LeanContext, i: int, atom) -> "list[str]":
         params = _module_params(ctx, block) + extra
         body = translate_terms_lean(
             getattr(atom, block), bind_wires(params), outputs, ctx.constants)
-        lines += def_header(f"@[simp] {noncomp}def {block} {_signature(params)} : "
-                            f"{product_type(outputs)} :=", body)
-        lines.append(body)
-        lines.append("")
+        lines += emit_def(ctx, f"@[simp] {noncomp}def", block,
+                          _signature(params), product_type(outputs), body)
     lines += [f"end {atom_namespace(i)}", ""]
     return lines
 

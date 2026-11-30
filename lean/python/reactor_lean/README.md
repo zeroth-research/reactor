@@ -206,10 +206,10 @@ layer.
 
 | Package | What it holds |
 |------|------|
-| `core/` | The vocabulary every layer is written in, importing nothing of `reactor_lean`: `certificate` (`Claim`, `Certificate` as SMT-LIB, `LeanAnswer` for an answer that is Lean only), `errors` (`Refused`, the error a run is refused with), `options` (`Opt`, an option an input format declares), `encodings` (the encodings' names, as `--encodings` takes them) |
+| `core/` | The vocabulary every layer is written in, importing nothing of `reactor_lean`: `certificate` (`Claim`, `Certificate` as SMT-LIB, `LeanAnswer` for an answer that is Lean only), `errors` (`Refused`, the error a run is refused with), `options` (`Opt`, an option an input format declares), `encodings` (the encodings' names, as `--encodings` takes them), `letshape` (`LetShape`, what `--lean-inline` and `--lean-split` ask for) |
 | `lowering/` | What every backend reads of a module besides its terms: `sorts` (sorts and shapes of wires, and the Lean types they print as), `elements` (tuple accessors and `flat_layout`, the row-major element order every scalar encoding shares), `values` (a constant as the exact number every backend states), `ops` (the op table: one row per theory variant, one column per backend) |
 | `artifacts/` | The project's `artifacts/`, what a run leaves for the next: `store` (`ArtifactStore`, `Artifact`) |
-| `codegen/` | The module as Lean text, never importing cvc5: `context` (`LeanContext`, what every encoding of one module shares), `literals` (constants as Lean text, `ConstantRegistry`), `terms` (term lists → functional `let`-binding bodies, and `lean_gaps`), `encodings/` (`ModuleToLean4` and one module per encoding: `functional`, `module`, `scalar`, `relational`; `skeleton`, the shape every relational encoding has, and `common`, what the scalar ones share) |
+| `codegen/` | The module as Lean text, never importing cvc5: `context` (`LeanContext`, what every encoding of one module shares), `literals` (constants as Lean text, `ConstantRegistry`), `terms` (term lists → functional `let`-binding bodies, and `lean_gaps`), `letshape` (a body's `let`s inlined or split into blocks, `--lean-inline`/`--lean-split`), `encodings/` (`ModuleToLean4` and one module per encoding: `functional`, `module`, `scalar`, `relational`; `skeleton`, the shape every relational encoding has, and `common`, what the scalar ones share) |
 | `parse/` | Reading a predicate's text, never importing cvc5: `dsl` (the Python predicate syntax, walked over whichever terms a parser hands it), `sexpr` and `smtlib` (SMT-LIB into reactor's terms), `formula` (`Formula`, a predicate in reactor's terms), `native` (the native parser: `NativeParser`, `read_predicates`); `PARSERS` names the two a run picks from |
 | `smt/` | The module in cvc5, which the certificate's predicates are read against: `encode` (the encoder), `encoding` (`ModuleEncoding`, the run's one encoding, over `module.ModuleSMT`), `predicates` (`PredicateParser`), `queries` (`ModuleQueries`, the claim and certificate parsed, and `predicate_terms`), `terms` (walks over terms) |
 | `project/` | The generated project on disk: `names` (the files and modules it is made of), `templates` (the Jinja environment), `lakefile` (its dependencies), `lake_cache` (the built packages it can share), `main_lean` (the `--executable` program), and `scaffold`, which writes it (`create_project`, the `ENCODINGS` table), the certificate's files as the text it is handed |
@@ -313,6 +313,48 @@ end Atom1
 `init` and `update` have the same types either way, so the certificate and
 `Main.lean`, which are stated over them, do not depend on the number of
 atoms. An awaited input is read from `extl_n`, as in a module of one atom.
+
+### Long blocks of `let`s (`codegen/letshape.py`, `--lean-inline`, `--lean-split`)
+
+Every body above is one `let` per term, and Lean elaborates a block of
+`let`s nested, about one level of `maxRecDepth` (512 by default) per `let`:
+one RK4 step of a nonlinear plant is more than a thousand. By default a body
+of more than 256 `let`s raises `maxRecDepth` (`common.def_header`). Two
+passes, each behind its own flag and independent of the other, shorten the
+chain instead. They rewrite every encoding's bodies, and the proofs that
+unfold a body follow them:
+
+- `--lean-inline` substitutes a `let` whose value is a name, a projection
+  (`extl_n.2.1`), a constant or a literal at every use, and one used once at
+  its use as `(e : T)`, to a nesting of 8. A `let` used twice or more is
+  kept, because it shares the value.
+- `--lean-split N` cuts the `let`s, in order, into blocks of at most `N`
+  terms each, an inlined term counting as one. Each block is its own
+  `@[simp]` definition `<name>_b<k>`, which takes the definition's
+  parameters and the earlier blocks' values it reads, one parameter each,
+  and gives the values later blocks read. The definition becomes the chain
+  of the blocks' calls. The cuts are where the fewest values cross: a
+  shortest path over the cut positions, a cut costing the values that cross
+  it plus a fixed price per block. The proofs that unfold a definition
+  (`*_scalar_eq`, the relational `*_eq`) unfold its blocks too.
+
+```lean
+@[simp] noncomputable def update_b0 (ctrl: ...) (extl_l: ...) (extl_n: ...) : M × M := ...
+@[simp] noncomputable def update_b1 (ctrl: ...) (extl_l: ...) (extl_n: ...) (x5 : M) (x17 : M) : ... := ...
+@[simp] noncomputable def update (ctrl: ...) (extl_l: ...) (extl_n: ...) : ... :=
+  let blk0 := update_b0 ctrl extl_l extl_n
+  update_b1 ctrl extl_l extl_n blk0.1 blk0.2
+```
+
+Either pass alone takes the nonlinear scenarios' longest block from
+758 to 1620 `let`s down to 128 to 236, and they build without the raised
+`maxRecDepth`. A computable definition (an `Int` module) still keeps the
+raise when inlined alone: Lean's compiler names every subterm again, so
+only splitting shortens what it sees. A proof that unfolds a definition with
+`simp [update]` works unchanged, since the blocks are `@[simp]`. One that
+names its `let`s does not: `extract_lets x0 x1 …`, and then a fact per
+`x<k>`, has fewer names to give after inlining and block parameters after
+splitting.
 
 ---
 
@@ -785,6 +827,8 @@ The distinction is not academic. Countdown starts at 100 and counts down, so
 | `--ranking` | — | SMT-LIB 2 Int ranking (`--buchi` only) |
 | `--cert-file` | — | Write standalone `.lean` file instead of full project |
 | `--encodings` | all | The encodings written, comma-separated, of `functional`, `module`, `relational`, `scalar`, `scalar-relational`; the functional one is always written. A module of several atoms needs `--encodings functional,module` (or `functional`) |
+| `--lean-inline` | off | Substitute trivial and single-use `let`s at their uses ([Long blocks of `let`s](#long-blocks-of-lets-codegenletshapepy---lean-inline---lean-split)) |
+| `--lean-split N` | off | Split a definition of more than `N` terms into blocks of at most `N`, each its own definition, cut where the fewest values cross |
 | `--artifacts` | `use` | What to do with the project's `artifacts/`: `use` lets the run read what an earlier run left, `ignore` reads nothing back but still records, `reset` empties it first |
 
 ### Writing a claim on the command line

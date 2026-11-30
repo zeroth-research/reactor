@@ -20,6 +20,8 @@ from reactor_lean.project.names import LINTERS_OFF, Layout
 from reactor_lean.project.scaffold import ENCODINGS, write_encoding
 from reactor_lean.codegen.encodings.scalar import _argmax_scalar_def_lines
 from reactor_lean.codegen.terms import lean_imports
+from reactor_lean.codegen.context import LeanContext
+from reactor_lean.core.letshape import LetShape
 from lake import lake_build
 from testdata import LAKE_PROJECT, fixture
 
@@ -252,6 +254,23 @@ _REL_ENC_SPECS = _SCALAR_ENC_SPECS + [
 ]
 
 
+# The `let` shapes (`codegen.letshape`) every relational spec is printed in
+# too, as `RelEnc<name><shape>`: blocks of 3 split even these small bodies,
+# so the proofs that unfold a split definition are exercised. The long
+# update is printed in the same shapes as `FunctionalLong<shape>`, in blocks
+# Lean elaborates at its default `maxRecDepth`.
+LET_SHAPES = {
+    "Inline": LetShape(inline=True),
+    "Split": LetShape(split=3),
+    "InlineSplit": LetShape(inline=True, split=3),
+}
+LONG_SHAPES = {
+    "Inline": LetShape(inline=True),
+    "Split": LetShape(split=100),
+    "InlineSplit": LetShape(inline=True, split=100),
+}
+
+
 # (elem_ty, n) pairs for the generated scalar Argmax variants. n = 1 is the
 # degenerate single-element case; the rest exercise the fold.
 # Int and Real at the same width sit together on purpose: the variant
@@ -319,8 +338,13 @@ def generate_lean_files() -> None:
     # matcher constant on both sides here and two different ones in a real
     # project, and every generated project with a multi-element ctrl wire
     # failed to compile while this test passed.
-    for name, make_module in _REL_ENC_SPECS:
-        t = ModuleToLean4(make_module())
+    shaped = [(name, make, "", None) for name, make in _REL_ENC_SPECS] + [
+        (name + sname, make, sname, shape)
+        for name, make in _REL_ENC_SPECS for sname, shape in LET_SHAPES.items()
+    ]
+    for name, make_module, _, shape in shaped:
+        module = make_module()
+        t = ModuleToLean4(LeanContext(module, shape) if shape else module)
         layout = Layout(base="Base", prefix=f"Certs.RelEnc{name}.",
                         directory=_CERTS_DIR / f"RelEnc{name}")
         layout.directory.mkdir(exist_ok=True)
@@ -335,6 +359,14 @@ def generate_lean_files() -> None:
     (_CERTS_DIR / "FunctionalLong.lean").write_text(
         f"import Relational.Mat\n\n{LINTERS_OFF}\n\n"
         + ModuleToLean4(_make_long()).to_lean_functional() + "\n")
+    # ... and in each shape: split, with no `maxRecDepth` raised, which is
+    # what splitting is for; inlined alone, still raised, since the update
+    # is computable and Lean's compiler names every inlined term again.
+    for sname, shape in LONG_SHAPES.items():
+        text = ModuleToLean4(LeanContext(_make_long(), shape)).to_lean_functional()
+        assert ("maxRecDepth" in text) == (shape.split is None), sname
+        (_CERTS_DIR / f"FunctionalLong{sname}.lean").write_text(
+            f"import Relational.Mat\n\n{LINTERS_OFF}\n\n{text}\n")
 
     argmax_lines = ["import Relational.Mat", ""]
     for elem_ty, n in _ARGMAX_SCALAR_SPECS:

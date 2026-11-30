@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ..artifacts import ARTIFACTS_DIR, ArtifactStore, module_digest
 from ..codegen.context import LeanContext
+from ..codegen.letshape import PLAIN, LetShape
 from ..codegen.terms import lean_gaps
 from ..core.certificate import Certificate, Claim, LeanAnswer
 from ..core.errors import Refused
@@ -114,7 +115,8 @@ def _module_of(smt):
     return smt().module if callable(smt) else smt
 
 
-def lean_context(module, encodings: "Iterable[str] | None" = None) -> LeanContext:
+def lean_context(module, encodings: "Iterable[str] | None" = None,
+                 shape: LetShape = PLAIN) -> LeanContext:
     """The module's `LeanContext`, refusing a module with no Lean form, or,
     given the names of the `encodings` the run writes, with no form in one
     of them (`project.scaffold.selected_encodings`).
@@ -127,7 +129,7 @@ def lean_context(module, encodings: "Iterable[str] | None" = None) -> LeanContex
     Built once and threaded: its discovery pass interns every init/update
     term, and everything that prints the module needs the same one.
     """
-    ctx = LeanContext(module)
+    ctx = LeanContext(module, shape)
     gaps = lean_gaps(ctx)
     if gaps:
         raise Refused("this module has no Lean form: " + "; also ".join(gaps))

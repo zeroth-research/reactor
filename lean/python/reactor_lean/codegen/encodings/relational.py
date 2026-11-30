@@ -13,7 +13,7 @@ through `Scalar.pack ∘ Scalar.unpack_ctrl` — the round trip the two state
 types differ by.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from reactor_lean.codegen.terms import (
     product_type,
@@ -34,6 +34,8 @@ from reactor_lean.codegen.encodings.common import (
     effect_type,
 )
 from reactor_lean.codegen.encodings.skeleton import RelBlock, RelSyntax, emit_rel_block
+from reactor_lean.codegen.encodings.functional import functional_aux
+from reactor_lean.codegen.encodings.scalar import scalar_aux
 
 
 @dataclass(frozen=True)
@@ -248,17 +250,20 @@ def atom_to_lean_mat_rel(ctx: LeanContext) -> str:
     lines = ["namespace Rel", ""]
 
     if has_block(ctx, "update"):
-        blk = _update_block(dom, n_ctrl, "update")
+        blk = replace(_update_block(dom, n_ctrl, "update"),
+                      ref_aux=tuple(functional_aux(ctx, "update")))
         lines += emit_rel_block(
-            syn, blk, _bodies(ctx.atom.update, update_bindings)
+            syn, blk, _bodies(ctx.atom.update, update_bindings), ctx.shape
         )
         lines += _conj_eq_theorem(
             "TransRel_func_eq", blk, n_ctrl, f"new = update old {dom.extl_args}"
         )
 
     if has_block(ctx, "init"):
-        blk = _init_block(dom, n_ctrl, "init")
-        lines += emit_rel_block(syn, blk, _bodies(ctx.atom.init, init_bindings))
+        blk = replace(_init_block(dom, n_ctrl, "init"),
+                      ref_aux=tuple(functional_aux(ctx, "init")))
+        lines += emit_rel_block(syn, blk, _bodies(ctx.atom.init, init_bindings),
+                                ctx.shape)
         lines += _conj_eq_theorem(
             "InitCond_func_eq", blk, n_ctrl, "s = init extl_n"
         )
@@ -328,21 +333,28 @@ def atom_to_lean_rel(ctx: LeanContext) -> str:
     # the init block, not with the block itself: `TransRel_func_eq` rewrites
     # by `update_scalar_eq`, and the emitted order is the one the generated
     # `ScalarRel.lean` has always had.
-    update_blk = _update_block(dom, n_ctrl, "Scalar.update")
+    update_blk = (
+        replace(_update_block(dom, n_ctrl, "Scalar.update"),
+                ref_aux=tuple(scalar_aux(ctx, "update")))
+        if has_update else None
+    )
 
     if has_update:
         lines += emit_rel_block(
             syn,
             update_blk,
             _bodies(ctx.atom.update, update_recon, update_bindings, update_flat),
+            ctx.shape,
         )
 
     if has_init:
-        init_blk = _init_block(dom, n_ctrl, "Scalar.init")
+        init_blk = replace(_init_block(dom, n_ctrl, "Scalar.init"),
+                           ref_aux=tuple(scalar_aux(ctx, "init")))
         lines += emit_rel_block(
             syn,
             init_blk,
             _bodies(ctx.atom.init, init_recon, init_bindings, init_flat),
+            ctx.shape,
         )
         lines += _conj_eq_theorem(
             "InitCond_scalar_eq", init_blk, n_ctrl, "s = Scalar.init extl_n"

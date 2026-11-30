@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..core.letshape import PLAIN, LetShape
 from ..core.encodings import ENCODING_NAMES
 
 
@@ -43,6 +44,10 @@ class Settings:
     # certificate (`cli.claims.ClaimSpec`); `None` for a run of one claim,
     # which the fields above state.
     claims: "tuple | None" = None
+
+    # How the encodings print their blocks of `let`s: `--lean-inline`,
+    # `--lean-split` (`codegen.letshape`).
+    let_shape: LetShape = PLAIN
 
     # No --safety/--buchi, and the input's format can state its own
     # property: the checks that need the claim wait until it is read

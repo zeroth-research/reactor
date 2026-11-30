@@ -257,6 +257,37 @@ def test_relational_encoding_builds(generate_lean_files, name):
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("shape", ["Inline", "Split", "InlineSplit"])
+@pytest.mark.parametrize(
+    "name",
+    ["Scalar", "Vec6", "Counter", "Vec32", "RealHalf", "Trig", "Sqrt", "TwoVars", "Mixed"],
+)
+def test_relational_encoding_builds_in_a_let_shape(generate_lean_files, name, shape):
+    """The same encodings with their `let`s inlined, split into blocks of
+    3 (`codegen.letshape`), or both: the `*_scalar_eq` and `*_eq` proofs
+    unfold the blocks of a split definition with it."""
+    r = lake_build(f"Certs.RelEnc{name}{shape}")
+    assert r.returncode == 0, (
+        f"lake build Certs.RelEnc{name}{shape} failed.\n"
+        f"stdout:\n{r.stdout[-2000:]}\nstderr:\n{r.stderr[-800:]}"
+    )
+    sorry_lines = [l for l in r.stdout.splitlines() if "sorry" in l and "Certs/" in l]
+    assert not sorry_lines, f"RelEnc{name}{shape} used sorry:\n" + "\n".join(sorry_lines)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("shape", ["Inline", "Split", "InlineSplit"])
+def test_a_long_update_builds_in_a_let_shape(generate_lean_files, shape):
+    """The update of 600 `let`s, inlined or split into blocks of 100
+    terms, builds: split, at Lean's default `maxRecDepth`."""
+    r = lake_build(f"Certs.FunctionalLong{shape}")
+    assert r.returncode == 0, (
+        f"lake build Certs.FunctionalLong{shape} failed.\n"
+        f"stdout:\n{r.stdout[-2000:]}\nstderr:\n{r.stderr[-800:]}"
+    )
+
+
+@pytest.mark.slow
 def test_a_long_update_builds(generate_lean_files):
     """An `update` of 600 `let`s elaborates: Lean's default `maxRecDepth`
     (512) runs out on a block of some 500, so the encoding raises it for a

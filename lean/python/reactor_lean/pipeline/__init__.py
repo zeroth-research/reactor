@@ -119,7 +119,7 @@ def main():
         return
     claim, given = claim_from_flags(settings, problem.names)
     try:
-        ctx = lean_context(module, settings.encodings)
+        ctx = lean_context(module, settings.encodings, settings.let_shape)
     except Refused as e:
         raise SystemExit(f"error: {e}") from e
 
@@ -154,7 +154,7 @@ def several(settings, problem):
     module = problem.module
     try:
         check_claim_names(spec.name for spec in settings.claims)
-        ctx = lean_context(module, settings.encodings)
+        ctx = lean_context(module, settings.encodings, settings.let_shape)
     except Refused as e:
         raise SystemExit(f"error: {e}") from e
     claims = claims_from_file(settings, problem.names)
