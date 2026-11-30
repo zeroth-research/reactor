@@ -6,7 +6,7 @@ import pytest
 
 from zrth import SPN, Clock, Event, Nat, Real, Var
 from zrth import Module as compose
-from zrth.petri import TIME, Arc, Place, Transition
+from zrth.petri import TIME, Arc, Place, Transition, fused
 from zrth.simulate import Simulation, simulate
 from zrth.sugar import Module, X, d, exp, ite
 
@@ -310,6 +310,53 @@ def test_a_scaled_rate_is_per_token():
         deaths.append(trace.times[-2])
     harmonic = sum(1 / k for k in range(1, n + 1)) / mu
     assert abs(sum(deaths) / seeds - harmonic) < 0.8  # ~3.5 standard errors
+
+
+def _chain(a0=3, b0=1):
+    # A -TAB-> B -TBC-> C, as one net with the place B open, and as two closed nets
+    a_out, b_in = Arc("consumption"), Arc("production")
+    b_out, c_in = Arc("consumption"), Arc("production")
+    TAB = Transition(1.0, inputs=[a_out], outputs=[b_in], name="TAB")
+    TBC = Transition(1.0, inputs=[b_out], outputs=[c_in], name="TBC")
+    A = Place(a0, outputs=[a_out], name="A")
+    B = Place(b0, inputs=[b_in], outputs=[b_out], name="B")
+    C = Place(inputs=[c_in], name="C")
+    planned = compose(TAB, A, B, TBC, C)
+    a_out, b_in = Arc("consumption"), Arc("production")
+    b_out, c_in = Arc("consumption"), Arc("production")
+    TAB2 = Transition(1.0, inputs=[a_out], outputs=[b_in], name="TAB")
+    TBC2 = Transition(1.0, inputs=[b_out], outputs=[c_in], name="TBC")
+    A2 = Place(a0, outputs=[a_out], name="A")
+    B_ab = Place(b0, inputs=[b_in], name="B")
+    B_bc = Place(b0, outputs=[b_out], name="B")
+    C2 = Place(inputs=[c_in], name="C")
+    return (planned, A, B, C), (TAB2, A2, B_ab), (TBC2, B_bc, C2)
+
+
+def test_fused_places_rebuild_the_planned_net():
+    (planned, A, B, C), (TAB, A2, B_ab), (TBC, B_bc, C2) = _chain()
+    B2 = fused(B_ab, B_bc)
+    assert B2.count is B_ab.count and B2.name == "B" and B2.initial == 1
+    assert B2.inputs == B_ab.inputs and B2.outputs == B_bc.outputs
+    rebuilt = compose(TAB, A2, B2, TBC, C2)
+    one, two = simulate(planned, horizon=15.0, seed=1), simulate(rebuilt, horizon=15.0, seed=1)
+    assert one.times == two.times
+    for p, q in zip((A, B, C), (A2, B2, C2)):
+        assert one.series(p.count) == two.series(q.count)
+    assert two.series(B2.count)[-1] == 0 and two.series(C2.count)[-1] == 4
+
+
+def test_fusing_checks_its_places():
+    _, (_, _, B_ab), (_, B_bc, _) = _chain()
+    assert fused(B_ab, Place(3, outputs=B_bc.outputs), initial=1).initial == 1
+    with pytest.raises(ValueError, match="disagree"):
+        fused(B_ab, Place(3, outputs=B_bc.outputs))
+    with pytest.raises(TypeError, match="at least two"):
+        fused(B_ab)
+    with pytest.raises(TypeError, match="places"):
+        fused(B_ab, B_bc.count)
+    with pytest.raises(ValueError, match="twice"):
+        fused(B_ab, Place(1, inputs=B_ab.inputs))
 
 
 def test_bad_arguments_raise():

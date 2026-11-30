@@ -208,3 +208,29 @@ class Place(Module):
 
     def __repr__(self):
         return f"Place({self.name or self.count.id}, initial={self.initial})"
+
+
+def fused(*places, initial=None):
+    """The place with the arcs of all `places`, controlling the count of the first and
+    named after it: the places of two nets that stand for one place, each with its own
+    arcs. `initial` is its marking, which the places must agree on when not given."""
+    if len(places) < 2:
+        raise TypeError("fusing takes at least two places")
+    for p in places:
+        if not isinstance(p, Place):
+            raise TypeError(f"fusing takes places, got {p!r}")
+    markings = {p.initial for p in places}
+    if initial is None:
+        if len(markings) != 1:
+            raise ValueError(
+                f"the places disagree on the initial marking, {sorted(markings)}: give it"
+            )
+        initial = places[0].initial
+    first = places[0]
+    return Place(
+        initial,
+        inputs=[a for p in places for a in p.inputs],
+        outputs=[a for p in places for a in p.outputs],
+        count=first.count,
+        name=first.name,
+    )
