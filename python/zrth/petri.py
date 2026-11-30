@@ -162,16 +162,20 @@ class Transition(Module):
 
 class Place(Module):
     """A place: `count` is its token count, `inputs` the arcs tokens come in through,
-    `outputs` the arcs they leave through, whose `enabled` it writes."""
+    `outputs` the arcs they leave through, whose `enabled` it writes. `count=` makes it
+    control an existing `Var(Nat())` instead of a new one."""
 
-    def __new__(cls, initial=0, *, inputs=(), outputs=(), name=None):
+    def __new__(cls, initial=0, *, inputs=(), outputs=(), count=None, name=None):
         if isinstance(initial, bool) or not isinstance(initial, int) or initial < 0:
             raise TypeError(f"a place holds a non-negative number of tokens, got {initial!r}")
         inputs = _arcs(inputs, True, "a place's inputs")
         outputs = _arcs(outputs, False, "a place's outputs")
         if not inputs and not outputs:
             raise TypeError("a place needs at least one input or output")
-        count = Var(Nat())
+        if count is None:
+            count = Var(Nat())
+        elif not isinstance(count, Var) or count.dtype != Nat():
+            raise TypeError(f"a place's count is a Var(Nat()), got {count!r}")
         k = len(outputs)
         moving = [a for a in inputs + outputs if a.to_place or a.consumes]
 

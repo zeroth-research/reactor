@@ -105,6 +105,15 @@ def test_a_transition_and_a_place_are_modules():
     assert "Transition(" in repr(tr) and "Place(" in repr(pl) and "Arc(" in repr(a)
 
 
+def test_a_place_controls_a_given_count():
+    n, a = Var(Nat()), Arc("production")
+    pl = Place(initial=2, inputs=[a], count=n)
+    assert pl.count is n and set(pl.ctrl) == {n}
+    net = compose(Transition(rate=1.0, outputs=[a]), pl)
+    trace = simulate(net, horizon=5.0, seed=1)
+    assert trace.series(n)[0] == 2 and trace.series(n)[-1] > 2
+
+
 def test_the_time_reference_defaults_to_TIME():
     net, queue, birth, *_ = birth_death()
     assert birth.t is TIME and list(net.extl) == [TIME]
@@ -329,5 +338,5 @@ def test_bad_arguments_raise():
         Place()
     with pytest.raises(ValueError, match="twice"):
         Place(inputs=[prod, prod])
-    with pytest.raises(TypeError):
-        Place(inputs=[prod], count=Var(Nat()))
+    with pytest.raises(TypeError, match="count"):
+        Place(inputs=[prod], count=Var(Real([1, 1])))
