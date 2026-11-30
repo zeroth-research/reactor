@@ -40,9 +40,16 @@ arc with no place behind it is a control: whatever drives its `enabled`, a compo
 controller module or the inputs of a `Simulation` step, decides whether the transition may
 fire. That is how a controllable transition is written; one without such an arc fires
 whenever it can.
+
+Two nets glue through an arc: one gives a place an output arc with no transition behind
+it, the other gives that same arc to a transition, and composition fills it. Two nets that
+each hold the shared place in full, one as its output place (tokens come in, none leave)
+and the other as its input place (tokens leave, none come in), glue by `place_fusion`
+instead: the two places become one, with the arcs of both.
 """
 
 from .zrth import SPN, Var
+from .zrth import Module as _compose
 from .sort import Bool, Clock, Event, Nat, Real
 from .sugar import Module, d, exp, fired, ite
 
@@ -208,6 +215,46 @@ class Place(Module):
 
     def __repr__(self):
         return f"Place({self.name or self.count.id}, initial={self.initial})"
+
+
+def place_fusion(*modules, pairs):
+    """The composition of `modules` with each pair of places in `pairs` fused into one:
+    the first of a pair an output place of its module, with no output arcs, the second
+    an input place of another, with no input arcs. The fused place controls the count of
+    the first; nothing reads the count of the second any more."""
+    pairs = [tuple(pair) for pair in pairs]
+    places = [p for pair in pairs for p in pair]
+    if len(set(places)) != len(places):
+        raise ValueError("a place appears in two pairs")
+    for out_place, in_place in pairs:
+        for p in (out_place, in_place):
+            if not isinstance(p, Place):
+                raise TypeError(f"the pairs are of places, got {p!r}")
+        if out_place.outputs:
+            raise TypeError(f"{out_place!r} is not an output place: it has output arcs")
+        if in_place.inputs:
+            raise TypeError(f"{in_place!r} is not an input place: it has input arcs")
+    where = {}
+    for i, module in enumerate(modules):
+        for atom in module.atoms:
+            for p in places:
+                if p.count in atom.ctrl:
+                    where.setdefault(p, []).append(i)
+    for p in places:
+        if len(where.get(p, ())) != 1:
+            raise ValueError(f"{p!r} is in {len(where.get(p, ()))} of the modules, not one")
+    for out_place, in_place in pairs:
+        if where[out_place] == where[in_place]:
+            raise ValueError(f"{out_place!r} and {in_place!r} are in the same module")
+    new = {where[out_place][0]: [] for out_place, _ in pairs}
+    for out_place, in_place in pairs:
+        new[where[out_place][0]].append(fused(out_place, in_place).atoms[0])
+    counts = {p.count for p in places}
+    rebuilt = []
+    for i, module in enumerate(modules):
+        atoms = [a for a in module.atoms if not any(v in counts for v in a.ctrl)]
+        rebuilt.append(_compose(*atoms, *new.get(i, ()), hide=set(module.prvt)))
+    return _compose(*rebuilt)
 
 
 def fused(*places, initial=None):
