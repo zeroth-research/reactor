@@ -6,13 +6,19 @@ SMT-LIB encoding of the round.
 The designs: the examples of the `verilog` crate, and the small designs its
 tests accept, if they were written out by running
 `V2RM_SNIPPETS=$PWD/target/v2rm-snippets cargo test -p verilog` in the
-repository root. Designs that `reactor.eval` cannot run are skipped, with
+repository root. With `V2RM_BENCHMARKS=1` also the benchmark designs that the
+last coverage measurement accepted (`verilog/benchmarks/results/*.tsv`, among
+them the Lighthouse modules), if the sets were fetched (`fetch.sh`, and
+`lighthouse/generate.sh` for the Lighthouse design). Designs that `reactor.eval` cannot run are skipped, with
 the reason: words of 64 bits or more, `Havoc` terms (`eval_itype` gives
 them zeros, not the value of a nondeterministic choice; in Z3 each side would
 choose its own), and written-out test designs that load a memory file their
 test made in a temporary directory.
 """
 
+import csv
+import importlib.util
+import os
 import random
 import warnings
 import zlib
@@ -31,15 +37,61 @@ from reactor.eval import execute_init, execute_update
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "verilog" / "examples"
 SNIPPETS = ROOT / "target" / "v2rm-snippets"
-ROUNDS = 8
+BENCHMARKS = ROOT / "verilog" / "benchmarks"
+ROUNDS = 32
 EXTERNAL = {"input", "clock", "init", "blackbox"}
 
 
+class Design:
+    """The files of a design, its top module (None: the only one), and the
+    seed of its random inputs."""
+
+    def __init__(self, name, files, top=None, seed=None):
+        self.name, self.files, self.top = name, files, top
+        self.seed = zlib.crc32(name.encode()) if seed is None else seed
+
+
+def _file(path):
+    return Design(path.stem, path, seed=zlib.crc32(path.read_bytes()))
+
+
+def _accepted(tsv, key):
+    """The cases (column `key`) that v2rm accepted in a coverage measurement."""
+    if not tsv.is_file():
+        return set()
+    with open(tsv, newline="") as f:
+        return {r[key] for r in csv.DictReader(f, delimiter="\t") if r["v2rm"] == "OK"}
+
+
+def _benchmarks():
+    """The accepted designs of the fetched benchmark sets, with the files and top
+    module that the coverage measurement (`tools/measure.py`, `lighthouse/measure.sh`)
+    gives v2rm."""
+    if not (BENCHMARKS / "sets").is_dir():
+        return []
+    spec = importlib.util.spec_from_file_location("measure", BENCHMARKS / "tools" / "measure.py")
+    measure = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(measure)
+    out = []
+    for s, select in measure.SETS.items():
+        ok = _accepted(BENCHMARKS / "results" / f"{s}.tsv", "case")
+        out += [Design(f"{s}/{c.id}", c.files, c.top) for c in select()[0] if c.id in ok]
+    lh = BENCHMARKS / "sets" / "lighthouse"
+    if (lh / "LighthouseTopLevel.v").is_file():
+        whole = [lh / "LighthouseTopLevel.v", lh / "ts4231Configurator.v", BENCHMARKS / "lighthouse" / "cells.v"]
+        for m in sorted(_accepted(BENCHMARKS / "results" / "lighthouse.tsv", "module")):
+            files = [lh / "ts4231Configurator.v"] if m == "ts4231Configurator" else whole
+            out.append(Design(f"lighthouse/{m}", files, m))
+    return out
+
+
 def designs():
-    paths = sorted(EXAMPLES.glob("*.sv"))
+    out = [_file(p) for p in sorted(EXAMPLES.glob("*.sv"))]
     if SNIPPETS.is_dir():
-        paths += sorted(SNIPPETS.glob("*.sv"))
-    return paths
+        out += [_file(p) for p in sorted(SNIPPETS.glob("*.sv"))]
+    if os.environ.get("V2RM_BENCHMARKS") == "1":
+        out += _benchmarks()
+    return out
 
 
 def _havoc(module):
@@ -50,16 +102,16 @@ def _havoc(module):
     )
 
 
-def _translate(path):
+def _translate(design):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", verilog.VerilogWarning)
         try:
-            return verilog.translate(path)
+            return verilog.translate(design.files, top=design.top)
         except verilog.UnsupportedError as e:
             pytest.skip(f"not supported: {e}")
         except verilog.UserError as e:
             # a written-out test design loading a file its test made
-            if path.parent == SNIPPETS and "cannot read" in str(e):
+            if Path(design.files).parent == SNIPPETS and "cannot read" in str(e):
                 pytest.skip(f"its memory file is gone: {e}")
             raise
 
@@ -77,12 +129,12 @@ def _run_eval(module, names, rounds):
     return out
 
 
-@pytest.mark.parametrize("path", designs(), ids=lambda p: p.stem)
-def test_eval_matches_rm_sim(path):
-    module, names, roles = _translate(path)
+@pytest.mark.parametrize("design", designs(), ids=lambda d: d.name)
+def test_eval_matches_rm_sim(design):
+    module, names, roles = _translate(design)
     if _havoc(module):
         pytest.skip("Havoc term: reactor.eval does not choose its value")
-    rand = random.Random(zlib.crc32(path.read_bytes()))
+    rand = random.Random(design.seed)
     rounds = [
         {
             n: rand.getrandbits(_width(names[n]))
@@ -91,7 +143,7 @@ def test_eval_matches_rm_sim(path):
         }
         for _ in range(ROUNDS)
     ]
-    ours = verilog._simulate(path, rounds)
+    ours = verilog._simulate(design.files, rounds, design.top)
     theirs = _run_eval(module, names, rounds)
     for k, (o, t) in enumerate(zip(ours, theirs)):
         assert t == o, f"round {k}, inputs {rounds[k]}"
@@ -126,12 +178,12 @@ def _round_z3(module, names, ours, phase):
 
 
 @pytest.mark.parametrize("phase", ["init", "update"])
-@pytest.mark.parametrize("path", designs(), ids=lambda p: p.stem)
-def test_z3_matches_smt(path, phase):
-    module, names, roles = _translate(path)
+@pytest.mark.parametrize("design", designs(), ids=lambda d: d.name)
+def test_z3_matches_smt(design, phase):
+    module, names, roles = _translate(design)
     if _havoc(module):
         pytest.skip("Havoc term: each encoding would choose its own value")
-    ours = verilog._smt(path, phase)
+    ours = verilog._smt(design.files, phase, design.top)
     nexts = _tagged(ours, "next")
     controlled = {n for n, r in roles.items() if r in {"output", "internal"}}
     assert {n for n, _ in nexts} == controlled
