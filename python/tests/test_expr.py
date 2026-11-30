@@ -516,7 +516,8 @@ def test_tag_is_a_label_with_no_logical_meaning():
 
 from reactor.event import Event
 from reactor import event as _ev
-from reactor.expr import EExpr, recv, Havoc
+from reactor.expr import EExpr, Expr, recv, Havoc, d as expr_d
+from reactor.zero import Real0
 
 COND = Bool([1, 1])
 
@@ -581,6 +582,53 @@ def test_an_event_meets_no_other_event_and_no_number():
         lambda: ite(recv(e), e, ~e),
         lambda: ite(recv(e), e, f),
     ]:
+        with pytest.raises(TypeError):
+            build()
+
+
+def test_two_values_of_an_event_compare_by_their_difference():
+    # `x != y` is the difference `x ^ y` of two values of an event, and `x == y` its
+    # negation, so that `X(e) != e` is whether it happens, as `recv(e)` is: not Python's
+    # own comparison, by identity, the constant `True`
+    ev = Event()
+    e = expr(Var(ev))
+    with collecting() as terms:
+        happens = X(e) != e
+    assert isinstance(happens, BExpr) and happens.dtype == COND
+    assert [t.itype for t in terms] == [_ev.Xor([ev, ev])]
+    assert [w.id for w in terms[0].read] == [X(e).wire.id, e.wire.id]
+    with collecting() as terms:
+        kept = X(e) == e
+    assert isinstance(kept, BExpr) and kept.dtype == COND
+    assert [t.itype for t in terms] == [_ev.Xor([ev, ev]), rr.bool.Not(COND)]
+
+
+def test_an_event_compares_with_no_other_value():
+    e, f, c = expr(Var(Event())), expr(Var(Event())), expr(Var(COND))
+    # the values of two events never meet, as for `^`
+    for build in [lambda: e == f, lambda: e != f]:
+        with pytest.raises(ValueError):
+            build()
+    # nor is a boolean, which shifts an event (`e ^ c`), or a number a value of it, in
+    # either order, rather than Python's own comparison, by identity, a constant
+    for build in [
+        lambda: e == True,
+        lambda: e != False,
+        lambda: True == e,
+        lambda: e == 1,
+        lambda: e != c,
+        lambda: c == e,
+    ]:
+        with pytest.raises(TypeError):
+            build()
+
+
+def test_a_value_of_the_singleton_sort_compares_with_nothing():
+    # the rate of change of a discrete value, of the sort `Real0`, has no operations: its
+    # comparison raises, rather than being Python's own, by identity, a constant
+    r = expr_d(expr(Var(COND)))
+    assert type(r) is Expr and r.dtype == Real0()
+    for build in [lambda: r == r, lambda: r != r, lambda: r == 0]:
         with pytest.raises(TypeError):
             build()
 
