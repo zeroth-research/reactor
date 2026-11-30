@@ -75,6 +75,8 @@ rs-test:
     if [ "$(uname)" = "Darwin" ]; then
         export DYLD_FALLBACK_LIBRARY_PATH="$TORCH_LIB"
         export DYLD_INSERT_LIBRARIES="$(uv run python -c 'import sysconfig, os; base = sysconfig.get_config_var("PYTHONFRAMEWORKPREFIX") or sysconfig.get_config_var("LIBDIR"); print(os.path.join(base, sysconfig.get_config_var("LDLIBRARY")))')"
+        # a uv-managed Python has a placeholder prefix compiled in; the embedded interpreter needs the real one
+        export PYTHONHOME="$(uv run python -c 'import sys; print(sys.base_prefix)')"
     else
         export LD_LIBRARY_PATH="$TORCH_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     fi
