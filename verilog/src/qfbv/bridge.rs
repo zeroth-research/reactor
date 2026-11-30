@@ -125,7 +125,7 @@ pub fn bridge(t: &Translation) -> Result<Bridged, Error> {
             wire_names.extend(b.names);
             Ok::<_, Error>(b.terms)
         };
-        let atom = if same(a.init(), a.update()) {
+        let atom = if crate::typed::same(a.init(), a.update()) {
             let assign = block(&mut a.init().iter())?;
             Atom::combinatorial::<crate::Typed<Op>, _, _>(&scope, assign)
         } else {
@@ -195,17 +195,6 @@ fn narrow(t: &Translation) -> Result<(), Error> {
 /// The sort of a word of the width of `s`.
 fn word(s: &crate::Sort) -> Sort {
     Sort::Word(s.width())
-}
-
-/// Whether two blocks are the same terms (as in a combinatorial atom).
-fn same(
-    a: &dataflow::diagram::Block<crate::Typed<SvOp>, crate::Sort>,
-    b: &dataflow::diagram::Block<crate::Typed<SvOp>, crate::Sort>,
-) -> bool {
-    a.len() == b.len()
-        && a.iter()
-            .zip(b.iter())
-            .all(|(x, y)| x.itype() == y.itype() && x.write() == y.write() && x.read() == y.read())
 }
 
 /// The rewriting of one block.

@@ -15,7 +15,7 @@ are known and checked when the term is built ([`term`]).
 */
 
 use base::boundary::{Boundary, Mono, Poly};
-use dataflow::diagram::{Term, Wire};
+use dataflow::diagram::{Block, Term, Wire};
 use std::fmt::{self, Debug, Display};
 use std::hash::Hash;
 use theory::{Combinatorial, Differential, Sequential};
@@ -131,6 +131,15 @@ pub fn term<O: OpSet>(
     op.check(&sorts(&read), &sorts(&write))?;
     let dom = sorts(&read);
     Term::function(Typed { op, dom }, write, read)
+}
+
+/// Whether two blocks are the same terms, as the init and update blocks of
+/// a combinatorial atom are.
+pub fn same<O: OpSet>(a: &Block<Typed<O>, O::Sort>, b: &Block<Typed<O>, O::Sort>) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b.iter())
+            .all(|(x, y)| x.itype() == y.itype() && x.write() == y.write() && x.read() == y.read())
 }
 
 #[cfg(test)]

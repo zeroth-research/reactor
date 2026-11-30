@@ -55,7 +55,7 @@ pub fn sort(s: QSort) -> Any {
 
 /// The module of `b` over the operations of `theory`, with the constants
 /// held in the matrices made by `constant(value, width)`.
-pub fn export<T: Matrix>(
+pub fn export<T: Matrix + Clone>(
     b: &qfbv::Bridged,
     mut constant: impl FnMut(u64, usize) -> T,
 ) -> Result<Exported<T>, Error> {
@@ -106,13 +106,14 @@ pub fn export<T: Matrix>(
             }
             Ok::<_, String>(out)
         };
-        // A combinatorial atom (init = update) is built as a sequential one
-        // with both blocks made from the same terms: the same atom, but
-        // `Atom::combinatorial` would clone the block, and `theory` clones a
-        // constant only for torch tensors.
-        let init = block(&mut a.init().iter()).map_err(internal)?;
-        let update = block(&mut a.update().iter()).map_err(internal)?;
-        let atom = reactive::Atom::sequential(&scope, init, update);
+        let atom = if crate::typed::same(a.init(), a.update()) {
+            let assign = block(&mut a.init().iter()).map_err(internal)?;
+            reactive::Atom::combinatorial::<Op<T>, _, _>(&scope, assign)
+        } else {
+            let init = block(&mut a.init().iter()).map_err(internal)?;
+            let update = block(&mut a.update().iter()).map_err(internal)?;
+            reactive::Atom::sequential(&scope, init, update)
+        };
         atoms.push(atom.map_err(internal)?);
     }
     let hidden: HashSet<Var> = m.prvt().iter().map(|v| vars[v].clone()).collect();
