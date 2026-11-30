@@ -1,9 +1,10 @@
 """Lower LIA Petri-net specifications to bounded reactive modules.
 
 Each TokenModule allocates fresh state for one token slot: an integer place ID
-and a separate color vector for every place. Tokens start absent (place ID zero),
-with integer colors zero and Boolean colors False. Ordinary updates evolve only
-the resident place's colors; inactive place colors stutter.
+and a separate color vector for every place. Tokens start absent (place ID zero)
+with colors zero or False unless an initial marking initializes them. Resident
+place evolution (`update`) only affects the resident place's colors; inactive
+place colors stutter.
 
 A shared external Boolean transition_round signals that some transition fires in
 this round; non-pariticipating tokens do not perform the resident place update
@@ -125,6 +126,34 @@ def _zero_init(variables):
     return terms
 
 
+def _validate_initial_marking(net, initial_marking):
+    """Check a token's entry of the initial marking and return it as a pair.
+
+    ``initial_marking`` is either ``None`` for an absent token, or
+    ``(place, {field: value})`` for a token residing in ``place``, which must
+    be a place of ``net``.
+
+    Return ``(place, {field: value})`` unchanged for a resident token, and
+    ``(None, {})`` for an absent one.
+    """
+    if initial_marking is None:
+        return None, {}
+    if not isinstance(initial_marking, tuple) or len(initial_marking) != 2:
+        raise TypeError("an initial token must be None or a (place, colors) pair")
+    init_place, init_colors = initial_marking
+    if init_place not in net.place_ids:
+        raise ValueError("an initial token must reside in a place of the net")
+    if not isinstance(init_colors, dict):
+        raise TypeError("initial token colors must be a {field: value} dict")
+    unknown = set(init_colors) - {field.name for field in fields(init_place.Color)}
+    if unknown:
+        raise ValueError(
+            f"{type(init_place).__name__} has no color fields {', '.join(sorted(unknown))}"
+        )
+    # Note: we do not check color sorts here; they are validated in `TokenModule.init`
+    return init_place, init_colors
+
+
 def _all(conditions):
     """Conjoin Boolean expressions; the empty conjunction is True."""
     result = None
@@ -171,7 +200,7 @@ class TokenModule(Module):
     part in a firing. A new place of zero marks the token as absent from the net.
     """
 
-    def __new__(cls, net, transition_round):
+    def __new__(cls, net, transition_round, initial_marking=None):
         """Create a token module for one slot of ``net``.
 
         Args:
@@ -185,7 +214,16 @@ class TokenModule(Module):
                 past a state that enables a transition. When composed with
                 other tokens and a transition controller, all tokens of a net
                 must share the same ``Var``.
+            initial_marking: This token's entry of the net's initial marking:
+                ``None`` for an absent token (the default), or
+                ``(place, color)`` for a token that initially resides in
+                ``place``. ``color`` is a dict mapping names of ``place``'s
+                color fields to initial values, e.g. ``{"x": 5}``. Omitted
+                color fields, and the color components of all other places,
+                start at zero or False.
         """
+        initial_place, initial_colors = _validate_initial_marking(net, initial_marking)
+
         # current place and color
         current_place = Var(Int([1, 1]))
         current_colors = _allocate_color_records(net.places)
@@ -203,10 +241,20 @@ class TokenModule(Module):
             external.extend(place.extl)
         variables = controlled + external
 
-        # Initialize the token as absent, with zeroed per-place color components:
-        # (current_place', *current_colors') := 0
+        # Initialize the token from `initial_marking`; everything else starts zeroed:
+        # current_place' := the initial place's ID (0: absent)
+        # current_colors[initial place][field]' := the given initial value
+        # all other current_colors' := 0
         with collecting() as init:
-            init.extend(_zero_init(controlled))
+            values = {}
+            if initial_place is not None:
+                values[current_place] = net.place_ids[initial_place]
+                record = current_colors[initial_place]
+                for name, value in initial_colors.items():
+                    values[getattr(record, name)] = value
+            init.extend(_zero_init(var for var in controlled if var not in values))
+            for var, value in values.items():
+                init.append(Term(LIA.Id(), [X(var)], [_value(value, var.dtype).wire]))
 
         with collecting() as update:
             expr_Xtransition_round = expr(X(transition_round), theory=LIA)

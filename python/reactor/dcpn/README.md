@@ -205,10 +205,18 @@ for every place:
 
 where `⊥` is a special place indicating that the token is absent.
 
-For now, we support only the empty initial marking: no tokens are present and
-transitions populate the net. Thus,
+The initial marking is passed per slot as `initial_marking=(...)` to `to_modules` /
+`to_token_modules`: `None` for an absent token, or `(place, {field: value})`
+for a token residing in `place`, e.g.
 
-- Initialize all slots at `⊥`, with zeroed or arbitrary colour vectors (will be overwritten by transition outputs).
+```python
+net.to_modules(token_capacity=3, initial_marking=[(Work, {"progress": 0}), None])
+```
+
+Thus,
+
+- Initialize each slot from the initial marking; slots beyond it start at `⊥`.
+  Omitted colour fields, and the colour vectors of all other places, start zeroed.
 - `update`/`flow` dispatch by the token's resident place; inactive places have stuttering / zero flow behavior.
 - Transition events remove or produce tokens. Transitions take precedence over resident updates *globally*:
   in a round where any transition fires, no token runs `update` (participants jump, all others stutter).

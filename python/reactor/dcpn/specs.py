@@ -11,9 +11,9 @@ The ``obj`` decorator optionally instantiates a declaration.
 Validation is performed via declaration hooks and constructors to check local
 structure; DCPN checks the theory, net connections, and symbolic method results.
 
-``DCPN.to_modules`` delegates bounded construction to ``lowering``: it returns
-a ``DCPNReactiveModules`` named tuple of token modules with empty initial
-marking and a transition controller, which together form a closed system.
+``DCPN.to_modules`` delegates bounded construction to ``lowering``: it
+returns a ``DCPNReactiveModules`` named tuple of token modules and a
+transition controller, which together form a closed system.
 ``DCPN.to_token_modules`` returns only the open token modules.
 """
 
@@ -158,7 +158,7 @@ class GuardedTransition(_Transition):
 
 
 class DCPN:
-    """An LIA net specification with empty initial marking.
+    """A LIA net specification.
 
     ``to_modules`` lowers the net to reactive modules: one per token, plus a
     transition controller. ``to_token_modules`` returns only the token modules.
@@ -238,21 +238,38 @@ class DCPN:
                     for field, var in zip(fields(produced_color), output_place.ctrl):
                         _value(getattr(produced_color, field.name), var.dtype)
 
-    def to_token_modules(self, *, token_capacity) -> tuple[TokenModule, ...]:
-        """Return fresh open token modules sharing one ``transition_round`` input."""
+    def to_token_modules(self, *, token_capacity, initial_marking=()) -> tuple[TokenModule, ...]:
+        """Return fresh open token modules sharing one ``transition_round`` input.
+
+        ``initial_marking`` has one entry per slot: ``None`` for an absent
+        token, or ``(place, {field: value})`` for a token residing in
+        ``place``; omitted color fields start at zero or False. Slots beyond
+        the initial marking start absent, so the default is the empty marking.
+        """
         if type(token_capacity) is not int or token_capacity <= 0:
             raise ValueError("token_capacity must be a positive integer")
+        initial_marking = tuple(initial_marking)
+        if len(initial_marking) > token_capacity:
+            raise ValueError("the initial marking uses more slots than token_capacity")
+        initial_marking += (None,) * (token_capacity - len(initial_marking))
         transition_round = Var(Bool([1, 1]))
-        return tuple(TokenModule(self, transition_round) for _ in range(token_capacity))
+        return tuple(
+            TokenModule(self, transition_round, slot_marking) for slot_marking in initial_marking
+        )
 
-    def to_modules(self, *, token_capacity) -> DCPNReactiveModules:
+    def to_modules(self, *, token_capacity, initial_marking=()) -> DCPNReactiveModules:
         """Return the token modules and their transition controller.
+
+        ``initial_marking`` has one entry per slot: ``None`` for an absent
+        token, or ``(place, {field: value})`` for a token residing in
+        ``place``; omitted color fields start at zero or False. Slots beyond
+        the initial marking start absent, so the default is the empty marking.
 
         ``Module(*tokens, controller)`` is a closed system. The
         ``TransitionControllerModule`` fires at most one transition per round;
         check ``controller.overflow`` to detect firings blocked by insufficient
         ``token_capacity``.
         """
-        tokens = self.to_token_modules(token_capacity=token_capacity)
+        tokens = self.to_token_modules(token_capacity=token_capacity, initial_marking=initial_marking)
         controller = TransitionControllerModule(self, tokens)
         return DCPNReactiveModules(tokens=tokens, controller=controller)

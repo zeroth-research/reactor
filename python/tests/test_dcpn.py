@@ -3,7 +3,7 @@
 Covers:
 
 - place and color declarations, and ``obj`` instantiation;
-- token modules: initial state, resident updates, and same-round jumps
+- token modules: initial state and initial markings, resident updates, and same-round jumps
   depending on the ``transition_round`` and ``in_transition`` flags;
 - the n-ary Boolean helpers ``_all`` and ``_any``;
 - the transition controller: firing order, urgency, binding and slot
@@ -306,6 +306,59 @@ def test_init_state():
         assert state[X(token.place)].item() == 0
         assert state[X(token.colors[Work].x)].item() == 0
         assert state[X(token.colors[Work].ready)].item() is False
+
+
+def test_initial_marking():
+    @obj
+    class Work(Place):
+        x = Var(INT)
+        ready = Var(BOOL)
+
+    @obj
+    class Other(Place):
+        y = Var(INT)
+
+    net = _net(Work, Other)
+    tokens = net.to_token_modules(
+        token_capacity=4, initial_marking=[(Work, {"x": 5, "ready": True}), None, (Other, {})]
+    )
+
+    states = [_init(token) for token in tokens]
+    # each slot starts in its marked place; slots beyond the initial marking are absent
+    assert [state[X(token.place)].item() for token, state in zip(tokens, states)] == [
+        # places of the 4 tokens, ordered by slots: Work, absent, Other, absent
+        net.place_ids[Work], 0, net.place_ids[Other], 0,
+    ]
+    # given colors are set
+    assert states[0][X(tokens[0].colors[Work].x)].item() == 5
+    assert states[0][X(tokens[0].colors[Work].ready)].item() is True
+    # omitted fields and other places' colors start zeroed
+    assert states[0][X(tokens[0].colors[Other].y)].item() == 0
+    assert states[2][X(tokens[2].colors[Other].y)].item() == 0
+    assert states[2][X(tokens[2].colors[Work].ready)].item() is False
+
+
+def test_initial_marking_is_validated():
+    @obj
+    class Work(Place):
+        x = Var(INT)
+
+    foreign = Place()
+    net = _net(Work)
+
+    with pytest.raises(ValueError, match="more slots than token_capacity"):
+        net.to_token_modules(token_capacity=1, initial_marking=[None, None])
+    with pytest.raises(TypeError, match="None or a \\(place, colors\\) pair"):
+        net.to_token_modules(token_capacity=1, initial_marking=[Work])
+    with pytest.raises(ValueError, match="place of the net"):
+        net.to_token_modules(token_capacity=1, initial_marking=[(foreign, {})])
+    with pytest.raises(TypeError, match="dict"):
+        net.to_token_modules(token_capacity=1, initial_marking=[(Work, [("x", 1)])])
+    with pytest.raises(ValueError, match="no color fields y"):
+        net.to_token_modules(token_capacity=1, initial_marking=[(Work, {"y": 1})])
+    # values must match the declared sort
+    with pytest.raises(TypeError):
+        net.to_token_modules(token_capacity=1, initial_marking=[(Work, {"x": True})])
 
 
 def test_production_update_removal():
