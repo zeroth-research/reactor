@@ -39,6 +39,51 @@
 //! the same summands, in the same order, each the same word of base types.
 //! Types that are isomorphic but not structurally equal are different: `x ⊕ y`
 //! is not `y ⊕ x`, `x ⊗ y` is not `y ⊗ x`, and `I ⊕ I` is not `I`.
+//!
+//! # Boundaries
+//!
+//! There are two boundary traits, with methods of the same names:
+//! [`mono::Boundary`](crate::mono::Boundary), whose `dom` and `cod` are
+//! [`Mono`]s, and [`poly::Boundary`](Boundary), whose `dom` and `cod` are
+//! [`Poly`]s. Every monomial boundary is a polynomial boundary too, by a
+//! blanket implementation, so a type with a monomial boundary has both `dom`s
+//! and both `cod`s.
+//!
+//! The names coincide on purpose. Code is expected to work in one context,
+//! monomial or polynomial, and to import only the `Boundary` of that context;
+//! `op.dom()` is then unambiguous. Mixing the two contexts is the exception,
+//! and the compiler rejects it unless it is spelled out:
+//!
+//! - with both traits in scope, `op.dom()` on a type with a monomial boundary
+//!   is ambiguous (`E0034`);
+//! - in generic code, the bound decides which `dom` the method call `op.dom()`
+//!   resolves to, whichever trait is imported.
+//!
+//! Where both boundaries are needed, import the modules rather than the
+//! traits, and name the trait at each call:
+//!
+//! ```
+//! use base::mono::{self, Mono};
+//! use base::poly::{self, Poly};
+//!
+//! struct Swap;
+//!
+//! impl mono::Boundary for Swap {
+//!     type Gen = char;
+//!
+//!     fn dom(&self) -> Mono<char> {
+//!         base::mono!['x', 'y']
+//!     }
+//!
+//!     fn cod(&self) -> Mono<char> {
+//!         base::mono!['y', 'x']
+//!     }
+//! }
+//!
+//! let m: Mono<char> = mono::Boundary::dom(&Swap);
+//! let p: Poly<char> = poly::Boundary::dom(&Swap);
+//! assert_eq!(p, Poly::from(m));
+//! ```
 
 use crate::mono::Mono;
 

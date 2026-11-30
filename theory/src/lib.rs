@@ -553,7 +553,6 @@ impl<T: Matrix> Differential<Any> for Op<T> {
     }
 }
 
-
 // The boundary of each operation, lifted into the sorts of all theories.
 impl_boundary!(Op<T: Matrix>, Any; Real, Int, Bool, Word, Event, Havoc, Skip, Zero);
 

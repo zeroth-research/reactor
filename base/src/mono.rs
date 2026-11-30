@@ -180,7 +180,10 @@ impl<G: std::fmt::Display> std::fmt::Display for Mono<G> {
 /// of sorts.
 ///
 /// It is a [polynomial boundary](crate::poly::Boundary) too, by a blanket
-/// implementation, of a single variant on either side.
+/// implementation, of a single variant on either side. The two traits name
+/// their methods alike, so import only one of them in a given scope, or name
+/// the trait at each call, as in `mono::Boundary::dom(&op)` (see *Boundaries*
+/// in the [module documentation](crate::poly#boundaries) of `poly`).
 ///
 /// `dom` and `cod` return by value on purpose: the boundary is computed
 /// from the morphism on demand, so implementors need not store it.
