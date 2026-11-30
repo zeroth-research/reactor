@@ -104,6 +104,8 @@ rs-test:
     export PYTHONPATH="$(uv run python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')${PYTHONPATH:+:$PYTHONPATH}"
     if [ "$(uname)" = "Darwin" ]; then
         export DYLD_FALLBACK_LIBRARY_PATH="$TORCH_LIB:$PY_LIB${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
+        # a uv-managed Python has a placeholder prefix compiled in; the embedded interpreter needs the real one
+        export PYTHONHOME="$(uv run python -c 'import sys; print(sys.base_prefix)')"
     else
         export LD_LIBRARY_PATH="$TORCH_LIB:$PY_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     fi
