@@ -159,6 +159,7 @@
 
 mod bits;
 mod check;
+mod display;
 mod ids;
 mod layout;
 mod node;
