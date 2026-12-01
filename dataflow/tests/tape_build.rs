@@ -817,3 +817,319 @@ mod compose {
         }
     }
 }
+
+/// `tensor` and `whisker`.
+mod tensor {
+    use super::*;
+
+    #[test]
+    fn runs_its_left_factor_first() {
+        let mut b: Builder<Op> = Builder::new();
+        let gt0 = b.lift(Op::Gt0);
+        let not = b.lift(Op::Not);
+        let both = b.tensor(gt0, not);
+        // `not` runs with the output of `gt0` on its left, and `gt0` with the
+        // input of `not` on its right
+        // R ⊗ B → B ⊗ B
+        // block b0: B ⊗ B
+        //   in v0: B, v1: B
+        //   n0  v2 = not(v1)
+        //   r0  end 0 (v0, v2)
+        // block b1, entry 0: R ⊗ B
+        //   in v0: R, v1: B
+        //   n1  v2 = gt0(v0)
+        //   r1  jump b0 (v2, v1)
+        let expected = TapeParts {
+            cod: poly(&[&[B, B]]),
+            entries: vec![BlockId(1)],
+            blocks: vec![
+                Block {
+                    params_end: 2,
+                    nodes_end: 1,
+                    routes_end: 1,
+                },
+                Block {
+                    params_end: 4,
+                    nodes_end: 2,
+                    routes_end: 2,
+                },
+            ],
+            params: vec![B, B, R, B],
+            nodes: vec![node(Op::Not, 1), node(Op::Gt0, 2)],
+            args: values(&[1, 0]),
+            routes: vec![end(0, 0, 2), jump(0, 0, 4)],
+            bound: vec![],
+            outs: values(&[0, 2, 2, 1]),
+        };
+        let tape = b.build(both);
+        assert_tape(&tape, &expected);
+        assert_eq!(
+            certain(&tape, 0, &[Num(1), Bool(true)]),
+            (0, vec![Bool(true), Bool(false)])
+        );
+    }
+
+    #[test]
+    fn distributes_with_the_left_factor_major() {
+        // (A₁ ⊕ A₂) ⊗ (C₁ ⊕ C₂): the entry of Aᵢ ⊗ Cⱼ is 2i + j, and the
+        // output of Bₚ ⊗ D_q is 2p + q
+        let mut b: Builder<Op> = Builder::new();
+        let t = b.swap(poly(&[&[R]]), poly(&[&[B]])); // R ⊕ B → B ⊕ R
+        let s = b.id(poly(&[&[D], &[]])); // D ⊕ I → D ⊕ I
+        let ts = b.tensor(t, s);
+        assert_eq!(b.dom(ts), &poly(&[&[R, D], &[R], &[B, D], &[B]]));
+        assert_eq!(b.cod(ts), &poly(&[&[B, D], &[B], &[R, D], &[R]]));
+        let tape = b.build(ts);
+        assert_eq!(
+            certain(&tape, 0, &[Num(1), Coin(1)]),
+            (2, vec![Num(1), Coin(1)])
+        );
+        assert_eq!(certain(&tape, 1, &[Num(1)]), (3, vec![Num(1)]));
+        assert_eq!(
+            certain(&tape, 2, &[Bool(true), Coin(4)]),
+            (0, vec![Bool(true), Coin(4)])
+        );
+        assert_eq!(certain(&tape, 3, &[Bool(false)]), (1, vec![Bool(false)]));
+    }
+
+    #[test]
+    fn translates_each_factor_once_per_summand_of_the_other() {
+        // `t` is translated once per summand of the domain of `s`, and `s`
+        // once per summand of the codomain of `t`: 2 · 2 blocks each
+        let mut b: Builder<Op> = Builder::new();
+        let t = b.swap(poly(&[&[R]]), poly(&[&[B]]));
+        let s = b.id(poly(&[&[D], &[]]));
+        let ts = b.tensor(t, s);
+        assert_eq!(b.build(ts).as_parts().blocks.len(), 8);
+    }
+
+    #[test]
+    fn with_the_empty_sum_is_empty() {
+        let mut b: Builder<Op> = Builder::new();
+        let gt0 = b.lift(Op::Gt0);
+        let none = b.initial(poly(&[&[R]]));
+        let product = b.tensor(gt0, none);
+        assert_eq!(b.dom(product), &poly(&[]));
+        // 0 → B ⊗ R
+        assert_tape(
+            &b.build(product),
+            &TapeParts {
+                cod: poly(&[&[B, R]]),
+                entries: vec![],
+                blocks: vec![],
+                params: vec![],
+                nodes: vec![],
+                args: vec![],
+                routes: vec![],
+                bound: vec![],
+                outs: vec![],
+            },
+        );
+    }
+
+    #[test]
+    fn interchange_holds_up_to_meaning() {
+        // t ⊗ s = (t ⊗ id) ; (id ⊗ s), with both splitting
+        let mut b: Builder<Op> = Builder::new();
+        let gt0 = b.lift(Op::Gt0);
+        let sample = b.lift(Op::Sample);
+        let case = b.case(mono(&[]));
+        let gt0_case = b.compose(gt0, case).unwrap(); // R → I ⊕ I
+        let ts = b.tensor(gt0_case, sample);
+        let id_d = b.id(poly(&[&[D]]));
+        let t_id = b.tensor(gt0_case, id_d);
+        let id_ii = b.id(poly(&[&[], &[]]));
+        let id_s = b.tensor(id_ii, sample);
+        let seq = b.compose(t_id, id_s).unwrap();
+        assert_same_meaning(&b.build(ts), &b.build(seq));
+    }
+
+    #[test]
+    fn is_associative_up_to_meaning() {
+        let mut b: Builder<Op> = Builder::new();
+        let gt0 = b.lift(Op::Gt0);
+        let sample = b.lift(Op::Sample);
+        let case = b.case(mono(&[]));
+        let gt0_case = b.compose(gt0, case).unwrap();
+        let x = b.tensor(gt0, sample);
+        let left = b.tensor(x, gt0_case);
+        let y = b.tensor(sample, gt0_case);
+        let right = b.tensor(gt0, y);
+        assert_eq!(b.dom(left), b.dom(right));
+        assert_eq!(b.cod(left), b.cod(right));
+        assert_same_meaning(&b.build(left), &b.build(right));
+    }
+
+    #[test]
+    fn has_a_unit() {
+        let mut b: Builder<Op> = Builder::new();
+        let gt0 = b.lift(Op::Gt0);
+        let case = b.case(mono(&[]));
+        let gt0_case = b.compose(gt0, case).unwrap();
+        let unit = b.id(poly(&[&[]]));
+        let with_unit = b.tensor(unit, gt0_case);
+        assert_same_meaning(&b.build(with_unit), &b.build(gt0_case));
+    }
+
+    #[test]
+    fn whiskering_runs_strings_alongside() {
+        let mut b: Builder<Op> = Builder::new();
+        let gt0 = b.lift(Op::Gt0);
+        let w = b.whisker(mono(&[D]), gt0, mono(&[B, R]));
+        assert_eq!(b.dom(w), &poly(&[&[D, R, B, R]]));
+        assert_eq!(b.cod(w), &poly(&[&[D, B, B, R]]));
+        let tape = b.build(w);
+        assert_eq!(
+            certain(&tape, 0, &[Coin(1), Num(-1), Bool(true), Num(2)]),
+            (0, vec![Coin(1), Bool(false), Bool(true), Num(2)])
+        );
+    }
+
+    #[test]
+    fn whiskering_with_nothing_means_the_tape() {
+        let mut b: Builder<Op> = Builder::new();
+        let gt0 = b.lift(Op::Gt0);
+        let w = b.whisker(mono(&[]), gt0, mono(&[]));
+        assert_eq!(b.dom(w), b.dom(gt0));
+        assert_same_meaning(&b.build(w), &b.build(gt0));
+    }
+
+    #[test]
+    fn builds_a_long_chain_of_whiskered_steps() {
+        // x ↦ x + 1, a hundred thousand times
+        let mut b: Builder<Op> = Builder::new();
+        let one = b.lift(Op::Lit(1));
+        let one = b.whisker(mono(&[R]), one, mono(&[])); // x ↦ x, 1
+        let add = b.lift(Op::Add); // x, 1 ↦ x + 1
+        let step = b.compose(one, add).unwrap();
+        let d = chain(&mut b, step, 100_000, true);
+        let tape = b.build(d);
+        // per step: the whiskering `id(R) ⊗ 1 ⊗ id(I)` is three blocks, and
+        // `add` one more; and one block for the identity the chain starts
+        // from
+        assert_eq!(tape.as_parts().blocks.len(), 400_001);
+        assert_eq!(tape.as_parts().nodes.len(), 200_000);
+        let d = chain(&mut b, step, 3, false);
+        assert_eq!(certain(&b.build(d), 0, &[Num(2)]), (0, vec![Num(5)]));
+    }
+}
+
+/// The hand-written fixtures, from combinators.
+mod examples {
+    use super::*;
+
+    /// The sampled guard, from combinators. Comments give the draft each
+    /// call makes: its type, or how the values flow.
+    pub fn sampled_guard_built(b: &mut Builder<Op>) -> Result<Draft, String> {
+        let rd = mono(&[R, D]);
+
+        // inl (x, d) => if gt0(x) then (let b = sample(d); if b then inl x
+        // else inr ()) else inr ()
+        let copy_x = b.wiring(rd.clone(), &[0, 1, 0])?; // x, d ↦ x, d, x
+        let gt0 = b.lift(Op::Gt0); // R → B
+        let gt0 = b.whisker(rd.clone(), gt0, mono(&[])); // x, d, x ↦ x, d, gt0(x)
+        let case = b.case(rd.clone()); // R ⊗ D ⊗ B → (R ⊗ D) ⊕ (R ⊗ D)
+        let sample = b.lift(Op::Sample); // D → B
+        let sample = b.whisker(mono(&[R]), sample, mono(&[])); // x, d ↦ x, sample(d)
+        let case_r = b.case(mono(&[R])); // R ⊗ B → R ⊕ R
+        let keep = b.id(poly(&[&[R]])); // R → R
+        let drop = b.discard(mono(&[R])); // R → I
+        let keep_or_drop = b.sum(keep, drop); // R ⊕ R → R ⊕ I
+        let then = b.seq([sample, case_r, keep_or_drop])?; // R ⊗ D → R ⊕ I
+        let drop_all = b.discard(rd); // R ⊗ D → I
+        let no_r = b.initial(poly(&[&[R]])); // 0 → R
+        let unit = b.id(poly(&[&[]])); // I → I
+        let inr = b.sum(no_r, unit); // I → R ⊕ I
+        let els = b.compose(drop_all, inr)?; // R ⊗ D → R ⊕ I
+        let branches = b.sum(then, els); // (R ⊗ D) ⊕ (R ⊗ D) → R ⊕ I ⊕ R ⊕ I
+        let join = b.merge(poly(&[&[R], &[]])); // R ⊕ I ⊕ R ⊕ I → R ⊕ I
+        let left = b.seq([copy_x, gt0, case, branches, join])?; // R ⊗ D → R ⊕ I
+
+        // inr () => inl 0
+        let zero = b.lift(Op::Lit(0)); // I → R
+        let keep = b.id(poly(&[&[R]])); // R → R
+        let no_unit = b.initial(poly(&[&[]])); // 0 → I
+        let inl = b.sum(keep, no_unit); // R → R ⊕ I
+        let right = b.compose(zero, inl)?; // I → R ⊕ I
+
+        let both = b.sum(left, right); // (R ⊗ D) ⊕ I → R ⊕ I ⊕ R ⊕ I
+        let join = b.merge(poly(&[&[R], &[]])); // R ⊕ I ⊕ R ⊕ I → R ⊕ I
+        b.compose(both, join) // (R ⊗ D) ⊕ I → R ⊕ I
+    }
+
+    /// The program, from combinators.
+    fn program_built(b: &mut Builder<Op>) -> Result<Draft, String> {
+        let s = [R, R, R];
+
+        // if x < y or x < z
+        let guard = {
+            let copies = b.wiring(mono(&s), &[0, 1, 2, 0, 1, 0, 2])?; // x, y, z ↦ x, y, z, x, y, x, z
+            let lt = b.lift(Op::Lt); // R ⊗ R → B
+            let lt1 = b.whisker(mono(&s), lt, mono(&[R, R])); // ↦ x, y, z, x<y, x, z
+            let lt2 = b.whisker(mono(&[R, R, R, B]), lt, mono(&[])); // ↦ x, y, z, x<y, x<z
+            let or = b.lift(Op::Or); // B ⊗ B → B
+            let or = b.whisker(mono(&s), or, mono(&[])); // ↦ x, y, z, x<y or x<z
+            let case = b.case(mono(&s)); // R ⊗ R ⊗ R ⊗ B → (R ⊗ R ⊗ R) ⊕ (R ⊗ R ⊗ R)
+            b.seq([copies, lt1, lt2, or, case])?
+        };
+        // new_x = x + 1
+        let then = {
+            let one = b.lift(Op::Lit(1)); // I → R
+            let one = b.whisker(mono(&s), one, mono(&[])); // x, y, z ↦ x, y, z, 1
+            let order = b.wiring(mono(&[R, R, R, R]), &[0, 3, 1, 2])?; // ↦ x, 1, y, z
+            let add = b.lift(Op::Add); // R ⊗ R → R
+            let add = b.whisker(mono(&[]), add, mono(&[R, R])); // ↦ x + 1, y, z
+            b.seq([one, order, add])?
+        };
+        // new_x = 0
+        let els = {
+            let drop_x = b.wiring(mono(&s), &[1, 2])?; // x, y, z ↦ y, z
+            let zero = b.lift(Op::Lit(0)); // I → R
+            let zero = b.whisker(mono(&[]), zero, mono(&[R, R])); // y, z ↦ 0, y, z
+            b.compose(drop_x, zero)?
+        };
+        let branches = b.sum(then, els);
+        let join = b.merge(poly(&[&s]));
+        // with x = new_x: t = at_target = x == y or x == z, then the reward
+        let tail = {
+            let copies = b.wiring(mono(&s), &[0, 0, 1, 0, 2])?; // x, y, z ↦ x, x, y, x, z
+            let eq = b.lift(Op::Eq); // R ⊗ R → B
+            let eq1 = b.whisker(mono(&[R]), eq, mono(&[R, R])); // ↦ x, x==y, x, z
+            let eq2 = b.whisker(mono(&[R, B]), eq, mono(&[])); // ↦ x, x==y, x==z
+            let or = b.lift(Op::Or); // B ⊗ B → B
+            let or = b.whisker(mono(&[R]), or, mono(&[])); // ↦ x, t
+            let copy_at = b.wiring(mono(&[R, B]), &[0, 1, 1])?; // x, t ↦ x, t, t
+            let case = b.case(mono(&[R, B])); // R ⊗ B ⊗ B → (R ⊗ B) ⊕ (R ⊗ B)
+            let mut reward = |lit| -> Result<Draft, String> {
+                let value = b.lift(Op::Lit(lit)); // I → R
+                let value = b.whisker(mono(&[R, B]), value, mono(&[])); // x, t ↦ x, t, r
+                let truncated = b.lift(Op::False); // I → B
+                let truncated = b.whisker(mono(&[R, B, R]), truncated, mono(&[])); // ↦ x, t, r, false
+                let order = b.wiring(mono(&[R, B, R, B]), &[0, 2, 1, 3])?; // ↦ x, r, t, false
+                b.seq([value, truncated, order])
+            };
+            let hit = reward(1)?;
+            let miss = reward(0)?;
+            let rewards = b.sum(hit, miss);
+            let join = b.merge(poly(&[&[R, R, B, B]]));
+            b.seq([copies, eq1, eq2, or, copy_at, case, rewards, join])?
+        };
+        b.seq([guard, branches, join, tail]) // R ⊗ R ⊗ R → R ⊗ R ⊗ B ⊗ B
+    }
+
+    #[test]
+    fn rebuilds_the_sampled_guard() -> Result<(), String> {
+        let mut b = Builder::new();
+        let guard = sampled_guard_built(&mut b)?;
+        assert_same_meaning(&b.build(guard), &Tape::new(sampled_guard())?);
+        Ok(())
+    }
+
+    #[test]
+    fn rebuilds_the_program() -> Result<(), String> {
+        let mut b = Builder::new();
+        let built = program_built(&mut b)?;
+        assert_same_meaning(&b.build(built), &Tape::new(program())?);
+        Ok(())
+    }
+}

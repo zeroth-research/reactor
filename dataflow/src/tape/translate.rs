@@ -39,10 +39,18 @@ fn target(slots: &[Option<BlockId>], exit: Exit) -> Target {
     }
 }
 
-/// Translate draft `draft`, ending output summand `k` at `exits[k]`, and
-/// fill `entries[j]` with the block of summand `j` of its domain.
-struct Task {
+/// Translate draft `draft` with the strings `left` and `right` alongside
+/// it, ending output summand `k` at `exits[k]`, and fill `entries[j]` with
+/// the block of summand `j` of its domain.
+///
+/// A block emitted for a summand `U` of the domain has the parameters
+/// `left ⊗ U ⊗ right`, and each of its ends carries the parameters of
+/// `left`, its own values, then the parameters of `right`. The values
+/// alongside are positional, so a task only needs their sorts.
+struct Task<G> {
     draft: u32,
+    left: Vec<G>,
+    right: Vec<G>,
     exits: Vec<Exit>,
     entries: Vec<u32>,
 }
@@ -53,7 +61,7 @@ struct Translation<'a, O: Operation> {
     writer: TapeWriter<O>,
     /// The block of each slot, once it is emitted.
     slots: Vec<Option<BlockId>>,
-    tasks: Vec<Task>,
+    tasks: Vec<Task<O::Gen>>,
 }
 
 /// The tape of draft `draft` of `builder`.
@@ -73,6 +81,8 @@ pub(super) fn translate<O: Operation + Clone>(builder: &Builder<O>, draft: u32) 
     let exits = (0..data.cod.len() as u32).map(Exit::Output).collect();
     t.tasks.push(Task {
         draft,
+        left: Vec::new(),
+        right: Vec::new(),
         exits,
         entries: entries.clone(),
     });
@@ -101,7 +111,7 @@ impl<'a, O: Operation + Clone> Translation<'a, O> {
         (first as u32..end).collect()
     }
 
-    fn run(&mut self, task: Task) {
+    fn run(&mut self, task: Task<O::Gen>) {
         let builder = self.builder;
         let data = builder.draft(task.draft);
         let summand = |j: usize| data.dom.as_slice()[j].as_slice();
@@ -111,23 +121,24 @@ impl<'a, O: Operation + Clone> Translation<'a, O> {
             // block's only route, so it is made exactly once, and before its
             // outputs are used.
             Expr::Lift(op) => {
-                let mut b = self.block(summand(0));
-                let node = b.node(op.clone(), b.params());
+                let mut b = self.block(&task, summand(0));
+                let args = b.inner(0..summand(0).len());
+                let node = b.node(op.clone(), args);
                 let outs: Vec<Value> = node.values().collect();
                 let binds = if op.is_deterministic() {
                     vec![]
                 } else {
                     vec![node.node()]
                 };
-                b.end(&binds, task.exits[0], outs);
+                b.end(&binds, task.exits[0], &outs);
                 b.finish(task.entries[0]);
             }
             // One block with no nodes: its end picks, copies and drops the
             // values of the summand.
             Expr::Wiring(picks) => {
-                let mut b = self.block(summand(0));
-                let outs = picks.iter().map(|&k| Value(k)).collect();
-                b.end(&[], task.exits[0], outs);
+                let mut b = self.block(&task, summand(0));
+                let outs: Vec<Value> = picks.iter().map(|&k| b.inner_value(k)).collect();
+                b.end(&[], task.exits[0], &outs);
                 b.finish(task.entries[0]);
             }
             // One block that splits on the last value of the summand, a
@@ -135,11 +146,12 @@ impl<'a, O: Operation + Clone> Translation<'a, O> {
             // true, to output 1 if it is false. The two ends are emitted before
             // the split, which is the root.
             &Expr::Case(n) => {
-                let mut b = self.block(summand(0));
-                let values: Vec<Value> = (0..n).map(Value).collect();
-                let hi = b.end(&[], task.exits[0], values.clone());
-                let lo = b.end(&[], task.exits[1], values);
-                b.split(Value(n), hi, lo);
+                let mut b = self.block(&task, summand(0));
+                let values = b.inner(0..n as usize);
+                let hi = b.end(&[], task.exits[0], &values);
+                let lo = b.end(&[], task.exits[1], &values);
+                let cond = b.inner_value(n);
+                b.split(cond, hi, lo);
                 b.finish(task.entries[0]);
             }
             // One block per summand `j` of the domain, which only carries its
@@ -147,9 +159,9 @@ impl<'a, O: Operation + Clone> Translation<'a, O> {
             // have this form.
             Expr::Route(targets) => {
                 for (j, &target) in targets.iter().enumerate() {
-                    let mut b = self.block(summand(j));
-                    let values = b.params();
-                    b.end(&[], task.exits[target as usize], values);
+                    let mut b = self.block(&task, summand(j));
+                    let values = b.inner(0..summand(j).len());
+                    b.end(&[], task.exits[target as usize], &values);
                     b.finish(task.entries[j]);
                 }
             }
@@ -163,11 +175,15 @@ impl<'a, O: Operation + Clone> Translation<'a, O> {
                 let nt_cod = builder.draft(t).cod.len();
                 self.tasks.push(Task {
                     draft: t,
+                    left: task.left.clone(),
+                    right: task.right.clone(),
                     exits: task.exits[..nt_cod].to_vec(),
                     entries: task.entries[..nt_dom].to_vec(),
                 });
                 self.tasks.push(Task {
                     draft: s,
+                    left: task.left,
+                    right: task.right,
                     exits: task.exits[nt_cod..].to_vec(),
                     entries: task.entries[nt_dom..].to_vec(),
                 });
@@ -181,41 +197,109 @@ impl<'a, O: Operation + Clone> Translation<'a, O> {
                 let between = self.new_slots(builder.draft(s).dom.len());
                 self.tasks.push(Task {
                     draft: t,
+                    left: task.left.clone(),
+                    right: task.right.clone(),
                     exits: between.iter().map(|&k| Exit::Slot(k)).collect(),
                     entries: task.entries,
                 });
                 self.tasks.push(Task {
                     draft: s,
+                    left: task.left,
+                    right: task.right,
                     exits: task.exits,
                     entries: between,
                 });
             }
+            &Expr::Tensor(t, s) => self.tensor(task, t, s),
         }
     }
 
-    /// Starts a block whose parameters are `params`.
-    fn block<'t>(&'t mut self, params: &[O::Gen]) -> Emit<'t, O> {
+    /// Translates `t ⊗ s`, with `t : A₁ ⊕ … ⊕ Aₙ → B₁ ⊕ … ⊕ Bₗ` and
+    /// `s : C₁ ⊕ … ⊕ Cₘ → D₁ ⊕ … ⊕ Dₖ`, as `t` followed by `s`.
+    ///
+    /// For each output `Bₚ` of `t`, a copy of `s` runs with `Bₚ` on its
+    /// left, ending in the outputs `p · k ..` of the product. For each
+    /// summand `Cⱼ`, a copy of `t` runs with `Cⱼ` on its right: it fills
+    /// the entries `i · m + j` of the product, and its output `p` jumps to
+    /// entry `j` of the copy of `s` for `Bₚ`. The copies of `s` are pushed
+    /// last, so they are emitted first.
+    fn tensor(&mut self, task: Task<O::Gen>, t: u32, s: u32) {
+        let (dt, ds) = (self.builder.draft(t), self.builder.draft(s));
+        let (n, m) = (dt.dom.len(), ds.dom.len());
+        let k = ds.cod.len();
+        // `slots[p][j]` is the entry block, at `Cⱼ`, of the copy of `s` for
+        // `Bₚ`.
+        let slots: Vec<Vec<u32>> = (0..dt.cod.len()).map(|_| self.new_slots(m)).collect();
+        // One copy of `t` per summand `Cⱼ`, with `Cⱼ` on its right. Its entry
+        // `i` is the product's entry `i · m + j`, for `Aᵢ ⊗ Cⱼ`, and its output
+        // `p` jumps on to the copy of `s` for `Bₚ`, at `Cⱼ`.
+        for (j, c) in ds.dom.iter().enumerate() {
+            let right = c.iter().chain(&task.right).cloned().collect();
+            self.tasks.push(Task {
+                draft: t,
+                left: task.left.clone(),
+                right,
+                exits: slots.iter().map(|ss| Exit::Slot(ss[j])).collect(),
+                entries: (0..n).map(|i| task.entries[i * m + j]).collect(),
+            });
+        }
+        // One copy of `s` per output `Bₚ` of `t`, with `Bₚ` on its left. Its
+        // output `q` is the product's output `p · k + q`, for `Bₚ ⊗ D_q`. These
+        // tasks are pushed last, so they run first, and the copies of `t` find
+        // their entry blocks emitted.
+        for (p, (b, ss)) in dt.cod.iter().zip(slots).enumerate() {
+            let left = task.left.iter().chain(b).cloned().collect();
+            self.tasks.push(Task {
+                draft: s,
+                left,
+                right: task.right.clone(),
+                exits: task.exits[p * k..(p + 1) * k].to_vec(),
+                entries: ss,
+            });
+        }
+    }
+
+    /// Starts a block for `summand`, with the strings of `task` alongside.
+    fn block<'t>(&'t mut self, task: &Task<O::Gen>, summand: &[O::Gen]) -> Emit<'t, O> {
+        let n_left = task.left.len() as u32;
+        let n_inner = summand.len() as u32;
+        let n_params = n_left + n_inner + task.right.len() as u32;
+        // The block's parameters: the strings on the left, the summand, then
+        // the strings on the right.
+        let params = task.left.iter().chain(summand).chain(&task.right).cloned();
         Emit {
-            b: self.writer.block(params.iter().cloned()),
+            b: self.writer.block(params),
             slots: &mut self.slots,
-            n_params: params.len() as u32,
+            n_left,
+            n_inner,
+            n_params,
         }
     }
 }
 
 /// A block being emitted, at the end of the tape. Its routes must be
 /// emitted children first, so the last one is the root.
+///
+/// Its parameters are the strings on the left, the *inner* ones (the
+/// summand of the draft), then the strings on the right.
 struct Emit<'t, O: Operation> {
     b: BlockWriter<'t, O>,
     /// The block of each slot, once it is emitted.
     slots: &'t mut [Option<BlockId>],
+    n_left: u32,
+    n_inner: u32,
     n_params: u32,
 }
 
 impl<O: Operation + Clone> Emit<'_, O> {
-    /// The parameters of the block.
-    fn params(&self) -> Vec<Value> {
-        (0..self.n_params).map(Value).collect()
+    /// Inner parameter `k`.
+    fn inner_value(&self, k: u32) -> Value {
+        Value(self.n_left + k)
+    }
+
+    /// The inner parameters `range`.
+    fn inner(&self, range: std::ops::Range<usize>) -> Vec<Value> {
+        range.map(|k| self.inner_value(k as u32)).collect()
     }
 
     /// Adds a node of `op` on `args`, and returns it with its outputs.
@@ -224,11 +308,21 @@ impl<O: Operation + Clone> Emit<'_, O> {
         self.b.push_node(op, &args, n_outs)
     }
 
-    /// Adds an end node that binds `binds` and carries `outs` to `exit`.
-    fn end(&mut self, binds: &[NodeId], exit: Exit, outs: Vec<Value>) -> RouteId {
+    /// Adds an end node that binds `binds` and carries `outs` to `exit`,
+    /// with the strings alongside around them.
+    fn end(&mut self, binds: &[NodeId], exit: Exit, outs: &[Value]) -> RouteId {
         let target = target(self.slots, exit);
+        // The strings alongside pass through the block unchanged: an end
+        // carries the block's own parameters on the left and on the right, in
+        // place.
+        let right = self.n_left + self.n_inner..self.n_params;
+        let values: Vec<Value> = (0..self.n_left)
+            .map(Value)
+            .chain(outs.iter().copied())
+            .chain(right.map(Value))
+            .collect();
         self.b
-            .end(binds, target, &outs)
+            .end(binds, target, &values)
             .expect("a translation is well formed")
     }
 

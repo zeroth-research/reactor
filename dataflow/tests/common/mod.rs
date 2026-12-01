@@ -776,6 +776,24 @@ pub fn built() -> Vec<(&'static str, Tape<Op>)> {
     let merge_r = b.merge(poly(&[&[R]]));
     drafts.push(("inl_then_merge", b.compose(inl, merge_r).unwrap()));
     drafts.push(("sequence", b.compose(gt0, not).unwrap()));
+    drafts.push(("tensor", b.tensor(gt0, not)));
+    let swap = b.swap(poly(&[&[R]]), poly(&[&[B]]));
+    let id_d = b.id(poly(&[&[D], &[]]));
+    drafts.push(("tensor_of_sums", b.tensor(swap, id_d)));
+    drafts.push(("whisker", b.whisker(mono(&[D]), gt0, mono(&[B, R]))));
+    let guard = {
+        let dup = b.copy(mono(&[R]));
+        let with_gt0 = b.whisker(mono(&[R]), gt0, mono(&[]));
+        let case = b.case(mono(&[R]));
+        b.seq([dup, with_gt0, case]).unwrap()
+    };
+    let flip_case = b.compose(flip, test).unwrap();
+    drafts.push(("tensor_of_branches", b.tensor(guard, flip_case)));
+    let test_r = b.whisker(mono(&[R]), gt0, mono(&[]));
+    let discard = b.discard(mono(&[B]));
+    let drop = b.whisker(mono(&[R]), discard, mono(&[]));
+    let copy = b.copy(mono(&[R]));
+    drafts.push(("copy_test_discard", b.seq([copy, test_r, drop]).unwrap()));
     drafts.into_iter().map(|(n, d)| (n, b.build(d))).collect()
 }
 

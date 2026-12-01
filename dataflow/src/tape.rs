@@ -179,6 +179,8 @@
 //! | [`merge(p)`](Builder::merge) | `p ⊕ p → p` | join tapes |
 //! | [`initial(p)`](Builder::initial) | `0 → p` | with `sum`, the injections |
 //! | [`sum(t, s)`](Builder::sum) | `t ⊕ s` | |
+//! | [`tensor(t, s)`](Builder::tensor) | `t ⊗ s` | side by side, distributed with the left factor major |
+//! | [`whisker(l, t, r)`](Builder::whisker) | `l ⊗ t ⊗ r` | strings alongside a tape |
 //! | [`compose(t, s)`](Builder::compose) | `t ; s` | |
 //! | [`seq(drafts)`](Builder::seq) | `d₀ ; d₁ ; …` | compositions in a row |
 //!
@@ -212,19 +214,30 @@
 //!   `t`, then those of `s`;
 //! - `t ; s` makes every end of `t` to output `i` jump to the entry block
 //!   `i` of `s`. So every path through `t` joins in `s`, which is
-//!   translated once.
+//!   translated once;
+//! - `t ⊗ s` runs `t`, then `s`. The strings of the other factor run
+//!   alongside each: every block of `t` has the inputs of `s` as extra
+//!   parameters, and passes them on at every end, and so does every block
+//!   of `s` with the outputs of `t`. Since the strings alongside differ
+//!   from one summand to the next, `t` is translated once for each summand
+//!   of the domain of `s`, and `s` once for each summand of the codomain of
+//!   `t`.
 //!
 //! The tape is not simplified in any way: every primitive is a block of its
 //! own, and every composition a jump. Routings give blocks that only pass
 //! their values on, and an entry block of `s` that no end of `t` reaches is
 //! kept, unreachable. Each draft is translated once for each place it is
 //! used in, so the size of the tape is linear in the size of the draft,
-//! counted as a tree (a draft used twice counts twice).
+//! counted as a tree (a draft used twice counts twice), times the number
+//! of summands that tensor products distribute over.
 //!
 //! The translation keeps the drafts still to translate in a work list, not
 //! on the call stack, so that long chains of combinators do not overflow
-//! it. The work list holds at most one draft per level of nesting of the
-//! draft, and lives only while the translation runs.
+//! it. It lives only while the translation runs, and holds, for each level
+//! of nesting of the draft, the parts at that level still to translate: at
+//! most one for a sum or a composition, and for a tensor product `t ⊗ s`
+//! at most one copy of `t` per summand of the domain of `s`, and one copy
+//! of `s` per summand of the codomain of `t`.
 //!
 //! The translated tape is well formed by construction: the drafts are well
 //! typed, imported tapes were checked when they were made, and every jump

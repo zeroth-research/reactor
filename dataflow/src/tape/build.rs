@@ -64,6 +64,8 @@ pub(super) enum Expr<O> {
     Initial,
     /// The direct sum.
     Sum(u32, u32),
+    /// The tensor product, distributed with the left factor major.
+    Tensor(u32, u32),
     /// The sequential composition, first then second.
     Compose(u32, u32),
 }
@@ -281,6 +283,37 @@ impl<O: Operation> Builder<O> {
         self.add(dom, cod, Expr::Sum(t.index, s.index))
     }
 
+    /// The tensor product `t ⊗ s`: `t` and `s` side by side, first `t`,
+    /// then `s`.
+    ///
+    /// Both sides are distributed into sums of products with the left
+    /// factor major: with `t : A₁ ⊕ … ⊕ Aₙ → B₁ ⊕ … ⊕ Bₗ` and
+    /// `s : C₁ ⊕ … ⊕ Cₘ → D₁ ⊕ … ⊕ Dₖ`, the entry for `Aᵢ ⊗ Cⱼ` is the
+    /// summand `i · m + j`, and the output for `Bₚ ⊗ D_q` is `p · k + q`.
+    ///
+    /// # Panics
+    /// If `t` or `s` was not created by this builder.
+    pub fn tensor(&mut self, t: Draft, s: Draft) -> Draft {
+        let (dt, ds) = (self.data(t), self.data(s));
+        let dom = distribute(&dt.dom, &ds.dom);
+        let cod = distribute(&dt.cod, &ds.cod);
+        self.add(dom, cod, Expr::Tensor(t.index, s.index))
+    }
+
+    /// The whiskering `l ⊗ t ⊗ r`: the strings `l` and `r` run alongside
+    /// `t`, on every tape. Every summand `U` of the domain of `t` becomes
+    /// `l ⊗ U ⊗ r`, and so does every summand of its codomain. It is
+    /// `id(l) ⊗ t ⊗ id(r)`.
+    ///
+    /// # Panics
+    /// If `t` was not created by this builder.
+    pub fn whisker(&mut self, l: Mono<O::Gen>, t: Draft, r: Mono<O::Gen>) -> Draft {
+        let l = self.id(Poly::from(l));
+        let r = self.id(Poly::from(r));
+        let lt = self.tensor(l, t);
+        self.tensor(lt, r)
+    }
+
     /// Sequential composition `t ; s`, first `t` then `s`. At each end of
     /// `t`, to output `i`, `s` continues from its entry `i` with the values
     /// carried there.
@@ -352,4 +385,19 @@ impl<O: Operation + Clone> Builder<O> {
         self.check_owner(draft);
         translate(self, draft.index)
     }
+}
+
+/// The tensor product `a ⊗ b` of two sums, distributed into a sum of products
+/// with the left factor major: one summand for every pair of a summand of `a`
+/// and a summand of `b`, in lexicographic order, so
+/// `(A₁ ⊕ A₂) ⊗ (B₁ ⊕ B₂) = A₁ ⊗ B₁ ⊕ A₁ ⊗ B₂ ⊕ A₂ ⊗ B₁ ⊕ A₂ ⊗ B₂`. The summand
+/// for the `i`-th summand of `a` and the `j`-th of `b` is at position
+/// `i · |b| + j`.
+///
+/// Distributing the other way round gives an isomorphic sum, but not an equal
+/// one, so the tapes built by [`Builder::tensor`] rely on this order.
+fn distribute<G: Clone>(a: &Poly<G>, b: &Poly<G>) -> Poly<G> {
+    a.iter()
+        .flat_map(|m| b.iter().map(move |n| m.clone() * n.clone()))
+        .collect()
 }
