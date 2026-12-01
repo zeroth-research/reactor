@@ -340,6 +340,31 @@ pub fn no_split_into_one_route(t: &Tape<Op>) -> Result<(), String> {
     Ok(())
 }
 
+/// Checks that every block of `t` but the entries reads all its parameters,
+/// in a node or a route: the postcondition of [`Rule::DropParams`].
+pub fn every_parameter_read(t: &Tape<Op>) -> Result<(), String> {
+    let p = t.as_parts();
+    for (b, entry) in entries(p).into_iter().enumerate() {
+        let id = BlockId(b as u32);
+        if entry {
+            continue;
+        }
+        let mut read = vec![false; p.params_of(id).len()];
+        let args = p
+            .nodes_of(id)
+            .flat_map(|k| &p.args[p.args_of(NodeId(k as u32))]);
+        for v in args.copied().chain(read_by_routes(p, id)) {
+            if let Some(param) = read.get_mut(v.index()) {
+                *param = true;
+            }
+        }
+        if read.contains(&false) {
+            return Err(format!("{id} does not read all its parameters"));
+        }
+    }
+    Ok(())
+}
+
 /// The postcondition of `rule`: what holds of a tape that `rule` leaves
 /// unchanged.
 pub fn postcondition(rule: Rule) -> fn(&Tape<Op>) -> Result<(), String> {
@@ -354,6 +379,7 @@ pub fn postcondition(rule: Rule) -> fn(&Tape<Op>) -> Result<(), String> {
         Rule::ShareRoutes => no_equal_routes,
         Rule::ShareBlocks => no_equal_blocks,
         Rule::CollapseSplits => no_split_into_one_route,
+        Rule::DropParams => every_parameter_read,
     }
 }
 

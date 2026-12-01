@@ -264,6 +264,7 @@
 //! | [`ShareRoutes`](Rule::ShareRoutes) | keep one route per kind, binders and values in a block |
 //! | [`ShareBlocks`](Rule::ShareBlocks) | keep one block per parameters, nodes and routes |
 //! | [`CollapseSplits`](Rule::CollapseSplits) | replace a split whose children are one route by that route, unless it binds a draw (with `PruneNodes`, a draw its child reads) |
+//! | [`DropParams`](Rule::DropParams) | drop the parameters a block reads nowhere, and the values jumps carry for them, except on entry blocks |
 //!
 //! Dropping a draw that nothing reads keeps the meaning because operations
 //! are total. Draws are never shared: two draws of one distribution are two
@@ -273,10 +274,15 @@
 //! below it reads, so a split whose condition is the only reader of a draw
 //! goes with the draw.
 //!
+//! The parameters of an entry block are a summand of the domain, so they
+//! stay even when nothing reads them.
+//!
 //! The rules reach further together than apart: a split has one child only
-//! once its two children are shared, and two blocks are equal only once the
-//! blocks they jump to are shared. A pass applies them bottom-up, so that a
-//! single pass finds every sharing and collapse that they lead to. For
+//! once its two children are shared, two blocks are equal only once the
+//! blocks they jump to are shared, and a block reads fewer parameters once
+//! the blocks it jumps to drop theirs and the nodes that computed them are
+//! pruned. A pass applies them bottom-up, so that a single pass finds every
+//! rewrite that they lead to. For
 //! instance, `case ; (f ⊕ f) ; merge` becomes, with every rule, a block that
 //! jumps to a single copy of `f`, ignoring the boolean.
 //!

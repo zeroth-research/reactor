@@ -902,6 +902,44 @@ pub fn split_into_one_route() -> TapeParts<Op> {
     }
 }
 
+/// `R → R`, which computes `gt0(x)` in one block and discards it in the
+/// next, as `copy ; (id ⊗ gt0) ; (id ⊗ discard)` would:
+///
+/// ```text
+/// b0: R ⊗ B   end 0 (v0)
+/// b1: R ⊗ R   v2 = gt0(v1); jump b0 (v0, v2)
+/// b2: R       jump b1 (v0, v0), the entry
+/// ```
+pub fn discarded() -> TapeParts<Op> {
+    TapeParts {
+        cod: poly(&[&[R]]),
+        entries: vec![BlockId(2)],
+        blocks: vec![
+            Block {
+                params_end: 2,
+                nodes_end: 0,
+                routes_end: 1,
+            },
+            Block {
+                params_end: 4,
+                nodes_end: 1,
+                routes_end: 2,
+            },
+            Block {
+                params_end: 5,
+                nodes_end: 1,
+                routes_end: 3,
+            },
+        ],
+        params: vec![R, B, R, R, R],
+        nodes: vec![node(Op::Gt0, 1)],
+        args: values(&[1]),
+        routes: vec![end(0, 0, 1), jump(0, 0, 3), jump(0, 1, 5)],
+        bound: vec![],
+        outs: values(&[0, 0, 2, 0, 0]),
+    }
+}
+
 /// The tapes written by hand, by name.
 pub fn fixtures() -> Vec<(&'static str, TapeParts<Op>)> {
     vec![
@@ -929,6 +967,7 @@ pub fn fixtures() -> Vec<(&'static str, TapeParts<Op>)> {
         ("same_branches", same_branches(false)),
         ("same_drawn_branches", same_branches(true)),
         ("split_into_one_route", split_into_one_route()),
+        ("discarded", discarded()),
     ]
 }
 

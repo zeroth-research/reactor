@@ -23,6 +23,12 @@
 //! tape, plus, with [`Rule::PruneNodes`], one word for every 64 draws of a
 //! block for each value and route of the block, for the sets of draws they
 //! depend on.
+//!
+//! Dropping parameters works the same way: a block is emitted, the
+//! parameters it reads nowhere are removed from it and its values
+//! renumbered, and the jumps to it, emitted later, leave out the values
+//! for them. Those values are not read either, so the nodes that compute
+//! them only for the jump are pruned in the same pass.
 
 use super::bits::Bits;
 use super::write::{BlockWriter, NodeOuts, TapeWriter};
@@ -70,17 +76,22 @@ pub enum Rule {
     /// other nodes, so a split on a draw that nothing else reads goes, with
     /// the draw.
     CollapseSplits,
+    /// Drop the parameters that a block reads nowhere, unless it is an entry
+    /// block, whose parameters are a summand of the domain, and the values
+    /// that jumps to it carry for them.
+    DropParams,
 }
 
 impl Rule {
     /// Every rule.
-    pub const ALL: [Rule; 6] = [
+    pub const ALL: [Rule; 7] = [
         Rule::PruneBlocks,
         Rule::PruneNodes,
         Rule::ShareNodes,
         Rule::ShareRoutes,
         Rule::ShareBlocks,
         Rule::CollapseSplits,
+        Rule::DropParams,
     ];
 
     /// The rule's bit in a [`Rules`] set.
@@ -183,6 +194,12 @@ where
         rules,
         post: &post,
         blocks: vec![None; input.blocks.len()],
+        entry: {
+            let mut entry = vec![false; input.blocks.len()];
+            input.entries.iter().for_each(|b| entry[b.index()] = true);
+            entry
+        },
+        keep: vec![true; input.params.len()],
         local: Local::default(),
         shared_nodes: Shared::default(),
         shared_routes: Shared::default(),
@@ -277,6 +294,11 @@ struct Emit<'a, O: Operation> {
     post: &'a [RouteId],
     /// The output block of each input block, once it is emitted.
     blocks: Vec<Option<BlockId>>,
+    /// Whether each input block is an entry.
+    entry: Vec<bool>,
+    /// Whether each input parameter is kept, or dropped by
+    /// [`Rule::DropParams`] with the values jumps carry for it.
+    keep: Vec<bool>,
     local: Local,
     /// The deterministic nodes of the block being emitted, by the hash of
     /// their operation and arguments, for [`Rule::ShareNodes`].
@@ -375,6 +397,8 @@ struct Local {
     stack: Vec<(u32, bool)>,
     /// The binders of the route being emitted.
     binds: Vec<NodeId>,
+    /// The values the route being emitted reads, in the input.
+    read: Vec<Value>,
     /// The output values of the route or node being emitted.
     values_out: Vec<Value>,
 }
@@ -412,7 +436,17 @@ where
             }
         }
 
-        let mut id = w.finish().expect("every block has a route");
+        // The jumps to the block are emitted after it, and leave out the
+        // values for the parameters it drops.
+        let mut id = if self.rules.contains(Rule::DropParams) && !self.entry[b.index()] {
+            let (id, kept) = w
+                .finish_without_unused_params()
+                .expect("every block has a route");
+            self.keep[params].copy_from_slice(&kept);
+            id
+        } else {
+            w.finish().expect("every block has a route")
+        };
 
         let output = writer.parts();
         // A block equal to one emitted before is taken back, for that one.
@@ -553,9 +587,11 @@ where
                 }
             }
         }
-        let read = &input.outs[input.outs_of(r)];
-        self.need(r, route.uses(read));
-        for &v in route.uses(read) {
+        let mut read = std::mem::take(&mut self.local.read);
+        read.clear();
+        read.extend(reads(input, &self.keep, r));
+        self.need(r, &read);
+        for &v in &read {
             self.value(w, v);
         }
 
@@ -618,6 +654,7 @@ where
             write_route(w, kind, &binds, outs)
         };
         self.local.binds = binds;
+        self.local.read = read;
         self.local.routes[local] = Some(id);
     }
 
@@ -704,6 +741,27 @@ where
         self.local.stack = stack;
         self.local.nodes[k as usize].expect("the node is emitted")
     }
+}
+
+/// The values route `r` of `input` reads: the condition of a split, or the
+/// values of an end, but for those that a jump carries to parameters its
+/// target drops, as `keep` records.
+fn reads<'a, O: Operation>(
+    input: &'a TapeParts<O>,
+    keep: &'a [bool],
+    r: RouteId,
+) -> impl Iterator<Item = Value> + 'a {
+    let route = &input.routes[r.index()];
+    let kept = match route.target() {
+        Some(Target::Block(c)) => &keep[input.params_of(c)],
+        _ => &[],
+    };
+    route
+        .uses(&input.outs[input.outs_of(r)])
+        .iter()
+        .enumerate()
+        .filter(move |&(i, _)| kept.get(i).is_none_or(|&k| k))
+        .map(|(_, &v)| v)
 }
 
 /// Writes a route of `kind`, with its binders and, for an end, its values,

@@ -1130,6 +1130,158 @@ mod collapse_splits {
     }
 }
 
+/// `DropParams`: drop the parameters a block reads nowhere, and the values
+/// jumps carry for them, except on entry blocks.
+mod drop_params {
+    use super::*;
+    use dataflow::tape::InputId;
+
+    #[test]
+    fn drops_unread_parameters_and_their_values() {
+        // the jump to b0 no longer carries `gt0(x)`, which is left unread
+        let t = Tape::new(discarded()).unwrap();
+        // R → R
+        // block b0: R
+        //   in v0: R
+        //   r0  end 0 (v0)
+        // block b1: R ⊗ R
+        //   in v0: R, v1: R
+        //   n0  v2 = gt0(v1)
+        //   r1  jump b0 (v0)
+        // block b2, entry 0: R
+        //   in v0: R
+        //   r2  jump b1 (v0, v0)
+        assert_tape(
+            &pass(&t, only(Rule::DropParams)),
+            &TapeParts {
+                cod: poly(&[&[R]]),
+                entries: vec![BlockId(2)],
+                blocks: vec![
+                    Block {
+                        params_end: 1,
+                        nodes_end: 0,
+                        routes_end: 1,
+                    },
+                    Block {
+                        params_end: 3,
+                        nodes_end: 1,
+                        routes_end: 2,
+                    },
+                    Block {
+                        params_end: 4,
+                        nodes_end: 1,
+                        routes_end: 3,
+                    },
+                ],
+                params: vec![R, R, R, R],
+                nodes: vec![node(Op::Gt0, 1)],
+                args: values(&[1]),
+                routes: vec![end(0, 0, 1), jump(0, 0, 2), jump(0, 1, 4)],
+                bound: vec![],
+                outs: values(&[0, 0, 0, 0]),
+            },
+        );
+    }
+
+    #[test]
+    fn prunes_the_nodes_that_only_computed_dropped_values() {
+        // with unread nodes pruned, b1 no longer reads its second parameter
+        let t = Tape::new(discarded()).unwrap();
+        let rules = only(Rule::DropParams).with(Rule::PruneNodes);
+        // R → R
+        // block b0: R
+        //   in v0: R
+        //   r0  end 0 (v0)
+        // block b1: R
+        //   in v0: R
+        //   r1  jump b0 (v0)
+        // block b2, entry 0: R
+        //   in v0: R
+        //   r2  jump b1 (v0)
+        assert_tape(
+            &pass(&t, rules),
+            &TapeParts {
+                cod: poly(&[&[R]]),
+                entries: vec![BlockId(2)],
+                blocks: vec![
+                    Block {
+                        params_end: 1,
+                        nodes_end: 0,
+                        routes_end: 1,
+                    },
+                    Block {
+                        params_end: 2,
+                        nodes_end: 0,
+                        routes_end: 2,
+                    },
+                    Block {
+                        params_end: 3,
+                        nodes_end: 0,
+                        routes_end: 3,
+                    },
+                ],
+                params: vec![R, R, R],
+                nodes: vec![],
+                args: vec![],
+                routes: vec![end(0, 0, 1), jump(0, 0, 2), jump(0, 1, 3)],
+                bound: vec![],
+                outs: values(&[0, 0, 0]),
+            },
+        );
+    }
+
+    #[test]
+    fn keeps_the_parameters_of_entries() {
+        // `R ⊗ D → I ⊕ I`: the entry reads its distribution nowhere
+        let t = Tape::new(pruned()).unwrap();
+        let dropped = t.compact_with(only(Rule::DropParams).with(Rule::PruneNodes));
+        assert_eq!(dropped.entry(InputId(0)).params(), &[R, D]);
+    }
+
+    #[test]
+    fn drops_a_parameter_along_a_long_chain() {
+        // a chain of 100,000 blocks of `B ⊗ R`, each negating the boolean
+        // and passing the real on to the block before it, which reads it
+        // nowhere: every block but the entry drops a parameter, each in
+        // time of its own size
+        //
+        //   block bk: B ⊗ R
+        //     n   v2 = not(v0)
+        //     r   jump b(k - 1) (v2, v1)
+        let n = 100_000u32;
+        let chain = TapeParts {
+            cod: poly(&[&[B]]),
+            entries: vec![BlockId(n - 1)],
+            blocks: (0..n)
+                .map(|k| Block {
+                    params_end: 2 * (k + 1),
+                    nodes_end: k,
+                    routes_end: k + 1,
+                })
+                .collect(),
+            params: (0..n).flat_map(|_| [B, R]).collect(),
+            nodes: (1..n).map(|k| node(Op::Not, k)).collect(),
+            args: vec![Value(0); n as usize - 1],
+            routes: std::iter::once(end(0, 0, 1))
+                .chain((1..n).map(|k| jump(0, k - 1, 1 + 2 * k)))
+                .collect(),
+            bound: vec![],
+            outs: std::iter::once(Value(0))
+                .chain((1..n).flat_map(|_| values(&[2, 1])))
+                .collect(),
+        };
+        let chain = Tape::new(chain).unwrap();
+        let dropped = chain.compact_with(only(Rule::DropParams));
+        let n = n as usize;
+        assert_eq!(sizes(&dropped), [n, n + 1, n - 1, n - 1, n, 0]);
+    }
+
+    #[test]
+    fn leaves_every_parameter_read() {
+        assert_postcondition(Rule::DropParams);
+    }
+}
+
 /// What every pass keeps, over every selection of rules and every tape of
 /// the corpus.
 mod passes {
