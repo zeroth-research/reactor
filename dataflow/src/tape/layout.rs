@@ -2,9 +2,11 @@
 
 use super::check;
 use super::ids::list;
+use super::view::BlockRef;
 use super::{BlockId, InputId, Node, NodeId, Operation, OutputId, Route, RouteId, Value};
 use base::mono::Mono;
 use base::poly::{Boundary, Poly};
+use std::fmt;
 use std::ops::Range;
 
 /// One block of a tape: a string diagram and a routing DAG, run on its
@@ -95,10 +97,17 @@ impl<O: Operation> TapeParts<O> {
 /// program that branches on data and on chance.
 ///
 /// A tape is checked from its [`TapeParts`], which [`Tape::as_parts`]
-/// gives back for reading. See the [module documentation](super).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// gives back for reading. Its views ([`Tape::entry`], [`Tape::block`] and
+/// the like) give each part in its context, with its boundary. See the
+/// [module documentation](super).
+#[derive(Clone)]
 pub struct Tape<O: Operation> {
     parts: TapeParts<O>,
+    /// The first value each node defines, in its block, by node id. It is
+    /// derived from the parts, so that a view finds a node's values, and
+    /// the node that defines a value, without counting the outputs of the
+    /// nodes before it.
+    first_out: Vec<u32>,
 }
 
 impl<O: Operation> Tape<O> {
@@ -141,7 +150,26 @@ impl<O: Operation> Tape<O> {
     /// well formed.
     pub fn new(parts: TapeParts<O>) -> Result<Self, String> {
         check::check(&parts)?;
-        Ok(Self { parts })
+        Ok(Self::from_checked(parts))
+    }
+
+    /// Makes `parts`, already known to be well formed, a tape.
+    pub(super) fn from_checked(parts: TapeParts<O>) -> Self {
+        let mut first_out = Vec::with_capacity(parts.nodes.len());
+        for b in 0..parts.blocks.len() as u32 {
+            let b = BlockId(b);
+            let mut next = parts.params_of(b).len() as u32;
+            for node in &parts.nodes[parts.nodes_of(b)] {
+                first_out.push(next);
+                next += node.n_outs;
+            }
+        }
+        Self { parts, first_out }
+    }
+
+    /// The first value each node defines, in its block, by node id.
+    pub(super) fn first_outs(&self) -> &[u32] {
+        &self.first_out
     }
 
     /// The raw arrays, for reading.
@@ -159,9 +187,46 @@ impl<O: Operation> Tape<O> {
     /// # Panics
     /// If there is no such summand.
     pub fn input(&self, j: InputId) -> &[O::Gen] {
+        &self.parts.params[self.parts.params_of(self.entry_id(j))]
+    }
+
+    /// The entry block of input summand `j`.
+    ///
+    /// # Panics
+    /// If there is no such summand.
+    fn entry_id(&self, j: InputId) -> BlockId {
         let entries = &self.parts.entries;
         assert!(j.index() < entries.len(), "no such input summand");
-        &self.parts.params[self.parts.params_of(entries[j.index()])]
+        entries[j.index()]
+    }
+
+    /// The block where a run on input summand `j` starts, as a view.
+    ///
+    /// # Panics
+    /// If there is no such summand.
+    pub fn entry(&self, j: InputId) -> BlockRef<'_, O> {
+        BlockRef::new(self, self.entry_id(j))
+    }
+
+    /// The entry blocks, in the order of the summands of the domain, as
+    /// views. A block shared by several summands appears once for each.
+    pub fn entries(&self) -> impl ExactSizeIterator<Item = BlockRef<'_, O>> {
+        self.parts.entries.iter().map(|&b| BlockRef::new(self, b))
+    }
+
+    /// Block `b`, as a view.
+    ///
+    /// # Panics
+    /// If there is no such block.
+    pub fn block(&self, b: BlockId) -> BlockRef<'_, O> {
+        assert!(b.index() < self.parts.blocks.len(), "no such block");
+        BlockRef::new(self, b)
+    }
+
+    /// The blocks, in storage order, as views: each after the blocks it
+    /// jumps to.
+    pub fn blocks(&self) -> impl ExactSizeIterator<Item = BlockRef<'_, O>> {
+        (0..self.parts.blocks.len() as u32).map(|b| BlockRef::new(self, BlockId(b)))
     }
 
     /// The sorts of output summand `Vᵢ`: where the end nodes to output `i`
@@ -190,5 +255,25 @@ impl<O: Operation> Boundary for Tape<O> {
 
     fn cod(&self) -> Poly<O::Gen> {
         self.parts.cod.clone()
+    }
+}
+
+// The first outputs are derived from the parts, so tapes compare and print
+// by their parts alone.
+
+impl<O: Operation> PartialEq for Tape<O>
+where
+    O: PartialEq,
+{
+    fn eq(&self, other: &Self) -> bool {
+        self.parts == other.parts
+    }
+}
+
+impl<O: Operation + Eq> Eq for Tape<O> {}
+
+impl<O: Operation + fmt::Debug> fmt::Debug for Tape<O> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Tape").field("parts", &self.parts).finish()
     }
 }

@@ -139,6 +139,16 @@
 //! its nodes. Likewise, checking a block is one forward pass over its nodes
 //! and one backward pass over its routes, from the root down.
 //!
+//! # Reading a tape
+//!
+//! The arrays can be read directly, through [`Tape::as_parts`]. The views
+//! ([`BlockRef`], [`NodeRef`], [`RouteRef`]), from [`Tape::entry`],
+//! [`Tape::block`] and the like, give each part in its context instead: a
+//! node with the values it defines, a route with its children, and each
+//! with its boundary. A node acts on strings, so its boundary is a product
+//! on each side. A block or a route reads the block's parameters and may
+//! end in any output summand, unless it is an end node that leaves the tape.
+//!
 //! # Well-formedness
 //!
 //! [`Tape::new`] checks that the arrays describe a tape at all, that is,
@@ -153,8 +163,10 @@ mod ids;
 mod layout;
 mod node;
 mod route;
+mod view;
 
 pub use ids::{BlockId, InputId, NodeId, OutputId, RouteId, Value};
 pub use layout::{Block, Tape, TapeParts};
 pub use node::{Node, Operation};
 pub use route::{Route, RouteKind, Target};
+pub use view::{BlockRef, NodeRef, RouteRef};

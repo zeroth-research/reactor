@@ -11,6 +11,8 @@ use dataflow::tape::{
 };
 use std::fmt;
 
+pub mod props;
+
 /// The sorts of the tests: numbers, booleans, and distributions over
 /// booleans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
