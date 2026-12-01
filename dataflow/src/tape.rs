@@ -1,0 +1,160 @@
+//! A [`Tape`] is a program `dom → cod` between sums of products of sorts. It
+//! computes with opaque operations, and branches both on data
+//! (`if x < y`) and on chance (a sampled boolean).
+//!
+//! A tape is a handful of `Vec`s of plain data, indexed by `u32`s, with no
+//! `Box` and no recursive type. It is immutable once built.
+//!
+//! # Blocks, entries and outputs
+//!
+//! A tape is made of [`Block`]s. Each block has **parameters**, the values
+//! it starts from, and two parts:
+//!
+//! - a **string diagram**: the [`Node`]s that compute, from the block's
+//!   parameters, every value any path of the block needs;
+//! - a **routing DAG**: the [`Route`]s that choose a path through the block.
+//!   A split ([`RouteKind::Split`]) divides the path in two on a boolean
+//!   computed by the diagram, as the `case` primitive does. An end
+//!   ([`RouteKind::End`]) leaves the block with some values: either out of
+//!   the tape, at an output summand ([`Target::Output`]), or into another
+//!   block, whose parameters they become ([`Target::Block`]): a **jump**.
+//!
+//! The entry block of summand `j` of the domain has parameters `Uⱼ`: the
+//! domain is not stored, it is the parameters of the entries. A run on `Uⱼ`
+//! starts there, may jump through other blocks, and ends by choosing an
+//! **output** `i`, that is, an output summand `Vᵢ`, and the values to put
+//! there. Several paths, from one entry or from several, may end in the same
+//! output, or jump to the same block, carrying different values: this is
+//! how tapes *join*. A jump only goes to a block stored before its own, so a
+//! run passes through each block at most once. Several entries may share a
+//! block, and a block may be reached from no entry.
+//!
+//! # String diagrams
+//!
+//! The nodes of a block form a **string diagram** from the block's
+//! parameters to the values its routes read. Its **strings** are the
+//! values ([`Value`]), and its **boxes** are the nodes: a node applies one
+//! operation to some strings and produces `n_outs` new strings. Values are
+//! numbered *per block*, by position:
+//!
+//! - `v0 … v(k-1)` are the block's parameters;
+//! - then come the outputs of the block's nodes, in node order.
+//!
+//! A node's arguments are always values defined *before* it, so the
+//! diagram is acyclic by construction. Strings may be copied and
+//! discarded, and there are no boxes for the structure of strings: copying
+//! a value is using it more than once, discarding it is never using it,
+//! and swapping or passing it through is referring to it at a different
+//! position in an argument list or in an end node.
+//!
+//! The operations are opaque: the tape knows only their boundary, whether
+//! they are deterministic, and *which* sort is the boolean one, since splits
+//! read it (the [`Operation`] trait). The operations on booleans are as
+//! opaque as any other.
+//!
+//! Operations are **total**, sampling included, so every node of a block
+//! can be computed whatever path the run takes, and a node nobody uses can
+//! be dropped. This is what lets the values of all branches live in one
+//! shared diagram.
+//!
+//! # Routing DAGs
+//!
+//! The routes of a block form a DAG, with the root last and children
+//! stored before their parents:
+//!
+//! - [`RouteKind::Split`] reads a boolean value, its *condition*, and
+//!   continues with its `hi` child if the condition is true, with its `lo`
+//!   child if it is false. The condition can be any value of the boolean
+//!   sort: a parameter, or the output of any operation, including the
+//!   theory's own `and` or `or`.
+//! - [`RouteKind::End`] ends a path through the block: it names a target and
+//!   lists the values that go there, one per sort of the output summand
+//!   `Vᵢ`, or one per parameter of the block it jumps to.
+//!
+//! A route may have several parents, so a sub-DAG reached in several ways
+//! is stored once. Routes are not shared *across* blocks, because values
+//! are numbered per block: `v0` in one block and `v0` in another are
+//! different values. Blocks share code through jumps instead.
+//!
+//! # Draws and binders
+//!
+//! Some operations are not deterministic, for instance sampling a
+//! distribution (`sample : D → B`, where the distribution is itself a value
+//! of some opaque sort `D`). A node of such an operation is a *draw*
+//! ([`Node::is_draw`]): two draws of the same operation on the same
+//! arguments are two independent samples.
+//!
+//! A draw is made where a route of its block **binds** it: every route
+//! lists, in its binders, the draws made when a run reaches it, before
+//! testing or leaving. A draw must be made on every path before its value
+//! is used, and at most once on each path. Routes on exclusive paths may
+//! bind the same node: it is one draw, made on whichever path is taken. A
+//! draw belongs to its block, and a run passes through a block at most
+//! once, so it is made at most once per run.
+//!
+//! # Memory layout
+//!
+//! Every variable-length list (a block's parameters, nodes and routes, a
+//! node's arguments, a route's binders and values) lives in one shared array
+//! per kind of list, the lists of consecutive owners one after the other.
+//! Each owner only stores where its list ends: its list starts where the
+//! list of the owner before it ends, or at `0` for the first owner. This is
+//! the compressed-sparse-row pattern, and it makes the lists contiguous by
+//! construction. [`TapeParts`] gives each list as a range of its array
+//! ([`TapeParts::args_of`] and the like). The indices ([`Value`],
+//! [`InputId`], [`OutputId`], [`NodeId`], [`RouteId`], [`BlockId`]) are
+//! `u32` newtypes:
+//!
+//! | array     | element      | indexed by   | lists ending at          |
+//! |-----------|--------------|--------------|--------------------------|
+//! | `entries` | [`BlockId`]  | [`InputId`]  | —                        |
+//! | `blocks`  | [`Block`]    | [`BlockId`]  | —                        |
+//! | `params`  | `O::Gen`     | —            | [`Block::params_end`]    |
+//! | `nodes`   | [`Node`]     | [`NodeId`]   | [`Block::nodes_end`]     |
+//! | `args`    | [`Value`]    | —            | [`Node::args_end`]       |
+//! | `routes`  | [`Route`]    | [`RouteId`]  | [`Block::routes_end`]    |
+//! | `bound`   | [`NodeId`]   | —            | [`Route::binds_end`]     |
+//! | `outs`    | [`Value`]    | —            | [`Route::outs_end`]      |
+//!
+//! The codomain is stored as it is, a [`Poly`](base::poly::Poly), indexed by
+//! [`OutputId`].
+//!
+//! Node, route and block ids are global (indices into `nodes`, `routes`
+//! and `blocks`), while values are local to a block. Indices always point
+//! *backwards*: a node's arguments are defined before it, a route's
+//! children come before it, and a jump goes to an earlier block.
+//!
+//! This is the order in which a tape is written. The arrays are only
+//! appended to, and each element refers only to elements already stored,
+//! so a tape is built without placeholders to patch later, and a cycle
+//! cannot be written down at all. A block is written bottom-up: its nodes
+//! in dependency order, then its routes from the end nodes up, so its root
+//! comes last. A block that jumps to another is written after it.
+//!
+//! A run, on the other hand, follows routes and jumps from the back of the
+//! arrays to the front. It starts at an entry block's root, its last
+//! route, moves to earlier routes, and jumps to earlier blocks. Only the
+//! nodes are read in storage order: every value is defined before it is
+//! used, so the values of a block can be computed in one forward pass over
+//! its nodes. Likewise, checking a block is one forward pass over its nodes
+//! and one backward pass over its routes, from the root down.
+//!
+//! # Well-formedness
+//!
+//! [`Tape::new`] checks that the arrays describe a tape at all, that is,
+//! one that can be run: indices in bounds and pointing backwards, sorts
+//! matching the boundaries, conditions being booleans, and every draw made
+//! exactly once before it is used, on every path. The conditions are listed
+//! on [`Tape::new`].
+
+mod bits;
+mod check;
+mod ids;
+mod layout;
+mod node;
+mod route;
+
+pub use ids::{BlockId, InputId, NodeId, OutputId, RouteId, Value};
+pub use layout::{Block, Tape, TapeParts};
+pub use node::{Node, Operation};
+pub use route::{Route, RouteKind, Target};
