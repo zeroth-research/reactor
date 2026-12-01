@@ -14,7 +14,6 @@ from reactor import Module, Wire, sugar, Var, T, TheoryError
 from reactor.bool import Bool
 from reactor.int import Int
 from reactor.real import Real
-from reactor.enum import Enum
 from reactor.event import Event
 from reactor.sugar import ite, d, X, Zero, expr, recv, Havoc
 from reactor import Skip
@@ -420,14 +419,14 @@ def test_compose_hiding_coupled_variables():
     assert y not in m.obs and y not in m.extl
 
 
-# --- enumerations and events -------------------------------------------------
+# --- events ------------------------------------------------------------------
 
-LIGHT = Enum({"on", "off"})
+LIGHT = Bool([1, 1])
 
 
 def _light(state, s):
-    """The value of the light `s` written in `state`, by its name."""
-    return LIGHT.values[state[reactor.X(s)].item()]
+    """Whether the light `s` is on in `state`, by name."""
+    return "on" if state[reactor.X(s)].item() else "off"
 
 
 def _happens(m, steps, e):
@@ -444,10 +443,10 @@ class Switch(sugar.Module):
     """A light, switched over whenever the button is pressed."""
 
     def init(self, _press):
-        return "off"
+        return False
 
     def update(self, s, press):
-        return ite(recv(press), ite(s == "off", "on", "off"), s)
+        return ite(recv(press), ~s, s)
 
 
 class Button(sugar.Module):

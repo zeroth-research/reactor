@@ -11,8 +11,8 @@ holds the singleton sort `Real0`, shared by all theories, and the operation `Zer
 writing its only value; `real`, `int`, `bool` and `word` (with `word.signed` and
 `word.unsigned`, each with `.broadcast`, the choice of whole matrices by a scalar
 condition, and `bool` with `.reduce`, the conjunction and disjunction of the entries along
-an axis), and `enum` and `event`, hold the sort of each theory (`real.Real([rows,
-cols])`, `word.Word(width, [rows, cols])`, `enum.Enum(values)`, and `event.Event()`, a
+an axis), and `event`, hold the sort of each theory (`real.Real([rows,
+cols])`, `word.Word(width, [rows, cols])`, and `event.Event()`, a
 new event, each its own sort) and its
 operations, each built from the parameters its sorts do not determine, then its domain,
 a single sort bare and several as a list, and optionally its codomain, which must
@@ -48,7 +48,6 @@ real: ModuleType
 int: ModuleType
 bool: ModuleType
 word: ModuleType
-enum: ModuleType
 event: ModuleType
 
 

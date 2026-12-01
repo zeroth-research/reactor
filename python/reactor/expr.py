@@ -10,11 +10,10 @@ are split by *operation family* (the sort picks the class):
     BExpr  — Boolean       Bool           &  |  ~  ^   and all(axis) / any(axis)
     SExpr  — Signed word   Word           arithmetic + bitwise + width, signed  // % and comparisons
     UExpr  — Unsigned word Word           arithmetic + bitwise + width, unsigned // % and comparisons
-    NExpr  — Enumeration   Enum           == != (-> BExpr), its constants written as strings
     EExpr  — Event         Event          ^ a boolean (shift: send), ^ itself (-> BExpr), ~, recv(e); each its own sort
 
 The operations are those of the namespace of the operands' sort, ``reactor.real``,
-``.int``, ``.bool``, ``.word``, ``.enum`` or ``.event``, built from the operands' sorts,
+``.int``, ``.bool``, ``.word`` or ``.event``, built from the operands' sorts,
 their domain: ``x + y`` on ``Real([2, 3])`` builds ``real.Add([Real([2, 3]), Real([2, 3])])``, and writes the sort of
 its codomain.
 
@@ -29,7 +28,6 @@ Construction and coercion go through ``expr()``:
 
     expr(var)                                  # a variable, or a bare wire
     expr(True)                                 # a Bool constant
-    expr("idle")                               # a symbolic constant, of Enum(["idle"])
     expr(3, sort=Real)                         # a numeric constant (sort is REQUIRED)
     expr(5, sort=Word(32, [1, 1]), signed=True)
     expr(var, tag="x")                         # `tag` is a display label only, no meaning
@@ -57,7 +55,6 @@ from .int import Int
 from .bool import Bool
 from .word import Word
 from .zero import Real0
-from .enum import Enum
 from .event import Event
 from . import real as _rl
 from .real import broadcast as _rb
@@ -71,7 +68,6 @@ from .word import broadcast as _wb
 from .word import signed as _ws
 from .word import unsigned as _wu
 from . import zero as _zz
-from . import enum as _en
 from . import event as _ev
 from .reactor import Term, Wire, Var
 
@@ -85,7 +81,6 @@ __all__ = [
     "WExpr",
     "SExpr",
     "UExpr",
-    "NExpr",
     "EExpr",
     "expr",
     "cast",
@@ -118,9 +113,6 @@ def _family(sort) -> str:
             return "Bool"
         case Word(w):
             return f"Word{w}"
-        # the values of different enumerations meet in the union of their values
-        case Enum():
-            return "Enum"
         # each event is its own sort: the values of two events never meet
         case Event():
             return str(sort)
@@ -164,8 +156,6 @@ def _wrap(wire, *, next=None, value=None, signed=False, tag=None) -> "Expr":
             return SExpr(wire, next=next, value=value, tag=tag)
         case Word() if not signed:
             return UExpr(wire, next=next, value=value, tag=tag)
-        case Enum():
-            return NExpr(wire, next=next, value=value, tag=tag)
         case Event():
             return EExpr(wire, next=next, value=value, tag=tag)
         case Real0():
@@ -180,7 +170,7 @@ def _wrap(wire, *, next=None, value=None, signed=False, tag=None) -> "Expr":
 
 
 class Expr:
-    """Shared plumbing; instances are always one of IExpr / RExpr / BExpr / SExpr / UExpr / NExpr /
+    """Shared plumbing; instances are always one of IExpr / RExpr / BExpr / SExpr / UExpr /
     EExpr (via ``expr()``), or, of the sort Real0, an Expr itself."""
 
     def __init__(self, wire, *, next=None, value=None, tag=None):
@@ -200,7 +190,7 @@ class Expr:
         return self._wire
 
     @property
-    def dtype(self) -> Real | Int | Bool | Word | Enum | Event | Real0:
+    def dtype(self) -> Real | Int | Bool | Word | Event | Real0:
         return self._wire.dtype
 
     @property
@@ -626,48 +616,6 @@ class UExpr(WExpr):
 
 
 # ---------------------------------------------------------------------------
-# NExpr — enumeration (Enum): the operations of `enum`
-# ---------------------------------------------------------------------------
-
-
-class NExpr(Expr):
-    """Enumerations (Enum): symbolic constants, written as strings, which admit only
-    equality and choice. Values of different enumerations compare as values of the union
-    of theirs, as in nuXmv; so does a string: `x == "done"`, of `x` of
-    `Enum(["idle", "busy"])`, compares in `Enum(["idle", "busy", "done"])`, never equal."""
-
-    def _cast(self, sort: Enum) -> "NExpr":
-        """Me, as a value of the enumeration `sort`, which must hold mine: as is when of
-        it, else converted into it by `Into`."""
-        return self if self.dtype == sort else self._unary(_en.Into(self.dtype, sort))
-
-    def _coerce(self, o) -> "NExpr":
-        """The other operand `o` of an operation of mine, in the union of my enumeration
-        and its values: a string as a constant of it, built there, and a value of an
-        enumeration cast into it; I am cast into its sort with `_cast`."""
-        match o:
-            case str() if o in self.dtype:
-                return self._nullary(_en.Sym(o, self.dtype), value=o)
-            case str():
-                return self._nullary(_en.Sym(o, self.dtype | Enum([o])), value=o)
-            case NExpr():
-                return o._cast(self.dtype | o.dtype)
-            case _:
-                raise TypeError(f"cannot combine {self.dtype} and {o!r}: compare with a "
-                                f"string or a value of an enumeration")
-
-    def __eq__(self, o):
-        o = self._coerce(o)
-        a = self._cast(o.dtype)
-        return a._binary(_en.Eq([o.dtype, o.dtype]), o)
-
-    def __ne__(self, o):
-        o = self._coerce(o)
-        a = self._cast(o.dtype)
-        return a._binary(_en.Ne([o.dtype, o.dtype]), o)
-
-
-# ---------------------------------------------------------------------------
 # EExpr — event (Event): the operations of `event`
 # ---------------------------------------------------------------------------
 
@@ -723,8 +671,6 @@ def expr(value, *, sort=None, signed=False, tag=None) -> Expr:
         return _wrap(value, signed=signed, tag=tag)
     elif isinstance(value, bool) and sort is None:
         return _const(value, Bool, signed=signed, tag=tag)
-    elif isinstance(value, str) and sort is None:
-        return _const(value, Enum, signed=signed, tag=tag)
     else:
         return _const(value, sort, signed=signed, tag=tag)
 
@@ -816,17 +762,6 @@ def _const(value, sort, *, signed, tag=None) -> Expr:
         _emit(term)
         return _wrap(term.write[0], value=value, tag=tag)
 
-    # a symbolic constant, a string, of the enumeration made of it alone, as in nuXmv,
-    # unless given another enumeration, which must hold it
-    if sort is Enum and isinstance(value, str):
-        sort = Enum([value])
-    if sort is Enum or isinstance(sort, Enum):
-        if not isinstance(value, str):
-            raise TypeError(f"expr(): a value of {sort} is a string, got {value!r}")
-        term = Term.constant(_en.Sym(value, sort), [Wire(sort)])
-        _emit(term)
-        return _wrap(term.write[0], value=value, tag=tag)
-
     # an event has no constants: its state alone means nothing
     if sort is Event or isinstance(sort, Event):
         raise TypeError(f"expr(): an event has no constants, got {value!r}")
@@ -861,14 +796,11 @@ def _resolve_sort(sort, shape) -> Real | Int | Bool | Word:
 
 
 def cast(e: Expr, sort) -> Expr:
-    """Explicit sort conversion: a value of an enumeration into one holding all its values,
-    by `Into`, and otherwise only trivial (same-sort) casts, for now; a genuine conversion
-    op between the matrix sorts is not yet in the IR."""
-    if isinstance(e, NExpr) and isinstance(sort, Enum):
-        return e._cast(sort)
+    """Explicit sort conversion: only trivial (same-sort) casts, for now; a genuine
+    conversion op between the matrix sorts is not yet in the IR."""
     if isinstance(e, EExpr) and sort == e.dtype:
         return e
-    if isinstance(e, NExpr | EExpr) or isinstance(sort, Enum | Event) or sort in (Enum, Event):
+    if isinstance(e, EExpr) or isinstance(sort, Event) or sort is Event:
         raise TypeError(f"cannot cast {e.dtype} to {sort}")
     target = _resolve_sort(sort, e.shape)
     if e.dtype == target:
@@ -897,8 +829,7 @@ def d(v: Expr) -> Expr:
 def ite(cond: "BExpr", iftrue, iffalse) -> Expr:
     if not isinstance(cond, BExpr):
         raise TypeError(f"ite(): the condition must be a boolean expression, got {cond!r}")
-    # a symbolic constant is of its own enumeration, whatever the other branch
-    a, b = (expr(v) if isinstance(v, str) else v for v in (iftrue, iffalse))
+    a, b = iftrue, iffalse
     # two booleans are of the scalar boolean sort, as `expr()` makes them
     if isinstance(a, bool) and isinstance(b, bool):
         a, b = expr(a), expr(b)
@@ -911,13 +842,8 @@ def ite(cond: "BExpr", iftrue, iffalse) -> Expr:
     if _family(a.dtype) != _family(b.dtype):
         raise TypeError(f"ite branches have different sorts {a.dtype}, {b.dtype}; use cast()")
     # a condition of the shape of the branches chooses pointwise; a scalar one, the whole
-    # matrix, by the choice of the theory that broadcasts it; the scalars, of an
-    # enumeration or an event, are chosen by a scalar condition only
+    # matrix, by the choice of the theory that broadcasts it
     match a:
-        case NExpr() if cond.shape == [1, 1]:
-            b = a._coerce(b)
-            a = a._cast(b.dtype)
-            choice = _en.Ite
         case RExpr() if cond.shape == a.shape:
             choice = _rl.Ite
         case RExpr() if cond.shape == [1, 1]:
@@ -937,11 +863,6 @@ def ite(cond: "BExpr", iftrue, iffalse) -> Expr:
         case EExpr():
             raise TypeError(
                 "ite(): an event is not chosen between: shift it by the condition, e ^ c"
-            )
-        case NExpr():
-            raise TypeError(
-                f"ite(): the condition of a choice between scalars must be a scalar, "
-                f"[1, 1]; got {cond.shape}"
             )
         case _:
             raise TypeError(

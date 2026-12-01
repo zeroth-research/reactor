@@ -6,7 +6,7 @@ use base::differentiable::T;
 use base::mono;
 use theory::zero::Real0;
 use theory::{Any, Bools, Combinatorial, Differential, Matrix, Reals, Sequential};
-use theory::{bool::Bool, r#enum::Enum, event, event::Event, int::Int, real, real::Real};
+use theory::{bool::Bool, event, event::Event, int::Int, real, real::Real};
 
 /// A matrix carrying its shape only, enough to compute boundaries.
 #[derive(Debug)]
@@ -32,8 +32,6 @@ fn each_sort_is_a_variant_of_any() {
     assert_eq!(Any::from(r), Any::Real(r));
     let ev = Event::new();
     assert_eq!(Any::from(ev), Any::Event(ev));
-    let e = Enum::new(["idle", "busy"]).unwrap();
-    assert_eq!(Any::from(e.clone()), Any::Enum(e));
     assert_eq!(Any::from(Real0), Any::Zero(Real0));
 }
 
@@ -101,10 +99,9 @@ fn the_operations_of_every_theory_lift_their_boundary() {
 }
 
 /// The sorts of every kind that the structural operations are tested at.
-fn sorts() -> [Any; 4] {
+fn sorts() -> [Any; 3] {
     [
         Real::new_unchecked([2, 3]).into(),
-        Enum::new(["idle", "busy"]).unwrap().into(),
         Event::new().into(),
         Any::Zero(Real0),
     ]
