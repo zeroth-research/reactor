@@ -29,6 +29,12 @@
 //! renumbered, and the jumps to it, emitted later, leave out the values
 //! for them. Those values are not read either, so the nodes that compute
 //! them only for the jump are pruned in the same pass.
+//!
+//! Forwarding too: a block that turns out, once emitted, to have no node
+//! and a single end is dropped from the end of the arrays, and the pass
+//! records where its end goes and which of its parameters it passes on.
+//! The jumps to it, emitted later, go there directly, so a chain of such
+//! blocks is forwarded in one pass.
 
 use super::bits::Bits;
 use super::write::{BlockWriter, NodeOuts, TapeWriter};
@@ -80,11 +86,15 @@ pub enum Rule {
     /// block, whose parameters are a summand of the domain, and the values
     /// that jumps to it carry for them.
     DropParams,
+    /// Send a jump to a block that only passes values on, with no node and a
+    /// single end, where that block sends them, and drop the block, unless
+    /// it is an entry block.
+    Forward,
 }
 
 impl Rule {
     /// Every rule.
-    pub const ALL: [Rule; 7] = [
+    pub const ALL: [Rule; 8] = [
         Rule::PruneBlocks,
         Rule::PruneNodes,
         Rule::ShareNodes,
@@ -92,6 +102,7 @@ impl Rule {
         Rule::ShareBlocks,
         Rule::CollapseSplits,
         Rule::DropParams,
+        Rule::Forward,
     ];
 
     /// The rule's bit in a [`Rules`] set.
@@ -200,6 +211,8 @@ where
             entry
         },
         keep: vec![true; input.params.len()],
+        forward: vec![None; input.blocks.len()],
+        forwarded: Vec::new(),
         local: Local::default(),
         shared_nodes: Shared::default(),
         shared_routes: Shared::default(),
@@ -299,6 +312,11 @@ struct Emit<'a, O: Operation> {
     /// Whether each input parameter is kept, or dropped by
     /// [`Rule::DropParams`] with the values jumps carry for it.
     keep: Vec<bool>,
+    /// For each input block dropped by [`Rule::Forward`], where its end
+    /// goes, and the run of [`Emit::forwarded`] that lists its values, as
+    /// positions among its kept parameters.
+    forward: Vec<Option<(Target, Range<usize>)>>,
+    forwarded: Vec<Value>,
     local: Local,
     /// The deterministic nodes of the block being emitted, by the hash of
     /// their operation and arguments, for [`Rule::ShareNodes`].
@@ -448,7 +466,24 @@ where
             w.finish().expect("every block has a route")
         };
 
+        // A block that turns out to have no node and a single end is taken
+        // back, and the jumps to it go where its end goes.
         let output = writer.parts();
+        if self.rules.contains(Rule::Forward) && !self.entry[b.index()] {
+            let routes = output.routes_of(id);
+            if output.nodes_of(id).is_empty() && routes.len() == 1 {
+                let r = RouteId(routes.start as u32);
+                let target = output.routes[r.index()]
+                    .target()
+                    .expect("a single route is an end");
+                let at = self.forwarded.len();
+                self.forwarded
+                    .extend_from_slice(&output.outs[output.outs_of(r)]);
+                self.forward[b.index()] = Some((target, at..self.forwarded.len()));
+                writer.pop_block().expect("the block is not an entry yet");
+                return;
+            }
+        }
         // A block equal to one emitted before is taken back, for that one.
         if self.rules.contains(Rule::ShareBlocks) {
             let mut hasher = DefaultHasher::new();
@@ -588,8 +623,7 @@ where
             }
         }
         let mut read = std::mem::take(&mut self.local.read);
-        read.clear();
-        read.extend(reads(input, &self.keep, r));
+        let target = self.resolve(r, &mut read);
         self.need(r, &read);
         for &v in &read {
             self.value(w, v);
@@ -614,13 +648,8 @@ where
                 hi: self.emitted_route(hi),
                 lo: self.emitted_route(lo),
             },
-            RouteKind::End { target } => RouteKind::End {
-                target: match target {
-                    Target::Output(i) => Target::Output(i),
-                    Target::Block(c) => {
-                        Target::Block(self.blocks[c.index()].expect("a target is emitted first"))
-                    }
-                },
+            RouteKind::End { .. } => RouteKind::End {
+                target: target.expect("an end has a target"),
             },
         };
         let values = &self.local.values;
@@ -656,6 +685,52 @@ where
         self.local.binds = binds;
         self.local.read = read;
         self.local.routes[local] = Some(id);
+    }
+
+    /// Puts in `read` the input values that input route `r` reads, and
+    /// returns where it goes, if it is an end: the condition of a split, or
+    /// the values of an end, but for those that a jump carries to
+    /// parameters its target drops. A jump to a block dropped by
+    /// [`Rule::Forward`] goes where that block goes, carrying the values it
+    /// passes on.
+    fn resolve(&self, r: RouteId, read: &mut Vec<Value>) -> Option<Target> {
+        let input = self.input;
+        let outs = &input.outs[input.outs_of(r)];
+        read.clear();
+        match input.routes[r.index()].kind {
+            RouteKind::Split { cond, .. } => {
+                read.push(cond);
+                None
+            }
+            RouteKind::End {
+                target: Target::Output(i),
+            } => {
+                read.extend_from_slice(outs);
+                Some(Target::Output(i))
+            }
+            RouteKind::End {
+                target: Target::Block(c),
+            } => {
+                let keep = &self.keep[input.params_of(c)];
+                let kept = outs.iter().zip(keep).filter(|&(_, &k)| k);
+                read.extend(kept.map(|(&v, _)| v));
+                match &self.forward[c.index()] {
+                    Some((target, passed)) => {
+                        // the values it passes on, picked from those carried
+                        // after them, then moved to the front
+                        let carried = read.len();
+                        for p in &self.forwarded[passed.clone()] {
+                            read.push(read[p.index()]);
+                        }
+                        read.drain(..carried);
+                        Some(*target)
+                    }
+                    None => Some(Target::Block(
+                        self.blocks[c.index()].expect("a target is emitted first"),
+                    )),
+                }
+            }
+        }
     }
 
     /// The output value of input value `v`, which is emitted.
@@ -741,27 +816,6 @@ where
         self.local.stack = stack;
         self.local.nodes[k as usize].expect("the node is emitted")
     }
-}
-
-/// The values route `r` of `input` reads: the condition of a split, or the
-/// values of an end, but for those that a jump carries to parameters its
-/// target drops, as `keep` records.
-fn reads<'a, O: Operation>(
-    input: &'a TapeParts<O>,
-    keep: &'a [bool],
-    r: RouteId,
-) -> impl Iterator<Item = Value> + 'a {
-    let route = &input.routes[r.index()];
-    let kept = match route.target() {
-        Some(Target::Block(c)) => &keep[input.params_of(c)],
-        _ => &[],
-    };
-    route
-        .uses(&input.outs[input.outs_of(r)])
-        .iter()
-        .enumerate()
-        .filter(move |&(i, _)| kept.get(i).is_none_or(|&k| k))
-        .map(|(_, &v)| v)
 }
 
 /// Writes a route of `kind`, with its binders and, for an end, its values,

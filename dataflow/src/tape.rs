@@ -265,6 +265,7 @@
 //! | [`ShareBlocks`](Rule::ShareBlocks) | keep one block per parameters, nodes and routes |
 //! | [`CollapseSplits`](Rule::CollapseSplits) | replace a split whose children are one route by that route, unless it binds a draw (with `PruneNodes`, a draw its child reads) |
 //! | [`DropParams`](Rule::DropParams) | drop the parameters a block reads nowhere, and the values jumps carry for them, except on entry blocks |
+//! | [`Forward`](Rule::Forward) | send a jump to a block with no node and a single end where that end goes, and drop the block, except entry blocks |
 //!
 //! Dropping a draw that nothing reads keeps the meaning because operations
 //! are total. Draws are never shared: two draws of one distribution are two
@@ -275,14 +276,19 @@
 //! goes with the draw.
 //!
 //! The parameters of an entry block are a summand of the domain, so they
-//! stay even when nothing reads them.
+//! stay even when nothing reads them, and an entry block stays even when it
+//! only passes its values on. Forwarding removes the blocks that routings
+//! such as `id`, `swap` and `merge` translate to. A block it forwards
+//! through may copy values, so the jumps to it may carry more values than
+//! before: forwarding never adds nodes, routes or blocks, but may lengthen
+//! the lists of values of ends.
 //!
 //! The rules reach further together than apart: a split has one child only
 //! once its two children are shared, two blocks are equal only once the
 //! blocks they jump to are shared, and a block reads fewer parameters once
 //! the blocks it jumps to drop theirs and the nodes that computed them are
 //! pruned. A pass applies them bottom-up, so that a single pass finds every
-//! rewrite that they lead to. For
+//! rewrite that they lead to, including chains of blocks to forward. For
 //! instance, `case ; (f ⊕ f) ; merge` becomes, with every rule, a block that
 //! jumps to a single copy of `f`, ignoring the boolean.
 //!

@@ -1282,6 +1282,183 @@ mod drop_params {
     }
 }
 
+/// `Forward`: send a jump to a block with no node and a single end where
+/// that end goes, and drop the block, except entry blocks.
+mod forward {
+    use super::*;
+
+    #[test]
+    fn sends_jumps_past_blocks_that_pass_values_on() {
+        // `swap ; swap` is the identity: each entry ends where it starts
+        let t = built_one("swap_twice");
+        // R ⊕ B ⊕ I → R ⊕ B ⊕ I
+        // block b0, entry 0: R
+        //   in v0: R
+        //   r0  end 0 (v0)
+        // block b1, entry 1: B
+        //   in v0: B
+        //   r1  end 1 (v0)
+        // block b2, entry 2: I
+        //   in (none)
+        //   r2  end 2 ()
+        assert_tape(
+            &pass(&t, only(Rule::Forward)),
+            &TapeParts {
+                cod: poly(&[&[R], &[B], &[]]),
+                entries: vec![BlockId(0), BlockId(1), BlockId(2)],
+                blocks: vec![
+                    Block {
+                        params_end: 1,
+                        nodes_end: 0,
+                        routes_end: 1,
+                    },
+                    Block {
+                        params_end: 2,
+                        nodes_end: 0,
+                        routes_end: 2,
+                    },
+                    Block {
+                        params_end: 2,
+                        nodes_end: 0,
+                        routes_end: 3,
+                    },
+                ],
+                params: vec![R, B],
+                nodes: vec![],
+                args: vec![],
+                routes: vec![end(0, 0, 1), end(0, 1, 2), end(0, 2, 2)],
+                bound: vec![],
+                outs: values(&[0, 0]),
+            },
+        );
+    }
+
+    #[test]
+    fn drops_the_blocks_of_a_merge() {
+        // both branches end in output 0
+        let t = built_one("merge_after_sum");
+        // R ⊕ B → B
+        // block b0, entry 0: R
+        //   in v0: R
+        //   n0  v1 = gt0(v0)
+        //   r0  end 0 (v1)
+        // block b1, entry 1: B
+        //   in v0: B
+        //   n1  v1 = not(v0)
+        //   r1  end 0 (v1)
+        assert_tape(
+            &pass(&t, only(Rule::Forward)),
+            &TapeParts {
+                cod: poly(&[&[B]]),
+                entries: vec![BlockId(0), BlockId(1)],
+                blocks: vec![
+                    Block {
+                        params_end: 1,
+                        nodes_end: 1,
+                        routes_end: 1,
+                    },
+                    Block {
+                        params_end: 2,
+                        nodes_end: 2,
+                        routes_end: 2,
+                    },
+                ],
+                params: vec![R, B],
+                nodes: vec![node(Op::Gt0, 1), node(Op::Not, 2)],
+                args: values(&[0, 0]),
+                routes: vec![end(0, 0, 1), end(0, 0, 2)],
+                bound: vec![],
+                outs: values(&[1, 1]),
+            },
+        );
+    }
+
+    #[test]
+    fn through_a_copy_lengthens_the_values_of_ends() {
+        // the jump from the entry carries the copy
+        let t = built_one("copy_then_add");
+        // R → R
+        // block b0: R ⊗ R
+        //   in v0: R, v1: R
+        //   n0  v2 = add(v0, v1)
+        //   r0  end 0 (v2)
+        // block b1, entry 0: R
+        //   in v0: R
+        //   r1  jump b0 (v0, v0)
+        assert_tape(
+            &pass(&t, only(Rule::Forward)),
+            &TapeParts {
+                cod: poly(&[&[R]]),
+                entries: vec![BlockId(1)],
+                blocks: vec![
+                    Block {
+                        params_end: 2,
+                        nodes_end: 1,
+                        routes_end: 1,
+                    },
+                    Block {
+                        params_end: 3,
+                        nodes_end: 1,
+                        routes_end: 2,
+                    },
+                ],
+                params: vec![R, R, R],
+                nodes: vec![node(Op::Add, 2)],
+                args: values(&[0, 1]),
+                routes: vec![end(0, 0, 1), jump(0, 0, 3)],
+                bound: vec![],
+                outs: values(&[2, 0, 0]),
+            },
+        );
+    }
+
+    #[test]
+    fn resolves_a_chain_in_one_pass() {
+        let t = built_one("ids");
+        let once = t.compact_step(only(Rule::Forward)).unwrap();
+        // R → R
+        // block b0, entry 0: R
+        //   in v0: R
+        //   r0  end 0 (v0)
+        assert_tape(
+            &once,
+            &TapeParts {
+                cod: poly(&[&[R]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 1,
+                    nodes_end: 0,
+                    routes_end: 1,
+                }],
+                params: vec![R],
+                nodes: vec![],
+                args: vec![],
+                routes: vec![end(0, 0, 1)],
+                bound: vec![],
+                outs: values(&[0]),
+            },
+        );
+    }
+
+    #[test]
+    fn keeps_blocks_with_nodes() {
+        let t = built_one("sequence");
+        assert_eq!(t.compact_step(only(Rule::Forward)), None);
+    }
+
+    #[test]
+    fn keeps_entry_blocks() {
+        // entry 1 only passes its boolean on, and entry 0 jumps to it
+        let t = Tape::new(jump_to_entry()).unwrap();
+        assert_eq!(t.compact_step(only(Rule::Forward)), None);
+    }
+
+    #[test]
+    fn leaves_no_jump_to_a_block_that_passes_values_on() {
+        assert_postcondition(Rule::Forward);
+    }
+}
+
 /// What every pass keeps, over every selection of rules and every tape of
 /// the corpus.
 mod passes {

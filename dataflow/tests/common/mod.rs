@@ -940,6 +940,41 @@ pub fn discarded() -> TapeParts<Op> {
     }
 }
 
+/// `B ⊕ B → B`: entry 0 negates its boolean and jumps to entry 1, which
+/// only passes its boolean on.
+///
+/// ```text
+/// block b0, entry 1: B
+///   r0  end 0 (v0)
+/// block b1, entry 0: B
+///   n0  v1 = not(v0)
+///   r1  jump b0 (v1)
+/// ```
+pub fn jump_to_entry() -> TapeParts<Op> {
+    TapeParts {
+        cod: poly(&[&[B]]),
+        entries: vec![BlockId(1), BlockId(0)],
+        blocks: vec![
+            Block {
+                params_end: 1,
+                nodes_end: 0,
+                routes_end: 1,
+            },
+            Block {
+                params_end: 2,
+                nodes_end: 1,
+                routes_end: 2,
+            },
+        ],
+        params: vec![B, B],
+        nodes: vec![node(Op::Not, 1)],
+        args: values(&[0]),
+        routes: vec![end(0, 0, 1), jump(0, 0, 2)],
+        bound: vec![],
+        outs: values(&[0, 1]),
+    }
+}
+
 /// The tapes written by hand, by name.
 pub fn fixtures() -> Vec<(&'static str, TapeParts<Op>)> {
     vec![
@@ -968,6 +1003,7 @@ pub fn fixtures() -> Vec<(&'static str, TapeParts<Op>)> {
         ("same_drawn_branches", same_branches(true)),
         ("split_into_one_route", split_into_one_route()),
         ("discarded", discarded()),
+        ("jump_to_entry", jump_to_entry()),
     ]
 }
 

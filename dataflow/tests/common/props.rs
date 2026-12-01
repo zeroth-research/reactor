@@ -365,6 +365,22 @@ pub fn every_parameter_read(t: &Tape<Op>) -> Result<(), String> {
     Ok(())
 }
 
+/// Checks that no route of `t` jumps to a block that is not an entry and
+/// has no node and a single route: the postcondition of [`Rule::Forward`].
+pub fn no_jump_to_a_block_that_passes_values_on(t: &Tape<Op>) -> Result<(), String> {
+    let p = t.as_parts();
+    let entry = entries(p);
+    for b in 0..p.blocks.len() {
+        for c in jumps(p, b) {
+            let id = BlockId(c as u32);
+            if !entry[c] && p.nodes_of(id).is_empty() && p.routes_of(id).len() == 1 {
+                return Err(format!("routes jump to {id}, which only passes values on"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The postcondition of `rule`: what holds of a tape that `rule` leaves
 /// unchanged.
 pub fn postcondition(rule: Rule) -> fn(&Tape<Op>) -> Result<(), String> {
@@ -380,6 +396,7 @@ pub fn postcondition(rule: Rule) -> fn(&Tape<Op>) -> Result<(), String> {
         Rule::ShareBlocks => no_equal_blocks,
         Rule::CollapseSplits => no_split_into_one_route,
         Rule::DropParams => every_parameter_read,
+        Rule::Forward => no_jump_to_a_block_that_passes_values_on,
     }
 }
 
