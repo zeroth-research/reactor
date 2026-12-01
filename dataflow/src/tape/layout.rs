@@ -172,6 +172,25 @@ impl<O: Operation> Tape<O> {
         &self.first_out
     }
 
+    /// Makes `parts` a tape, trusting that they are well formed, as the
+    /// output of a translation is by construction. Debug builds still check
+    /// them, and panic if they are not.
+    ///
+    /// Every build checks that the arrays fit `u32` indices, which takes
+    /// constant time: the translation writes lengths as `u32`, so a longer
+    /// array would have wrapped them around. Panics if one does not fit.
+    pub(super) fn from_well_formed(parts: TapeParts<O>) -> Self {
+        if let Err(e) = check::lengths(&parts) {
+            panic!("a tape is too large: {e}");
+        }
+        if cfg!(debug_assertions)
+            && let Err(e) = check::check(&parts)
+        {
+            panic!("a tape assumed well formed is not: {e}");
+        }
+        Self::from_checked(parts)
+    }
+
     /// The raw arrays, for reading.
     pub fn as_parts(&self) -> &TapeParts<O> {
         &self.parts

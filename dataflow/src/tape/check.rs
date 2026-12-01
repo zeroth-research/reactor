@@ -107,7 +107,7 @@ pub(super) fn paths<O: Operation>(p: &TapeParts<O>) -> Result<(), String> {
 
 /// Checks that every array of `p` is short enough for its positions to be
 /// `u32` indices.
-fn lengths<O: Operation>(p: &TapeParts<O>) -> Result<(), String> {
+pub(super) fn lengths<O: Operation>(p: &TapeParts<O>) -> Result<(), String> {
     let arrays = [
         ("entries", p.entries.len()),
         ("blocks", p.blocks.len()),

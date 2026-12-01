@@ -60,6 +60,17 @@ impl<O: Operation> TapeWriter<O> {
         }
     }
 
+    /// An empty tape, whose paths end in the summands of `cod`, written by
+    /// code that writes well-formed tapes by construction: the parts are not
+    /// checked as they are written, nor is the tape when it is finished,
+    /// but in debug builds.
+    pub(super) fn trusted(cod: Poly<O::Gen>) -> Self {
+        Self {
+            checked: false,
+            ..Self::new(cod)
+        }
+    }
+
     /// The parts written so far: the blocks finished, and the entries.
     pub fn parts(&self) -> &TapeParts<O> {
         &self.parts
@@ -129,16 +140,14 @@ impl<O: Operation> TapeWriter<O> {
     ///
     /// The arrays of the tape are shrunk to their length.
     pub fn finish(self) -> Result<Tape<O>, String> {
-        // Each part was checked as it was written, so only the paths are
-        // left to check.
+        // A checked writer checked each part as it was written, so only the
+        // paths are left to check.
+        let checked = self.checked;
         let parts = self.into_parts();
-        check::paths(&parts)?;
-        if cfg!(debug_assertions)
-            && let Err(e) = check::check(&parts)
-        {
-            panic!("the writer let an ill-formed part through: {e}");
+        if checked {
+            check::paths(&parts)?;
         }
-        Ok(Tape::from_checked(parts))
+        Ok(Tape::from_well_formed(parts))
     }
 
     /// The parts written, with their arrays shrunk to their length.
@@ -306,6 +315,14 @@ impl<O: Operation> BlockWriter<'_, O> {
             sorts.extend(cod.iter().cloned());
         }
         Ok(self.write_node(op, args, cod.len() as u32))
+    }
+
+    /// Writes a node of `op` on `args`, with `n_outs` outputs, unchecked.
+    /// For a writer that does not check only: one that checks would not
+    /// know the sorts of the outputs.
+    pub(super) fn push_node(&mut self, op: O, args: &[Value], n_outs: u32) -> NodeOuts {
+        debug_assert!(self.sorts.is_none(), "push_node on a writer that checks");
+        self.write_node(op, args, n_outs)
     }
 
     /// Writes a node of `op` on `args`, with `n_outs` outputs, unchecked.

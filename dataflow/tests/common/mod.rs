@@ -9,6 +9,7 @@ use dataflow::tape::{
     Block, BlockId, Node, NodeId, Operation, OutputId, Route, RouteId, RouteKind, Tape, TapeParts,
     Target, Value,
 };
+use dataflow::tape::{Builder, Draft};
 use std::fmt;
 
 mod eval;
@@ -726,4 +727,70 @@ pub fn late_draw(m: u32) -> TapeParts<Op> {
         bound: vec![NodeId(m + 1)],
         outs: vec![Value(2 * m + 3)],
     }
+}
+
+/// Tapes built from drafts, one per combinator and per pair of combinators
+/// that interact, by name.
+pub fn built() -> Vec<(&'static str, Tape<Op>)> {
+    let mut b: Builder<Op> = Builder::new();
+    let mut drafts: Vec<(&'static str, Draft)> = Vec::new();
+    let gt0 = b.lift(Op::Gt0);
+    let not = b.lift(Op::Not);
+    let fork = b.lift(Op::Fork);
+    let add = b.lift(Op::Add);
+    let sample = b.lift(Op::Sample);
+    let flip = b.lift(Op::Flip);
+    drafts.push(("lift", fork));
+    drafts.push(("lift_draw", sample));
+    let case = b.case(mono(&[R]));
+    drafts.push(("case", case));
+    drafts.push(("wiring", b.wiring(mono(&[R, D]), &[1, 0, 0]).unwrap()));
+    drafts.push(("swap", b.swap(poly(&[&[R]]), poly(&[&[B]]))));
+    drafts.push(("merge", b.merge(poly(&[&[R], &[B]]))));
+    drafts.push(("initial", b.initial(poly(&[&[R], &[B]]))));
+    drafts.push(("sum", b.sum(gt0, not)));
+    drafts.push(("compose", b.compose(fork, add).unwrap()));
+    let test = b.case(mono(&[]));
+    let join = b.merge(poly(&[&[]]));
+    let branches = b.seq([gt0, test, join, flip]).unwrap();
+    drafts.push(("case_then_merge", branches));
+    let id = b.id(poly(&[&[R]]));
+    let none = b.initial(poly(&[&[R]]));
+    let inl = b.sum(id, none);
+    let right = b.sum(id, gt0);
+    drafts.push(("unreached_entry", b.compose(inl, right).unwrap()));
+    let both = b.sum(gt0, gt0);
+    let merge_b = b.merge(poly(&[&[B]]));
+    let same = b.seq([case, both, merge_b]).unwrap();
+    drafts.push(("same_after_case", same));
+    let (p, q) = (poly(&[&[R]]), poly(&[&[B], &[]]));
+    let there = b.swap(p.clone(), q.clone());
+    let back = b.swap(q, p.clone());
+    drafts.push(("swap_twice", b.compose(there, back).unwrap()));
+    let ids = b.seq([id, id, id, id]).unwrap();
+    drafts.push(("ids", ids));
+    let both = b.sum(gt0, not);
+    drafts.push(("merge_after_sum", b.compose(both, merge_b).unwrap()));
+    let copy = b.copy(mono(&[R]));
+    drafts.push(("copy_then_add", b.compose(copy, add).unwrap()));
+    let merge_r = b.merge(poly(&[&[R]]));
+    drafts.push(("inl_then_merge", b.compose(inl, merge_r).unwrap()));
+    drafts.push(("sequence", b.compose(gt0, not).unwrap()));
+    drafts.into_iter().map(|(n, d)| (n, b.build(d))).collect()
+}
+
+/// The built tape of the corpus named `name`.
+pub fn built_one(name: &str) -> Tape<Op> {
+    let (_, t) = built().into_iter().find(|(n, _)| *n == name).unwrap();
+    t
+}
+
+/// The corpus: the hand-written fixtures and the built tapes, by name.
+pub fn corpus() -> Vec<(&'static str, Tape<Op>)> {
+    let mut tapes: Vec<_> = fixtures()
+        .into_iter()
+        .map(|(n, parts)| (n, Tape::new(parts).unwrap()))
+        .collect();
+    tapes.extend(built());
+    tapes
 }

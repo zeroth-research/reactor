@@ -3,9 +3,11 @@
 //! (`if x < y`) and on chance (a sampled boolean).
 //!
 //! A tape is a handful of `Vec`s of plain data, indexed by `u32`s, with no
-//! `Box` and no recursive type. It is immutable once built. Tapes are
-//! written part by part with a [`TapeWriter`] (see
-//! [Writing tapes](#writing-tapes)), or by hand as [`TapeParts`].
+//! `Box` and no recursive type. It is immutable once built. Tapes are put
+//! together from combinators with a [`Builder`] (see
+//! [Building tapes](#building-tapes)), written part by part with a
+//! [`TapeWriter`] (see [Writing tapes](#writing-tapes)), or written by hand
+//! as [`TapeParts`].
 //!
 //! # Blocks, entries and outputs
 //!
@@ -159,6 +161,31 @@
 //! exactly once before it is used, on every path. The conditions are listed
 //! on [`Tape::new`].
 //!
+//! # Building tapes
+//!
+//! A [`Builder`] owns *drafts*, tapes under construction, referred to by
+//! [`Draft`] handles. Its combinators each record a new draft:
+//!
+//! | combinator | type | |
+//! |---|---|---|
+//! | [`lift(op)`](Builder::lift) | `M → N` | one operation |
+//! | [`case(m)`](Builder::case) | `m ⊗ B → m ⊕ m` | split on a boolean |
+//! | [`copy(m)`](Builder::copy) | `m → m ⊗ m` | |
+//! | [`discard(m)`](Builder::discard) | `m → I` | |
+//! | [`cross(a, b)`](Builder::cross) | `a ⊗ b → b ⊗ a` | |
+//! | [`wiring(m, outputs)`](Builder::wiring) | `m → N` | any mix of the three above: output `k` carries input `outputs[k]` |
+//! | [`id(p)`](Builder::id) | `p → p` | |
+//! | [`swap(p, q)`](Builder::swap) | `p ⊕ q → q ⊕ p` | |
+//! | [`merge(p)`](Builder::merge) | `p ⊕ p → p` | join tapes |
+//! | [`initial(p)`](Builder::initial) | `0 → p` | with `sum`, the injections |
+//! | [`sum(t, s)`](Builder::sum) | `t ⊕ s` | |
+//! | [`compose(t, s)`](Builder::compose) | `t ; s` | |
+//! | [`seq(drafts)`](Builder::seq) | `d₀ ; d₁ ; …` | compositions in a row |
+//!
+//! A draft only records its combinator and the drafts it was applied to,
+//! so building takes linear time. [`Builder::build`] turns a draft into a
+//! [`Tape`], and leaves it usable to build on.
+//!
 //! # Writing tapes
 //!
 //! A [`TapeWriter`] writes a tape front to back, in storage order: block
@@ -171,17 +198,52 @@
 //! This is also how a tape is rewritten: copied block by block into a
 //! writer, with a map from its values and blocks to the new ones.
 //! [`Tape::map_ops`] is the simplest such copy.
+//!
+//! # Translation
+//!
+//! [`Builder::build`] translates a draft directly, combinator by
+//! combinator:
+//!
+//! - every primitive (`lift`, `case`, a wiring, and the routings `id`,
+//!   `swap` and `merge`) is one block per summand of its domain, whose root
+//!   ends in the summands of its codomain. A `lift` binds its node at the
+//!   root if it is a draw;
+//! - `t ⊕ s` puts the blocks of `t` and of `s` side by side: the entries of
+//!   `t`, then those of `s`;
+//! - `t ; s` makes every end of `t` to output `i` jump to the entry block
+//!   `i` of `s`. So every path through `t` joins in `s`, which is
+//!   translated once.
+//!
+//! The tape is not simplified in any way: every primitive is a block of its
+//! own, and every composition a jump. Routings give blocks that only pass
+//! their values on, and an entry block of `s` that no end of `t` reaches is
+//! kept, unreachable. Each draft is translated once for each place it is
+//! used in, so the size of the tape is linear in the size of the draft,
+//! counted as a tree (a draft used twice counts twice).
+//!
+//! The translation keeps the drafts still to translate in a work list, not
+//! on the call stack, so that long chains of combinators do not overflow
+//! it. The work list holds at most one draft per level of nesting of the
+//! draft, and lives only while the translation runs.
+//!
+//! The translated tape is well formed by construction: the drafts are well
+//! typed, imported tapes were checked when they were made, and every jump
+//! goes to a block already emitted. So the translation does not run the
+//! check of [`Tape::new`] again, except in debug builds.
 
 mod bits;
+mod build;
 mod check;
 mod display;
 mod ids;
 mod layout;
 mod node;
 mod route;
+mod translate;
 mod view;
 mod write;
 
+pub use build::{Builder, Draft};
 pub use ids::{BlockId, InputId, NodeId, OutputId, RouteId, Value};
 pub use layout::{Block, Tape, TapeParts};
 pub use node::{Node, Operation};
