@@ -7,7 +7,8 @@ mod common;
 use Val::{B as Bool, D as Coin, R as Num};
 use base::poly::Boundary;
 use common::*;
-use dataflow::tape::{Block, BlockId, Builder, Draft, NodeId, Tape, TapeParts};
+use dataflow::tape::BlockId;
+use dataflow::tape::{Block, Builder, Draft, NodeId, Tape, TapeParts};
 use std::collections::BTreeMap;
 
 /// The single, certain outcome of `t` on `vals` in summand `j`.
@@ -55,6 +56,15 @@ mod corpus {
     fn built_tapes_have_consistent_views() {
         for (name, t) in built() {
             props::views_are_consistent(&t).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+    }
+
+    #[test]
+    fn built_tapes_import_back_to_themselves() {
+        for (name, t) in built() {
+            let mut b = Builder::new();
+            let d = b.import(t.clone());
+            assert_eq!(b.build(d), t, "{name}");
         }
     }
 }
@@ -1130,6 +1140,111 @@ mod examples {
         let mut b = Builder::new();
         let built = program_built(&mut b)?;
         assert_same_meaning(&b.build(built), &Tape::new(program())?);
+        Ok(())
+    }
+}
+
+/// `import`: an existing tape as a draft.
+mod import {
+    use super::*;
+
+    #[test]
+    fn copies_the_tape_as_it_is() {
+        for (name, parts) in fixtures() {
+            let tape = Tape::new(parts).unwrap();
+            let mut b = Builder::new();
+            let d = b.import(tape.clone());
+            assert_eq!(b.dom(d), &tape.dom(), "{name}");
+            assert_eq!(b.cod(d), &tape.cod(), "{name}");
+            assert_eq!(b.build(d), tape, "{name}");
+        }
+    }
+
+    #[test]
+    fn keeps_unreachable_blocks() -> Result<(), String> {
+        let mut parts = joined();
+        parts.entries = vec![BlockId(1), BlockId(1)];
+        let tape = Tape::new(parts)?;
+        let mut b = Builder::new();
+        let d = b.import(tape.clone());
+        assert_eq!(b.build(d), tape);
+        Ok(())
+    }
+
+    #[test]
+    fn imports_a_tape_without_entries() {
+        let tape = Tape::new(empty()).unwrap();
+        let mut b = Builder::new();
+        let d = b.import(tape.clone());
+        assert_eq!(b.build(d), tape);
+    }
+
+    #[test]
+    fn carries_the_strings_alongside() -> Result<(), String> {
+        // `joined`, with a distribution on its left and a boolean on its
+        // right, then the strings alongside are dropped
+        let mut b = Builder::new();
+        let joined = b.import(Tape::new(joined())?); // R ⊕ R → R ⊕ I
+        let w = b.whisker(mono(&[D]), joined, mono(&[B])); // D ⊗ R ⊗ B ⊕ … → D ⊗ R ⊗ B ⊕ D ⊗ B
+        let keep = b.wiring(mono(&[D, R, B]), &[1])?;
+        let drop = b.discard(mono(&[D, B]));
+        let back = b.sum(keep, drop);
+        let d = b.compose(w, back)?;
+        let tape = b.build(d);
+        // the copy of the block that tests `y` has the two strings as extra
+        // parameters
+        let test = tape
+            .blocks()
+            .find(|block| block.nodes().any(|n| n.op() == &Op::Gt0))
+            .unwrap();
+        assert_eq!(test.params(), &[D, R, B]);
+        assert_eq!(
+            certain(&tape, 0, &[Coin(1), Num(1), Bool(true)]),
+            (0, vec![Num(2)])
+        );
+        assert_eq!(
+            certain(&tape, 1, &[Coin(1), Num(-1), Bool(false)]),
+            (1, vec![])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ends_go_where_the_draft_continues() -> Result<(), String> {
+        // the sampled guard, then a test of whether it ended in `inl`
+        let mut b = Builder::new();
+        let guard = b.import(Tape::new(sampled_guard())?); // (R ⊗ D) ⊕ I → R ⊕ I
+        let gt0 = b.lift(Op::Gt0);
+        let unit = b.id(poly(&[&[]]));
+        let rest = b.sum(gt0, unit); // R ⊕ I → B ⊕ I
+        let d = b.compose(guard, rest)?;
+        let tape = b.build(d);
+        assert_eq!(
+            meaning(&tape, 0, &[Num(1), Coin(1)]),
+            BTreeMap::from([((0, vec![Bool(true)]), 0.25), ((1, vec![]), 0.75)])
+        );
+        assert_eq!(certain(&tape, 1, &[]), (0, vec![Bool(false)]));
+        Ok(())
+    }
+
+    #[test]
+    fn imports_a_built_tape_again() -> Result<(), String> {
+        let mut b = Builder::new();
+        let guard = examples::sampled_guard_built(&mut b)?;
+        let tape = b.build(guard);
+        let again = b.import(tape.clone());
+        let twice = b.sum(again, guard);
+        let built = b.build(twice);
+        assert_eq!(
+            built.as_parts().blocks.len(),
+            2 * tape.as_parts().blocks.len()
+        );
+        let other = Tape::new(sampled_guard())?;
+        let mut c = Builder::new();
+        let x = c.import(other.clone());
+        let y = c.import(other);
+        let both = c.sum(x, y);
+        assert_same_meaning(&built, &c.build(both));
         Ok(())
     }
 }

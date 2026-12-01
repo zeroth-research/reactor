@@ -183,6 +183,7 @@
 //! | [`whisker(l, t, r)`](Builder::whisker) | `l ⊗ t ⊗ r` | strings alongside a tape |
 //! | [`compose(t, s)`](Builder::compose) | `t ; s` | |
 //! | [`seq(drafts)`](Builder::seq) | `d₀ ; d₁ ; …` | compositions in a row |
+//! | [`import(tape)`](Builder::import) | the tape's | an existing [`Tape`] |
 //!
 //! A draft only records its combinator and the drafts it was applied to,
 //! so building takes linear time. [`Builder::build`] turns a draft into a
@@ -221,7 +222,10 @@
 //!   of `s` with the outputs of `t`. Since the strings alongside differ
 //!   from one summand to the next, `t` is translated once for each summand
 //!   of the domain of `s`, and `s` once for each summand of the codomain of
-//!   `t`.
+//!   `t`;
+//! - an imported tape is copied block by block, with the strings alongside
+//!   around the parameters of every block. Its jumps go to the copies, and
+//!   its ends to output `i` go wherever output `i` of the draft goes.
 //!
 //! The tape is not simplified in any way: every primitive is a block of its
 //! own, and every composition a jump. Routings give blocks that only pass

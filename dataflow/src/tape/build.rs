@@ -4,7 +4,7 @@ use super::check::Product;
 use super::translate::translate;
 use super::{Operation, Tape};
 use base::mono::{self, Mono};
-use base::poly::Poly;
+use base::poly::{self, Poly};
 use std::fmt::{self, Debug, Display, Formatter};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -50,7 +50,7 @@ static NEXT_BUILDER: AtomicU32 = AtomicU32::new(0);
 /// How a draft was made. Drafts are referred to by their index in the
 /// builder.
 #[derive(Clone, Debug)]
-pub(super) enum Expr<O> {
+pub(super) enum Expr<O: Operation> {
     /// One operation.
     Lift(O),
     /// The values at these input positions, in order.
@@ -68,6 +68,8 @@ pub(super) enum Expr<O> {
     Tensor(u32, u32),
     /// The sequential composition, first then second.
     Compose(u32, u32),
+    /// An existing tape.
+    Import(Box<Tape<O>>),
 }
 
 /// A draft: its boundary and its expression.
@@ -372,6 +374,13 @@ impl<O: Operation> Builder<O> {
 }
 
 impl<O: Operation + Clone> Builder<O> {
+    /// Brings an existing tape in as a draft, to build on it. Its blocks,
+    /// draws and jumps are kept as they are.
+    pub fn import(&mut self, tape: Tape<O>) -> Draft {
+        let (dom, cod) = (poly::Boundary::dom(&tape), poly::Boundary::cod(&tape));
+        self.add(dom, cod, Expr::Import(Box::new(tape)))
+    }
+
     /// The tape of `draft`: a direct translation of the combinators it is
     /// built from, without simplifying anything. The builder is left
     /// unchanged, and `draft` can still be built on.

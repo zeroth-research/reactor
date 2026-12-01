@@ -17,7 +17,7 @@
 
 use super::build::{Builder, Expr};
 use super::write::{BlockWriter, NodeOuts, TapeWriter};
-use super::{BlockId, NodeId, Operation, OutputId, RouteId, Tape, Target, Value};
+use super::{BlockId, NodeId, Operation, OutputId, RouteId, RouteKind, Tape, Target, Value};
 
 /// Where an output summand of a draft goes.
 #[derive(Clone, Copy)]
@@ -131,7 +131,7 @@ impl<'a, O: Operation + Clone> Translation<'a, O> {
                     vec![node.node()]
                 };
                 b.end(&binds, task.exits[0], &outs);
-                b.finish(task.entries[0]);
+                b.finish(Some(task.entries[0]));
             }
             // One block with no nodes: its end picks, copies and drops the
             // values of the summand.
@@ -139,7 +139,7 @@ impl<'a, O: Operation + Clone> Translation<'a, O> {
                 let mut b = self.block(&task, summand(0));
                 let outs: Vec<Value> = picks.iter().map(|&k| b.inner_value(k)).collect();
                 b.end(&[], task.exits[0], &outs);
-                b.finish(task.entries[0]);
+                b.finish(Some(task.entries[0]));
             }
             // One block that splits on the last value of the summand, a
             // boolean, and carries the values before it to output 0 if it is
@@ -151,8 +151,8 @@ impl<'a, O: Operation + Clone> Translation<'a, O> {
                 let hi = b.end(&[], task.exits[0], &values);
                 let lo = b.end(&[], task.exits[1], &values);
                 let cond = b.inner_value(n);
-                b.split(cond, hi, lo);
-                b.finish(task.entries[0]);
+                b.split(&[], cond, hi, lo);
+                b.finish(Some(task.entries[0]));
             }
             // One block per summand `j` of the domain, which only carries its
             // values on to output `targets[j]`: `id`, `swap` and `merge` all
@@ -162,7 +162,7 @@ impl<'a, O: Operation + Clone> Translation<'a, O> {
                     let mut b = self.block(&task, summand(j));
                     let values = b.inner(0..summand(j).len());
                     b.end(&[], task.exits[target as usize], &values);
-                    b.finish(task.entries[j]);
+                    b.finish(Some(task.entries[j]));
                 }
             }
             // The empty sum has no summands: no entry to fill, and no block.
@@ -211,6 +211,61 @@ impl<'a, O: Operation + Clone> Translation<'a, O> {
                 });
             }
             &Expr::Tensor(t, s) => self.tensor(task, t, s),
+            Expr::Import(tape) => self.import(task, tape),
+        }
+    }
+
+    /// Translates an imported tape: a copy of each of its blocks, in order,
+    /// with the strings alongside around its parameters. Its jumps go to
+    /// the copies, and its ends to output `i` go to exit `i`.
+    fn import(&mut self, task: Task<O::Gen>, tape: &Tape<O>) {
+        let parts = self.writer.parts();
+        // The copies are appended in the order of the imported tape, so its
+        // node, route and block ids only move by the length of the arrays
+        // before the copy.
+        let node_base = parts.nodes.len() as u32;
+        let route_base = parts.routes.len() as u32;
+        let block_base = parts.blocks.len() as u32;
+        for block in tape.blocks() {
+            let mut b = self.block(&task, block.params());
+            for node in block.nodes() {
+                // `value` moves the imported block's values past the strings
+                // alongside.
+                let args = node.args().iter().map(|&v| b.value(v)).collect();
+                b.node(node.op().clone(), args);
+            }
+            for route in block.routes() {
+                let binds: Vec<NodeId> = route
+                    .binds()
+                    .iter()
+                    .map(|n| NodeId(node_base + n.0))
+                    .collect();
+                match route.route().kind {
+                    RouteKind::Split { cond, hi, lo } => {
+                        let cond = b.value(cond);
+                        let (hi, lo) = (RouteId(route_base + hi.0), RouteId(route_base + lo.0));
+                        b.split(&binds, cond, hi, lo);
+                    }
+                    RouteKind::End { target } => {
+                        let outs: Vec<Value> = route.uses().iter().map(|&v| b.value(v)).collect();
+                        // An end to output `i` follows exit `i` of the draft. A
+                        // jump goes to the copy of its block, already emitted
+                        // since jumps point backwards.
+                        match target {
+                            Target::Output(i) => b.end(&binds, task.exits[i.index()], &outs),
+                            Target::Block(c) => {
+                                b.end_to(&binds, Target::Block(BlockId(block_base + c.0)), &outs)
+                            }
+                        };
+                    }
+                }
+            }
+            // The slots are filled below: a block may be the entry of several
+            // summands of the import, or of none.
+            b.finish(None);
+        }
+        for (&slot, &e) in task.entries.iter().zip(&tape.as_parts().entries) {
+            self.slots[slot as usize] = Some(BlockId(block_base + e.0));
         }
     }
 
@@ -297,6 +352,17 @@ impl<O: Operation + Clone> Emit<'_, O> {
         Value(self.n_left + k)
     }
 
+    /// The value of the block for value `v` of a block whose parameters are
+    /// the inner ones: inner parameters move past the strings on the left,
+    /// and the outputs of nodes past those on the right too.
+    fn value(&self, v: Value) -> Value {
+        if v.0 < self.n_inner {
+            self.inner_value(v.0)
+        } else {
+            Value(v.0 + self.n_params - self.n_inner)
+        }
+    }
+
     /// The inner parameters `range`.
     fn inner(&self, range: std::ops::Range<usize>) -> Vec<Value> {
         range.map(|k| self.inner_value(k as u32)).collect()
@@ -312,6 +378,12 @@ impl<O: Operation + Clone> Emit<'_, O> {
     /// with the strings alongside around them.
     fn end(&mut self, binds: &[NodeId], exit: Exit, outs: &[Value]) -> RouteId {
         let target = target(self.slots, exit);
+        self.end_to(binds, target, outs)
+    }
+
+    /// Adds an end node that binds `binds` and carries `outs` to `target`,
+    /// with the strings alongside around them.
+    fn end_to(&mut self, binds: &[NodeId], target: Target, outs: &[Value]) -> RouteId {
         // The strings alongside pass through the block unchanged: an end
         // carries the block's own parameters on the left and on the right, in
         // place.
@@ -326,17 +398,19 @@ impl<O: Operation + Clone> Emit<'_, O> {
             .expect("a translation is well formed")
     }
 
-    /// Adds a split on `cond`.
-    fn split(&mut self, cond: Value, hi: RouteId, lo: RouteId) -> RouteId {
+    /// Adds a split on `cond` that binds `binds`.
+    fn split(&mut self, binds: &[NodeId], cond: Value, hi: RouteId, lo: RouteId) -> RouteId {
         self.b
-            .split(&[], cond, hi, lo)
+            .split(binds, cond, hi, lo)
             .expect("a translation is well formed")
     }
 
-    /// Ends the block, and fills `slot` with it. Its last route, emitted
-    /// last, is its root.
-    fn finish(self, slot: u32) {
+    /// Ends the block, and fills `slot` with it, if any. Its last route,
+    /// emitted last, is its root.
+    fn finish(self, slot: Option<u32>) {
         let id = self.b.finish().expect("every block has a route");
-        self.slots[slot as usize] = Some(id);
+        if let Some(slot) = slot {
+            self.slots[slot as usize] = Some(id);
+        }
     }
 }

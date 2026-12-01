@@ -794,6 +794,17 @@ pub fn built() -> Vec<(&'static str, Tape<Op>)> {
     let drop = b.whisker(mono(&[R]), discard, mono(&[]));
     let copy = b.copy(mono(&[R]));
     drafts.push(("copy_test_discard", b.seq([copy, test_r, drop]).unwrap()));
+    let joined = b.import(Tape::new(joined()).unwrap());
+    let alongside = b.whisker(mono(&[D]), joined, mono(&[B]));
+    drafts.push(("import_alongside", alongside));
+    let mut unreached = self::joined();
+    unreached.entries = vec![BlockId(1), BlockId(1)];
+    let unreached = b.import(Tape::new(unreached).unwrap());
+    drafts.push(("import_unreached", unreached));
+    let guard = b.import(Tape::new(sampled_guard()).unwrap());
+    let unit = b.id(poly(&[&[]]));
+    let rest = b.sum(gt0, unit);
+    drafts.push(("import_then", b.compose(guard, rest).unwrap()));
     drafts.into_iter().map(|(n, d)| (n, b.build(d))).collect()
 }
 
