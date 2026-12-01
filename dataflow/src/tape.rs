@@ -3,7 +3,9 @@
 //! (`if x < y`) and on chance (a sampled boolean).
 //!
 //! A tape is a handful of `Vec`s of plain data, indexed by `u32`s, with no
-//! `Box` and no recursive type. It is immutable once built.
+//! `Box` and no recursive type. It is immutable once built. Tapes are
+//! written part by part with a [`TapeWriter`] (see
+//! [Writing tapes](#writing-tapes)), or by hand as [`TapeParts`].
 //!
 //! # Blocks, entries and outputs
 //!
@@ -156,6 +158,19 @@
 //! matching the boundaries, conditions being booleans, and every draw made
 //! exactly once before it is used, on every path. The conditions are listed
 //! on [`Tape::new`].
+//!
+//! # Writing tapes
+//!
+//! A [`TapeWriter`] writes a tape front to back, in storage order: block
+//! after block, and in each block its nodes, then its routes, children
+//! before parents. Since every reference points backwards, each part only
+//! refers to parts already written, whose ids the writer returned. The
+//! writer keeps the list ends and the numbering of values, and checks each
+//! part as it is written; [`TapeWriter::finish`] checks the paths.
+//!
+//! This is also how a tape is rewritten: copied block by block into a
+//! writer, with a map from its values and blocks to the new ones.
+//! [`Tape::map_ops`] is the simplest such copy.
 
 mod bits;
 mod check;
@@ -165,9 +180,11 @@ mod layout;
 mod node;
 mod route;
 mod view;
+mod write;
 
 pub use ids::{BlockId, InputId, NodeId, OutputId, RouteId, Value};
 pub use layout::{Block, Tape, TapeParts};
 pub use node::{Node, Operation};
 pub use route::{Route, RouteKind, Target};
 pub use view::{BlockRef, NodeRef, RouteRef};
+pub use write::{BlockWriter, NodeOuts, TapeWriter};

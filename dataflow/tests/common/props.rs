@@ -55,3 +55,24 @@ pub fn views_are_consistent(t: &Tape<Op>) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Checks that every array of `t` has no room to spare.
+pub fn has_no_room_to_spare(t: &Tape<Op>) -> Result<(), String> {
+    let p = t.as_parts();
+    let arrays = [
+        ("entries", p.entries.len(), p.entries.capacity()),
+        ("blocks", p.blocks.len(), p.blocks.capacity()),
+        ("params", p.params.len(), p.params.capacity()),
+        ("nodes", p.nodes.len(), p.nodes.capacity()),
+        ("args", p.args.len(), p.args.capacity()),
+        ("routes", p.routes.len(), p.routes.capacity()),
+        ("bound", p.bound.len(), p.bound.capacity()),
+        ("outs", p.outs.len(), p.outs.capacity()),
+    ];
+    match arrays.iter().find(|(_, len, capacity)| len != capacity) {
+        Some((name, len, capacity)) => Err(format!(
+            "{name} has {len} elements, but room for {capacity}"
+        )),
+        None => Ok(()),
+    }
+}

@@ -86,9 +86,21 @@ pub(super) fn check<O: Operation>(p: &TapeParts<O>) -> Result<(), String> {
         if p.routes_of(id).is_empty() {
             return Err(format!("{id} has no routes"));
         }
-        let block = BlockCheck::nodes(p, id)?;
+        let block = BlockCheck::nodes(p, id, true)?;
         block.routes()?;
         block.paths()?;
+    }
+    Ok(())
+}
+
+/// Checks the paths of `p`, whose parts are known to be well formed on
+/// their own, as the parts a checking writer writes are: every route is
+/// reached, and every path makes each draw at most once and before it is
+/// used. The sorts are not checked.
+pub(super) fn paths<O: Operation>(p: &TapeParts<O>) -> Result<(), String> {
+    lengths(p)?;
+    for b in 0..p.blocks.len() {
+        BlockCheck::nodes(p, BlockId(b as u32), false)?.paths()?;
     }
     Ok(())
 }
@@ -166,7 +178,9 @@ struct BlockCheck<'a, O: Operation> {
     id: BlockId,
     /// The global id of the block's first node.
     first_node: usize,
-    /// The sort of each value of the block.
+    /// Whether the sorts are checked.
+    check_sorts: bool,
+    /// The sort of each value of the block, if the sorts are checked.
     sorts: Vec<O::Gen>,
     /// The number of each node of the block that is a draw.
     draw_of: Vec<Option<usize>>,
@@ -177,15 +191,20 @@ struct BlockCheck<'a, O: Operation> {
 }
 
 impl<'a, O: Operation> BlockCheck<'a, O> {
-    /// Checks the nodes of block `id`.
-    fn nodes(parts: &'a TapeParts<O>, id: BlockId) -> Result<Self, String> {
+    /// Checks the nodes of block `id`, and their sorts if `check_sorts`.
+    fn nodes(parts: &'a TapeParts<O>, id: BlockId, check_sorts: bool) -> Result<Self, String> {
         let params = &parts.params[parts.params_of(id)];
         let nodes = parts.nodes_of(id);
         let mut block = Self {
             parts,
             id,
             first_node: nodes.start,
-            sorts: params.to_vec(),
+            check_sorts,
+            sorts: if check_sorts {
+                params.to_vec()
+            } else {
+                Vec::new()
+            },
             draw_of: Vec::with_capacity(nodes.len()),
             deps: vec![Bits::default(); params.len()],
             arg_deps: Vec::new(),
@@ -201,25 +220,29 @@ impl<'a, O: Operation> BlockCheck<'a, O> {
     fn node(&mut self, id: NodeId) -> Result<(), String> {
         let node = &self.parts.nodes[id.index()];
         let args = &self.parts.args[self.parts.args_of(id)];
-        if let Some(a) = args.iter().find(|a| a.index() >= self.sorts.len()) {
+        // there is one list of dependencies for each value defined so far
+        if let Some(a) = args.iter().find(|a| a.index() >= self.deps.len()) {
             return Err(format!("{id}: argument {a} is not defined before the node"));
         }
-        let dom = node.op.dom();
-        if !args.iter().map(|a| &self.sorts[a.index()]).eq(dom.iter()) {
-            let sorts: Vec<&O::Gen> = args.iter().map(|a| &self.sorts[a.index()]).collect();
-            return Err(format!(
-                "{id}: the arguments have sorts {}, but the node reads {}",
-                Product(&sorts),
-                Product(dom.as_slice())
-            ));
-        }
-        let cod = node.op.cod();
-        if node.n_outs as usize != cod.len() {
-            return Err(format!(
-                "{id}: n_outs is {}, but the node writes {}",
-                node.n_outs,
-                Product(cod.as_slice())
-            ));
+        if self.check_sorts {
+            let dom = node.op.dom();
+            if !args.iter().map(|a| &self.sorts[a.index()]).eq(dom.iter()) {
+                let sorts: Vec<&O::Gen> = args.iter().map(|a| &self.sorts[a.index()]).collect();
+                return Err(format!(
+                    "{id}: the arguments have sorts {}, but the node reads {}",
+                    Product(&sorts),
+                    Product(dom.as_slice())
+                ));
+            }
+            let cod = node.op.cod();
+            if node.n_outs as usize != cod.len() {
+                return Err(format!(
+                    "{id}: n_outs is {}, but the node writes {}",
+                    node.n_outs,
+                    Product(cod.as_slice())
+                ));
+            }
+            self.sorts.extend(cod);
         }
         let mut deps = Bits::default();
         for a in args {
@@ -233,8 +256,7 @@ impl<'a, O: Operation> BlockCheck<'a, O> {
         } else {
             self.draw_of.push(None);
         }
-        for sort in cod {
-            self.sorts.push(sort);
+        for _ in 0..node.n_outs {
             self.deps.push(deps.clone());
         }
         Ok(())

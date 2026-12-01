@@ -192,6 +192,17 @@ pub fn values(vs: &[u32]) -> Vec<Value> {
     vs.iter().copied().map(Value).collect()
 }
 
+/// Asserts that `actual` is the tape whose parts are `expected`, which must
+/// be well formed. On failure, shows both listings.
+pub fn assert_tape(actual: &Tape<Op>, expected: &TapeParts<Op>) {
+    let expected = Tape::new(expected.clone())
+        .unwrap_or_else(|e| panic!("the expected parts are ill formed: {e}"));
+    assert!(
+        *actual == expected,
+        "the tape\n{actual}\nis not the expected\n{expected}"
+    );
+}
+
 /// `(R ⊗ D) ⊕ I → R ⊕ I`, with the literal `0`:
 ///
 /// ```text
