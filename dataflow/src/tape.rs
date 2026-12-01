@@ -256,13 +256,29 @@
 //! a [`Rules`] set, and [`Tape::compact_step`] makes a single pass, so that
 //! selections can be applied in turn. The rules are:
 //!
-//! | rule | drops |
+//! | rule | rewrite |
 //! |---|---|
-//! | [`PruneBlocks`](Rule::PruneBlocks) | the blocks that no entry reaches |
-//! | [`PruneNodes`](Rule::PruneNodes) | the nodes no route reads, directly or through other nodes, and the binders of the draws among them |
+//! | [`PruneBlocks`](Rule::PruneBlocks) | drop the blocks that no entry reaches |
+//! | [`PruneNodes`](Rule::PruneNodes) | drop the nodes no route reads, directly or through other nodes, and the binders of the draws among them |
+//! | [`ShareNodes`](Rule::ShareNodes) | keep one deterministic node per operation and arguments in a block |
+//! | [`ShareRoutes`](Rule::ShareRoutes) | keep one route per kind, binders and values in a block |
+//! | [`ShareBlocks`](Rule::ShareBlocks) | keep one block per parameters, nodes and routes |
+//! | [`CollapseSplits`](Rule::CollapseSplits) | replace a split whose children are one route by that route, unless it binds a draw (with `PruneNodes`, a draw its child reads) |
 //!
 //! Dropping a draw that nothing reads keeps the meaning because operations
-//! are total.
+//! are total. Draws are never shared: two draws of one distribution are two
+//! independent samples. A split that binds a draw is kept even when both
+//! its children are one route, if that route may read the draw. With
+//! pruning, a route keeps only the binders of draws that it or a route
+//! below it reads, so a split whose condition is the only reader of a draw
+//! goes with the draw.
+//!
+//! The rules reach further together than apart: a split has one child only
+//! once its two children are shared, and two blocks are equal only once the
+//! blocks they jump to are shared. A pass applies them bottom-up, so that a
+//! single pass finds every sharing and collapse that they lead to. For
+//! instance, `case ; (f ⊕ f) ; merge` becomes, with every rule, a block that
+//! jumps to a single copy of `f`, ignoring the boolean.
 //!
 //! Every pass writes its output in the **canonical numbering**, whatever its
 //! rules:
@@ -280,12 +296,12 @@
 //!
 //! What no traversal reaches, when it is kept, comes after the rest, in
 //! storage order: blocks after the blocks the entries reach, and nodes after
-//! the nodes the routes read. With both rules, the numbering depends only
-//! on the structure of the tape, not on its storage order: two tapes that
-//! differ only in storage order compact to the same arrays. Every pass
-//! leaves a canonically numbered tape unchanged, unless one of its rules
-//! drops something, so a pass with no rule ([`Rules::NONE`]) changes a tape
-//! only to renumber it.
+//! the nodes the routes read. With both pruning rules, the numbering
+//! depends only on the structure of the tape, not on its storage order:
+//! two tapes that differ only in storage order compact to the same arrays.
+//! Every pass leaves a canonically numbered tape unchanged unless one of
+//! its rules rewrites something, so a pass with no rule ([`Rules::NONE`])
+//! changes a tape only to renumber it.
 
 mod bits;
 mod build;

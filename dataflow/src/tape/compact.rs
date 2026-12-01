@@ -11,14 +11,27 @@
 //!    first time a route or a later node reads it.
 //!
 //! Both phases use explicit stacks, not recursion, and buffers reused from
-//! one block to the next, so a pass takes time linear in the size of the
-//! tape.
+//! one block to the next.
+//!
+//! Sharing looks nodes and routes up in hash maps local to the block being
+//! emitted, keyed by their emitted contents, and blocks in a map from the
+//! hash of their contents to the blocks emitted with that hash. A block is
+//! emitted first, then compared with them, and dropped from the end of the
+//! arrays if one is equal. So sharing reads only emitted, already shared
+//! parts: the children of a route, the arguments of a node, and the blocks a
+//! block jumps to. A pass takes expected time linear in the size of the
+//! tape, plus, with [`Rule::PruneNodes`], one word for every 64 draws of a
+//! block for each value and route of the block, for the sets of draws they
+//! depend on.
 
 use super::bits::Bits;
-use super::write::{BlockWriter, TapeWriter};
+use super::write::{BlockWriter, NodeOuts, TapeWriter};
 use super::{BlockId, NodeId, Operation, RouteId, RouteKind, Tape, TapeParts, Target, Value};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fmt;
-use std::hash::Hash;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 
 /// A rewrite rule of compaction.
 ///
@@ -33,17 +46,42 @@ pub enum Rule {
     ///
     /// A route also drops its binder of a draw that neither it nor a route
     /// below it reads, directly or through other nodes: no path through it
-    /// reads that draw.
+    /// reads that draw. In particular, a split whose condition is the only
+    /// reader of a draw it binds loses that binder when
+    /// [`Rule::CollapseSplits`] removes it.
     ///
     /// Dropping an unused draw keeps the meaning because operations are
     /// total: every outcome of the draw continues the same way, and the
     /// probabilities of its outcomes add up to one.
     PruneNodes,
+    /// Emit one deterministic node per operation and arguments in each
+    /// block: a node equal to an earlier one is read as that one. Draws are
+    /// never shared, since two draws are two samples.
+    ShareNodes,
+    /// Emit one route per kind, binders and values in each block: a route
+    /// equal to an earlier one is reached as that one.
+    ShareRoutes,
+    /// Emit one block per structure: a block equal to an earlier one, with
+    /// the same parameters, nodes and routes, is jumped to as that one.
+    ShareBlocks,
+    /// Replace a split whose two children are the same route by its child,
+    /// unless it binds a draw. With [`Rule::PruneNodes`], the binders that
+    /// count are those of draws that its child reads, directly or through
+    /// other nodes, so a split on a draw that nothing else reads goes, with
+    /// the draw.
+    CollapseSplits,
 }
 
 impl Rule {
     /// Every rule.
-    pub const ALL: [Rule; 2] = [Rule::PruneBlocks, Rule::PruneNodes];
+    pub const ALL: [Rule; 6] = [
+        Rule::PruneBlocks,
+        Rule::PruneNodes,
+        Rule::ShareNodes,
+        Rule::ShareRoutes,
+        Rule::ShareBlocks,
+        Rule::CollapseSplits,
+    ];
 
     /// The rule's bit in a [`Rules`] set.
     const fn bit(self) -> u16 {
@@ -97,7 +135,10 @@ impl fmt::Debug for Rules {
     }
 }
 
-impl<O: Operation + Clone + Eq + Hash> Tape<O> {
+impl<O: Operation + Clone + Eq + Hash> Tape<O>
+where
+    O::Gen: Hash,
+{
     /// The tape compacted with every rule, until a pass changes nothing.
     pub fn compact(&self) -> Tape<O> {
         self.compact_with(Rules::ALL)
@@ -127,7 +168,10 @@ impl<O: Operation + Clone + Eq + Hash> Tape<O> {
 }
 
 /// The output of one pass of `rules` over the well-formed tape `input`.
-fn pass<O: Operation + Clone>(input: &TapeParts<O>, rules: Rules) -> TapeParts<O> {
+fn pass<O: Operation + Clone + Eq + Hash>(input: &TapeParts<O>, rules: Rules) -> TapeParts<O>
+where
+    O::Gen: Hash,
+{
     let post = route_post_orders(input);
     let order = block_order(input, &post, rules);
     // The output is well formed by construction, so its parts are not
@@ -140,6 +184,9 @@ fn pass<O: Operation + Clone>(input: &TapeParts<O>, rules: Rules) -> TapeParts<O
         post: &post,
         blocks: vec![None; input.blocks.len()],
         local: Local::default(),
+        shared_nodes: Shared::default(),
+        shared_routes: Shared::default(),
+        shared_blocks: Shared::default(),
     };
     for b in order {
         emit.block(&mut writer, b);
@@ -231,6 +278,66 @@ struct Emit<'a, O: Operation> {
     /// The output block of each input block, once it is emitted.
     blocks: Vec<Option<BlockId>>,
     local: Local,
+    /// The deterministic nodes of the block being emitted, by the hash of
+    /// their operation and arguments, for [`Rule::ShareNodes`].
+    shared_nodes: Shared<NodeOuts>,
+    /// The routes of the block being emitted, by the hash of their kind,
+    /// binders and values, for [`Rule::ShareRoutes`].
+    shared_routes: Shared<RouteId>,
+    /// The emitted blocks, by the hash of their [`shape`], for
+    /// [`Rule::ShareBlocks`].
+    shared_blocks: Shared<BlockId>,
+}
+
+/// Emitted parts by the hash of their contents, for sharing: the first part
+/// emitted with each hash, and the later ones with the same hash but other
+/// contents. Without collisions of hashes, finding and adding a part
+/// allocates nothing but the room of the maps.
+struct Shared<T> {
+    first: HashMap<u64, T>,
+    more: HashMap<u64, Vec<T>>,
+}
+
+impl<T> Default for Shared<T> {
+    fn default() -> Self {
+        Self {
+            first: HashMap::new(),
+            more: HashMap::new(),
+        }
+    }
+}
+
+impl<T: Copy> Shared<T> {
+    /// The part with hash `hash` for which `equal` holds, if any.
+    fn find(&self, hash: u64, equal: impl Fn(T) -> bool) -> Option<T> {
+        let first = *self.first.get(&hash)?;
+        if equal(first) {
+            return Some(first);
+        }
+        self.more.get(&hash)?.iter().copied().find(|&t| equal(t))
+    }
+
+    /// Adds `part`, with hash `hash`, equal to no part added before.
+    fn insert(&mut self, hash: u64, part: T) {
+        match self.first.entry(hash) {
+            Entry::Vacant(first) => {
+                first.insert(part);
+            }
+            Entry::Occupied(_) => self.more.entry(hash).or_default().push(part),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.first.clear();
+        self.more.clear();
+    }
+}
+
+/// The hash of `x`, the same in every pass.
+fn hash_of(x: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    x.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// What a pass knows about the input block it emits, indexed by local
@@ -279,8 +386,13 @@ impl Local {
     }
 }
 
-impl<O: Operation + Clone> Emit<'_, O> {
-    /// Emits input block `b` at the end of `writer`.
+impl<O: Operation + Clone + Eq + Hash> Emit<'_, O>
+where
+    O::Gen: Hash,
+{
+    /// Emits input block `b` at the end of `writer`, or, if an equal block
+    /// is emitted already and [`Rule::ShareBlocks`] applies, maps it to
+    /// that block.
     fn block(&mut self, writer: &mut TapeWriter<O>, b: BlockId) {
         let input = self.input;
         let params = input.params_of(b);
@@ -288,6 +400,8 @@ impl<O: Operation + Clone> Emit<'_, O> {
         let routes = input.routes_of(b);
         let mut w = writer.block(input.params[params.clone()].iter().cloned());
         self.prepare(b);
+        self.shared_nodes.clear();
+        self.shared_routes.clear();
 
         for &r in &self.post[routes.clone()] {
             self.route(&mut w, r);
@@ -298,7 +412,24 @@ impl<O: Operation + Clone> Emit<'_, O> {
             }
         }
 
-        self.blocks[b.index()] = Some(w.finish().expect("every block has a route"));
+        let mut id = w.finish().expect("every block has a route");
+
+        let output = writer.parts();
+        // A block equal to one emitted before is taken back, for that one.
+        if self.rules.contains(Rule::ShareBlocks) {
+            let mut hasher = DefaultHasher::new();
+            shape(output, id).for_each(|item| item.hash(&mut hasher));
+            let hash = hasher.finish();
+            let equal = |c: BlockId| shape(output, c).eq(shape(output, id));
+            match self.shared_blocks.find(hash, equal) {
+                Some(c) => {
+                    writer.pop_block().expect("the block is not an entry yet");
+                    id = c;
+                }
+                None => self.shared_blocks.insert(hash, id),
+            }
+        }
+        self.blocks[b.index()] = Some(id);
     }
 
     /// Resets the local buffers for input block `b`, and records which node
@@ -410,6 +541,18 @@ impl<O: Operation + Clone> Emit<'_, O> {
         let input = self.input;
         let route = input.routes[r.index()];
         let local = (r.0 - self.local.first_route) as usize;
+        if let RouteKind::Split { hi, lo, .. } = route.kind {
+            let child = self.emitted_route(hi);
+            if self.rules.contains(Rule::CollapseSplits) && child == self.emitted_route(lo) {
+                // collapsed, the split reads only what its child reads
+                self.need(r, &[]);
+                let bound = &input.bound[input.binds_of(r)];
+                if !bound.iter().any(|&n| self.binds(r, n)) {
+                    self.local.routes[local] = Some(child);
+                    return;
+                }
+            }
+        }
         let read = &input.outs[input.outs_of(r)];
         self.need(r, route.uses(read));
         for &v in route.uses(read) {
@@ -453,7 +596,27 @@ impl<O: Operation + Clone> Emit<'_, O> {
                     .map(|v| values[v.index()].expect("a value is emitted")),
             );
         }
-        let id = write_route(w, kind, &binds, outs);
+        // To share the route, it is looked up by what it would write, and
+        // written only if no equal route is.
+        let id = if self.rules.contains(Rule::ShareRoutes) {
+            let hash = hash_of((kind, &binds[..], &outs[..]));
+            let p = w.parts();
+            let equal = |c: RouteId| {
+                p.routes[c.index()].kind == kind
+                    && p.bound[p.binds_of(c)] == binds[..]
+                    && p.outs[p.outs_of(c)] == outs[..]
+            };
+            match self.shared_routes.find(hash, equal) {
+                Some(c) => c,
+                None => {
+                    let id = write_route(w, kind, &binds, outs);
+                    self.shared_routes.insert(hash, id);
+                    id
+                }
+            }
+        } else {
+            write_route(w, kind, &binds, outs)
+        };
         self.local.binds = binds;
         self.local.routes[local] = Some(id);
     }
@@ -512,7 +675,26 @@ impl<O: Operation + Clone> Emit<'_, O> {
                 args.iter()
                     .map(|v| values[v.index()].expect("an argument is emitted")),
             );
-            let outs = w.push_node(node.op.clone(), written, node.n_outs);
+            // To share the node, it is looked up with its operation, and
+            // written only if no equal node is.
+            let outs = if self.rules.contains(Rule::ShareNodes) && node.op.is_deterministic() {
+                let hash = hash_of((&node.op, &written[..]));
+                let p = w.parts();
+                let equal = |c: NodeOuts| {
+                    let n = c.node();
+                    p.nodes[n.index()].op == node.op && p.args[p.args_of(n)] == written[..]
+                };
+                match self.shared_nodes.find(hash, equal) {
+                    Some(c) => c,
+                    None => {
+                        let outs = w.push_node(node.op.clone(), written, node.n_outs);
+                        self.shared_nodes.insert(hash, outs);
+                        outs
+                    }
+                }
+            } else {
+                w.push_node(node.op.clone(), written, node.n_outs)
+            };
             self.local.nodes[k as usize] = Some(outs.node());
             let first = self.local.first[k as usize] as usize;
             for (o, v) in outs.values().enumerate() {
@@ -537,4 +719,130 @@ fn write_route<O: Operation>(
         RouteKind::End { target } => w.end(binds, target, outs),
     }
     .expect("a writer that does not check accepts every route")
+}
+
+/// A piece of the [`shape`] of a block.
+#[derive(PartialEq, Eq, Hash)]
+enum Piece<'a, O: Operation> {
+    /// The numbers of parameters, nodes, arguments, routes, binders and
+    /// values, so that the pieces of two blocks line up.
+    Lengths([usize; 6]),
+    Param(&'a O::Gen),
+    /// A node's operation, its number of arguments and of outputs.
+    Node(&'a O, u32, u32),
+    Arg(Value),
+    /// A route's number of binders and of values, and its kind, with its
+    /// children numbered from the block's first route.
+    Route(u32, u32, RouteKind),
+    /// A binder, numbered from the block's first node.
+    Bound(u32),
+    Out(Value),
+}
+
+/// Block `b` of `p` as a sequence of pieces that do not depend on where the
+/// block is stored: two blocks are equal, but for their position, if and
+/// only if their shapes are.
+fn shape<O: Operation>(p: &TapeParts<O>, b: BlockId) -> impl Iterator<Item = Piece<'_, O>> {
+    let (params, nodes, routes) = (p.params_of(b), p.nodes_of(b), p.routes_of(b));
+    let args = span(nodes.clone(), |n| p.args_of(NodeId(n as u32)));
+    let bound = span(routes.clone(), |r| p.binds_of(RouteId(r as u32)));
+    let outs = span(routes.clone(), |r| p.outs_of(RouteId(r as u32)));
+    let lengths = [
+        params.len(),
+        nodes.len(),
+        args.len(),
+        routes.len(),
+        bound.len(),
+        outs.len(),
+    ];
+    let (first_node, first_route) = (nodes.start as u32, routes.start as u32);
+    let relative = move |r: RouteId| RouteId(r.0 - first_route);
+    std::iter::once(Piece::Lengths(lengths))
+        .chain(p.params[params].iter().map(Piece::Param))
+        .chain(
+            p.nodes[nodes.clone()]
+                .iter()
+                .enumerate()
+                .map(move |(k, n)| {
+                    let args = p.args_of(NodeId(first_node + k as u32));
+                    Piece::Node(&n.op, args.len() as u32, n.n_outs)
+                }),
+        )
+        .chain(p.args[args].iter().map(|&v| Piece::Arg(v)))
+        .chain(routes.clone().map(move |r| {
+            let id = RouteId(r as u32);
+            let route = &p.routes[r];
+            let kind = match route.kind {
+                RouteKind::Split { cond, hi, lo } => RouteKind::Split {
+                    cond,
+                    hi: relative(hi),
+                    lo: relative(lo),
+                },
+                end => end,
+            };
+            Piece::Route(
+                p.binds_of(id).len() as u32,
+                p.outs_of(id).len() as u32,
+                kind,
+            )
+        }))
+        .chain(
+            p.bound[bound]
+                .iter()
+                .map(move |n| Piece::Bound(n.0 - first_node)),
+        )
+        .chain(p.outs[outs].iter().map(|&v| Piece::Out(v)))
+}
+
+/// The run of an array that the lists of the owners `owners` cover, given
+/// the list of each owner.
+fn span(owners: Range<usize>, list: impl Fn(usize) -> Range<usize>) -> Range<usize> {
+    if owners.is_empty() {
+        let at = if owners.start == 0 {
+            0
+        } else {
+            list(owners.start - 1).end
+        };
+        return at..at;
+    }
+    list(owners.start).start..list(owners.end - 1).end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_finds_an_inserted_part() {
+        let mut shared = Shared::default();
+        shared.insert(7, 'a');
+        assert_eq!(shared.find(7, |c| c == 'a'), Some('a'));
+        assert_eq!(shared.find(8, |_| true), None);
+    }
+
+    #[test]
+    fn shared_finds_a_part_among_parts_of_the_same_hash() {
+        let mut shared = Shared::default();
+        for c in ['a', 'b', 'c'] {
+            shared.insert(7, c);
+        }
+        assert_eq!(shared.find(7, |c| c == 'c'), Some('c'));
+        assert_eq!(shared.find(7, |c| c == 'b'), Some('b'));
+        assert_eq!(shared.find(7, |c| c == 'd'), None);
+    }
+
+    #[test]
+    fn shared_finds_nothing_after_clear() {
+        let mut shared = Shared::default();
+        shared.insert(7, 'a');
+        shared.insert(7, 'b');
+        shared.clear();
+        assert_eq!(shared.find(7, |_| true), None);
+    }
+
+    #[test]
+    fn hash_of_is_the_same_for_equal_values() {
+        assert_eq!(hash_of((1, "a")), hash_of((1, "a")));
+        assert_ne!(hash_of((1, "a")), hash_of((2, "a")));
+    }
 }

@@ -235,6 +235,111 @@ pub fn numbered_canonically(t: &Tape<Op>) -> Result<(), String> {
     }
 }
 
+/// The operation and arguments of each node of block `b`.
+fn node_keys(p: &TapeParts<Op>, b: BlockId) -> Vec<(Op, Vec<Value>)> {
+    p.nodes_of(b)
+        .map(|k| {
+            let args = p.args[p.args_of(NodeId(k as u32))].to_vec();
+            (p.nodes[k].op.clone(), args)
+        })
+        .collect()
+}
+
+/// The kind, binders and values of each route of block `b`, with routes and
+/// nodes numbered from the first of the block.
+fn route_keys(p: &TapeParts<Op>, b: BlockId) -> Vec<(RouteKind, Vec<u32>, Vec<Value>)> {
+    let (nodes, routes) = (p.nodes_of(b), p.routes_of(b));
+    let relative = |r: RouteId| RouteId(r.0 - routes.start as u32);
+    routes
+        .clone()
+        .map(|r| {
+            let rid = RouteId(r as u32);
+            let kind = match p.routes[r].kind {
+                RouteKind::Split { cond, hi, lo } => RouteKind::Split {
+                    cond,
+                    hi: relative(hi),
+                    lo: relative(lo),
+                },
+                end => end,
+            };
+            let binds = p.bound[p.binds_of(rid)]
+                .iter()
+                .map(|n| n.0 - nodes.start as u32)
+                .collect();
+            (kind, binds, p.outs[p.outs_of(rid)].to_vec())
+        })
+        .collect()
+}
+
+/// Checks that no two deterministic nodes of a block of `t` have the same
+/// operation and arguments: the postcondition of [`Rule::ShareNodes`].
+pub fn no_equal_nodes(t: &Tape<Op>) -> Result<(), String> {
+    let p = t.as_parts();
+    for b in 0..p.blocks.len() {
+        let b = BlockId(b as u32);
+        let mut seen = HashSet::new();
+        for (k, key) in p.nodes_of(b).zip(node_keys(p, b)) {
+            if key.0.is_deterministic() && !seen.insert(key) {
+                return Err(format!("{} repeats an earlier node", NodeId(k as u32)));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Checks that no two routes of a block of `t` have the same kind, binders
+/// and values: the postcondition of [`Rule::ShareRoutes`].
+pub fn no_equal_routes(t: &Tape<Op>) -> Result<(), String> {
+    let p = t.as_parts();
+    for b in 0..p.blocks.len() {
+        let b = BlockId(b as u32);
+        let mut seen = HashSet::new();
+        for (r, key) in p.routes_of(b).zip(route_keys(p, b)) {
+            if !seen.insert(key) {
+                return Err(format!("{} repeats an earlier route", RouteId(r as u32)));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Checks that no two blocks of `t` have the same parameters, nodes and
+/// routes: the postcondition of [`Rule::ShareBlocks`].
+pub fn no_equal_blocks(t: &Tape<Op>) -> Result<(), String> {
+    let p = t.as_parts();
+    let mut seen = HashSet::new();
+    for b in 0..p.blocks.len() {
+        let b = BlockId(b as u32);
+        let n_outs: Vec<u32> = p.nodes[p.nodes_of(b)].iter().map(|n| n.n_outs).collect();
+        let key = (
+            p.params[p.params_of(b)].to_vec(),
+            node_keys(p, b),
+            n_outs,
+            route_keys(p, b),
+        );
+        if !seen.insert(key) {
+            return Err(format!("{b} repeats an earlier block"));
+        }
+    }
+    Ok(())
+}
+
+/// Checks that no split of `t` that binds no draw has the same two
+/// children: the postcondition of [`Rule::CollapseSplits`].
+pub fn no_split_into_one_route(t: &Tape<Op>) -> Result<(), String> {
+    let p = t.as_parts();
+    for (r, route) in p.routes.iter().enumerate() {
+        let rid = RouteId(r as u32);
+        if let Some((hi, lo)) = route.children()
+            && hi == lo
+            && p.binds_of(rid).is_empty()
+        {
+            return Err(format!("{rid} splits into one route"));
+        }
+    }
+    Ok(())
+}
+
 /// The postcondition of `rule`: what holds of a tape that `rule` leaves
 /// unchanged.
 pub fn postcondition(rule: Rule) -> fn(&Tape<Op>) -> Result<(), String> {
@@ -245,6 +350,10 @@ pub fn postcondition(rule: Rule) -> fn(&Tape<Op>) -> Result<(), String> {
     match rule {
         Rule::PruneBlocks => every_block_reached,
         Rule::PruneNodes => pruned,
+        Rule::ShareNodes => no_equal_nodes,
+        Rule::ShareRoutes => no_equal_routes,
+        Rule::ShareBlocks => no_equal_blocks,
+        Rule::CollapseSplits => no_split_into_one_route,
     }
 }
 

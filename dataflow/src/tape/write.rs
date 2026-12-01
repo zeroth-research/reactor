@@ -286,6 +286,11 @@ impl NodeOuts {
 }
 
 impl<O: Operation> BlockWriter<'_, O> {
+    /// The parts written so far, those of this block included.
+    pub(super) fn parts(&self) -> &TapeParts<O> {
+        self.parts
+    }
+
     /// The id the block will have.
     pub fn id(&self) -> BlockId {
         self.id

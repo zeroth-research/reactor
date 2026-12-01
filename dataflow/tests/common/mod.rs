@@ -760,6 +760,148 @@ pub fn bound_on_two_paths() -> TapeParts<Op> {
     }
 }
 
+/// `R ⊗ D → R ⊗ B ⊗ R ⊗ B ⊗ B ⊗ B`, computing `gt0(x)` and `add(x, x)`
+/// twice each, and drawing two samples of `d`:
+///
+/// ```text
+/// n0  v2 = gt0(v0)
+/// n1  v3 = add(v0, v0)
+/// n2  v4 = gt0(v0)
+/// n3  v5 = add(v0, v0)
+/// n4  v6 = sample(v1)
+/// n5  v7 = sample(v1)
+/// r0  bind n4, n5; end 0 (v3, v2, v5, v4, v6, v7)
+/// ```
+pub fn repeated() -> TapeParts<Op> {
+    TapeParts {
+        cod: poly(&[&[R, B, R, B, B, B]]),
+        entries: vec![BlockId(0)],
+        blocks: vec![Block {
+            params_end: 2,
+            nodes_end: 6,
+            routes_end: 1,
+        }],
+        params: vec![R, D],
+        nodes: vec![
+            node(Op::Gt0, 1),
+            node(Op::Add, 3),
+            node(Op::Gt0, 4),
+            node(Op::Add, 6),
+            node(Op::Sample, 7),
+            node(Op::Sample, 8),
+        ],
+        args: values(&[0, 0, 0, 0, 0, 0, 1, 1]),
+        routes: vec![end(2, 0, 6)],
+        bound: vec![NodeId(4), NodeId(5)],
+        outs: values(&[3, 2, 5, 4, 6, 7]),
+    }
+}
+
+/// `R ⊗ D ⊗ B → R`, testing the boolean, then, on one branch, a sample
+/// drawn at the root, and ending the same way on every branch:
+///
+/// ```text
+/// n0  v3 = sample(v1)
+/// r0  end 0 (v0)
+/// r1  end 0 (v0)
+/// r2  split v3 ? r0 : r1
+/// r3  end 0 (v0)
+/// r4  bind n0; split v2 ? r2 : r3
+/// ```
+///
+/// Once the routes are shared, the inner split goes, and nothing reads the
+/// sample any more.
+pub fn guarded_by_unused_sample() -> TapeParts<Op> {
+    TapeParts {
+        cod: poly(&[&[R]]),
+        entries: vec![BlockId(0)],
+        blocks: vec![Block {
+            params_end: 3,
+            nodes_end: 1,
+            routes_end: 5,
+        }],
+        params: vec![R, D, B],
+        nodes: vec![node(Op::Sample, 1)],
+        args: values(&[1]),
+        routes: vec![
+            end(0, 0, 1),
+            end(0, 0, 2),
+            split(0, 2, 3, 0, 1),
+            end(0, 0, 3),
+            split(1, 3, 2, 2, 3),
+        ],
+        bound: vec![NodeId(0)],
+        outs: values(&[0, 0, 0]),
+    }
+}
+
+/// `R ⊗ B → R`, or `R ⊗ D → R` if `drawn`, testing the boolean, or a sample
+/// of the distribution drawn at the split, and ending the same way on both
+/// branches, with two equal routes:
+///
+/// ```text
+/// r0  end 0 (v0)
+/// r1  end 0 (v0)
+/// r2  split v1 ? r0 : r1
+/// ```
+pub fn same_branches(drawn: bool) -> TapeParts<Op> {
+    let (params, nodes, args, bound, cond) = if drawn {
+        (
+            vec![R, D],
+            vec![node(Op::Sample, 1)],
+            values(&[1]),
+            vec![NodeId(0)],
+            2,
+        )
+    } else {
+        (vec![R, B], vec![], vec![], vec![], 1)
+    };
+    TapeParts {
+        cod: poly(&[&[R]]),
+        entries: vec![BlockId(0)],
+        blocks: vec![Block {
+            params_end: 2,
+            nodes_end: nodes.len() as u32,
+            routes_end: 3,
+        }],
+        params,
+        nodes,
+        args,
+        routes: vec![
+            end(0, 0, 1),
+            end(0, 0, 2),
+            split(bound.len() as u32, 2, cond, 0, 1),
+        ],
+        bound,
+        outs: values(&[0, 0]),
+    }
+}
+
+/// `R ⊗ B → R`: a split whose children are one route.
+///
+/// ```text
+/// block b0, entry 0: R ⊗ B
+///   r0  end 0 (v0)
+///   r1  split v1 ? r0 : r0
+/// ```
+pub fn split_into_one_route() -> TapeParts<Op> {
+    TapeParts {
+        cod: poly(&[&[R]]),
+        entries: vec![BlockId(0)],
+        blocks: vec![Block {
+            params_end: 2,
+            nodes_end: 0,
+            routes_end: 2,
+        }],
+        params: vec![R, B],
+        nodes: vec![],
+        args: vec![],
+        routes: vec![end(0, 0, 1), split(0, 1, 1, 0, 0)],
+        bound: vec![],
+        outs: values(&[0]),
+    }
+}
+
 /// The tapes written by hand, by name.
 pub fn fixtures() -> Vec<(&'static str, TapeParts<Op>)> {
     vec![
@@ -782,6 +924,11 @@ pub fn fixtures() -> Vec<(&'static str, TapeParts<Op>)> {
         ("pruned", pruned()),
         ("crossed_draws", crossed_draws()),
         ("bound_on_two_paths", bound_on_two_paths()),
+        ("repeated", repeated()),
+        ("guarded_by_unused_sample", guarded_by_unused_sample()),
+        ("same_branches", same_branches(false)),
+        ("same_drawn_branches", same_branches(true)),
+        ("split_into_one_route", split_into_one_route()),
     ]
 }
 

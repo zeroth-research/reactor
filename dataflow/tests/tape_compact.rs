@@ -669,6 +669,467 @@ mod prune_nodes {
     }
 }
 
+/// `ShareNodes`: keep one deterministic node per operation and arguments in
+/// a block.
+mod share_nodes {
+    use super::*;
+
+    #[test]
+    fn keeps_one_node_per_operation_and_arguments() {
+        let t = Tape::new(repeated()).unwrap();
+        // R ⊗ D → R ⊗ B ⊗ R ⊗ B ⊗ B ⊗ B
+        // block b0, entry 0: R ⊗ D
+        //   in v0: R, v1: D
+        //   n0  v2 = add(v0, v0)
+        //   n1  v3 = gt0(v0)
+        //   n2  v4 = sample(v1)
+        //   n3  v5 = sample(v1)
+        //   r0  bind n2, n3; end 0 (v2, v3, v2, v3, v4, v5)
+        assert_tape(
+            &pass(&t, only(Rule::ShareNodes)),
+            &TapeParts {
+                cod: poly(&[&[R, B, R, B, B, B]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 2,
+                    nodes_end: 4,
+                    routes_end: 1,
+                }],
+                params: vec![R, D],
+                nodes: vec![
+                    node(Op::Add, 2),
+                    node(Op::Gt0, 3),
+                    node(Op::Sample, 4),
+                    node(Op::Sample, 5),
+                ],
+                args: values(&[0, 0, 0, 1, 1]),
+                routes: vec![end(2, 0, 6)],
+                bound: vec![NodeId(2), NodeId(3)],
+                outs: values(&[2, 3, 2, 3, 4, 5]),
+            },
+        );
+    }
+
+    #[test]
+    fn never_shares_draws() {
+        let t = Tape::new(two_samples()).unwrap();
+        let shared = t.compact_with(only(Rule::ShareNodes));
+        assert_eq!(shared.as_parts().nodes.len(), 2);
+    }
+
+    #[test]
+    fn keeps_nodes_whose_arguments_differ_in_order() {
+        // `R ⊗ R → B ⊗ B`: `x < y` and `y < x`
+        let parts = TapeParts {
+            cod: poly(&[&[B, B]]),
+            entries: vec![BlockId(0)],
+            blocks: vec![Block {
+                params_end: 2,
+                nodes_end: 2,
+                routes_end: 1,
+            }],
+            params: vec![R, R],
+            nodes: vec![node(Op::Lt, 2), node(Op::Lt, 4)],
+            args: values(&[0, 1, 1, 0]),
+            routes: vec![end(0, 0, 2)],
+            bound: vec![],
+            outs: values(&[2, 3]),
+        };
+        let t = Tape::new(parts).unwrap();
+        assert_eq!(
+            t.compact_with(only(Rule::ShareNodes))
+                .as_parts()
+                .nodes
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn does_not_share_across_blocks() {
+        // `case ; (gt0 ⊕ gt0) ; merge` computes `gt0` in two blocks
+        let t = built_one("same_after_case");
+        let shared = t.compact_with(only(Rule::ShareNodes));
+        assert_eq!(shared.as_parts().nodes.len(), 2);
+    }
+
+    #[test]
+    fn leaves_no_equal_nodes() {
+        assert_postcondition(Rule::ShareNodes);
+    }
+}
+
+/// `ShareRoutes`: keep one route per kind, binders and values in a block.
+mod share_routes {
+    use super::*;
+
+    #[test]
+    fn keeps_one_route_per_kind_binders_and_values() {
+        let t = Tape::new(same_branches(false)).unwrap();
+        // R ⊗ B → R
+        // block b0, entry 0: R ⊗ B
+        //   in v0: R, v1: B
+        //   r0  end 0 (v0)
+        //   r1  split v1 ? r0 : r0
+        assert_tape(
+            &pass(&t, only(Rule::ShareRoutes)),
+            &TapeParts {
+                cod: poly(&[&[R]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 2,
+                    nodes_end: 0,
+                    routes_end: 2,
+                }],
+                params: vec![R, B],
+                nodes: vec![],
+                args: vec![],
+                routes: vec![end(0, 0, 1), split(0, 1, 1, 0, 0)],
+                bound: vec![],
+                outs: values(&[0]),
+            },
+        );
+    }
+
+    #[test]
+    fn keeps_routes_whose_binders_differ() {
+        // `D ⊗ B → I`: two ends, one of which ticks `d`
+        let parts = TapeParts {
+            cod: poly(&[&[]]),
+            entries: vec![BlockId(0)],
+            blocks: vec![Block {
+                params_end: 2,
+                nodes_end: 1,
+                routes_end: 3,
+            }],
+            params: vec![D, B],
+            nodes: vec![node(Op::Tick, 1)],
+            args: values(&[0]),
+            routes: vec![end(1, 0, 0), end(1, 0, 0), split(1, 0, 1, 0, 1)],
+            bound: vec![NodeId(0)],
+            outs: vec![],
+        };
+        let t = Tape::new(parts).unwrap();
+        assert_eq!(
+            t.compact_with(only(Rule::ShareRoutes))
+                .as_parts()
+                .routes
+                .len(),
+            3
+        );
+    }
+
+    #[test]
+    fn leaves_no_equal_routes() {
+        assert_postcondition(Rule::ShareRoutes);
+    }
+}
+
+/// `ShareBlocks`: keep one block per parameters, nodes and routes.
+mod share_blocks {
+    use super::*;
+
+    #[test]
+    fn keeps_one_block_per_structure() {
+        // the two entries of `merge` are equal, and then the two copies of
+        // `gt0` that jump to them
+        let t = built_one("same_after_case");
+        // R ⊗ B → B
+        // block b0: B
+        //   in v0: B
+        //   r0  end 0 (v0)
+        // block b1: R
+        //   in v0: R
+        //   n0  v1 = gt0(v0)
+        //   r1  jump b0 (v1)
+        // block b2, entry 0: R ⊗ B
+        //   in v0: R, v1: B
+        //   r2  jump b1 (v0)
+        //   r3  jump b1 (v0)
+        //   r4  split v1 ? r2 : r3
+        assert_tape(
+            &pass(&t, only(Rule::ShareBlocks)),
+            &TapeParts {
+                cod: poly(&[&[B]]),
+                entries: vec![BlockId(2)],
+                blocks: vec![
+                    Block {
+                        params_end: 1,
+                        nodes_end: 0,
+                        routes_end: 1,
+                    },
+                    Block {
+                        params_end: 2,
+                        nodes_end: 1,
+                        routes_end: 2,
+                    },
+                    Block {
+                        params_end: 4,
+                        nodes_end: 1,
+                        routes_end: 5,
+                    },
+                ],
+                params: vec![B, R, R, B],
+                nodes: vec![node(Op::Gt0, 1)],
+                args: values(&[0]),
+                routes: vec![
+                    end(0, 0, 1),
+                    jump(0, 0, 2),
+                    jump(0, 1, 3),
+                    jump(0, 1, 4),
+                    split(0, 4, 1, 2, 3),
+                ],
+                bound: vec![],
+                outs: values(&[0, 1, 0, 0]),
+            },
+        );
+    }
+
+    #[test]
+    fn shares_equal_entry_blocks() {
+        // `merge : R ⊕ B ⊕ R ⊕ B → R ⊕ B`: entries 0 and 2 are equal, and so
+        // are entries 1 and 3
+        let t = built_one("merge");
+        // R ⊕ B ⊕ R ⊕ B → R ⊕ B
+        // block b0, entries 0, 2: R
+        //   in v0: R
+        //   r0  end 0 (v0)
+        // block b1, entries 1, 3: B
+        //   in v0: B
+        //   r1  end 1 (v0)
+        assert_tape(
+            &pass(&t, only(Rule::ShareBlocks)),
+            &TapeParts {
+                cod: poly(&[&[R], &[B]]),
+                entries: vec![BlockId(0), BlockId(1), BlockId(0), BlockId(1)],
+                blocks: vec![
+                    Block {
+                        params_end: 1,
+                        nodes_end: 0,
+                        routes_end: 1,
+                    },
+                    Block {
+                        params_end: 2,
+                        nodes_end: 0,
+                        routes_end: 2,
+                    },
+                ],
+                params: vec![R, B],
+                nodes: vec![],
+                args: vec![],
+                routes: vec![end(0, 0, 1), end(0, 1, 2)],
+                bound: vec![],
+                outs: values(&[0, 0]),
+            },
+        );
+    }
+
+    #[test]
+    fn leaves_no_equal_blocks() {
+        assert_postcondition(Rule::ShareBlocks);
+    }
+}
+
+/// `CollapseSplits`: replace a split whose children are one route by that
+/// route, unless it binds a draw that route may read.
+mod collapse_splits {
+    use super::*;
+
+    #[test]
+    fn replaces_a_split_by_its_only_child() {
+        let t = Tape::new(split_into_one_route()).unwrap();
+        // R ⊗ B → R
+        // block b0, entry 0: R ⊗ B
+        //   in v0: R, v1: B
+        //   r0  end 0 (v0)
+        assert_tape(
+            &pass(&t, only(Rule::CollapseSplits)),
+            &TapeParts {
+                cod: poly(&[&[R]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 2,
+                    nodes_end: 0,
+                    routes_end: 1,
+                }],
+                params: vec![R, B],
+                nodes: vec![],
+                args: vec![],
+                routes: vec![end(0, 0, 1)],
+                bound: vec![],
+                outs: values(&[0]),
+            },
+        );
+    }
+
+    #[test]
+    fn needs_the_children_shared() {
+        // without sharing routes, the children of the split are two routes
+        let t = Tape::new(same_branches(false)).unwrap();
+        assert_eq!(t.compact_step(only(Rule::CollapseSplits)), None);
+        let rules = only(Rule::ShareRoutes).with(Rule::CollapseSplits);
+        assert_eq!(t.compact_with(rules).as_parts().routes.len(), 1);
+    }
+
+    #[test]
+    fn keeps_a_split_that_binds_a_draw() {
+        let t = Tape::new(same_branches(true)).unwrap();
+        let rules = only(Rule::ShareRoutes).with(Rule::CollapseSplits);
+        // R ⊗ D → R
+        // block b0, entry 0: R ⊗ D
+        //   in v0: R, v1: D
+        //   n0  v2 = sample(v1)
+        //   r0  end 0 (v0)
+        //   r1  bind n0; split v2 ? r0 : r0
+        assert_tape(
+            &t.compact_with(rules),
+            &TapeParts {
+                cod: poly(&[&[R]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 2,
+                    nodes_end: 1,
+                    routes_end: 2,
+                }],
+                params: vec![R, D],
+                nodes: vec![node(Op::Sample, 1)],
+                args: values(&[1]),
+                routes: vec![end(0, 0, 1), split(1, 1, 2, 0, 0)],
+                bound: vec![NodeId(0)],
+                outs: values(&[0]),
+            },
+        );
+    }
+
+    #[test]
+    fn keeps_a_split_whose_child_reads_its_draw() {
+        // `D ⊗ B → B`: a split on `c` draws the sample its only child ends
+        // with
+        let parts = TapeParts {
+            cod: poly(&[&[B]]),
+            entries: vec![BlockId(0)],
+            blocks: vec![Block {
+                params_end: 2,
+                nodes_end: 1,
+                routes_end: 2,
+            }],
+            params: vec![D, B],
+            nodes: vec![node(Op::Sample, 1)],
+            args: values(&[0]),
+            routes: vec![end(0, 0, 1), split(1, 1, 1, 0, 0)],
+            bound: vec![NodeId(0)],
+            outs: values(&[2]),
+        };
+        let t = Tape::new(parts).unwrap();
+        let rules = only(Rule::PruneNodes).with(Rule::CollapseSplits);
+        assert_eq!(t.compact_step(rules), None);
+    }
+
+    #[test]
+    fn drops_a_split_and_the_draw_only_its_condition_reads() {
+        let t = Tape::new(same_branches(true)).unwrap();
+        let rules = only(Rule::PruneNodes)
+            .with(Rule::ShareRoutes)
+            .with(Rule::CollapseSplits);
+        // R ⊗ D → R
+        // block b0, entry 0: R ⊗ D
+        //   in v0: R, v1: D
+        //   r0  end 0 (v0)
+        assert_tape(
+            &t.compact_with(rules),
+            &TapeParts {
+                cod: poly(&[&[R]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 2,
+                    nodes_end: 0,
+                    routes_end: 1,
+                }],
+                params: vec![R, D],
+                nodes: vec![],
+                args: vec![],
+                routes: vec![end(0, 0, 1)],
+                bound: vec![],
+                outs: values(&[0]),
+            },
+        );
+    }
+
+    #[test]
+    fn drops_a_draw_only_collapsed_splits_read() {
+        // once the routes are shared, the inner split goes, and nothing
+        // reads the sample any more
+        let t = Tape::new(guarded_by_unused_sample()).unwrap();
+        let rules = only(Rule::PruneNodes)
+            .with(Rule::ShareRoutes)
+            .with(Rule::CollapseSplits);
+        let once = t.compact_step(rules).unwrap();
+        // R ⊗ D ⊗ B → R
+        // block b0, entry 0: R ⊗ D ⊗ B
+        //   in v0: R, v1: D, v2: B
+        //   r0  end 0 (v0)
+        assert_tape(
+            &once,
+            &TapeParts {
+                cod: poly(&[&[R]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 3,
+                    nodes_end: 0,
+                    routes_end: 1,
+                }],
+                params: vec![R, D, B],
+                nodes: vec![],
+                args: vec![],
+                routes: vec![end(0, 0, 1)],
+                bound: vec![],
+                outs: values(&[0]),
+            },
+        );
+        assert_eq!(once.compact_step(rules), None);
+    }
+
+    #[test]
+    fn collapses_a_split_whose_draw_only_another_path_reads() {
+        // the end `r0` reads the draw, but no path through the split `r3`,
+        // which binds it too, does
+        let t = Tape::new(bound_on_two_paths()).unwrap();
+        let rules = only(Rule::PruneNodes)
+            .with(Rule::ShareRoutes)
+            .with(Rule::CollapseSplits);
+        // B ⊗ D → B
+        // block b0, entry 0: B ⊗ D
+        //   in v0: B, v1: D
+        //   n0  v2 = sample(v1)
+        //   r0  bind n0; end 0 (v2)
+        //   r1  end 0 (v0)
+        //   r2  split v0 ? r0 : r1
+        assert_tape(
+            &pass(&t, rules),
+            &TapeParts {
+                cod: poly(&[&[B]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 2,
+                    nodes_end: 1,
+                    routes_end: 3,
+                }],
+                params: vec![B, D],
+                nodes: vec![node(Op::Sample, 1)],
+                args: values(&[1]),
+                routes: vec![end(1, 0, 1), end(1, 0, 2), split(1, 2, 0, 0, 1)],
+                bound: vec![NodeId(0)],
+                outs: values(&[2, 0]),
+            },
+        );
+    }
+
+    #[test]
+    fn leaves_no_split_into_one_route() {
+        assert_postcondition(Rule::CollapseSplits);
+    }
+}
+
 /// What every pass keeps, over every selection of rules and every tape of
 /// the corpus.
 mod passes {
