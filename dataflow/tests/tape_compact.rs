@@ -1,0 +1,805 @@
+//! Tests for compaction: sets of rules, the canonical numbering, each rule
+//! on its own, the properties every pass keeps, `Tape::compact`, and the
+//! laws it turns into equalities.
+
+mod common;
+
+use common::*;
+use dataflow::tape::{Block, BlockId, NodeId, Rule, Rules, Tape, TapeParts, Value};
+
+/// Every selection of rules.
+fn selections() -> Vec<Rules> {
+    (0..1 << Rule::ALL.len()).map(rules_of_mask).collect()
+}
+
+/// `rule` alone.
+fn only(rule: Rule) -> Rules {
+    Rules::NONE.with(rule)
+}
+
+/// The tape after one pass of `rules` over `t`, or `t` itself if the pass
+/// changes nothing.
+fn pass(t: &Tape<Op>, rules: Rules) -> Tape<Op> {
+    t.compact_step(rules).unwrap_or_else(|| t.clone())
+}
+
+/// The size of `t`: its number of blocks, routes, nodes and parameters.
+fn size(t: &Tape<Op>) -> usize {
+    let p = t.as_parts();
+    p.blocks.len() + p.routes.len() + p.nodes.len() + p.params.len()
+}
+
+/// Asserts that the fixpoint of `rule` alone satisfies its postcondition on
+/// every tape of the corpus.
+fn assert_postcondition(rule: Rule) {
+    for (name, t) in corpus() {
+        let fixpoint = t.compact_with(only(rule));
+        props::postcondition(rule)(&fixpoint).unwrap_or_else(|e| panic!("{name}: {e}\n{fixpoint}"));
+    }
+}
+
+/// Sets of rules.
+mod rules {
+    use super::*;
+
+    #[test]
+    fn all_holds_every_rule() {
+        assert!(Rule::ALL.iter().all(|&r| Rules::ALL.contains(r)));
+    }
+
+    #[test]
+    fn none_holds_no_rule() {
+        assert!(Rule::ALL.iter().all(|&r| !Rules::NONE.contains(r)));
+    }
+
+    #[test]
+    fn default_is_all() {
+        assert_eq!(Rules::default(), Rules::ALL);
+    }
+
+    #[test]
+    fn with_adds_one_rule() {
+        let prune_blocks = Rules::NONE.with(Rule::PruneBlocks);
+        assert!(prune_blocks.contains(Rule::PruneBlocks));
+        assert!(!prune_blocks.contains(Rule::PruneNodes));
+        assert_eq!(prune_blocks.with(Rule::PruneBlocks), prune_blocks);
+    }
+
+    #[test]
+    fn without_removes_one_rule() {
+        let all_but_one = Rules::ALL.without(Rule::PruneNodes);
+        assert!(!all_but_one.contains(Rule::PruneNodes));
+        assert!(all_but_one.contains(Rule::PruneBlocks));
+        assert_eq!(all_but_one.with(Rule::PruneNodes), Rules::ALL);
+    }
+
+    #[test]
+    fn collects_from_rules() {
+        assert_eq!(Rule::ALL.into_iter().collect::<Rules>(), Rules::ALL);
+        assert_eq!(std::iter::empty().collect::<Rules>(), Rules::NONE);
+    }
+
+    #[test]
+    fn debug_lists_the_rules_in_the_set() {
+        assert_eq!(format!("{:?}", Rules::NONE), "{}");
+        assert_eq!(format!("{:?}", only(Rule::PruneNodes)), "{PruneNodes}");
+        let all = format!("{:?}", Rules::ALL);
+        assert!(all.starts_with("{PruneBlocks, PruneNodes"), "{all}");
+    }
+}
+
+/// The canonical numbering, which every pass writes, whatever its rules.
+mod numbering {
+    use super::*;
+
+    #[test]
+    fn blocks_come_after_the_blocks_they_jump_to() {
+        // b0 is stored first, but the entries come in order, each right
+        // after the blocks it jumps to
+        let parts = TapeParts {
+            entries: vec![BlockId(2), BlockId(1)],
+            ..joined()
+        };
+        let t = Tape::new(parts).unwrap();
+        // R ⊕ R → R ⊕ I
+        // block b0: R
+        //   in v0: R
+        //   n0  v1 = gt0(v0)
+        //   r0  end 0 (v0)
+        //   r1  end 1 ()
+        //   r2  split v1 ? r0 : r1
+        // block b1, entry 0: R
+        //   in v0: R
+        //   r3  jump b0 (v0)
+        // block b2, entry 1: R
+        //   in v0: R
+        //   n1  v1 = add(v0, v0)
+        //   r4  jump b0 (v1)
+        assert_tape(
+            &pass(&t, Rules::NONE),
+            &TapeParts {
+                cod: poly(&[&[R], &[]]),
+                entries: vec![BlockId(1), BlockId(2)],
+                blocks: vec![
+                    Block {
+                        params_end: 1,
+                        nodes_end: 1,
+                        routes_end: 3,
+                    },
+                    Block {
+                        params_end: 2,
+                        nodes_end: 1,
+                        routes_end: 4,
+                    },
+                    Block {
+                        params_end: 3,
+                        nodes_end: 2,
+                        routes_end: 5,
+                    },
+                ],
+                params: vec![R, R, R],
+                nodes: vec![node(Op::Gt0, 1), node(Op::Add, 3)],
+                args: values(&[0, 0, 0]),
+                routes: vec![
+                    end(0, 0, 1),
+                    end(0, 1, 1),
+                    split(0, 1, 1, 0, 1),
+                    jump(0, 0, 2),
+                    jump(0, 0, 3),
+                ],
+                bound: vec![],
+                outs: values(&[0, 0, 1]),
+            },
+        );
+    }
+
+    #[test]
+    fn routes_are_in_post_order_from_the_root() {
+        let t = Tape::new(program()).unwrap();
+        // R ⊗ R ⊗ R → R ⊗ R ⊗ B ⊗ B
+        // block b0, entry 0: R ⊗ R ⊗ R
+        //   in v0: R, v1: R, v2: R
+        //   n0  v3 = 1()
+        //   n1  v4 = add(v0, v3)
+        //   n2  v5 = eq(v4, v1)
+        //   n3  v6 = eq(v4, v2)
+        //   n4  v7 = or(v5, v6)
+        //   n5  v8 = false()
+        //   n6  v9 = 0()
+        //   n7  v10 = eq(v9, v1)
+        //   n8  v11 = eq(v9, v2)
+        //   n9  v12 = or(v10, v11)
+        //   n10 v13 = lt(v0, v1)
+        //   n11 v14 = lt(v0, v2)
+        //   n12 v15 = or(v13, v14)
+        //   r0  end 0 (v4, v3, v7, v8)
+        //   r1  end 0 (v4, v9, v7, v8)
+        //   r2  split v7 ? r0 : r1
+        //   r3  end 0 (v9, v3, v12, v8)
+        //   r4  end 0 (v9, v9, v12, v8)
+        //   r5  split v12 ? r3 : r4
+        //   r6  split v15 ? r2 : r5
+        assert_tape(
+            &pass(&t, Rules::NONE),
+            &TapeParts {
+                cod: poly(&[&[R, R, B, B]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 3,
+                    nodes_end: 13,
+                    routes_end: 7,
+                }],
+                params: vec![R, R, R],
+                nodes: vec![
+                    node(Op::Lit(1), 0),
+                    node(Op::Add, 2),
+                    node(Op::Eq, 4),
+                    node(Op::Eq, 6),
+                    node(Op::Or, 8),
+                    node(Op::False, 8),
+                    node(Op::Lit(0), 8),
+                    node(Op::Eq, 10),
+                    node(Op::Eq, 12),
+                    node(Op::Or, 14),
+                    node(Op::Lt, 16),
+                    node(Op::Lt, 18),
+                    node(Op::Or, 20),
+                ],
+                args: values(&[
+                    0, 3, 4, 1, 4, 2, 5, 6, 9, 1, 9, 2, 10, 11, 0, 1, 0, 2, 13, 14,
+                ]),
+                routes: vec![
+                    end(0, 0, 4),
+                    end(0, 0, 8),
+                    split(0, 8, 7, 0, 1),
+                    end(0, 0, 12),
+                    end(0, 0, 16),
+                    split(0, 16, 12, 3, 4),
+                    split(0, 16, 15, 2, 5),
+                ],
+                bound: vec![],
+                outs: values(&[4, 3, 7, 8, 4, 9, 7, 8, 9, 3, 12, 8, 9, 9, 12, 8]),
+            },
+        );
+    }
+
+    #[test]
+    fn nodes_are_in_the_order_routes_read_them() {
+        // the sample is read by the split below the root, which comes first
+        let t = Tape::new(sampled_guard()).unwrap();
+        // (R ⊗ D) ⊕ I → R ⊕ I
+        // block b0, entry 0: R ⊗ D
+        //   in v0: R, v1: D
+        //   n0  v2 = sample(v1)
+        //   n1  v3 = gt0(v0)
+        //   r0  end 0 (v0)
+        //   r1  end 1 ()
+        //   r2  bind n0; split v2 ? r0 : r1
+        //   r3  split v3 ? r2 : r1
+        // block b1, entry 1: I
+        //   in (none)
+        //   n2  v0 = 0()
+        //   r4  end 0 (v0)
+        assert_tape(
+            &pass(&t, Rules::NONE),
+            &TapeParts {
+                cod: poly(&[&[R], &[]]),
+                entries: vec![BlockId(0), BlockId(1)],
+                blocks: vec![
+                    Block {
+                        params_end: 2,
+                        nodes_end: 2,
+                        routes_end: 4,
+                    },
+                    Block {
+                        params_end: 2,
+                        nodes_end: 3,
+                        routes_end: 5,
+                    },
+                ],
+                params: vec![R, D],
+                nodes: vec![node(Op::Sample, 1), node(Op::Gt0, 2), node(Op::Lit(0), 2)],
+                args: values(&[1, 0]),
+                routes: vec![
+                    end(0, 0, 1),
+                    end(0, 1, 1),
+                    split(1, 1, 2, 0, 1),
+                    split(1, 1, 3, 2, 1),
+                    end(1, 0, 2),
+                ],
+                bound: vec![NodeId(0)],
+                outs: values(&[0, 0]),
+            },
+        );
+    }
+
+    #[test]
+    fn binders_are_sorted_by_node() {
+        let t = Tape::new(crossed_draws()).unwrap();
+        // D ⊗ D → B ⊗ B
+        // block b0, entry 0: D ⊗ D
+        //   in v0: D, v1: D
+        //   n0  v2 = sample(v1)
+        //   n1  v3 = sample(v0)
+        //   r0  bind n0, n1; end 0 (v2, v3)
+        assert_tape(
+            &pass(&t, Rules::NONE),
+            &TapeParts {
+                cod: poly(&[&[B, B]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 2,
+                    nodes_end: 2,
+                    routes_end: 1,
+                }],
+                params: vec![D, D],
+                nodes: vec![node(Op::Sample, 1), node(Op::Sample, 2)],
+                args: values(&[1, 0]),
+                routes: vec![end(2, 0, 2)],
+                bound: vec![NodeId(0), NodeId(1)],
+                outs: values(&[2, 3]),
+            },
+        );
+    }
+
+    #[test]
+    fn a_draw_only_bound_is_numbered_at_its_binder() {
+        // `D → R`: a tick of `d`, stored first, that the end binds but does
+        // not read
+        let parts = TapeParts {
+            cod: poly(&[&[R]]),
+            entries: vec![BlockId(0)],
+            blocks: vec![Block {
+                params_end: 1,
+                nodes_end: 2,
+                routes_end: 1,
+            }],
+            params: vec![D],
+            nodes: vec![node(Op::Tick, 1), node(Op::Lit(1), 1)],
+            args: values(&[0]),
+            routes: vec![end(1, 0, 1)],
+            bound: vec![NodeId(0)],
+            outs: values(&[1]),
+        };
+        let t = Tape::new(parts).unwrap();
+        // D → R
+        // block b0, entry 0: D
+        //   in v0: D
+        //   n0  v1 = 1()
+        //   n1  () = tick(v0)
+        //   r0  bind n1; end 0 (v1)
+        assert_tape(
+            &pass(&t, Rules::NONE),
+            &TapeParts {
+                cod: poly(&[&[R]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 1,
+                    nodes_end: 2,
+                    routes_end: 1,
+                }],
+                params: vec![D],
+                nodes: vec![node(Op::Lit(1), 0), node(Op::Tick, 1)],
+                args: values(&[0]),
+                routes: vec![end(1, 0, 1)],
+                bound: vec![NodeId(1)],
+                outs: values(&[1]),
+            },
+        );
+    }
+
+    #[test]
+    fn unreached_parts_come_last_in_storage_order() {
+        // `R → R`: a block no entry reaches, stored first, and a node no
+        // route reads, stored before the one the end reads
+        let parts = TapeParts {
+            cod: poly(&[&[R]]),
+            entries: vec![BlockId(1)],
+            blocks: vec![
+                Block {
+                    params_end: 1,
+                    nodes_end: 0,
+                    routes_end: 1,
+                },
+                Block {
+                    params_end: 2,
+                    nodes_end: 2,
+                    routes_end: 2,
+                },
+            ],
+            params: vec![R, R],
+            nodes: vec![node(Op::Lit(1), 0), node(Op::Add, 2)],
+            args: values(&[0, 0]),
+            routes: vec![end(0, 0, 1), end(0, 0, 2)],
+            bound: vec![],
+            outs: values(&[0, 2]),
+        };
+        let t = Tape::new(parts).unwrap();
+        // R → R
+        // block b0, entry 0: R
+        //   in v0: R
+        //   n0  v1 = add(v0, v0)
+        //   n1  v2 = 1()
+        //   r0  end 0 (v1)
+        // block b1: R
+        //   in v0: R
+        //   r1  end 0 (v0)
+        assert_tape(
+            &pass(&t, Rules::NONE),
+            &TapeParts {
+                cod: poly(&[&[R]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![
+                    Block {
+                        params_end: 1,
+                        nodes_end: 2,
+                        routes_end: 1,
+                    },
+                    Block {
+                        params_end: 2,
+                        nodes_end: 2,
+                        routes_end: 2,
+                    },
+                ],
+                params: vec![R, R],
+                nodes: vec![node(Op::Add, 2), node(Op::Lit(1), 2)],
+                args: values(&[0, 0]),
+                routes: vec![end(0, 0, 1), end(0, 0, 2)],
+                bound: vec![],
+                outs: values(&[1, 0]),
+            },
+        );
+    }
+
+    #[test]
+    fn a_canonical_tape_is_left_unchanged() {
+        for (name, t) in corpus() {
+            for rules in selections() {
+                let once = t.compact_step(rules).unwrap_or_else(|| t.clone());
+                assert_eq!(
+                    once.compact_step(Rules::NONE),
+                    None,
+                    "{name}, {rules:?}\n{once}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn does_not_depend_on_storage_order() {
+        // independent nodes, routes and blocks stored in reverse order, and
+        // in their order reversed twice over
+        let picks: [fn(usize) -> usize; 2] = [|n| n - 1, |n| n / 2];
+        for (name, t) in corpus() {
+            let expected = t.compact();
+            for (k, pick) in picks.iter().enumerate() {
+                let reordered = Tape::new(reorder(t.as_parts(), pick)).unwrap();
+                assert_same_meaning(&t, &reordered);
+                assert_eq!(
+                    reordered.compact(),
+                    expected,
+                    "{name}, order {k}\n{reordered}"
+                );
+            }
+        }
+    }
+}
+
+/// `PruneBlocks`: drop the blocks that no entry reaches.
+mod prune_blocks {
+    use super::*;
+
+    #[test]
+    fn drops_blocks_no_entry_reaches() {
+        // `inl ; merge`: no entry reaches the second entry block of `merge`
+        let t = built_one("inl_then_merge");
+        // R → R
+        // block b0: R
+        //   in v0: R
+        //   r0  end 0 (v0)
+        // block b1, entry 0: R
+        //   in v0: R
+        //   r1  jump b0 (v0)
+        // block b2: R
+        //   in v0: R
+        //   r2  end 0 (v0)
+        assert_tape(
+            &pass(&t, Rules::NONE),
+            &TapeParts {
+                cod: poly(&[&[R]]),
+                entries: vec![BlockId(1)],
+                blocks: vec![
+                    Block {
+                        params_end: 1,
+                        nodes_end: 0,
+                        routes_end: 1,
+                    },
+                    Block {
+                        params_end: 2,
+                        nodes_end: 0,
+                        routes_end: 2,
+                    },
+                    Block {
+                        params_end: 3,
+                        nodes_end: 0,
+                        routes_end: 3,
+                    },
+                ],
+                params: vec![R, R, R],
+                nodes: vec![],
+                args: vec![],
+                routes: vec![end(0, 0, 1), jump(0, 0, 2), end(0, 0, 3)],
+                bound: vec![],
+                outs: values(&[0, 0, 0]),
+            },
+        );
+        // R → R
+        // block b0: R
+        //   in v0: R
+        //   r0  end 0 (v0)
+        // block b1, entry 0: R
+        //   in v0: R
+        //   r1  jump b0 (v0)
+        assert_tape(
+            &pass(&t, only(Rule::PruneBlocks)),
+            &TapeParts {
+                cod: poly(&[&[R]]),
+                entries: vec![BlockId(1)],
+                blocks: vec![
+                    Block {
+                        params_end: 1,
+                        nodes_end: 0,
+                        routes_end: 1,
+                    },
+                    Block {
+                        params_end: 2,
+                        nodes_end: 0,
+                        routes_end: 2,
+                    },
+                ],
+                params: vec![R, R],
+                nodes: vec![],
+                args: vec![],
+                routes: vec![end(0, 0, 1), jump(0, 0, 2)],
+                bound: vec![],
+                outs: values(&[0, 0]),
+            },
+        );
+    }
+
+    #[test]
+    fn keeps_blocks_reached_through_jumps() {
+        let t = Tape::new(joined()).unwrap();
+        assert_eq!(t.compact_step(only(Rule::PruneBlocks)), None);
+    }
+
+    #[test]
+    fn leaves_every_block_reached() {
+        assert_postcondition(Rule::PruneBlocks);
+    }
+}
+
+/// `PruneNodes`: drop the nodes no route reads, and the binders of the draws
+/// among them.
+mod prune_nodes {
+    use super::*;
+
+    #[test]
+    fn drops_unread_nodes() {
+        let t = Tape::new(pruned()).unwrap();
+        // R ⊗ D → I ⊕ I
+        // block b0, entry 0: R ⊗ D
+        //   in v0: R, v1: D
+        //   n0  v2 = gt0(v0)
+        //   n1  v3 = sample(v1)
+        //   n2  () = tick(v1)
+        //   n3  v4 = 1()
+        //   n4  v5 = add(v4, v0)
+        //   r0  end 0 ()
+        //   r1  end 1 ()
+        //   r2  bind n1, n2; split v2 ? r0 : r1
+        assert_tape(
+            &pass(&t, Rules::NONE),
+            &TapeParts {
+                cod: poly(&[&[], &[]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 2,
+                    nodes_end: 5,
+                    routes_end: 3,
+                }],
+                params: vec![R, D],
+                nodes: vec![
+                    node(Op::Gt0, 1),
+                    node(Op::Sample, 2),
+                    node(Op::Tick, 3),
+                    node(Op::Lit(1), 3),
+                    node(Op::Add, 5),
+                ],
+                args: values(&[0, 1, 1, 4, 0]),
+                routes: vec![end(0, 0, 0), end(0, 1, 0), split(2, 0, 2, 0, 1)],
+                bound: vec![NodeId(1), NodeId(2)],
+                outs: vec![],
+            },
+        );
+        // R ⊗ D → I ⊕ I
+        // block b0, entry 0: R ⊗ D
+        //   in v0: R, v1: D
+        //   n0  v2 = gt0(v0)
+        //   r0  end 0 ()
+        //   r1  end 1 ()
+        //   r2  split v2 ? r0 : r1
+        assert_tape(
+            &pass(&t, only(Rule::PruneNodes)),
+            &TapeParts {
+                cod: poly(&[&[], &[]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 2,
+                    nodes_end: 1,
+                    routes_end: 3,
+                }],
+                params: vec![R, D],
+                nodes: vec![node(Op::Gt0, 1)],
+                args: values(&[0]),
+                routes: vec![end(0, 0, 0), end(0, 1, 0), split(0, 0, 2, 0, 1)],
+                bound: vec![],
+                outs: vec![],
+            },
+        );
+    }
+
+    #[test]
+    fn keeps_nodes_read_through_other_nodes() {
+        let t = Tape::new(program()).unwrap();
+        let pruned = t.compact_with(only(Rule::PruneNodes));
+        assert_eq!(pruned.as_parts().nodes.len(), t.as_parts().nodes.len());
+    }
+
+    #[test]
+    fn keeps_draws_that_routes_read() {
+        let t = Tape::new(two_samples()).unwrap();
+        let pruned = t.compact_with(only(Rule::PruneNodes));
+        assert_eq!(pruned, t.compact_with(Rules::NONE));
+    }
+
+    #[test]
+    fn drops_binders_off_the_paths_that_read_the_draw() {
+        // the end `r0` reads the draw, but no path through the split `r3`,
+        // which binds it too, does
+        let t = Tape::new(bound_on_two_paths()).unwrap();
+        // B ⊗ D → B
+        // block b0, entry 0: B ⊗ D
+        //   in v0: B, v1: D
+        //   n0  v2 = sample(v1)
+        //   r0  bind n0; end 0 (v2)
+        //   r1  end 0 (v0)
+        //   r2  end 0 (v0)
+        //   r3  split v0 ? r1 : r2
+        //   r4  split v0 ? r0 : r3
+        assert_tape(
+            &pass(&t, only(Rule::PruneNodes)),
+            &TapeParts {
+                cod: poly(&[&[B]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 2,
+                    nodes_end: 1,
+                    routes_end: 5,
+                }],
+                params: vec![B, D],
+                nodes: vec![node(Op::Sample, 1)],
+                args: values(&[1]),
+                routes: vec![
+                    end(1, 0, 1),
+                    end(1, 0, 2),
+                    end(1, 0, 3),
+                    split(1, 3, 0, 1, 2),
+                    split(1, 3, 0, 0, 3),
+                ],
+                bound: vec![NodeId(0)],
+                outs: values(&[2, 0, 0]),
+            },
+        );
+    }
+
+    #[test]
+    fn leaves_every_node_read_and_every_binder_needed() {
+        assert_postcondition(Rule::PruneNodes);
+    }
+}
+
+/// What every pass keeps, over every selection of rules and every tape of
+/// the corpus.
+mod passes {
+    use super::*;
+
+    /// Applies `check` to the output of one pass and of the fixpoint of
+    /// every selection of rules on every tape of the corpus.
+    fn for_every_pass(check: impl Fn(&Tape<Op>, &Tape<Op>) -> Result<(), String>) {
+        for (name, t) in corpus() {
+            for rules in selections() {
+                let once = t.compact_step(rules).unwrap_or_else(|| t.clone());
+                let fixpoint = t.compact_with(rules);
+                for (what, out) in [("one pass", once), ("fixpoint", fixpoint)] {
+                    check(&t, &out)
+                        .unwrap_or_else(|e| panic!("{name}, {what} of {rules:?}: {e}\n{t}\n{out}"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keep_well_formedness() {
+        for_every_pass(|_, out| Tape::new(out.as_parts().clone()).map(|_| ()));
+    }
+
+    #[test]
+    fn keep_meaning() {
+        for_every_pass(|t, out| {
+            assert_same_meaning(t, out);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn grow_no_array_but_outs() {
+        for_every_pass(|t, out| {
+            match sizes(out)
+                .into_iter()
+                .zip(sizes(t))
+                .position(|(a, b)| a > b)
+            {
+                Some(k) => Err(format!("array {k} grows")),
+                None => Ok(()),
+            }
+        });
+    }
+
+    #[test]
+    fn reach_their_fixpoint() {
+        for (name, t) in corpus() {
+            for rules in selections() {
+                let fixpoint = t.compact_with(rules);
+                assert_eq!(fixpoint.compact_step(rules), None, "{name}, {rules:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn reach_it_in_one_pass_without_inline() {
+        for (name, t) in corpus() {
+            for rules in selections() {
+                let once = t.compact_step(rules).unwrap_or_else(|| t.clone());
+                assert_eq!(once.compact_step(rules), None, "{name}, {rules:?}\n{once}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_corpus_exercises_every_rule() {
+        for &rule in &Rule::ALL {
+            let changes = corpus().into_iter().any(|(_, t)| {
+                let renumbered = t.compact_with(Rules::NONE);
+                renumbered.compact_step(only(rule)).is_some()
+            });
+            assert!(changes, "no tape of the corpus changes under {rule:?}");
+        }
+    }
+}
+
+/// `Tape::compact`.
+mod compact {
+    use super::*;
+
+    #[test]
+    fn keeps_a_deep_diagram() {
+        // a block with a diagram 100,000 nodes deep
+        let n = 100_000u32;
+        let deep = TapeParts {
+            cod: poly(&[&[B]]),
+            entries: vec![BlockId(0)],
+            blocks: vec![Block {
+                params_end: 1,
+                nodes_end: n,
+                routes_end: 1,
+            }],
+            params: vec![B],
+            nodes: (1..=n).map(|k| node(Op::Not, k)).collect(),
+            args: (0..n).map(Value).collect(),
+            routes: vec![end(0, 0, 1)],
+            bound: vec![],
+            outs: vec![Value(n)],
+        };
+        let deep = Tape::new(deep).unwrap();
+        assert_eq!(deep.compact_step(Rules::ALL), None);
+    }
+
+    #[test]
+    fn keeps_a_long_block_with_a_late_draw() {
+        // 100,000 values depend on a draw made after 50,000 nodes
+        let late = Tape::new(late_draw(50_000)).unwrap();
+        assert_eq!(late.compact_step(Rules::ALL), None);
+    }
+
+    #[test]
+    fn is_idempotent() {
+        for (name, t) in corpus() {
+            let compacted = t.compact();
+            assert_eq!(compacted.compact(), compacted, "{name}");
+        }
+    }
+
+    #[test]
+    fn makes_a_bounded_number_of_passes() {
+        for (name, t) in corpus() {
+            let mut passes = 0;
+            let mut tape = t.clone();
+            while let Some(next) = tape.compact_step(Rules::ALL) {
+                tape = next;
+                passes += 1;
+            }
+            assert!(passes <= size(&t) + 2, "{name}: {passes} passes");
+        }
+    }
+}

@@ -247,10 +247,50 @@
 //! typed, imported tapes were checked when they were made, and every jump
 //! goes to a block already emitted. So the translation does not run the
 //! check of [`Tape::new`] again, except in debug builds.
+//!
+//! # Compaction
+//!
+//! [`Tape::compact`] rewrites a tape into one with the same meaning and no
+//! more nodes, routes or blocks, by applying [`Rule`]s until they change
+//! nothing. [`Tape::compact_with`] does the same with a selection of rules,
+//! a [`Rules`] set, and [`Tape::compact_step`] makes a single pass, so that
+//! selections can be applied in turn. The rules are:
+//!
+//! | rule | drops |
+//! |---|---|
+//! | [`PruneBlocks`](Rule::PruneBlocks) | the blocks that no entry reaches |
+//! | [`PruneNodes`](Rule::PruneNodes) | the nodes no route reads, directly or through other nodes, and the binders of the draws among them |
+//!
+//! Dropping a draw that nothing reads keeps the meaning because operations
+//! are total.
+//!
+//! Every pass writes its output in the **canonical numbering**, whatever its
+//! rules:
+//!
+//! - blocks in depth-first post-order from the entries, in order: a block
+//!   comes right after the blocks it jumps to, which are visited in the
+//!   order of the routes that jump to them;
+//! - in each block, routes in depth-first post-order from the root, with
+//!   `hi` before `lo`, so that the root is last;
+//! - nodes in the order they are first read: by the values of an end, in
+//!   order, or by the condition of a split, after its children, and by a
+//!   node, after the nodes it reads. A draw that is only bound is numbered
+//!   at the route that binds it;
+//! - the binders of each route, sorted by node.
+//!
+//! What no traversal reaches, when it is kept, comes after the rest, in
+//! storage order: blocks after the blocks the entries reach, and nodes after
+//! the nodes the routes read. With both rules, the numbering depends only
+//! on the structure of the tape, not on its storage order: two tapes that
+//! differ only in storage order compact to the same arrays. Every pass
+//! leaves a canonically numbered tape unchanged, unless one of its rules
+//! drops something, so a pass with no rule ([`Rules::NONE`]) changes a tape
+//! only to renumber it.
 
 mod bits;
 mod build;
 mod check;
+mod compact;
 mod display;
 mod ids;
 mod layout;
@@ -261,6 +301,7 @@ mod view;
 mod write;
 
 pub use build::{Builder, Draft};
+pub use compact::{Rule, Rules};
 pub use ids::{BlockId, InputId, NodeId, OutputId, RouteId, Value};
 pub use layout::{Block, Tape, TapeParts};
 pub use node::{Node, Operation};

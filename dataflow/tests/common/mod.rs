@@ -10,6 +10,7 @@ use dataflow::tape::{
     Target, Value,
 };
 use dataflow::tape::{Builder, Draft};
+use dataflow::tape::{Rule, Rules};
 use std::fmt;
 
 mod eval;
@@ -667,6 +668,98 @@ pub fn reached_at_two_depths() -> TapeParts<Op> {
     }
 }
 
+/// `R ⊗ D → I ⊕ I`, testing `gt0(x)`, with nodes that no route reads:
+///
+/// ```text
+/// n0  v2 = 1()           read by n3 only
+/// n1  v3 = gt0(v0)
+/// n2  v4 = sample(v1)    bound at the root, never read
+/// n3  v5 = add(v2, v0)   read by nothing
+/// n4  () = tick(v1)      bound at the root
+/// r0  end 0 ()
+/// r1  end 1 ()
+/// r2  bind n2, n4; split v3 ? r0 : r1
+/// ```
+pub fn pruned() -> TapeParts<Op> {
+    TapeParts {
+        cod: poly(&[&[], &[]]),
+        entries: vec![BlockId(0)],
+        blocks: vec![Block {
+            params_end: 2,
+            nodes_end: 5,
+            routes_end: 3,
+        }],
+        params: vec![R, D],
+        nodes: vec![
+            node(Op::Lit(1), 0),
+            node(Op::Gt0, 1),
+            node(Op::Sample, 2),
+            node(Op::Add, 4),
+            node(Op::Tick, 5),
+        ],
+        args: values(&[0, 1, 2, 0, 1]),
+        routes: vec![end(0, 0, 0), end(0, 1, 0), split(2, 0, 3, 0, 1)],
+        bound: vec![NodeId(2), NodeId(4)],
+        outs: vec![],
+    }
+}
+
+/// `D ⊗ D → B ⊗ B`: one sample of each distribution, both bound at the
+/// root, which outputs them crossed.
+pub fn crossed_draws() -> TapeParts<Op> {
+    TapeParts {
+        cod: poly(&[&[B, B]]),
+        entries: vec![BlockId(0)],
+        blocks: vec![Block {
+            params_end: 2,
+            nodes_end: 2,
+            routes_end: 1,
+        }],
+        params: vec![D, D],
+        nodes: vec![node(Op::Sample, 1), node(Op::Sample, 2)],
+        args: values(&[0, 1]),
+        routes: vec![end(2, 0, 2)],
+        bound: vec![NodeId(0), NodeId(1)],
+        outs: values(&[3, 2]),
+    }
+}
+
+/// `B ⊗ D → B`, which binds one draw on two paths: on one it returns the
+/// draw, on the other a split binds it and goes to one of two equal routes
+/// that do not read it:
+///
+/// ```text
+/// n0  v2 = sample(v1)
+/// r0  bind n0; end 0 (v2)
+/// r1  end 0 (v0)
+/// r2  end 0 (v0)
+/// r3  bind n0; split v0 ? r1 : r2
+/// r4  split v0 ? r0 : r3
+/// ```
+pub fn bound_on_two_paths() -> TapeParts<Op> {
+    TapeParts {
+        cod: poly(&[&[B]]),
+        entries: vec![BlockId(0)],
+        blocks: vec![Block {
+            params_end: 2,
+            nodes_end: 1,
+            routes_end: 5,
+        }],
+        params: vec![B, D],
+        nodes: vec![node(Op::Sample, 1)],
+        args: values(&[1]),
+        routes: vec![
+            end(1, 0, 1),
+            end(1, 0, 2),
+            end(1, 0, 3),
+            split(2, 3, 0, 1, 2),
+            split(2, 3, 0, 0, 3),
+        ],
+        bound: vec![NodeId(0), NodeId(0)],
+        outs: values(&[2, 0, 0]),
+    }
+}
+
 /// The tapes written by hand, by name.
 pub fn fixtures() -> Vec<(&'static str, TapeParts<Op>)> {
     vec![
@@ -686,6 +779,9 @@ pub fn fixtures() -> Vec<(&'static str, TapeParts<Op>)> {
         ("bound_on_both_branches", bound_on_both_branches()),
         ("reached_at_two_depths", reached_at_two_depths()),
         ("late_draw", late_draw(2)),
+        ("pruned", pruned()),
+        ("crossed_draws", crossed_draws()),
+        ("bound_on_two_paths", bound_on_two_paths()),
     ]
 }
 
@@ -823,4 +919,180 @@ pub fn corpus() -> Vec<(&'static str, Tape<Op>)> {
         .collect();
     tapes.extend(built());
     tapes
+}
+
+/// The rules of [`Rule::ALL`] whose positions are the bits set in `mask`.
+pub fn rules_of_mask(mask: usize) -> Rules {
+    Rule::ALL
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| mask & (1 << k) != 0)
+        .map(|(_, &rule)| rule)
+        .collect()
+}
+
+/// The sizes of the arrays of `t` that no rule of compaction grows: all but
+/// `outs`, which forwarding through a block that copies values may
+/// lengthen.
+pub fn sizes(t: &Tape<Op>) -> [usize; 6] {
+    let p = t.as_parts();
+    [
+        p.blocks.len(),
+        p.params.len(),
+        p.nodes.len(),
+        p.args.len(),
+        p.routes.len(),
+        p.bound.len(),
+    ]
+}
+
+/// An order of `0..n` where `k` comes after every item of `deps(k)`: at each
+/// step, of the `m` items whose dependencies are placed, the one at position
+/// `pick(m)`.
+fn topological(
+    n: usize,
+    deps: impl Fn(usize) -> Vec<usize>,
+    pick: &mut impl FnMut(usize) -> usize,
+) -> Vec<usize> {
+    let deps: Vec<Vec<usize>> = (0..n).map(deps).collect();
+    let mut placed = vec![false; n];
+    let mut order = Vec::with_capacity(n);
+    while order.len() < n {
+        let ready: Vec<usize> = (0..n)
+            .filter(|&k| !placed[k] && deps[k].iter().all(|&d| placed[d]))
+            .collect();
+        let k = ready[pick(ready.len())];
+        placed[k] = true;
+        order.push(k);
+    }
+    order
+}
+
+/// `p` stored in another order: blocks, nodes and routes in the orders that
+/// `pick` chooses among those that keep every reference pointing backwards,
+/// as [`topological`] does. Binders stay sorted by node.
+pub fn reorder(p: &TapeParts<Op>, mut pick: impl FnMut(usize) -> usize) -> TapeParts<Op> {
+    let n_blocks = p.blocks.len();
+    let blocks = topological(
+        n_blocks,
+        |b| {
+            p.routes_of(BlockId(b as u32))
+                .filter_map(|r| match p.routes[r].target() {
+                    Some(Target::Block(c)) => Some(c.index()),
+                    _ => None,
+                })
+                .collect()
+        },
+        &mut pick,
+    );
+    let mut block_of = vec![BlockId(0); n_blocks];
+    for (new, &old) in blocks.iter().enumerate() {
+        block_of[old] = BlockId(new as u32);
+    }
+    let mut out = TapeParts {
+        cod: p.cod.clone(),
+        entries: p.entries.iter().map(|b| block_of[b.index()]).collect(),
+        blocks: vec![],
+        params: vec![],
+        nodes: vec![],
+        args: vec![],
+        routes: vec![],
+        bound: vec![],
+        outs: vec![],
+    };
+    for &b in &blocks {
+        let b = BlockId(b as u32);
+        let params = p.params_of(b);
+        let nodes = p.nodes_of(b);
+        let routes = p.routes_of(b);
+        let n_params = params.len() as u32;
+        // The local node of each value past the parameters.
+        let mut producer = vec![];
+        for (k, n) in p.nodes[nodes.clone()].iter().enumerate() {
+            producer.extend(std::iter::repeat_n(k, n.n_outs as usize));
+        }
+        let first = |k: usize| n_params as usize + producer.iter().take_while(|&&j| j < k).count();
+        let reads = |k: usize| -> Vec<usize> {
+            p.args[p.args_of(NodeId((nodes.start + k) as u32))]
+                .iter()
+                .filter_map(|v| v.0.checked_sub(n_params).map(|j| producer[j as usize]))
+                .collect()
+        };
+        let node_order = topological(nodes.len(), reads, &mut pick);
+        let route_order = topological(
+            routes.len(),
+            |r| match p.routes[routes.start + r].children() {
+                Some((hi, lo)) => vec![hi.index() - routes.start, lo.index() - routes.start],
+                None => vec![],
+            },
+            &mut pick,
+        );
+        let mut node_of = vec![NodeId(0); nodes.len()];
+        let mut value_of: Vec<Value> = (0..n_params).map(Value).collect();
+        value_of.resize(n_params as usize + producer.len(), Value(0));
+        let mut next = n_params;
+        for &k in &node_order {
+            let n_outs = p.nodes[nodes.start + k].n_outs;
+            for o in 0..n_outs {
+                value_of[first(k) + o as usize] = Value(next + o);
+            }
+            next += n_outs;
+        }
+        let base = out.nodes.len();
+        for (pos, &k) in node_order.iter().enumerate() {
+            node_of[k] = NodeId((base + pos) as u32);
+        }
+        out.params.extend_from_slice(&p.params[params]);
+        for &k in &node_order {
+            let old = NodeId((nodes.start + k) as u32);
+            out.args
+                .extend(p.args[p.args_of(old)].iter().map(|v| value_of[v.index()]));
+            let mut n = p.nodes[old.index()].clone();
+            n.args_end = out.args.len() as u32;
+            out.nodes.push(n);
+        }
+        let route_base = out.routes.len();
+        let mut route_of = vec![RouteId(0); routes.len()];
+        for (pos, &r) in route_order.iter().enumerate() {
+            route_of[r] = RouteId((route_base + pos) as u32);
+        }
+        for &r in &route_order {
+            let old = RouteId((routes.start + r) as u32);
+            let route = p.routes[old.index()];
+            let mut binds: Vec<NodeId> = p.bound[p.binds_of(old)]
+                .iter()
+                .map(|n| node_of[n.index() - nodes.start])
+                .collect();
+            binds.sort();
+            out.bound.extend(binds);
+            let kind = match route.kind {
+                RouteKind::Split { cond, hi, lo } => RouteKind::Split {
+                    cond: value_of[cond.index()],
+                    hi: route_of[hi.index() - routes.start],
+                    lo: route_of[lo.index() - routes.start],
+                },
+                RouteKind::End { target } => {
+                    out.outs
+                        .extend(p.outs[p.outs_of(old)].iter().map(|v| value_of[v.index()]));
+                    RouteKind::End {
+                        target: match target {
+                            Target::Block(c) => Target::Block(block_of[c.index()]),
+                            output => output,
+                        },
+                    }
+                }
+            };
+            out.routes.push(Route {
+                binds_end: out.bound.len() as u32,
+                outs_end: out.outs.len() as u32,
+                kind,
+            });
+        }
+        out.blocks.push(Block {
+            params_end: out.params.len() as u32,
+            nodes_end: out.nodes.len() as u32,
+            routes_end: out.routes.len() as u32,
+        });
+    }
+    out
 }

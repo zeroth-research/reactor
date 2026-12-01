@@ -71,6 +71,19 @@ impl<O: Operation> TapeWriter<O> {
         }
     }
 
+    /// Reserves room for as many parts as `like` has.
+    pub(super) fn reserve_for(&mut self, like: &TapeParts<O>) {
+        let p = &mut self.parts;
+        p.entries.reserve(like.entries.len());
+        p.blocks.reserve(like.blocks.len());
+        p.params.reserve(like.params.len());
+        p.nodes.reserve(like.nodes.len());
+        p.args.reserve(like.args.len());
+        p.routes.reserve(like.routes.len());
+        p.bound.reserve(like.bound.len());
+        p.outs.reserve(like.outs.len());
+    }
+
     /// The parts written so far: the blocks finished, and the entries.
     pub fn parts(&self) -> &TapeParts<O> {
         &self.parts
