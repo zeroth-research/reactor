@@ -15,6 +15,7 @@ use std::fmt;
 mod eval;
 pub use eval::*;
 pub mod props;
+pub mod random;
 
 /// The sorts of the tests: numbers, booleans, and distributions over
 /// booleans.
