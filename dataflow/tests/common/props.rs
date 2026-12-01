@@ -381,6 +381,26 @@ pub fn no_jump_to_a_block_that_passes_values_on(t: &Tape<Op>) -> Result<(), Stri
     Ok(())
 }
 
+/// Checks that no block of `t` but the entries has a single route jumping
+/// to it: the postcondition of [`Rule::Inline`].
+pub fn no_single_jump_to_a_block(t: &Tape<Op>) -> Result<(), String> {
+    let p = t.as_parts();
+    let entry = entries(p);
+    let mut preds = vec![0; p.blocks.len()];
+    for b in 0..p.blocks.len() {
+        for c in jumps(p, b) {
+            preds[c] += 1;
+        }
+    }
+    match (0..p.blocks.len()).find(|&b| !entry[b] && preds[b] == 1) {
+        Some(b) => Err(format!(
+            "{} has a single route jumping to it",
+            BlockId(b as u32)
+        )),
+        None => Ok(()),
+    }
+}
+
 /// The postcondition of `rule`: what holds of a tape that `rule` leaves
 /// unchanged.
 pub fn postcondition(rule: Rule) -> fn(&Tape<Op>) -> Result<(), String> {
@@ -397,6 +417,7 @@ pub fn postcondition(rule: Rule) -> fn(&Tape<Op>) -> Result<(), String> {
         Rule::CollapseSplits => no_split_into_one_route,
         Rule::DropParams => every_parameter_read,
         Rule::Forward => no_jump_to_a_block_that_passes_values_on,
+        Rule::Inline => no_single_jump_to_a_block,
     }
 }
 

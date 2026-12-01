@@ -266,14 +266,16 @@
 //! | [`CollapseSplits`](Rule::CollapseSplits) | replace a split whose children are one route by that route, unless it binds a draw (with `PruneNodes`, a draw its child reads) |
 //! | [`DropParams`](Rule::DropParams) | drop the parameters a block reads nowhere, and the values jumps carry for them, except on entry blocks |
 //! | [`Forward`](Rule::Forward) | send a jump to a block with no node and a single end where that end goes, and drop the block, except entry blocks |
+//! | [`Inline`](Rule::Inline) | splice a block that a single route jumps to into the block of that route, except entry blocks |
 //!
 //! Dropping a draw that nothing reads keeps the meaning because operations
-//! are total. Draws are never shared: two draws of one distribution are two
-//! independent samples. A split that binds a draw is kept even when both
-//! its children are one route, if that route may read the draw. With
-//! pruning, a route keeps only the binders of draws that it or a route
-//! below it reads, so a split whose condition is the only reader of a draw
-//! goes with the draw.
+//! are total, and so does inlining, which computes the nodes of the
+//! spliced block on every path of its new block. Draws are never shared:
+//! two draws of one distribution are two independent samples. A split
+//! that binds a draw is kept even when both its children are one route,
+//! if that route may read the draw. With pruning, a route keeps only the
+//! binders of draws that it or a route below it reads, so a split whose
+//! condition is the only reader of a draw goes with the draw.
 //!
 //! The parameters of an entry block are a summand of the domain, so they
 //! stay even when nothing reads them, and an entry block stays even when it
@@ -291,6 +293,18 @@
 //! rewrite that they lead to, including chains of blocks to forward. For
 //! instance, `case ; (f ⊕ f) ; merge` becomes, with every rule, a block that
 //! jumps to a single copy of `f`, ignoring the boolean.
+//!
+//! Inlining is the exception: it counts the routes that jump to each block
+//! before the other rules run, so they may leave a block that a single
+//! route jumps to, for a later pass. It also competes with sharing: in
+//! `((f ; s) ⊕ (g ; s)) ; merge`, each copy of `s` has a single route that
+//! jumps to it, and could be spliced, or the two could be shared. So
+//! [`Tape::compact`] shares first: it runs passes without inlining until
+//! they change nothing, then a pass with every rule, and so on, so that
+//! inlining only takes blocks equal to no other. That tape then compacts
+//! to the same tape as `(f ⊕ g) ; merge ; s`. A chain of blocks, each
+//! jumped to by the one before only, as in `f ; g ; h`, becomes a single
+//! block.
 //!
 //! Every pass writes its output in the **canonical numbering**, whatever its
 //! rules:
@@ -314,6 +328,20 @@
 //! Every pass leaves a canonically numbered tape unchanged unless one of
 //! its rules rewrites something, so a pass with no rule ([`Rules::NONE`])
 //! changes a tape only to renumber it.
+//!
+//! So compaction terminates. Each rule that rewrites something removes a
+//! block, a route, a node or a parameter, and adds none: pruning removes
+//! what it prunes, sharing the copies, collapsing the split, and dropping
+//! parameters the parameters. Forwarding removes the block it takes, with
+//! its parameters and its single route, and retargets the jumps to it.
+//! Inlining removes the block it takes, with its parameters, and the route
+//! that jumped to it, whose place the root of the block takes. Only the
+//! values that ends carry may grow. So the **size** of a
+//! tape, its number of blocks, routes, nodes and parameters, decreases with
+//! every pass that changes a canonically numbered tape.
+//! [`Tape::compact_with`] makes at most two passes more than the size of
+//! its input, and [`Tape::compact`] at most one pass with every rule more
+//! than that size. Debug builds check that the size decreases.
 
 mod bits;
 mod build;

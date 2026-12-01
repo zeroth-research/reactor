@@ -1459,6 +1459,201 @@ mod forward {
     }
 }
 
+/// `Inline`: splice a block that a single route jumps to into the block of
+/// that route, except entry blocks.
+mod inline {
+    use super::*;
+    use dataflow::tape::Builder;
+
+    #[test]
+    fn splices_a_block_one_route_jumps_to() {
+        let t = built_one("sequence");
+        // R → B
+        // block b0, entry 0: R
+        //   in v0: R
+        //   n0  v1 = gt0(v0)
+        //   n1  v2 = not(v1)
+        //   r0  end 0 (v2)
+        assert_tape(
+            &pass(&t, only(Rule::Inline)),
+            &TapeParts {
+                cod: poly(&[&[B]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 1,
+                    nodes_end: 2,
+                    routes_end: 1,
+                }],
+                params: vec![R],
+                nodes: vec![node(Op::Gt0, 1), node(Op::Not, 2)],
+                args: values(&[0, 1]),
+                routes: vec![end(0, 0, 1)],
+                bound: vec![],
+                outs: values(&[2]),
+            },
+        );
+    }
+
+    #[test]
+    fn takes_the_values_of_the_jump_as_parameters() {
+        let t = built_one("copy_then_add");
+        // R → R
+        // block b0, entry 0: R
+        //   in v0: R
+        //   n0  v1 = add(v0, v0)
+        //   r0  end 0 (v1)
+        assert_tape(
+            &pass(&t, only(Rule::Inline)),
+            &TapeParts {
+                cod: poly(&[&[R]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 1,
+                    nodes_end: 1,
+                    routes_end: 1,
+                }],
+                params: vec![R],
+                nodes: vec![node(Op::Add, 2)],
+                args: values(&[0, 0]),
+                routes: vec![end(0, 0, 1)],
+                bound: vec![],
+                outs: values(&[1]),
+            },
+        );
+    }
+
+    #[test]
+    fn binds_the_draws_of_the_spliced_root() {
+        // each `flip` is bound by the jump to the `case` on it, then by the
+        // split that the jump becomes
+        let t = built_one("tensor_of_branches");
+        // R → R ⊕ R ⊕ R ⊕ R
+        // block b0, entry 0: R
+        //   in v0: R
+        //   n0  v1 = flip()
+        //   n1  v2 = flip()
+        //   n2  v3 = gt0(v0)
+        //   r0  end 0 (v0)
+        //   r1  end 1 (v0)
+        //   r2  bind n0; split v1 ? r0 : r1
+        //   r3  end 2 (v0)
+        //   r4  end 3 (v0)
+        //   r5  bind n1; split v2 ? r3 : r4
+        //   r6  split v3 ? r2 : r5
+        assert_tape(
+            &pass(&t, only(Rule::Inline)),
+            &TapeParts {
+                cod: poly(&[&[R], &[R], &[R], &[R]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 1,
+                    nodes_end: 3,
+                    routes_end: 7,
+                }],
+                params: vec![R],
+                nodes: vec![node(Op::Flip, 0), node(Op::Flip, 0), node(Op::Gt0, 1)],
+                args: values(&[0]),
+                routes: vec![
+                    end(0, 0, 1),
+                    end(0, 1, 2),
+                    split(1, 2, 1, 0, 1),
+                    end(1, 2, 3),
+                    end(1, 3, 4),
+                    split(2, 4, 2, 3, 4),
+                    split(2, 4, 3, 2, 5),
+                ],
+                bound: vec![NodeId(0), NodeId(1)],
+                outs: values(&[0, 0, 0, 0]),
+            },
+        );
+    }
+
+    #[test]
+    fn keeps_a_block_two_routes_jump_to() {
+        // the block of `flip` is jumped to from both entries of `merge`
+        let t = built_one("case_then_merge");
+        // R → B
+        // block b0: I
+        //   in (none)
+        //   n0  v0 = flip()
+        //   r0  bind n0; end 0 (v0)
+        // block b1, entry 0: R
+        //   in v0: R
+        //   n1  v1 = gt0(v0)
+        //   r1  jump b0 ()
+        //   r2  jump b0 ()
+        //   r3  split v1 ? r1 : r2
+        assert_tape(
+            &pass(&t, only(Rule::Inline)),
+            &TapeParts {
+                cod: poly(&[&[B]]),
+                entries: vec![BlockId(1)],
+                blocks: vec![
+                    Block {
+                        params_end: 0,
+                        nodes_end: 1,
+                        routes_end: 1,
+                    },
+                    Block {
+                        params_end: 1,
+                        nodes_end: 2,
+                        routes_end: 4,
+                    },
+                ],
+                params: vec![R],
+                nodes: vec![node(Op::Flip, 0), node(Op::Gt0, 1)],
+                args: values(&[0]),
+                routes: vec![
+                    end(1, 0, 1),
+                    jump(1, 0, 1),
+                    jump(1, 0, 1),
+                    split(1, 1, 1, 1, 2),
+                ],
+                bound: vec![NodeId(0)],
+                outs: values(&[0]),
+            },
+        );
+    }
+
+    #[test]
+    fn keeps_entry_blocks() {
+        // b0 is an entry, so the jump to it stays though it is the only one
+        let t = Tape::new(jump_to_entry()).unwrap();
+        assert_eq!(t.compact_step(only(Rule::Inline)), None);
+    }
+
+    #[test]
+    fn splices_a_chain_in_one_pass() {
+        let mut b: Builder<Op> = Builder::new();
+        let not = b.lift(Op::Not);
+        let chain = b.seq([not, not, not, not]).unwrap();
+        let t = b.build(chain);
+        let once = t.compact_step(only(Rule::Inline)).unwrap();
+        assert_eq!(sizes(&once), [1, 1, 4, 4, 1, 0]);
+        assert_eq!(once.compact_step(only(Rule::Inline)), None);
+    }
+
+    #[test]
+    fn splices_a_long_chain_of_blocks() {
+        // a chain of 100,000 blocks, each jumping to the next, into its
+        // entry block, in one pass and without deep recursion
+        let mut b: Builder<Op> = Builder::new();
+        let not = b.lift(Op::Not);
+        let mut acc = b.id(poly(&[&[B]]));
+        for _ in 0..100_000 {
+            acc = b.compose(acc, not).unwrap();
+        }
+        let chain = b.build(acc);
+        let inlined = chain.compact_with(only(Rule::Inline));
+        assert_eq!(sizes(&inlined), [1, 1, 100_000, 100_000, 1, 0]);
+    }
+
+    #[test]
+    fn leaves_no_single_jump_to_a_block() {
+        assert_postcondition(Rule::Inline);
+    }
+}
+
 /// What every pass keeps, over every selection of rules and every tape of
 /// the corpus.
 mod passes {
@@ -1520,6 +1715,9 @@ mod passes {
     fn reach_it_in_one_pass_without_inline() {
         for (name, t) in corpus() {
             for rules in selections() {
+                if rules.contains(Rule::Inline) {
+                    continue;
+                }
                 let once = t.compact_step(rules).unwrap_or_else(|| t.clone());
                 assert_eq!(once.compact_step(rules), None, "{name}, {rules:?}\n{once}");
             }
@@ -1541,6 +1739,7 @@ mod passes {
 /// `Tape::compact`.
 mod compact {
     use super::*;
+    use dataflow::tape::Builder;
 
     #[test]
     fn keeps_a_deep_diagram() {
@@ -1591,5 +1790,219 @@ mod compact {
             }
             assert!(passes <= size(&t) + 2, "{name}: {passes} passes");
         }
+    }
+
+    #[test]
+    fn gives_compact_tapes() {
+        for (name, t) in corpus() {
+            let compacted = t.compact();
+            props::is_compact(&compacted).unwrap_or_else(|e| panic!("{name}: {e}\n{compacted}"));
+        }
+    }
+
+    #[test]
+    fn shares_blocks_before_inlining_them() {
+        // `(f ⊕ g) ; merge ; s` and `((f ; s) ⊕ (g ; s)) ; merge`
+        let mut b: Builder<Op> = Builder::new();
+        let f = b.lift(Op::Gt0);
+        let g = b.lift(Op::Not);
+        let s = b.lift(Op::Not);
+        let merge = b.merge(poly(&[&[B]]));
+        let both = b.sum(f, g);
+        let after = b.seq([both, merge, s]).unwrap();
+        let fs = b.compose(f, s).unwrap();
+        let gs = b.compose(g, s).unwrap();
+        let both = b.sum(fs, gs);
+        let before = b.compose(both, merge).unwrap();
+        let (after, before) = (b.build(after), b.build(before));
+        // the two copies of `s` are shared, so both branches jump to one
+        // R ⊕ B → B
+        // block b0: B
+        //   in v0: B
+        //   n0  v1 = not(v0)
+        //   r0  end 0 (v1)
+        // block b1, entry 0: R
+        //   in v0: R
+        //   n1  v1 = gt0(v0)
+        //   r1  jump b0 (v1)
+        // block b2, entry 1: B
+        //   in v0: B
+        //   n2  v1 = not(v0)
+        //   r2  jump b0 (v1)
+        let shared = TapeParts {
+            cod: poly(&[&[B]]),
+            entries: vec![BlockId(1), BlockId(2)],
+            blocks: vec![
+                Block {
+                    params_end: 1,
+                    nodes_end: 1,
+                    routes_end: 1,
+                },
+                Block {
+                    params_end: 2,
+                    nodes_end: 2,
+                    routes_end: 2,
+                },
+                Block {
+                    params_end: 3,
+                    nodes_end: 3,
+                    routes_end: 3,
+                },
+            ],
+            params: vec![B, R, B],
+            nodes: vec![node(Op::Not, 1), node(Op::Gt0, 2), node(Op::Not, 3)],
+            args: values(&[0, 0, 0]),
+            routes: vec![end(0, 0, 1), jump(0, 0, 2), jump(0, 0, 3)],
+            bound: vec![],
+            outs: values(&[1, 1, 1]),
+        };
+        assert_tape(&after.compact(), &shared);
+        assert_tape(&before.compact(), &shared);
+        // with every rule in every pass, each copy of `s` has a single
+        // predecessor in the first pass, and is spliced into it
+        // R ⊕ B → B
+        // block b0, entry 0: R
+        //   in v0: R
+        //   n0  v1 = gt0(v0)
+        //   n1  v2 = not(v1)
+        //   r0  end 0 (v2)
+        // block b1, entry 1: B
+        //   in v0: B
+        //   n2  v1 = not(v0)
+        //   n3  v2 = not(v1)
+        //   r1  end 0 (v2)
+        assert_tape(
+            &before.compact_with(Rules::ALL),
+            &TapeParts {
+                cod: poly(&[&[B]]),
+                entries: vec![BlockId(0), BlockId(1)],
+                blocks: vec![
+                    Block {
+                        params_end: 1,
+                        nodes_end: 2,
+                        routes_end: 1,
+                    },
+                    Block {
+                        params_end: 2,
+                        nodes_end: 4,
+                        routes_end: 2,
+                    },
+                ],
+                params: vec![R, B],
+                nodes: vec![
+                    node(Op::Gt0, 1),
+                    node(Op::Not, 2),
+                    node(Op::Not, 3),
+                    node(Op::Not, 4),
+                ],
+                args: values(&[0, 1, 0, 1]),
+                routes: vec![end(0, 0, 1), end(0, 0, 2)],
+                bound: vec![],
+                outs: values(&[2, 2]),
+            },
+        );
+    }
+
+    #[test]
+    fn turns_a_chain_of_blocks_into_one_block() {
+        // `f ; g ; h`
+        let mut b: Builder<Op> = Builder::new();
+        let f = b.lift(Op::Gt0);
+        let g = b.lift(Op::Not);
+        let h = b.case(mono(&[]));
+        let d = b.seq([f, g, h]).unwrap();
+        assert_eq!(b.build(d).compact().as_parts().blocks.len(), 1);
+    }
+
+    #[test]
+    fn does_not_reorder_splits() {
+        // `(case ⊗ id) ; (id ⊗ case)` splits on the first boolean first, and
+        // `(id ⊗ case) ; (case ⊗ id)` on the second: the two stay distinct,
+        // with the same meaning
+        let mut b: Builder<Op> = Builder::new();
+        let two = poly(&[&[], &[]]);
+        let case = b.case(mono(&[]));
+        let id_b = b.id(poly(&[&[B]]));
+        let id_two = b.id(two);
+        let first = b.tensor(case, id_b);
+        let then = b.tensor(id_two, case);
+        let left = b.compose(first, then).unwrap();
+        let first = b.tensor(id_b, case);
+        let then = b.tensor(case, id_two);
+        let right = b.compose(first, then).unwrap();
+        let (left, right) = (b.build(left), b.build(right));
+        assert_same_meaning(&left, &right);
+        // B ⊗ B → I ⊕ I ⊕ I ⊕ I
+        // block b0, entry 0: B ⊗ B
+        //   in v0: B, v1: B
+        //   r0  end 0 ()
+        //   r1  end 1 ()
+        //   r2  split v1 ? r0 : r1
+        //   r3  end 2 ()
+        //   r4  end 3 ()
+        //   r5  split v1 ? r3 : r4
+        //   r6  split v0 ? r2 : r5
+        assert_tape(
+            &left.compact(),
+            &TapeParts {
+                cod: poly(&[&[], &[], &[], &[]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 2,
+                    nodes_end: 0,
+                    routes_end: 7,
+                }],
+                params: vec![B, B],
+                nodes: vec![],
+                args: vec![],
+                routes: vec![
+                    end(0, 0, 0),
+                    end(0, 1, 0),
+                    split(0, 0, 1, 0, 1),
+                    end(0, 2, 0),
+                    end(0, 3, 0),
+                    split(0, 0, 1, 3, 4),
+                    split(0, 0, 0, 2, 5),
+                ],
+                bound: vec![],
+                outs: vec![],
+            },
+        );
+        // B ⊗ B → I ⊕ I ⊕ I ⊕ I
+        // block b0, entry 0: B ⊗ B
+        //   in v0: B, v1: B
+        //   r0  end 0 ()
+        //   r1  end 2 ()
+        //   r2  split v0 ? r0 : r1
+        //   r3  end 1 ()
+        //   r4  end 3 ()
+        //   r5  split v0 ? r3 : r4
+        //   r6  split v1 ? r2 : r5
+        assert_tape(
+            &right.compact(),
+            &TapeParts {
+                cod: poly(&[&[], &[], &[], &[]]),
+                entries: vec![BlockId(0)],
+                blocks: vec![Block {
+                    params_end: 2,
+                    nodes_end: 0,
+                    routes_end: 7,
+                }],
+                params: vec![B, B],
+                nodes: vec![],
+                args: vec![],
+                routes: vec![
+                    end(0, 0, 0),
+                    end(0, 2, 0),
+                    split(0, 0, 0, 0, 1),
+                    end(0, 1, 0),
+                    end(0, 3, 0),
+                    split(0, 0, 0, 3, 4),
+                    split(0, 0, 1, 2, 5),
+                ],
+                bound: vec![],
+                outs: vec![],
+            },
+        );
     }
 }

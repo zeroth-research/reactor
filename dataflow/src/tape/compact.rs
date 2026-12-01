@@ -1,6 +1,12 @@
 //! Compaction: one pass that rewrites a tape in its canonical numbering,
 //! applying a selection of rules, and the fixpoints of that pass.
 //!
+//! With [`Rule::Inline`], a pass first splices every block that a single
+//! route jumps to into the block of that route, giving a tape that is well
+//! formed but not canonically numbered. Each block is copied once, so a
+//! chain of such blocks is spliced in one go. The rest of the pass reads
+//! that tape instead of its input.
+//!
 //! A pass reads the input tape in two phases:
 //!
 //! 1. it orders the blocks to keep: depth-first from the entries, each after
@@ -90,11 +96,26 @@ pub enum Rule {
     /// single end, where that block sends them, and drop the block, unless
     /// it is an entry block.
     Forward,
+    /// Splice a block that exactly one route jumps to into the block of that
+    /// route, unless it is an entry block: the route becomes the root of the
+    /// spliced block, binding the draws of both, and the parameters of the
+    /// spliced block become the values the route carries.
+    ///
+    /// The nodes of the spliced block are then computed on every path of
+    /// its new block, not only on the paths through the route. That keeps
+    /// the meaning because operations are total, and each draw is still
+    /// bound by the same route.
+    ///
+    /// The routes that jump to a block are counted in the input of the
+    /// pass, among the blocks it keeps, and a route counts once however
+    /// many routes reach it. The other rules of the same pass may leave a
+    /// block that a single route jumps to, for the next pass to splice.
+    Inline,
 }
 
 impl Rule {
     /// Every rule.
-    pub const ALL: [Rule; 8] = [
+    pub const ALL: [Rule; 9] = [
         Rule::PruneBlocks,
         Rule::PruneNodes,
         Rule::ShareNodes,
@@ -103,6 +124,7 @@ impl Rule {
         Rule::CollapseSplits,
         Rule::DropParams,
         Rule::Forward,
+        Rule::Inline,
     ];
 
     /// The rule's bit in a [`Rules`] set.
@@ -162,8 +184,20 @@ where
     O::Gen: Hash,
 {
     /// The tape compacted with every rule, until a pass changes nothing.
+    ///
+    /// Passes without [`Rule::Inline`] run until they change nothing, then
+    /// a pass with every rule, and so on until that pass changes nothing
+    /// too. So blocks are shared before any is spliced: a block equal to
+    /// another one is jumped to as that one, rather than spliced into the
+    /// block that jumps to it.
     pub fn compact(&self) -> Tape<O> {
-        self.compact_with(Rules::ALL)
+        let others = Rules::ALL.without(Rule::Inline);
+        let mut tape = self.compact_with(others);
+        while let Some(next) = tape.compact_step(Rules::ALL) {
+            debug_assert!(size(&next) < size(&tape), "a pass makes the tape smaller");
+            tape = next.compact_with(others);
+        }
+        tape
     }
 
     /// The tape compacted with `rules`, until a pass changes nothing.
@@ -171,7 +205,9 @@ where
         let Some(mut tape) = self.compact_step(rules) else {
             return self.clone();
         };
+        debug_assert!(size(&tape) <= size(self), "a pass adds no part");
         while let Some(next) = tape.compact_step(rules) {
+            debug_assert!(size(&next) < size(&tape), "a pass makes the tape smaller");
             tape = next;
         }
         tape
@@ -189,11 +225,27 @@ where
     }
 }
 
+/// The size of `tape`: its number of blocks, routes, nodes and parameters.
+/// A pass never increases it, and decreases it whenever it changes a
+/// canonically numbered tape.
+fn size<O: Operation>(tape: &Tape<O>) -> usize {
+    let p = tape.as_parts();
+    p.blocks.len() + p.routes.len() + p.nodes.len() + p.params.len()
+}
+
 /// The output of one pass of `rules` over the well-formed tape `input`.
 fn pass<O: Operation + Clone + Eq + Hash>(input: &TapeParts<O>, rules: Rules) -> TapeParts<O>
 where
     O::Gen: Hash,
 {
+    let spliced;
+    let input = match rules.contains(Rule::Inline).then(|| inline(input, rules)) {
+        Some(Some(parts)) => {
+            spliced = parts;
+            &spliced
+        }
+        _ => input,
+    };
     let post = route_post_orders(input);
     let order = block_order(input, &post, rules);
     // The output is well formed by construction, so its parts are not
@@ -226,6 +278,240 @@ where
         writer.entry(id).expect("an entry is emitted");
     }
     writer.into_parts()
+}
+
+/// The well-formed tape `input`, with every block that [`Rule::Inline`]
+/// takes spliced into the block that jumps to it, or `None` if it takes no
+/// block. Blocks keep their storage order, and the blocks that no entry
+/// reaches are dropped if [`Rule::PruneBlocks`] is in `rules`.
+///
+/// A block that is not spliced is a *host*: it is written with its own
+/// nodes, then those of the blocks spliced into it, then those of the
+/// blocks spliced into these, and so on, each after the block it is
+/// spliced into, so that the values it reads come first. Its routes are
+/// written in storage order, with the routes of a spliced block in place of
+/// the route that jumps to it, so that every route still comes after its
+/// children, and the root of the spliced block takes the place of that
+/// route, binding its draws too.
+fn inline<O: Operation + Clone>(input: &TapeParts<O>, rules: Rules) -> Option<TapeParts<O>> {
+    let n = input.blocks.len();
+    let mut entry = vec![false; n];
+    input.entries.iter().for_each(|b| entry[b.index()] = true);
+    let jumps = |b: usize| {
+        input
+            .routes_of(BlockId(b as u32))
+            .filter_map(|r| match input.routes[r].target() {
+                Some(Target::Block(c)) => Some(c.index()),
+                _ => None,
+            })
+    };
+    // jumps point backwards, so a scan from the last block finds every
+    // block an entry reaches
+    let mut kept = entry.clone();
+    if rules.contains(Rule::PruneBlocks) {
+        for b in (0..n).rev() {
+            if kept[b] {
+                jumps(b).for_each(|c| kept[c] = true);
+            }
+        }
+    } else {
+        kept.fill(true);
+    }
+    let mut preds = vec![0u8; n];
+    for b in (0..n).filter(|&b| kept[b]) {
+        jumps(b).for_each(|c| preds[c] = preds[c].saturating_add(1));
+    }
+    let spliced: Vec<bool> = (0..n)
+        .map(|c| kept[c] && !entry[c] && preds[c] == 1)
+        .collect();
+    if !spliced.contains(&true) {
+        return None;
+    }
+    let mut ids = vec![BlockId(u32::MAX); n];
+    let hosts: Vec<usize> = (0..n).filter(|&b| kept[b] && !spliced[b]).collect();
+    for (k, &b) in hosts.iter().enumerate() {
+        ids[b] = BlockId(k as u32);
+    }
+
+    let mut writer = TapeWriter::trusted(input.cod.clone());
+    writer.reserve_for(input);
+    let mut frames: Vec<Frame> = Vec::new();
+    let mut frame_of = vec![0usize; n];
+    let mut subst: Vec<Value> = Vec::new();
+    let mut routes = vec![RouteId(u32::MAX); input.routes.len()];
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    let mut binds: Vec<NodeId> = Vec::new();
+    let mut outs: Vec<Value> = Vec::new();
+    let mut args: Vec<Value> = Vec::new();
+    for &h in &hosts {
+        let host = BlockId(h as u32);
+        let params = input.params_of(host);
+        let mut n_nodes = writer.parts().nodes.len() as u32;
+        let mut w = writer.block(input.params[params.clone()].iter().cloned());
+
+        // the nodes, host first, each spliced block after its predecessor
+        frames.clear();
+        subst.clear();
+        subst.extend((0..params.len() as u32).map(Value));
+        frames.push(Frame::new(input, host, 0, RouteId(u32::MAX), 0));
+        let mut next = params.len() as u32;
+        let mut i = 0;
+        while i < frames.len() {
+            frames[i].node_base = n_nodes;
+            frames[i].value_base = next;
+            let f = frames[i];
+            for id in input.nodes_of(f.block) {
+                let node = &input.nodes[id];
+                args.clear();
+                args.extend(
+                    input.args[input.args_of(NodeId(id as u32))]
+                        .iter()
+                        .map(|&v| f.value(&subst, v)),
+                );
+                w.push_node(node.op.clone(), &args, node.n_outs);
+                n_nodes += 1;
+                next += node.n_outs;
+            }
+            for r in input.routes_of(f.block) {
+                if let Some(Target::Block(c)) = input.routes[r].target()
+                    && spliced[c.index()]
+                {
+                    let start = subst.len();
+                    let carried = &input.outs[input.outs_of(RouteId(r as u32))];
+                    for &v in carried {
+                        subst.push(f.value(&subst, v));
+                    }
+                    frame_of[c.index()] = frames.len();
+                    frames.push(Frame::new(input, c, i, RouteId(r as u32), start));
+                }
+            }
+            i += 1;
+        }
+
+        // the routes, each spliced block in place of the route to it
+        stack.push((0, input.routes_of(host).start));
+        while let Some((f, cursor)) = stack.last_mut() {
+            let (f, r) = (*f, *cursor);
+            let frame = frames[f];
+            let end = input.routes_of(frame.block).end;
+            if r == end {
+                stack.pop();
+                if f != 0 {
+                    routes[frame.host.index()] = routes[end - 1];
+                }
+                continue;
+            }
+            *cursor += 1;
+            let route = input.routes[r];
+            if let Some(Target::Block(c)) = route.target()
+                && spliced[c.index()]
+            {
+                let c = frame_of[c.index()];
+                stack.push((c, input.routes_of(frames[c].block).start));
+                continue;
+            }
+            let id = RouteId(r as u32);
+            binds.clear();
+            binds.extend(
+                input.bound[input.binds_of(id)]
+                    .iter()
+                    .map(|&n| frame.node(n)),
+            );
+            // the root of a spliced block binds the draws of the route it
+            // replaces, and so on up while that route is a root too
+            let (mut g, mut root) = (f, r == end - 1);
+            while root && g != 0 {
+                let (host, parent) = (frames[g].host, frames[frames[g].parent]);
+                binds.extend(
+                    input.bound[input.binds_of(host)]
+                        .iter()
+                        .map(|&n| parent.node(n)),
+                );
+                root = host.index() == input.routes_of(parent.block).end - 1;
+                g = frames[g].parent;
+            }
+            let kind = match route.kind {
+                RouteKind::Split { cond, hi, lo } => RouteKind::Split {
+                    cond: frame.value(&subst, cond),
+                    hi: routes[hi.index()],
+                    lo: routes[lo.index()],
+                },
+                RouteKind::End {
+                    target: Target::Block(c),
+                } => RouteKind::End {
+                    target: Target::Block(ids[c.index()]),
+                },
+                end @ RouteKind::End { .. } => end,
+            };
+            outs.clear();
+            outs.extend(
+                input.outs[input.outs_of(id)]
+                    .iter()
+                    .map(|&v| frame.value(&subst, v)),
+            );
+            routes[r] = write_route(&mut w, kind, &binds, &outs);
+        }
+        w.finish().expect("every block has a route");
+    }
+    for b in &input.entries {
+        writer.entry(ids[b.index()]).expect("an entry is kept");
+    }
+    Some(writer.into_parts())
+}
+
+/// An input block as it is spliced into a host by [`inline`].
+#[derive(Clone, Copy)]
+struct Frame {
+    block: BlockId,
+    /// The frame of the block it is spliced into, and the route there that
+    /// jumps to it. The host's own frame is its own parent.
+    parent: usize,
+    host: RouteId,
+    /// The block's first node and parameter count in the input.
+    first_node: u32,
+    n_params: u32,
+    /// Where the values that stand for its parameters start in the
+    /// substitution.
+    params: usize,
+    /// The output node of its first node, and the output value of the first
+    /// value its nodes define.
+    node_base: u32,
+    value_base: u32,
+}
+
+impl Frame {
+    fn new<O: Operation>(
+        input: &TapeParts<O>,
+        block: BlockId,
+        parent: usize,
+        host: RouteId,
+        params: usize,
+    ) -> Frame {
+        Frame {
+            block,
+            parent,
+            host,
+            first_node: input.nodes_of(block).start as u32,
+            n_params: input.params_of(block).len() as u32,
+            params,
+            node_base: 0,
+            value_base: 0,
+        }
+    }
+
+    /// The output value of the block's value `v`, given the substitution of
+    /// parameters `subst`.
+    fn value(&self, subst: &[Value], v: Value) -> Value {
+        match v.0.checked_sub(self.n_params) {
+            None => subst[self.params + v.index()],
+            Some(k) => Value(self.value_base + k),
+        }
+    }
+
+    /// The output node of the block's node `n`.
+    fn node(&self, n: NodeId) -> NodeId {
+        NodeId(self.node_base + n.0 - self.first_node)
+    }
 }
 
 /// The routes of every block in depth-first post-order from its root,
