@@ -342,6 +342,42 @@
 //! [`Tape::compact_with`] makes at most two passes more than the size of
 //! its input, and [`Tape::compact`] at most one pass with every rule more
 //! than that size. Debug builds check that the size decreases.
+//!
+//! A tape is **compact** when [`Tape::compact`] leaves it unchanged, that
+//! is, when:
+//!
+//! - an entry reaches every block, and a route reads every node, directly
+//!   or through other nodes;
+//! - every route binds only draws that it or a route below it reads;
+//! - no two deterministic nodes of a block have the same operation and
+//!   arguments, no two routes of a block the same kind, binders and values,
+//!   and no two blocks the same parameters, nodes and routes;
+//! - no split that binds no draw has the same two children;
+//! - every block but the entries reads all its parameters;
+//! - no route jumps to a block but an entry with no node and a single
+//!   route;
+//! - no block but the entries has a single route jumping to it;
+//! - the tape is numbered canonically.
+//!
+//! Drafts related by these laws build tapes that compact to equal tapes,
+//! through the rules listed:
+//!
+//! | law | rules |
+//! |---|---|
+//! | associativity of `;`, units and associativity of `⊕`, units of `⊗` | none: the canonical numbering |
+//! | associativity of `⊗` | `PruneBlocks` |
+//! | `id ; t = t = t ; id` | `Forward` |
+//! | `swap ; swap = id` | `Forward` or `Inline` |
+//! | `f ; copy = copy ; (f ⊗ f)`, for `f` with deterministic operations and no split | `ShareNodes`, `Inline` |
+//! | `f ; discard = discard`, for the same `f` | `PruneNodes` |
+//! | `(t ⊗ id) ; (id ⊗ s) = t ⊗ s = (id ⊗ s) ; (t ⊗ id)`, for `t` and `s` with no split | `PruneNodes`, `Inline` |
+//! | `case ; (f ⊕ f) ; merge = (id ⊗ discard) ; f` | every rule but `Inline` |
+//! | `(a ⊕ b) ; merge ; s = ((a ; s) ⊕ (b ; s)) ; merge` | `PruneNodes`, `ShareBlocks` |
+//!
+//! Compaction does not order splits, so the interchange law does not hold
+//! when both factors split: `(case ⊗ id) ; (id ⊗ case)` tests the first
+//! boolean first, `(id ⊗ case) ; (case ⊗ id)` the second, and the two
+//! compact to distinct tapes of the same meaning.
 
 mod bits;
 mod build;

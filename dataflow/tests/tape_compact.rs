@@ -2006,3 +2006,176 @@ mod compact {
         );
     }
 }
+
+/// The laws that compaction turns into equalities, one test per law, each
+/// on drafts chosen to exercise it: both sides compact to equal tapes.
+mod laws {
+    use super::*;
+    use dataflow::tape::Builder;
+
+    /// Asserts that the tapes of `sides` compact to equal tapes.
+    fn assert_compact_alike(b: &Builder<Op>, sides: &[dataflow::tape::Draft]) {
+        let tapes: Vec<Tape<Op>> = sides.iter().map(|&d| b.build(d)).collect();
+        let first = tapes[0].compact();
+        for (k, t) in tapes.iter().enumerate().skip(1) {
+            assert_eq!(t.compact(), first, "side {k}\n{t}\n---\n{}", tapes[0]);
+        }
+    }
+
+    #[test]
+    fn associativity_of_compose() {
+        let mut b: Builder<Op> = Builder::new();
+        let sample = b.lift(Op::Sample); // D → B
+        let case = b.case(mono(&[])); // B → I ⊕ I
+        let merge = b.merge(poly(&[&[]])); // I ⊕ I → I
+        let left = b.compose(sample, case).unwrap();
+        let left = b.compose(left, merge).unwrap();
+        let right = b.compose(case, merge).unwrap();
+        let right = b.compose(sample, right).unwrap();
+        assert_compact_alike(&b, &[left, right]);
+    }
+
+    #[test]
+    fn identity_is_a_unit_of_compose() {
+        let mut b: Builder<Op> = Builder::new();
+        let gt0 = b.lift(Op::Gt0);
+        let case = b.case(mono(&[]));
+        let t = b.compose(gt0, case).unwrap();
+        let id_r = b.id(poly(&[&[R]]));
+        let id_ii = b.id(poly(&[&[], &[]]));
+        let before = b.compose(id_r, t).unwrap();
+        let after = b.compose(t, id_ii).unwrap();
+        assert_compact_alike(&b, &[t, before, after]);
+    }
+
+    #[test]
+    fn units_and_associativity_of_sum() {
+        let mut b: Builder<Op> = Builder::new();
+        let x = b.lift(Op::Gt0);
+        let y = b.lift(Op::Sample);
+        let z = b.case(mono(&[R]));
+        let xy = b.sum(x, y);
+        let left = b.sum(xy, z);
+        let yz = b.sum(y, z);
+        let right = b.sum(x, yz);
+        assert_compact_alike(&b, &[left, right]);
+        let zero = b.id(poly(&[]));
+        let before = b.sum(zero, x);
+        let after = b.sum(x, zero);
+        assert_compact_alike(&b, &[x, before, after]);
+    }
+
+    #[test]
+    fn units_of_tensor() {
+        let mut b: Builder<Op> = Builder::new();
+        let gt0 = b.lift(Op::Gt0);
+        let case = b.case(mono(&[]));
+        let t = b.compose(gt0, case).unwrap();
+        let one = b.id(poly(&[&[]]));
+        let before = b.tensor(one, t);
+        let after = b.tensor(t, one);
+        assert_compact_alike(&b, &[t, before, after]);
+    }
+
+    #[test]
+    fn associativity_of_tensor() {
+        let mut b: Builder<Op> = Builder::new();
+        let x = b.lift(Op::Gt0);
+        let y = b.lift(Op::Sample);
+        let z = b.case(mono(&[]));
+        let xy = b.tensor(x, y);
+        let left = b.tensor(xy, z);
+        let yz = b.tensor(y, z);
+        let right = b.tensor(x, yz);
+        assert_compact_alike(&b, &[left, right]);
+    }
+
+    #[test]
+    fn swap_is_an_involution() {
+        let mut b: Builder<Op> = Builder::new();
+        let (p, q) = (poly(&[&[R], &[]]), poly(&[&[B, D]]));
+        let there = b.swap(p.clone(), q.clone());
+        let back = b.swap(q.clone(), p.clone());
+        let twice = b.compose(there, back).unwrap();
+        let id = b.id(p + q);
+        assert_compact_alike(&b, &[twice, id]);
+    }
+
+    /// `fork ; add : R → R`, deterministic with no split.
+    fn deterministic(b: &mut Builder<Op>) -> dataflow::tape::Draft {
+        let fork = b.lift(Op::Fork);
+        let add = b.lift(Op::Add);
+        b.compose(fork, add).unwrap()
+    }
+
+    #[test]
+    fn copy_after_a_deterministic_draft() {
+        let mut b: Builder<Op> = Builder::new();
+        let f = deterministic(&mut b);
+        let copy = b.copy(mono(&[R]));
+        let left = b.compose(f, copy).unwrap();
+        let ff = b.tensor(f, f);
+        let right = b.compose(copy, ff).unwrap();
+        assert_compact_alike(&b, &[left, right]);
+    }
+
+    #[test]
+    fn discard_after_a_deterministic_draft() {
+        let mut b: Builder<Op> = Builder::new();
+        let f = deterministic(&mut b);
+        let discard = b.discard(mono(&[R]));
+        let left = b.compose(f, discard).unwrap();
+        assert_compact_alike(&b, &[left, discard]);
+    }
+
+    #[test]
+    fn tensor_factors_slide_past_each_other() {
+        let mut b: Builder<Op> = Builder::new();
+        let t = b.lift(Op::Gt0); // R → B
+        let s = deterministic(&mut b); // R → R
+        let t_first = b.whisker(mono(&[]), t, mono(&[R]));
+        let then_s = b.whisker(mono(&[B]), s, mono(&[]));
+        let left = b.compose(t_first, then_s).unwrap();
+        let middle = b.tensor(t, s);
+        let s_first = b.whisker(mono(&[R]), s, mono(&[]));
+        let then_t = b.whisker(mono(&[]), t, mono(&[R]));
+        let right = b.compose(s_first, then_t).unwrap();
+        assert_compact_alike(&b, &[left, middle, right]);
+    }
+
+    #[test]
+    fn case_into_equal_branches() {
+        // case ; (f ⊕ f) ; merge = (id ⊗ discard) ; f, with `f` a sample
+        let mut b: Builder<Op> = Builder::new();
+        let case = b.case(mono(&[D]));
+        let f = b.lift(Op::Sample);
+        let ff = b.sum(f, f);
+        let merge = b.merge(poly(&[&[B]]));
+        let left = b.seq([case, ff, merge]).unwrap();
+        let drop = b.wiring(mono(&[D, B]), &[0]).unwrap();
+        let right = b.compose(drop, f).unwrap();
+        assert_compact_alike(&b, &[left, right]);
+    }
+
+    #[test]
+    fn merge_then_continue() {
+        // (x ⊕ y) ; merge ; s = ((x ; s) ⊕ (y ; s)) ; merge
+        let mut b: Builder<Op> = Builder::new();
+        let x = b.lift(Op::Not);
+        let y = {
+            let copy = b.copy(mono(&[B]));
+            let and = b.lift(Op::And);
+            b.compose(copy, and).unwrap()
+        };
+        let s = b.case(mono(&[]));
+        let merge = b.merge(poly(&[&[B]]));
+        let xy = b.sum(x, y);
+        let left = b.seq([xy, merge, s]).unwrap();
+        let xs = b.compose(x, s).unwrap();
+        let ys = b.compose(y, s).unwrap();
+        let both = b.sum(xs, ys);
+        let merge = b.merge(poly(&[&[], &[]]));
+        let right = b.compose(both, merge).unwrap();
+        assert_compact_alike(&b, &[left, right]);
+    }
+}
