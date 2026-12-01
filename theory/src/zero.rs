@@ -8,7 +8,7 @@ shared by all theories: the rate of change of a value that does not change.
 
 [`Real0`] is `ℝ⁰`, the zero vector space: it has exactly one value, the
 vector of no coordinates. It is the tangent of every discrete sort, of booleans,
-integers, words and enumerations, scalar or matrix alike: a discrete set is a
+integers and words, scalar or matrix alike: a discrete set is a
 manifold of dimension 0, whose tangent space at every point is `ℝ⁰`, whatever
 the shape of its values, as a matrix of discrete values is a discrete set
 too. So it has no shape, and the matrix theories and the scalar theories

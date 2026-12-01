@@ -4,8 +4,7 @@
 The operations of each theory, one type per operation, in a module per
 theory: [`real`] and [`int`] for arithmetic, [`bool`](mod@bool) for
 propositional logic, and [`word`] for fixed-size bit-vectors, whose
-operations act on matrices; and `enum` for the enumerations of
-symbolic constants, and [`event`] for the events, booleans whose change
+operations act on matrices; and [`event`] for the events, booleans whose change
 signals them, each its own sort, whose operations act on values of no shape and read and write
 the booleans of the shape `[1, 1]`. Each module defines the sort of its
 theory, with its operations, which read and write the sorts of [`Any`] and
@@ -13,7 +12,7 @@ compute their own boundary.
 
 The operations are organised in two levels. Each theory module gathers its
 operations in an enum named after the logic of that theory alone:
-[`real::NRA`], [`int::NIA`], [`bool::Prop`], [`word::BV`] and `enum::Op`,
+[`real::NRA`], [`int::NIA`], [`bool::Prop`] and [`word::BV`],
 while the events have their one operation, [`event::Xor`]. The arithmetic ones mark their linear operations with a
 subenum named after the linear logic: [`real::LRA`] and [`int::LIA`].
 Here, [`Op`] holds the operations of all theories, one variant per
@@ -83,11 +82,10 @@ and its own tangent. With it, each subset holds the tangents of its sorts,
 and so is closed under taking tangents, as [`Any`] is.
 
 The subsets hold sorts that are `Copy`, and so are `Copy` too; [`Any`] is
-not, as an [`Enum`] holds the names of its values.
+only `Clone`, so that it may hold sorts that are not.
 */
 
 pub mod bool;
-pub mod r#enum;
 pub mod event;
 pub mod int;
 pub mod matrix;
@@ -99,7 +97,7 @@ pub mod zero;
 
 pub use matrix::Matrix;
 
-use self::{bool::Bool, r#enum::Enum, event::Event, int::Int, real::Real, word::Word};
+use self::{bool::Bool, event::Event, int::Int, real::Real, word::Word};
 use base::boundary::Mono;
 use base::boundary::{Boundary, Poly};
 use base::differentiable::Differentiable;
@@ -129,7 +127,6 @@ pub enum Any {
     Bool(Bool),
     #[subenum(Words)]
     Word(Word),
-    Enum(Enum),
     #[subenum(Bools)]
     Event(Event),
     #[subenum(Bools, Reals, Ints, Nums, Words)]
@@ -147,7 +144,6 @@ impl Differentiable for Any {
             Any::Int(i) => i.tangent().into(),
             Any::Bool(b) => b.tangent().into(),
             Any::Word(w) => w.tangent().into(),
-            Any::Enum(e) => e.tangent().into(),
             Any::Event(e) => e.tangent().into(),
             Any::Zero(z) => z.tangent().into(),
         }
@@ -182,9 +178,6 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Any {
         if let Ok(s) = ob.extract::<Word>() {
             return Ok(Any::Word(s));
         }
-        if let Ok(s) = ob.extract::<Enum>() {
-            return Ok(Any::Enum(s));
-        }
         if let Ok(s) = ob.extract::<Event>() {
             return Ok(Any::Event(s));
         }
@@ -192,7 +185,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Any {
             return Ok(Any::Zero(s));
         }
         Err(PyTypeError::new_err(format!(
-            "expected a sort: Real, Int, Bool, Word, Enum, Event or Real0, got {}",
+            "expected a sort: Real, Int, Bool, Word, Event or Real0, got {}",
             ob.get_type()
         )))
     }
@@ -248,7 +241,6 @@ impl<'py> IntoPyObject<'py> for Any {
             Any::Int(s) => s.into_pyobject(py).map(Bound::into_any),
             Any::Bool(s) => s.into_pyobject(py).map(Bound::into_any),
             Any::Word(s) => s.into_pyobject(py).map(Bound::into_any),
-            Any::Enum(s) => s.into_pyobject(py).map(Bound::into_any),
             Any::Event(s) => s.into_pyobject(py).map(Bound::into_any),
             Any::Zero(s) => s.into_pyobject(py).map(Bound::into_any),
         }
@@ -287,7 +279,6 @@ pub enum Op<T> {
     Bool(bool::Prop<T>),
     #[subenum(BV)]
     Word(word::BV<T>),
-    Enum(r#enum::Op),
     Event(event::Xor),
     Havoc(Havoc),
     Skip(Skip),
@@ -539,7 +530,6 @@ impl<T: Matrix> Boundary<Any> for Op<T> {
             Op::Int(op) => Boundary::dom(op).map(Any::from),
             Op::Bool(op) => Boundary::dom(op).map(Any::from),
             Op::Word(op) => Boundary::dom(op).map(Any::from),
-            Op::Enum(op) => Boundary::dom(op),
             Op::Event(op) => Boundary::dom(op).map(Any::from),
             Op::Havoc(op) => Boundary::dom(op),
             Op::Skip(op) => Boundary::dom(op),
@@ -553,7 +543,6 @@ impl<T: Matrix> Boundary<Any> for Op<T> {
             Op::Int(op) => Boundary::cod(op).map(Any::from),
             Op::Bool(op) => Boundary::cod(op).map(Any::from),
             Op::Word(op) => Boundary::cod(op).map(Any::from),
-            Op::Enum(op) => Boundary::cod(op),
             Op::Event(op) => Boundary::cod(op).map(Any::from),
             Op::Havoc(op) => Boundary::cod(op),
             Op::Skip(op) => Boundary::cod(op),
@@ -563,8 +552,8 @@ impl<T: Matrix> Boundary<Any> for Op<T> {
 }
 
 /// Extracts an operation from a Python object, trying each theory in turn
-/// through its own extraction: real, integer, boolean, bit-vector,
-/// enumeration and event operations, and then the structural ones. The operations of each theory
+/// through its own extraction: real, integer, boolean, bit-vector
+/// and event operations, and then the structural ones. The operations of each theory
 /// are distinct Python classes, so at most one theory accepts a given
 /// object.
 #[cfg(feature = "pyo3")]
@@ -589,9 +578,6 @@ where
         }
         if let Ok(op) = ob.extract::<word::BV<T>>() {
             return Ok(Op::Word(op));
-        }
-        if let Ok(op) = ob.extract::<r#enum::Op>() {
-            return Ok(Op::Enum(op));
         }
         if let Ok(op) = ob.extract::<event::Xor>() {
             return Ok(Op::Event(op));
