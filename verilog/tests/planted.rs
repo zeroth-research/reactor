@@ -10,8 +10,8 @@
 //! ```
 //!
 //! The mutation tool itself (`tests/mutate/mod.rs`) has direct tests here,
-//! which always run. The suite needs Yosys and z3: it is skipped with a
-//! message without them, and fails instead with `V2RM_REQUIRE_TOOLS=1`.
+//! which always run. The suite needs Yosys and z3: it fails without them,
+//! and is skipped with a message instead with `V2RM_ALLOW_MISSING_TOOLS=1`.
 
 mod common;
 mod mutate;

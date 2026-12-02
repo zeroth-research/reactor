@@ -1,7 +1,7 @@
 //! The Yosys helper: parsing `write_smt2` output, and the names and widths
 //! Yosys gives the example designs against our translations. The tests that
-//! run Yosys (and z3) are skipped with a message if it is not found (they
-//! fail instead with `V2RM_REQUIRE_TOOLS=1`, see `common::missing`).
+//! run Yosys (and z3) fail if it is not found (they are skipped with a
+//! message instead with `V2RM_ALLOW_MISSING_TOOLS=1`, see `common::missing`).
 
 mod common;
 

@@ -24,18 +24,19 @@ use verilog::{BitVec, export, qfbv, typing, yosys, z3};
 // ---------------------------------------------------------------------
 // external tools
 
-/// Whether the environment variable `V2RM_REQUIRE_TOOLS` is `1`: then a
-/// test that needs an external tool (Yosys, z3, iverilog) fails when the
-/// tool is not found, instead of skipping its work. For CI and for runs
-/// whose result must cover the comparisons with the tools.
-pub fn tools_required() -> bool {
-    std::env::var_os("V2RM_REQUIRE_TOOLS").is_some_and(|v| v == "1")
+/// Whether the environment variable `V2RM_ALLOW_MISSING_TOOLS` is `1`:
+/// then a test that needs an external tool (Yosys, z3, iverilog) skips its
+/// work with a message when the tool is not found. Without it the test
+/// fails, so that a passing run means the independent checks with the
+/// tools ran.
+pub fn missing_tools_allowed() -> bool {
+    std::env::var_os("V2RM_ALLOW_MISSING_TOOLS").is_some_and(|v| v == "1")
 }
 
-/// Reports that the running test leaves out `what` (all of its work, or a
-/// part) because `tool` was not found, once per test. With
-/// `V2RM_REQUIRE_TOOLS=1` (see [`tools_required`]) it panics instead, so
-/// that the test fails.
+/// Fails the running test because `tool` was not found and it needs it for
+/// `what` (all of its work, or a part). With `V2RM_ALLOW_MISSING_TOOLS=1`
+/// (see [`missing_tools_allowed`]) it reports the skip instead, once per
+/// test, and returns.
 ///
 /// The message is written to the standard error stream directly, not with
 /// `eprintln!`: the test harness captures `eprintln!` (shown only for
@@ -45,8 +46,11 @@ pub fn missing(tool: &str, what: &str) {
     static REPORTED: Mutex<BTreeSet<(String, String, String)>> = Mutex::new(BTreeSet::new());
     let thread = std::thread::current();
     let test = thread.name().unwrap_or("?");
-    if tools_required() {
-        panic!("{tool} not found, needed for {what} (V2RM_REQUIRE_TOOLS=1)");
+    if !missing_tools_allowed() {
+        panic!(
+            "{tool} not found, needed for {what}; install it (see `{tool}::find` for where it is \
+             looked for) or set V2RM_ALLOW_MISSING_TOOLS=1 to skip this work"
+        );
     }
     let key = (test.to_string(), tool.to_string(), what.to_string());
     if !REPORTED
@@ -58,12 +62,12 @@ pub fn missing(tool: &str, what: &str) {
     }
     let _ = writeln!(
         std::io::stderr(),
-        "SKIPPED in {test}: {what}: {tool} not found (V2RM_REQUIRE_TOOLS=1 turns this into a failure)"
+        "SKIPPED in {test}: {what}: {tool} not found (allowed by V2RM_ALLOW_MISSING_TOOLS=1)"
     );
 }
 
-/// Yosys and z3, or `None` (with a message, see [`missing`]) if one is
-/// missing; `what` is the work left out.
+/// Yosys and z3; if one is missing, fails the test, or returns `None` when
+/// missing tools are allowed (see [`missing`]); `what` is the work left out.
 pub fn tools_for(what: &str) -> Option<(PathBuf, PathBuf)> {
     let (y, z) = (yosys::find(), z3::find());
     if y.is_none() {
@@ -75,7 +79,7 @@ pub fn tools_for(what: &str) -> Option<(PathBuf, PathBuf)> {
     Some((y?, z?))
 }
 
-/// Yosys and z3, or `None` if one is missing (the whole test is skipped).
+/// Yosys and z3 for the whole test (see [`tools_for`]).
 pub fn tools() -> Option<(PathBuf, PathBuf)> {
     tools_for("the whole test")
 }
@@ -466,8 +470,8 @@ pub fn miter_equal(
 /// compute what those of `t` compute; then exports it into the operations
 /// of the `theory` crate and checks that the result is the same module
 /// ([`exported_equal`]). Returns the bridged module, or `None` if `t` has
-/// words too wide for the op set; skips the z3 check (with a message, see
-/// [`missing`]) if z3 is missing. `label` names the design in a failure.
+/// words too wide for the op set. The z3 check needs z3 (see [`missing`]).
+/// `label` names the design in a failure.
 pub fn bridge_equal(label: &str, t: &Translation) -> Option<qfbv::Bridged> {
     let b = match qfbv::bridge(t) {
         Ok(b) => b,
@@ -592,8 +596,8 @@ pub enum Check {
 
 /// Translates the accepted design `src` (panics if it is rejected) and
 /// checks the translation: against the AST semantics on random traces,
-/// and against Yosys's translation with the miter (skipped with a message
-/// if Yosys or z3 is missing).
+/// and against Yosys's translation with the miter (which needs Yosys and
+/// z3, see [`missing`]).
 pub fn accepted(src: &str) -> Translation {
     accepted_with(src, Check::All)
 }

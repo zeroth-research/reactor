@@ -13,9 +13,11 @@
 //! there (see `simulator_differs`).
 //!
 //! `UPDATE_GOLDEN=1 cargo test -p verilog --test examples` rewrites the
-//! golden files in `tests/golden/`. The comparisons with z3 and iverilog
-//! are skipped with a message if the tool is not found, and fail instead
-//! with `V2RM_REQUIRE_TOOLS=1` (see `common::missing`).
+//! golden files in `tests/golden/` and then fails, so that a rewrite never
+//! passes unreviewed (any other value of `UPDATE_GOLDEN` compares). The
+//! comparisons with z3 and iverilog fail if the tool is not found, and are
+//! skipped with a message instead with `V2RM_ALLOW_MISSING_TOOLS=1` (see
+//! `common::missing`).
 
 mod common;
 
@@ -48,24 +50,69 @@ fn atoms(inst: &Inst) -> usize {
     own + conns + inst.children.iter().map(|(_, c)| atoms(c)).sum::<usize>()
 }
 
-#[test]
-fn golden() {
-    let update = std::env::var_os("UPDATE_GOLDEN").is_some();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
-    for path in examples() {
-        let (_, t) = load(&path);
-        let printed = t.print();
-        let golden = dir.join(format!("{}.rm", stem(&path)));
-        if update {
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(&golden, &printed).unwrap();
-        } else {
-            let expected = std::fs::read_to_string(&golden).unwrap_or_else(|_| {
-                panic!("{} missing, run with UPDATE_GOLDEN=1", golden.display())
-            });
-            assert_eq!(printed, expected, "{}", path.display());
+/// The golden files of `golden` and `sized_source`: compared, or rewritten
+/// with `UPDATE_GOLDEN=1` (exactly that value), in which case the test fails
+/// at the end and lists the files whose content changed.
+struct Goldens {
+    dir: std::path::PathBuf,
+    update: bool,
+    changed: Vec<String>,
+}
+
+impl Goldens {
+    fn new() -> Self {
+        Goldens {
+            dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden"),
+            update: std::env::var_os("UPDATE_GOLDEN").is_some_and(|v| v == "1"),
+            changed: Vec::new(),
         }
     }
+
+    /// Compares `printed`, the output for the example `source`, with the
+    /// golden file `name`, or writes it there in an update run.
+    fn check(&mut self, name: &str, printed: &str, source: &Path) {
+        let golden = self.dir.join(name);
+        let expected = std::fs::read_to_string(&golden);
+        if self.update {
+            if expected.as_deref().ok() != Some(printed) {
+                std::fs::create_dir_all(&self.dir).unwrap();
+                std::fs::write(&golden, printed).unwrap();
+                self.changed.push(name.to_string());
+            }
+        } else {
+            let expected = expected.unwrap_or_else(|_| {
+                panic!("{} missing, run with UPDATE_GOLDEN=1", golden.display())
+            });
+            assert_eq!(printed, expected, "{}", source.display());
+        }
+    }
+
+    /// Fails an update run, so that rewritten files are reviewed before a
+    /// run that passes.
+    fn finish(self) {
+        if self.update {
+            panic!(
+                "UPDATE_GOLDEN=1: golden files rewritten in {} (changed: {}); \
+                 review the diff and rerun without UPDATE_GOLDEN",
+                self.dir.display(),
+                if self.changed.is_empty() {
+                    "none".to_string()
+                } else {
+                    self.changed.join(", ")
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn golden() {
+    let mut goldens = Goldens::new();
+    for path in examples() {
+        let (_, t) = load(&path);
+        goldens.check(&format!("{}.rm", stem(&path)), &t.print(), &path);
+    }
+    goldens.finish();
 }
 
 /// The sized source of every example (`v2rm --sized`): against golden
@@ -74,23 +121,15 @@ fn golden() {
 /// a random trace, so that the sizing pass is checked on its own.
 #[test]
 fn sized_source() {
-    let update = std::env::var_os("UPDATE_GOLDEN").is_some();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let mut goldens = Goldens::new();
     let tmp = TempDir::new("sized");
     let bin = iverilog::find();
+    let mut skipped = Vec::new();
     for path in examples() {
         let (inst, t) = load(&path);
         let mut rand = Rand(seed(0x51ed_270b_27a4_c19f, &stem(&path)));
         let printed = sizing::print(&inst).unwrap();
-        let golden = dir.join(format!("{}.sized.sv", stem(&path)));
-        if update {
-            std::fs::write(&golden, &printed).unwrap();
-        } else {
-            let expected = std::fs::read_to_string(&golden).unwrap_or_else(|_| {
-                panic!("{} missing, run with UPDATE_GOLDEN=1", golden.display())
-            });
-            assert_eq!(printed, expected, "{}", path.display());
-        }
+        goldens.check(&format!("{}.sized.sv", stem(&path)), &printed, &path);
         let file = tmp.join(format!("{}.sv", stem(&path)));
         std::fs::write(&file, &printed).unwrap();
         // the files of `$readmemb`/`$readmemh`, next to the printed source
@@ -109,6 +148,7 @@ fn sized_source() {
         }
         let Some(bin) = &bin else { continue };
         if simulator_differs(&inst).is_some() {
+            skipped.push(stem(&path));
             continue;
         }
         let init = rand.registers(&inst);
@@ -122,7 +162,10 @@ fn sized_source() {
     }
     if bin.is_none() {
         common::missing("iverilog", "the simulation of the sized sources");
+    } else {
+        assert_eq!(skipped, SIMULATOR_DIFFERS);
     }
+    goldens.finish();
 }
 
 /// Inputs (clocks included) and the initial values of the registers are
@@ -244,7 +287,7 @@ fn rm_matches_ast() {
 /// trace (latched values from the previous round, next values of external
 /// variables from this one), defines the next value of every controlled
 /// variable as in the trace. The first round is the init round, the
-/// others are update rounds. Skipped (with a message) if z3 is not found.
+/// others are update rounds. Needs z3 (see `common::missing`).
 #[test]
 fn smt_matches_rm() {
     let Some(bin) = z3::find() else {
@@ -490,8 +533,8 @@ fn run_iverilog(bin: &Path, path: &Path, tb: &str) -> Vec<String> {
 }
 
 /// The AST semantics agree with iverilog on random traces, round by round.
-/// Skipped (with a message) if iverilog is not found in `$IVERILOG_BIN`,
-/// `~/tools/oss-cad-suite/bin` or the `PATH`.
+/// Needs iverilog, looked for in `$IVERILOG_BIN`, `~/tools/oss-cad-suite/bin`
+/// and the `PATH` (see `common::missing`).
 #[test]
 fn ast_matches_iverilog() {
     let Some(bin) = iverilog::find() else {
@@ -534,18 +577,29 @@ fn ast_matches_iverilog() {
 /// The round semantics with a toggling clock is the cycle model: for
 /// designs whose blocks all run at the rising edge of one clock, iverilog
 /// pulsing the clock once per cycle agrees with the AST semantics at the
-/// rounds where the clock is 0. Skipped like [`ast_matches_iverilog`].
+/// rounds where the clock is 0. Needs iverilog like [`ast_matches_iverilog`].
+/// The designs left out are pinned, by the first reason that applies:
+/// several clocks, a falling-edge block, or [`simulator_differs`].
 #[test]
 fn rounds_match_cycles() {
     let Some(bin) = iverilog::find() else {
         common::missing("iverilog", "the whole test");
         return;
     };
-    let mut compared = 0;
+    let (mut multi_clock, mut falling, mut differs) = (Vec::new(), Vec::new(), Vec::new());
     for path in examples() {
         let (inst, t) = load(&path);
         let mut rand = Rand(seed(0x1405_7b7e_f767_814f, &stem(&path)));
-        if t.clocks.len() > 1 || negedge(&inst) || simulator_differs(&inst).is_some() {
+        if t.clocks.len() > 1 {
+            multi_clock.push(stem(&path));
+            continue;
+        }
+        if negedge(&inst) {
+            falling.push(stem(&path));
+            continue;
+        }
+        if simulator_differs(&inst).is_some() {
+            differs.push(stem(&path));
             continue;
         }
         let clk = t.clocks.first().map(String::as_str);
@@ -572,9 +626,10 @@ fn rounds_match_cycles() {
         for (g, e) in got.iter().zip(&expected) {
             assert!(agrees(g, e, &x), "{}\n{g}\n{e}", path.display());
         }
-        compared += 1;
     }
-    assert!(compared > 20, "{compared}");
+    assert_eq!(multi_clock, MULTI_CLOCK);
+    assert_eq!(falling, FALLING_EDGE);
+    assert_eq!(differs, SIMULATOR_DIFFERS);
 }
 
 /// The clock and the asynchronous reset (if the block resets a register)
@@ -610,6 +665,17 @@ fn clocking(inst: &Inst) -> BTreeMap<String, (String, Option<String>)> {
 /// [`simulator_differs`]): the round semantics on these is checked by
 /// the Yosys miter and the interpreters only.
 const SIMULATOR_DIFFERS: [&str; 1] = ["divider"];
+
+/// The examples with several clocks (top inputs and blackbox outputs),
+/// which the cycle model of [`rounds_match_cycles`] does not cover.
+const MULTI_CLOCK: [&str; 3] = ["bbchild", "twoclk", "twodom"];
+
+/// The examples with one clock and a block at a falling edge, which the
+/// cycle model of [`rounds_match_cycles`] does not cover.
+const FALLING_EDGE: [&str; 11] = [
+    "arlow", "clkout", "ddr", "divchain", "ffblock", "halves", "initrst", "negdiv", "plainff",
+    "regfile", "wrinst",
+];
 
 /// Whether some block of the hierarchy runs at a falling edge.
 fn negedge(inst: &Inst) -> bool {

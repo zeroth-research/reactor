@@ -1,10 +1,10 @@
 //! The SMT-LIB printer against `value::eval`: random ops on random values,
 //! printed as closed terms; z3 must prove each term equal to the literal of
 //! the value `eval` gives. Shifts are also checked exhaustively on small
-//! widths. Skipped (with a message) if z3 is not found in `$Z3_BIN`,
-//! `~/tools/oss-cad-suite/bin` or the `PATH` (a failure instead with
-//! `V2RM_REQUIRE_TOOLS=1`, see `common::missing`). And the exact text of a few
-//! rounds of examples, which pins the documented format (what the rounds of
+//! widths. Fails if z3 is not found in `$Z3_BIN`, `~/tools/oss-cad-suite/bin`
+//! or the `PATH` (skipped with a message instead with
+//! `V2RM_ALLOW_MISSING_TOOLS=1`, see `common::missing`). And the exact text
+//! of a few rounds of examples, which pins the documented format (what the rounds of
 //! all examples mean is checked in `examples.rs`).
 
 mod common;

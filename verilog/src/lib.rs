@@ -69,9 +69,10 @@ marked `#[ignore]`; the full run includes it:
 cargo test -p verilog -- --include-ignored
 ```
 
-The comparisons with Yosys, z3 and iverilog are skipped with a message if
-a tool is not found; with `V2RM_REQUIRE_TOOLS=1` they fail instead.
-`UPDATE_GOLDEN=1` rewrites the golden files of `tests/examples.rs`.
+The comparisons with Yosys, z3 and iverilog fail if a tool is not found;
+with `V2RM_ALLOW_MISSING_TOOLS=1` they are skipped with a message instead.
+`UPDATE_GOLDEN=1` rewrites the golden files of `tests/examples.rs` and
+then fails, so that the rewrite is reviewed before a passing run.
 */
 
 // rustdoc needs it to check auto traits of `frontend::Design`, which holds
