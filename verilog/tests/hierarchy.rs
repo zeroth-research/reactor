@@ -2,11 +2,10 @@
 
 mod common;
 
-use common::{accepted, translate};
-use verilog::ast::Override;
+use common::{Check, KEEPS_INITIAL_VALUES, TempDir, accepted, accepted_files, translate};
 use verilog::elab;
-use verilog::lower::{lower_inst, lower_with_instances};
-use verilog::{constant, frontend};
+use verilog::frontend;
+use verilog::lower::lower_with_instances;
 
 /// A register and a combinational path, for instantiating.
 const CHILD: &str = "
@@ -95,14 +94,14 @@ endmodule
 
 #[test]
 fn overrides_from_outside() {
-    let d = frontend::parse_design(CHILD, "test.sv").unwrap();
-    let w = Override {
-        name: "W".into(),
-        value: constant::parse("6").unwrap(),
-        span: Default::default(),
-    };
-    let inst = elab::elaborate(&d, "child", &[w]).unwrap();
-    let t = lower_inst(&inst).unwrap();
+    let dir = TempDir::new("overrides");
+    let path = dir.write("test.sv", CHILD);
+    let t = accepted_files(
+        &[path],
+        &[("W", "6")],
+        false,
+        Check::NotYosys("Yosys is not given parameter values from outside the design"),
+    );
     assert!(t.print().contains("a : bv6"), "{}", t.print());
 }
 
@@ -308,11 +307,11 @@ module sub(input logic clk, output logic [3:0] q);
   assign q = r;
 endmodule
 ";
-    let mut inst = elab::load(src, "test.sv").unwrap();
-    assert_eq!(inst.initialized(), ["u.r"]);
-    assert_eq!(lower_inst(&inst).unwrap().initialized, ["u.r"]);
-    inst.ignore_initializers();
-    let t = lower_inst(&inst).unwrap();
+    assert_eq!(elab::load(src, "test.sv").unwrap().initialized(), ["u.r"]);
+    assert_eq!(accepted(src).initialized, ["u.r"]);
+    let dir = TempDir::new("ignore-initializers");
+    let path = dir.write("test.sv", src);
+    let t = accepted_files(&[path], &[], true, KEEPS_INITIAL_VALUES);
     assert!(t.initialized.is_empty() && t.vars.contains_key("u.r@init"));
 }
 
@@ -662,6 +661,7 @@ module c #(parameter signed P = -3, parameter unsigned U = -3, parameter signed 
   assign r = a > P;
 endmodule
 ";
+    accepted(src);
     let inst = elab::load(src, "test.sv").unwrap();
     let params = |i: &elab::Inst| -> Vec<String> {
         i.module

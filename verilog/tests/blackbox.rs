@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{TempDir, accepted, rejects, translate};
+use common::{Check, TempDir, accepted, accepted_files, rejects, translate};
 use verilog::elab;
 use verilog::lower::lower_inst;
 
@@ -398,8 +398,7 @@ fn several_files() {
     );
     let d = verilog::frontend::parse_design_files(&paths[..2]).unwrap();
     assert_eq!(d.top().unwrap(), "top");
-    let inst = elab::elaborate(&d, "top", &[]).unwrap();
-    let t = lower_inst(&inst).unwrap();
+    let t = accepted_files(&paths[..2], &[], false, Check::All);
     assert!(t.print().contains("8'd165"), "{}", t.print());
 
     // an error in the second file is located there

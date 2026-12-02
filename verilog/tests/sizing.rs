@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::values;
+use common::{accepted, values};
 use std::collections::BTreeMap;
 use std::path::Path;
 use verilog::ast::Item;
@@ -164,9 +164,11 @@ fn vectors() {
 }
 
 /// The sized right-hand side of `assign y = <e>;` in a module with the
-/// given ports, as `v2rm --sized` prints it.
+/// given ports, as `v2rm --sized` prints it; the module is checked as an
+/// accepted design ([`accepted`]).
 fn sized(ports: &str, e: &str) -> String {
     let src = format!("module m({ports});\n  assign y = {e};\nendmodule\n");
+    accepted(&src);
     let inst = elab::load(&src, "test.sv").unwrap_or_else(|err| panic!("{src}\n{err}"));
     assert!(matches!(inst.module.items[..], [Item::Assign { .. }]));
     let text = sizing::print(&inst).unwrap();
@@ -274,6 +276,7 @@ fn case_and_ports() {
   always_comb case (k) 4'd9: y = 1; 1, 2: y = 1'b1; default: y = 0; endcase
 endmodule
 ";
+    accepted(src);
     let inst = elab::load(src, "test.sv").unwrap();
     let text = sizing::print(&inst).unwrap();
     assert!(
@@ -288,6 +291,7 @@ endmodule
   always_comb case (t) 8'd255: y = 1'b1; default: y = 1'b0; endcase
 endmodule
 ";
+    accepted(src);
     let text = sizing::print(&elab::load(src, "test.sv").unwrap()).unwrap();
     assert!(text.contains("case (8'(unsigned'(t))) 8'd255:"), "{text}");
     let src = "module c(input logic [7:0] x, output logic [7:0] y); assign y = x; endmodule
@@ -296,6 +300,7 @@ module m(input logic [3:0] n, input logic signed [3:0] s, output logic [7:0] y, 
   c v (.x(s), .y(z));
 endmodule
 ";
+    accepted(src);
     let inst = elab::load(src, "test.sv").unwrap();
     let text = sizing::print(&inst).unwrap();
     assert!(
@@ -384,12 +389,12 @@ fn powers_of_negative_bases() {
 }
 
 /// The source of a module `m` with the parameters `params` and the body
-/// `body`, its ports `ports`, translated; the error if it is rejected.
+/// `body`, its ports `ports`, translated and checked as an accepted design
+/// ([`accepted`]); the error if it is rejected.
 fn translate(params: &str, ports: &str, body: &str) -> Result<String, verilog::ast::Error> {
     let src = format!("module m #({params}) ({ports});\n{body}\nendmodule\n");
-    elab::load(&src, "test.sv")
-        .and_then(|i| lower_inst(&i))
-        .map(|t| t.print())
+    elab::load(&src, "test.sv").and_then(|i| lower_inst(&i))?;
+    Ok(accepted(&src).print())
 }
 
 /// Constant expressions are expressions like any other: comments inside

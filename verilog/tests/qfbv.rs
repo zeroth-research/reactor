@@ -8,7 +8,7 @@
 
 mod common;
 
-use common::{bridge_equal, examples, load, module, translate};
+use common::{accepted, examples, load, module, translate};
 use std::collections::BTreeSet;
 use verilog::ast::ErrorKind;
 use verilog::qfbv::{self, Op, Sort};
@@ -17,9 +17,8 @@ use verilog::qfbv::{self, Op, Sort};
 /// (declared by `ports`) and the body `body`, and checks the bridged module.
 fn check(ports: &str, body: &str) {
     let src = module("m", ports, body);
-    let t = translate(&src).unwrap_or_else(|e| panic!("{src}\n{e}"));
-    let label = format!("{src}\n");
-    assert!(bridge_equal(&label, &t).is_some(), "{label}refused");
+    let t = accepted(&src);
+    assert!(qfbv::bridge(&t).is_ok(), "{src}\nrefused");
 }
 
 #[test]

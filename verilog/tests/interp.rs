@@ -1,14 +1,20 @@
 //! Unit tests of the reference semantics on the AST (`ast_interp`) and of
 //! the names `elab` gives the signals and registers of a hierarchy: small
 //! designs with hand-computed traces, and the errors for wrong arguments.
-//! (On the examples, `ast_interp` is checked against the translation and
-//! against iverilog in `examples.rs`.)
+//! Every design here is also checked as an accepted design
+//! (`common::accepted`: against the translation, iverilog and Yosys), as
+//! the examples are in `examples.rs`.
+
+mod common;
 
 use verilog::BitVec;
 use verilog::ast_interp::{Interp, Values};
 use verilog::elab::{self, Inst};
 
+/// The hierarchy of the accepted design `src`, after checking it
+/// ([`common::accepted`]).
 fn load(src: &str) -> Inst {
+    common::accepted(src);
     elab::load(src, "test.sv").unwrap_or_else(|e| panic!("{e}\n{src}"))
 }
 

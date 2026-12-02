@@ -13,14 +13,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use num_bigint::BigUint;
-use verilog::ast::{Dir, Edge, Error, ErrorKind, Item, Ty};
+use verilog::ast::{Dir, Edge, Error, ErrorKind, Item, Override, Ty};
 use verilog::ast_interp::{Interp, Values};
 use verilog::elab::{self, Inst};
 use verilog::iverilog::{hex_line, shown, simulator_differs, testbench};
 use verilog::lower::{Translation, init_name, lower_inst};
 use verilog::miter::{self, Verdict};
 use verilog::rm_sim::{Sim, Valuation};
-use verilog::{BitVec, export, iverilog, qfbv, typing, yosys, z3};
+use verilog::{BitVec, constant, export, frontend, iverilog, qfbv, typing, yosys, z3};
 
 // ---------------------------------------------------------------------
 // external tools
@@ -444,15 +444,15 @@ pub fn rm_matches_ast(
     }
 }
 
-/// Whether the miter of our translation `t` of the file `path` and
+/// Whether the miter of our translation `t` of the design in `files` and
 /// Yosys's proves the init round and one update round equal on every
 /// controlled variable; if not, the queries not proved equal.
 pub fn miter_equal(
     (yosys, z3): (&Path, &Path),
-    path: &Path,
+    files: &[&Path],
     t: &Translation,
 ) -> Result<(), String> {
-    let ys = yosys::run(yosys, &[path], &t.name, &[]).map_err(|e| format!("Yosys: {e}"))?;
+    let ys = yosys::run(yosys, files, &t.name, &[]).map_err(|e| format!("Yosys: {e}"))?;
     let m = miter::build(t, &ys)?;
     let differ: Vec<String> = miter::check(z3, &m)?
         .into_iter()
@@ -757,12 +757,14 @@ pub fn run_iverilog(bin: &Path, path: &Path, tb: &str) -> Vec<String> {
 }
 
 /// The AST semantics agree with iverilog on a random trace of `rounds`
-/// rounds of the design at `path`, round by round, up to the x bits
-/// [`agrees`] allows. `label` names the design in a failure.
+/// rounds of the design in `files`, round by round, up to the x bits
+/// [`agrees`] allows. iverilog gets the parameter values `overrides` of
+/// the top module (name and value as source text) as `defparam`s. `label`
+/// names the design in a failure.
 pub fn ast_matches_iverilog(
     label: &str,
     bin: &Path,
-    path: &Path,
+    (files, overrides): (&[&Path], &[(&str, &str)]),
     (inst, t): (&Inst, &Translation),
     rand: &mut Rand,
     rounds: usize,
@@ -775,8 +777,15 @@ pub fn ast_matches_iverilog(
         .iter()
         .map(|v| hex_line(inst, &interp.step(v).unwrap()))
         .collect();
-    let tb = testbench(inst, t, &init, &trace);
-    let got = iverilog::simulate(bin, &[path], &tb).unwrap_or_else(|e| panic!("{label}{e}"));
+    let defparams: String = (overrides.iter())
+        .map(|(name, value)| format!("  defparam dut.{name} = {value};\n"))
+        .collect();
+    let tb = testbench(inst, t, &init, &trace).replacen(
+        "module tb;\n",
+        &format!("module tb;\n{defparams}"),
+        1,
+    );
+    let got = iverilog::simulate(bin, files, &tb).unwrap_or_else(|e| panic!("{label}{e}"));
     assert_eq!(got.len(), expected.len(), "{label}{got:?}");
     let x = may_be_x(inst, t);
     for (k, (g, e)) in got.iter().zip(&expected).enumerate() {
@@ -801,6 +810,11 @@ pub enum Check {
     /// iverilog, for the reason given: both tools reject the design.
     AstOnly(&'static str),
 }
+
+/// The check of a design translated with its initial values dropped
+/// (see [`accepted_files`]).
+pub const KEEPS_INITIAL_VALUES: Check =
+    Check::NotYosys("Yosys keeps the initial values that the translation drops");
 
 /// Translates the accepted design `src` (panics if it is rejected) and
 /// checks the translation: against the AST semantics on random traces,
@@ -833,16 +847,64 @@ pub fn accepted_with(src: &str, check: Check) -> Translation {
     dump_snippet(src);
     let dir = TempDir::new("accepted");
     let path = dir.write("test.sv", src);
-    let inst = elab::load(src, &path).unwrap_or_else(|e| panic!("{src}\n{e}"));
-    let t = lower_inst(&inst).unwrap_or_else(|e| panic!("{src}\n{e}"));
+    accepted_files(&[path], &[], false, check)
+}
+
+/// [`accepted_with`] for the design in `files` (one design, as for the
+/// command line), its top module elaborated with the parameter values
+/// `overrides` (name and value as source text, as `-G` gives them) and, if
+/// `ignore_initializers`, with the initial values of registers dropped
+/// ([`Inst::ignore_initializers`]).
+///
+/// iverilog gets the overrides as `defparam`s, and keeps the initial
+/// values: its testbench sets every register the AST semantics starts free
+/// before the first edge. Yosys is given neither, so a design with either
+/// is checked with [`Check::NotYosys`] or [`Check::AstOnly`].
+pub fn accepted_files(
+    files: &[impl AsRef<Path>],
+    overrides: &[(&str, &str)],
+    ignore_initializers: bool,
+    check: Check,
+) -> Translation {
+    let files: Vec<&Path> = files.iter().map(AsRef::as_ref).collect();
+    let src: String = (files.iter())
+        .map(|f| std::fs::read_to_string(f).unwrap_or_else(|e| panic!("{}: {e}", f.display())))
+        .collect();
     let label = format!("accepted design\n{src}\n");
-    let mut rand = Rand(seed(0x9e37_79b9_7f4a_7c15, src));
+    assert!(
+        check != Check::All || (overrides.is_empty() && !ignore_initializers),
+        "{label}Yosys is given neither parameter values nor dropped initial values: \
+         check with `Check::NotYosys`"
+    );
+    let overrides_ast: Vec<Override> = (overrides.iter())
+        .map(|(name, value)| Override {
+            name: name.to_string(),
+            value: constant::parse(value).unwrap_or_else(|e| panic!("{label}{name}: {e}")),
+            span: None,
+        })
+        .collect();
+    let d = frontend::parse_design_files(&files).unwrap_or_else(|e| panic!("{label}{e}"));
+    let top = d.top().unwrap_or_else(|e| panic!("{label}{e}"));
+    let mut inst =
+        elab::elaborate(&d, &top, &overrides_ast).unwrap_or_else(|e| panic!("{label}{e}"));
+    if ignore_initializers {
+        inst.ignore_initializers();
+    }
+    let t = lower_inst(&inst).unwrap_or_else(|e| panic!("{label}{e}"));
+    let mut rand = Rand(seed(0x9e37_79b9_7f4a_7c15, &src));
     rm_matches_ast(&label, (&inst, &t), &mut rand, 3, 30);
     match (check, simulator_differs(&inst)) {
         (Check::AstOnly(_), _) => {}
         (_, Some(why)) => eprintln!("{label}not compared with iverilog: {why}"),
         (_, None) => match iverilog::find() {
-            Some(bin) => ast_matches_iverilog(&label, &bin, &path, (&inst, &t), &mut rand, 100),
+            Some(bin) => ast_matches_iverilog(
+                &label,
+                &bin,
+                (&files, overrides),
+                (&inst, &t),
+                &mut rand,
+                100,
+            ),
             None => missing(
                 "iverilog",
                 "the comparison of accepted designs with iverilog",
@@ -852,7 +914,7 @@ pub fn accepted_with(src: &str, check: Check) -> Translation {
     bridge_equal(&label, &t);
     if check == Check::All
         && let Some((yosys, z3)) = tools_for("the comparison of accepted designs with Yosys")
-        && let Err(e) = miter_equal((&yosys, &z3), &path, &t)
+        && let Err(e) = miter_equal((&yosys, &z3), &files, &t)
     {
         panic!("{label}differs from Yosys:\n{e}");
     }

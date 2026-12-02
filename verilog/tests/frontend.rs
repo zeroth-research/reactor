@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Check, TempDir, accepted};
+use common::{Check, KEEPS_INITIAL_VALUES, TempDir, accepted, accepted_files};
 use verilog::ast::{Dir, Edge, Item, Ty};
 use verilog::lower::Translation;
 use verilog::{elab, frontend, lower};
@@ -1988,10 +1988,12 @@ fn accepted_initial_values() {
     let t = translate_with(HEADER_ARRAY, &body);
     assert_eq!(t.initialized, ["t[0]", "t[1]", "t[3]", "v[1]"]);
     let src = format!("{HEADER_ARRAY}\n{body}\nendmodule\n");
-    let mut inst = elab::load(&src, "test.sv").unwrap();
-    assert_eq!(inst.initialized(), t.initialized);
-    inst.ignore_initializers();
-    let t = lower::lower_inst(&inst).unwrap();
+    assert_eq!(
+        elab::load(&src, "test.sv").unwrap().initialized(),
+        t.initialized
+    );
+    let path = dir.write("test.sv", &src);
+    let t = accepted_files(&[path], &[], true, KEEPS_INITIAL_VALUES);
     assert!(t.initialized.is_empty());
     assert!(t.vars.contains_key("t[0]@init"));
 }
