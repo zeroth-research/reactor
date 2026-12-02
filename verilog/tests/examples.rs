@@ -363,6 +363,37 @@ fn cycle(interp: &mut Interp, clk: &str, inputs: &Values) -> Values {
     values
 }
 
+/// One round of the translated module in `sim`: the inputs by name, and the
+/// initial register values `init` given to `q@init` (in effect only in the
+/// first round). Returns the values of the source signals by name, as the
+/// AST semantics names them.
+fn rm_step(sim: &mut Sim, t: &Translation, init: &Values, inputs: &Values) -> Values {
+    let extl: Valuation = inputs
+        .iter()
+        .map(|(n, v)| (t.var(n), v.clone()))
+        .chain(init.iter().map(|(q, v)| (t.var(&init_name(q)), v.clone())))
+        .filter(|(var, _)| t.module.extl().contains(var))
+        .collect();
+    sim.step(&extl)
+        .unwrap()
+        .into_iter()
+        .map(|(var, v)| (t.name(&var).to_string(), v))
+        .filter(|(name, _)| !name.contains('@'))
+        .collect()
+}
+
+/// One cycle of the cycle model in the translated module, as [`cycle`] in
+/// the AST semantics: a round with the clock at 0, whose values are those of
+/// the cycle, then a round with the clock at 1.
+fn rm_cycle(sim: &mut Sim, t: &Translation, init: &Values, clk: &str, inputs: &Values) -> Values {
+    let mut v = inputs.clone();
+    v.insert(clk.to_string(), BitVec::new(1, 0u8).unwrap());
+    let values = rm_step(sim, t, init, &v);
+    v.insert(clk.to_string(), BitVec::new(1, 1u8).unwrap());
+    rm_step(sim, t, init, &v);
+    values
+}
+
 /// Whether iverilog's output line `got` agrees with the expected `line`
 /// (both as [`hex_line`] prints them). In a signal whose entry of `x` is
 /// set (see [`may_be_x`]), a hex digit that iverilog prints as x (wholly
@@ -532,9 +563,11 @@ fn run_iverilog(bin: &Path, path: &Path, tb: &str) -> Vec<String> {
     iverilog::simulate(bin, &[path], tb).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// The AST semantics agree with iverilog on random traces, round by round.
-/// Needs iverilog, looked for in `$IVERILOG_BIN`, `~/tools/oss-cad-suite/bin`
-/// and the `PATH` (see `common::missing`).
+/// The AST semantics, the translated module (`rm_sim`) and iverilog agree
+/// on random traces, round by round: the AST and the module exactly,
+/// iverilog with each up to the x bits [`agrees`] allows. Needs iverilog,
+/// looked for in `$IVERILOG_BIN`, `~/tools/oss-cad-suite/bin` and the
+/// `PATH` (see `common::missing`).
 #[test]
 fn ast_matches_iverilog() {
     let Some(bin) = iverilog::find() else {
@@ -558,17 +591,20 @@ fn ast_matches_iverilog() {
             .iter()
             .map(|v| hex_line(&inst, &interp.step(v).unwrap()))
             .collect();
+        let mut sim = Sim::new(&t.module);
+        let rm: Vec<String> = rounds
+            .iter()
+            .map(|v| hex_line(&inst, &rm_step(&mut sim, &t, &init, v)))
+            .collect();
         let tb = testbench(&inst, &t, &init, &rounds);
         let got = run_iverilog(&bin, &path, &tb);
         assert_eq!(got.len(), expected.len(), "{}: {got:?}", path.display());
         let x = may_be_x(&inst, &t);
-        for (k, (g, e)) in got.iter().zip(&expected).enumerate() {
-            assert!(
-                agrees(g, e, &x),
-                "{}: round {k} = {:?}\n{g}\n{e}",
-                path.display(),
-                rounds[k]
-            );
+        for (k, ((g, e), r)) in got.iter().zip(&expected).zip(&rm).enumerate() {
+            let at = || format!("{}: round {k} = {:?}", path.display(), rounds[k]);
+            assert_eq!(e, r, "{}: AST vs RM", at());
+            assert!(agrees(g, e, &x), "{}: iverilog vs AST\n{g}\n{e}", at());
+            assert!(agrees(g, r, &x), "{}: iverilog vs RM\n{g}\n{r}", at());
         }
     }
     assert_eq!(skipped, SIMULATOR_DIFFERS);
@@ -576,10 +612,12 @@ fn ast_matches_iverilog() {
 
 /// The round semantics with a toggling clock is the cycle model: for
 /// designs whose blocks all run at the rising edge of one clock, iverilog
-/// pulsing the clock once per cycle agrees with the AST semantics at the
-/// rounds where the clock is 0. Needs iverilog like [`ast_matches_iverilog`].
-/// The designs left out are pinned, by the first reason that applies:
-/// several clocks, a falling-edge block, or [`simulator_differs`].
+/// pulsing the clock once per cycle agrees with the AST semantics and with
+/// the translated module (`rm_sim`) at the rounds where the clock is 0; the
+/// AST and the module agree exactly. Needs iverilog like
+/// [`ast_matches_iverilog`]. The designs left out are pinned, by the first
+/// reason that applies: several clocks, a falling-edge block, or
+/// [`simulator_differs`].
 #[test]
 fn rounds_match_cycles() {
     let Some(bin) = iverilog::find() else {
@@ -619,12 +657,23 @@ fn rounds_match_cycles() {
                 None => hex_line(&inst, &interp.step(v).unwrap()),
             })
             .collect();
+        let mut sim = Sim::new(&t.module);
+        let rm: Vec<String> = vectors
+            .iter()
+            .map(|v| match clk {
+                Some(clk) => hex_line(&inst, &rm_cycle(&mut sim, &t, &init, clk, v)),
+                None => hex_line(&inst, &rm_step(&mut sim, &t, &init, v)),
+            })
+            .collect();
         let tb = cycle_testbench(&inst, &t, &init, &vectors);
         let got = run_iverilog(&bin, &path, &tb);
         let x = may_be_x(&inst, &t);
         assert_eq!(got.len(), expected.len(), "{}", path.display());
-        for (g, e) in got.iter().zip(&expected) {
-            assert!(agrees(g, e, &x), "{}\n{g}\n{e}", path.display());
+        for (k, ((g, e), r)) in got.iter().zip(&expected).zip(&rm).enumerate() {
+            let at = || format!("{}: cycle {k} = {:?}", path.display(), vectors[k]);
+            assert_eq!(e, r, "{}: AST vs RM", at());
+            assert!(agrees(g, e, &x), "{}: iverilog vs AST\n{g}\n{e}", at());
+            assert!(agrees(g, r, &x), "{}: iverilog vs RM\n{g}\n{r}", at());
         }
     }
     assert_eq!(multi_clock, MULTI_CLOCK);
