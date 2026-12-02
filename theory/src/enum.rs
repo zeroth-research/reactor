@@ -33,7 +33,11 @@ use crate::zero::Real0;
 use base::differentiable::Differentiable;
 use base::mono;
 use base::mono::Mono;
+use derive_more::Display;
+#[cfg(feature = "pyo3")]
+use pyo3::prelude::*;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -44,6 +48,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// is equal exactly to itself and its copies, which share the names of its
 /// members, so that copying it is cheap.
 #[derive(Clone, PartialEq, Debug, Eq)]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, hash, str, module = "reactor.enum")
+)]
 pub struct Enum {
     id: usize,
     /// The names of the members, in the order of their declaration, none
@@ -89,6 +97,49 @@ impl Enum {
     }
 }
 
+/// Python builds it from the names of its members, each an argument,
+/// `Enum("idle", "busy")`, a new enumeration, and matches it by nothing. It gives its members as its attributes, each by
+/// its name: `e.idle`.
+#[cfg(feature = "pyo3")]
+#[pymethods]
+impl Enum {
+    #[new]
+    #[pyo3(signature = (*members))]
+    fn py_new(members: Vec<String>) -> Result<Self, crate::Error> {
+        Self::new(members)
+    }
+
+    #[classattr]
+    fn __match_args__(py: Python<'_>) -> Bound<'_, pyo3::types::PyTuple> {
+        pyo3::types::PyTuple::empty(py)
+    }
+
+    /// The tangent sort `T(self)`: the sort of the rate of change of its
+    /// values.
+    #[pyo3(name = "tangent")]
+    fn py_tangent(&self) -> Real0 {
+        Real0
+    }
+
+    /// Its member named `name`, as the attribute of that name. Python asks
+    /// for it only when the class has no attribute of that name, so that a
+    /// member named as one, `tangent`, is not reached.
+    fn __getattr__(&self, name: &str) -> PyResult<Member> {
+        self.get(name).ok_or_else(|| {
+            pyo3::exceptions::PyAttributeError::new_err(format!(
+                "the enumeration {self} declares no member named {name:?}"
+            ))
+        })
+    }
+}
+
+/// Hashes it by its identity, which settles its equality.
+impl Hash for Enum {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+    }
+}
+
 /// Writes it by its identity, as wires are, with the names of its members:
 /// `Enum#3(idle, busy)`.
 impl fmt::Display for Enum {
@@ -120,22 +171,64 @@ impl Differentiable for Enum {
 /// It holds its enumeration and the position of the member among those the
 /// enumeration declares, in the order of their declaration, from 0: not its
 /// name, which the enumeration keeps.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug, Eq)]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.enum")
+)]
 pub struct Member {
     /// Its enumeration.
     sort: Enum,
     /// The position of the member in its enumeration.
-    #[expect(dead_code, reason = "read by the operations to come")]
     position: usize,
 }
 
+/// Writes it by its name: `busy`.
+impl fmt::Display for Member {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.sort.members[self.position])
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
 impl Member {
+    /// Python builds it from its name `name`, the parameter that its
+    /// boundary does not determine, and its codomain `cod`, the enumeration
+    /// declaring it, which gives it as the attribute of its name too; fails
+    /// when `cod` declares no member of that name.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (name, /, cod))]
+    fn py_new(name: &str, cod: Enum) -> Result<Self, crate::Error> {
+        cod.get(name).ok_or_else(|| {
+            crate::Error(format!(
+                "the enumeration {cod} declares no member named {name:?}"
+            ))
+        })
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("name", "cod")
+    }
+
+    /// Its name, as its enumeration declares it.
+    #[cfg_attr(feature = "pyo3", getter)]
+    pub fn name(&self) -> &str {
+        &self.sort.members[self.position]
+    }
+
     /// The sorts it reads, as a tuple: none.
+    #[cfg_attr(feature = "pyo3", getter)]
     fn dom(&self) -> Mono<Enum> {
         Mono::unit()
     }
 
     /// The sorts it writes, as a tuple: its enumeration.
+    #[cfg_attr(feature = "pyo3", getter)]
     fn cod(&self) -> Mono<Enum> {
         mono![self.sort.clone()]
     }
@@ -147,7 +240,12 @@ impl_boundary!(Member, Enum);
 /// the shape `[1, 1]`.
 ///
 /// SMT-LIB2: `(= x y)`.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug, Eq, Display)]
+#[display("Eq")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.enum")
+)]
 pub struct Eq {
     sort: Enum,
 }
@@ -156,7 +254,12 @@ pub struct Eq {
 /// of the shape `[1, 1]`.
 ///
 /// SMT-LIB2: `(distinct x y)`.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug, Eq, Display)]
+#[display("Ne")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.enum")
+)]
 pub struct Ne {
     sort: Enum,
 }
@@ -174,13 +277,34 @@ impl Eq {
         }
         Ok(Eq { sort: x })
     }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Eq {
+    /// Python builds it from its domain `dom`, two values of one
+    /// enumeration; its codomain `cod`, when given, must be the one it
+    /// writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: [Enum; 2], cod: Option<Enums>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom(dom), cod)
+    }
+
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
 
     /// The sorts it reads, as a tuple: its enumeration, twice.
+    #[cfg_attr(feature = "pyo3", getter)]
     fn dom(&self) -> Mono<Enums> {
         mono![self.sort.clone().into(); 2]
     }
 
     /// The sorts it writes, as a tuple: a boolean of the shape `[1, 1]`.
+    #[cfg_attr(feature = "pyo3", getter)]
     fn cod(&self) -> Mono<Enums> {
         mono![Bool::new_unchecked([1, 1]).into()]
     }
@@ -201,13 +325,34 @@ impl Ne {
         }
         Ok(Ne { sort: x })
     }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Ne {
+    /// Python builds it from its domain `dom`, two values of one
+    /// enumeration; its codomain `cod`, when given, must be the one it
+    /// writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: [Enum; 2], cod: Option<Enums>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom(dom), cod)
+    }
+
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
 
     /// The sorts it reads, as a tuple: its enumeration, twice.
+    #[cfg_attr(feature = "pyo3", getter)]
     fn dom(&self) -> Mono<Enums> {
         mono![self.sort.clone().into(); 2]
     }
 
     /// The sorts it writes, as a tuple: a boolean of the shape `[1, 1]`.
+    #[cfg_attr(feature = "pyo3", getter)]
     fn cod(&self) -> Mono<Enums> {
         mono![Bool::new_unchecked([1, 1]).into()]
     }
