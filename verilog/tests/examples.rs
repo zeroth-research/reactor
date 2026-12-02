@@ -157,7 +157,7 @@ fn sized_source() {
         let init = rand.registers(&inst);
         let clocking = Gen::nth(rand.below(3));
         let rounds = rand.trace(&inst, &t.clocks, clocking, 100);
-        let tb = testbench(&inst, &t, &init, &rounds);
+        let tb = testbench(&inst, &init, &rounds);
         let original = run_iverilog(bin, &path, &tb);
         let sized = run_iverilog(bin, &file, &tb);
         assert_eq!(original.len(), rounds.len(), "{}", path.display());
@@ -430,7 +430,7 @@ fn ast_matches_iverilog() {
             .iter()
             .map(|v| bit_line(&inst, &rm_step(&mut sim, &t, &init, v)))
             .collect();
-        let tb = testbench(&inst, &t, &init, &rounds);
+        let tb = testbench(&inst, &init, &rounds);
         let got = run_iverilog(&bin, &path, &tb);
         assert_eq!(got.len(), expected.len(), "{}: {got:?}", path.display());
         let x = may_be_x(&inst, &t);
@@ -499,7 +499,7 @@ fn rounds_match_cycles() {
                 None => bit_line(&inst, &rm_step(&mut sim, &t, &init, v)),
             })
             .collect();
-        let tb = cycle_testbench(&inst, &t, &init, &vectors);
+        let tb = cycle_testbench(&inst, &init, &vectors);
         let got = run_iverilog(&bin, &path, &tb);
         let x = may_be_x(&inst, &t);
         assert_eq!(got.len(), expected.len(), "{}", path.display());

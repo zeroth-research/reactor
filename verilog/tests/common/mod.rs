@@ -778,7 +778,7 @@ pub fn ast_matches_iverilog(
     let defparams: String = (overrides.iter())
         .map(|(name, value)| format!("  defparam dut.{name} = {value};\n"))
         .collect();
-    let tb = testbench(inst, t, &init, &trace).replacen(
+    let tb = testbench(inst, &init, &trace).replacen(
         "module tb;\n",
         &format!("module tb;\n{defparams}"),
         1,

@@ -21,7 +21,6 @@ use crate::BitVec;
 use crate::ast::{Dir, Item, Name, Ty};
 use crate::ast_interp::Values;
 use crate::elab::Inst;
-use crate::lower::Translation;
 use num_bigint::BigUint;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -176,10 +175,13 @@ fn tb_init(init: &Values) -> String {
 /// registers, so they are set again once those updates are done (no edge
 /// the second time); except the registers with an asynchronous reset,
 /// which a reset that is a register may have reset (their clocks are
-/// inputs in the examples).
-fn tb_init_twice(t: &Translation, init: &Values) -> String {
+/// inputs in the examples). Those registers are found in the source of
+/// `inst` (the reset branches of its blocks).
+fn tb_init_twice(inst: &Inst, init: &Values) -> String {
+    let naming: BTreeMap<Name, Name> = inst.naming().into_iter().collect();
+    let reset = structure(inst, &naming).reset_registers;
     let mut again = init.clone();
-    again.retain(|q, _| !t.reset_registers.contains(q));
+    again.retain(|q, _| !reset.contains(q));
     format!("{}    #1;\n{}", tb_init(init), tb_init(&again))
 }
 
@@ -207,10 +209,15 @@ fn tb_display(inst: &Inst) -> String {
 /// see no edge from x either), and
 /// only then sets the other inputs: an asynchronous reset active in the
 /// first round then resets its registers (its change from x is an edge
-/// of the reset). `t.reset_registers` are set only once: an edge from x
-/// of a reset that is a register can have reset them already.
-pub fn testbench(inst: &Inst, t: &Translation, init: &Values, rounds: &[Values]) -> String {
-    let is_clock = |n: &str| t.clocks.iter().any(|c| c == n);
+/// of the reset). The registers with an asynchronous reset are set only
+/// once: an edge from x of a reset that is a register can have reset them
+/// already. The clocks and those registers are found in the source of
+/// `inst`, not taken from the translation, so that a mistake there cannot
+/// shape the testbench that checks it.
+pub fn testbench(inst: &Inst, init: &Values, rounds: &[Values]) -> String {
+    let naming: BTreeMap<Name, Name> = inst.naming().into_iter().collect();
+    let clocks = input_clocks(inst, &structure(inst, &naming));
+    let is_clock = |n: &str| clocks.contains(n);
     let mut start = rounds.first().cloned().unwrap_or_default();
     start.retain(|n, _| is_clock(n));
     let mut tb = tb_header(inst, &start);
@@ -218,7 +225,7 @@ pub fn testbench(inst: &Inst, t: &Translation, init: &Values, rounds: &[Values])
         tb += &tb_set(inst, v, is_clock);
         tb += "    #1;\n";
         if k == 0 {
-            tb += &tb_init_twice(t, init);
+            tb += &tb_init_twice(inst, init);
         }
         tb += &tb_set(inst, v, |n| !is_clock(n));
         tb += &format!("    #1 {}", tb_display(inst));
@@ -229,11 +236,15 @@ pub fn testbench(inst: &Inst, t: &Translation, init: &Values, rounds: &[Values])
 
 /// A testbench of the cycle model: it sets the registers to `init` (as
 /// [`testbench`] says), then for each of `vectors` (a value for every
-/// input but the clock of `t`, if any) sets the inputs, prints all signals
-/// but the inputs in binary (one line per vector) and pulses the clock. The
+/// input but the clock, if any) sets the inputs, prints all signals but
+/// the inputs in binary (one line per vector) and pulses the clock. The
 /// clock starts at 0, since a change from x to 1 would be a rising edge.
-pub fn cycle_testbench(inst: &Inst, t: &Translation, init: &Values, vectors: &[Values]) -> String {
-    let clk = t.clocks.first().map(String::as_str);
+/// The clock is the first clock input found in the source of `inst` (as
+/// [`testbench`] finds them); the cycle model has at most one.
+pub fn cycle_testbench(inst: &Inst, init: &Values, vectors: &[Values]) -> String {
+    let naming: BTreeMap<Name, Name> = inst.naming().into_iter().collect();
+    let clocks = input_clocks(inst, &structure(inst, &naming));
+    let clk = clocks.first().map(String::as_str);
     let level = |b: u8| {
         let v = Values::from([(clk.unwrap().to_string(), BitVec::new(1, b).unwrap())]);
         tb_set(inst, &v, |_| true)
@@ -242,7 +253,7 @@ pub fn cycle_testbench(inst: &Inst, t: &Translation, init: &Values, vectors: &[V
     if clk.is_some() {
         tb += &level(0);
     }
-    tb += &tb_init_twice(t, init);
+    tb += &tb_init_twice(inst, init);
     for v in vectors {
         tb += &tb_set(inst, v, |n| Some(n) != clk);
         tb += &format!("    #1 {}", tb_display(inst));
@@ -285,37 +296,28 @@ pub fn bit_line(inst: &Inst, values: &Values) -> String {
         .join(" ")
 }
 
-/// Why iverilog may disagree with the round semantics on a design, if it
-/// may. Found statically, in four cases:
-/// - A simulator runs the blocks of a derived clock after the updates that
-///   make its edge, so they read the new values of the registers updated
-///   in the same time step (and the new level of their clock), where the
-///   round semantics reads the values from before the edge, as hardware
-///   meeting its hold times does: a block whose clock is not an input of
-///   the top module reads a signal that depends on a register of another
-///   clock (one of its clock's own chain included).
-/// - An asynchronous reset is a level in the round semantics (and in
-///   Yosys), but an edge in a simulator, and an initial value makes no
-///   edge at time 0: a reset depends on a register with an initial value,
-///   which may make it active from the start.
-/// - A derived clock depends on a register with an asynchronous reset: a
-///   reset asserted in the round of that register's clock edge acts after
-///   the edge, so within the round the register may change and change
-///   back, a pulse of the derived clock that a simulator sees (and runs
-///   its blocks at) but rounds do not express.
-/// - A testbench changes all clock inputs in one time step, so a block
-///   that reads a clock input of other blocks as data reads its new level
-///   in a simulator, where the round semantics reads the latched one: a
-///   block reads a signal that depends on a clock input other than its own.
-pub fn simulator_differs(inst: &Inst) -> Option<String> {
-    let naming: BTreeMap<Name, Name> = inst.naming().into_iter().collect();
-    // the clock of every register, what every combinational signal reads,
-    // every block with its clock and reads, and every register with an
-    // asynchronous reset with its reset, by name
+/// The `always_ff` blocks and the combinational logic of a design, read
+/// from its source (the items of every instance), with signals by name.
+struct Structure {
+    /// The clock of every register.
+    clock: BTreeMap<Name, Name>,
+    /// `(y, x)` for every combinational signal `y` and signal `x` it reads.
+    comb: Vec<(Name, Name)>,
+    /// Every block: its first register, its clock and what it reads.
+    blocks: Vec<(Name, Name, Vec<Name>)>,
+    /// Every register of a block with an asynchronous reset, with the reset.
+    resets: BTreeMap<Name, Name>,
+    /// The registers that the reset branch of their block assigns, by path.
+    reset_registers: BTreeSet<Name>,
+}
+
+/// The [`Structure`] of `inst`, with `naming` its [`Inst::naming`].
+fn structure(inst: &Inst, naming: &BTreeMap<Name, Name>) -> Structure {
     let mut clock: BTreeMap<Name, Name> = BTreeMap::new();
     let mut comb: Vec<(Name, Name)> = Vec::new();
     let mut blocks: Vec<(Name, Name, Vec<Name>)> = Vec::new();
     let mut resets: BTreeMap<Name, Name> = BTreeMap::new();
+    let mut reset_registers: BTreeSet<Name> = BTreeSet::new();
     let mut walk = vec![(inst, String::new())];
     while let Some((i, prefix)) = walk.pop() {
         let canon = |x: &str| naming[&format!("{prefix}{x}")].clone();
@@ -323,13 +325,20 @@ pub fn simulator_differs(inst: &Inst) -> Option<String> {
             let reads = || item.reads().into_iter().map(|(x, _)| canon(x));
             match item {
                 Item::AlwaysFf {
-                    clock: c, reset, ..
+                    clock: c,
+                    reset,
+                    body,
+                    ..
                 } => {
                     for q in item.targets() {
                         clock.insert(canon(q), canon(c));
                         if let Some(r) = reset {
                             resets.insert(canon(q), canon(&r.name));
                         }
+                    }
+                    if reset.is_some() {
+                        let assigned = body.reset_values().into_iter();
+                        reset_registers.extend(assigned.map(|(q, _)| format!("{prefix}{q}")));
                     }
                     let q = canon(item.targets()[0]);
                     blocks.push((q, canon(c), reads().collect()));
@@ -354,6 +363,73 @@ pub fn simulator_differs(inst: &Inst) -> Option<String> {
             walk.push((child, format!("{prefix}{u}.")));
         }
     }
+    Structure {
+        clock,
+        comb,
+        blocks,
+        resets,
+        reset_registers,
+    }
+}
+
+/// The clock inputs of a design (signals of [`design_inputs`]) that its
+/// `always_ff` blocks are clocked by, directly or through derived clocks
+/// (registers, and combinational signals reading them), found in the
+/// source rather than taken from the translation.
+fn input_clocks(inst: &Inst, s: &Structure) -> BTreeSet<Name> {
+    let inputs: BTreeSet<Name> = design_inputs(inst)
+        .into_iter()
+        .map(|(name, ..)| name)
+        .collect();
+    let mut todo: Vec<&Name> = s.blocks.iter().map(|(_, c, _)| c).collect();
+    let mut seen: BTreeSet<&Name> = BTreeSet::new();
+    let mut out = BTreeSet::new();
+    while let Some(x) = todo.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        if inputs.contains(x) {
+            out.insert(x.clone());
+        } else if let Some(c) = s.clock.get(x) {
+            todo.push(c);
+        } else {
+            todo.extend(s.comb.iter().filter(|(y, _)| y == x).map(|(_, r)| r));
+        }
+    }
+    out
+}
+
+/// Why iverilog may disagree with the round semantics on a design, if it
+/// may. Found statically, in four cases:
+/// - A simulator runs the blocks of a derived clock after the updates that
+///   make its edge, so they read the new values of the registers updated
+///   in the same time step (and the new level of their clock), where the
+///   round semantics reads the values from before the edge, as hardware
+///   meeting its hold times does: a block whose clock is not an input of
+///   the top module reads a signal that depends on a register of another
+///   clock (one of its clock's own chain included).
+/// - An asynchronous reset is a level in the round semantics (and in
+///   Yosys), but an edge in a simulator, and an initial value makes no
+///   edge at time 0: a reset depends on a register with an initial value,
+///   which may make it active from the start.
+/// - A derived clock depends on a register with an asynchronous reset: a
+///   reset asserted in the round of that register's clock edge acts after
+///   the edge, so within the round the register may change and change
+///   back, a pulse of the derived clock that a simulator sees (and runs
+///   its blocks at) but rounds do not express.
+/// - A testbench changes all clock inputs in one time step, so a block
+///   that reads a clock input of other blocks as data reads its new level
+///   in a simulator, where the round semantics reads the latched one: a
+///   block reads a signal that depends on a clock input other than its own.
+pub fn simulator_differs(inst: &Inst) -> Option<String> {
+    let naming: BTreeMap<Name, Name> = inst.naming().into_iter().collect();
+    let Structure {
+        clock,
+        comb,
+        blocks,
+        resets,
+        ..
+    } = structure(inst, &naming);
     let inputs: BTreeSet<Name> = design_inputs(inst)
         .into_iter()
         .map(|(name, ..)| name)
@@ -435,18 +511,17 @@ pub fn simulator_differs(inst: &Inst) -> Option<String> {
 }
 
 /// Runs `rounds` from the registers `init` (by path) in iverilog, with
-/// [`testbench`] on the design `files` (whose hierarchy is `inst`, lowered
-/// to `t`). Returns the values of the signals of [`shown`] after each
+/// [`testbench`] on the design `files` (whose hierarchy is `inst`).
+/// Returns the values of the signals of [`shown`] after each
 /// round, as numbers: `None` for a value iverilog gives with x or z bits.
 pub fn run(
     bin: &Path,
     files: &[&Path],
     inst: &Inst,
-    t: &Translation,
     init: &Values,
     rounds: &[Values],
 ) -> Result<Vec<BTreeMap<Name, Option<BigUint>>>, String> {
-    let tb = testbench(inst, t, init, rounds);
+    let tb = testbench(inst, init, rounds);
     let lines = simulate(bin, files, &tb)?;
     if lines.len() != rounds.len() {
         return Err(format!(

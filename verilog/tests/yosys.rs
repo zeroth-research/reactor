@@ -1734,7 +1734,7 @@ fn second_opinion_on_deviations() {
             let cex = miter::counterexample(&z3, &m, q.unwrap()).unwrap();
             let r = miter::replay(&inst, &t, &cex).unwrap();
             assert_eq!(r.side, Side::Ours, "{cex}\n{r}");
-            let o = miter::second_opinion(&bin, &[&path], &inst, &t, &cex, &r)
+            let o = miter::second_opinion(&bin, &[&path], &inst, &cex, &r)
                 .unwrap()
                 .unwrap();
             eprintln!("{cex}\n  {r}\n  {o}");

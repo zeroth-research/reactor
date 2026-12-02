@@ -468,7 +468,7 @@ fn yosys_check(
                             Ok(replay) => {
                                 println!("  {replay}");
                                 let Some(bin) = &simulator else { continue };
-                                match miter::second_opinion(bin, &files, inst, t, &cex, &replay) {
+                                match miter::second_opinion(bin, &files, inst, &cex, &replay) {
                                     Ok(Some(opinion)) => println!("  {opinion}"),
                                     Ok(None) => {}
                                     Err(e) => println!("  no second opinion: {}", indent(e)),

@@ -1107,7 +1107,7 @@ pub struct Opinion {
 }
 
 /// Runs the step of `cex` in iverilog (on the design `files`, whose
-/// hierarchy is `inst`, lowered to `t`; `bin` is the directory of
+/// hierarchy is `inst`; `bin` is the directory of
 /// iverilog, see [`iverilog::find`]), as [`replay`] runs it in the
 /// interpreters: from the registers of `cex` (by hierarchical assignment,
 /// see [`iverilog::testbench`]), the inputs of `|s|` in the first round
@@ -1123,7 +1123,6 @@ pub fn second_opinion(
     bin: &Path,
     files: &[&Path],
     inst: &Inst,
-    t: &Translation,
     cex: &Cex,
     replay: &Replay,
 ) -> Result<Option<Opinion>, String> {
@@ -1149,7 +1148,7 @@ pub fn second_opinion(
         Phase::Init => vec![cex.inputs.clone()],
         Phase::Update => vec![cex.inputs.clone(), cex.next_inputs.clone()],
     };
-    let values = iverilog::run(bin, files, inst, t, &cex.registers, &rounds)?;
+    let values = iverilog::run(bin, files, inst, &cex.registers, &rounds)?;
     let value = values[round]
         .get(name)
         .ok_or_else(|| format!("iverilog printed no value of `{name}`"))?
