@@ -232,6 +232,9 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Any {
         if let Ok(s) = ob.extract::<Word>() {
             return Ok(Any::Word(s));
         }
+        if let Ok(s) = ob.extract::<Enum>() {
+            return Ok(Any::Enum(s));
+        }
         if let Ok(s) = ob.extract::<Event>() {
             return Ok(Any::Event(s));
         }
@@ -239,7 +242,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Any {
             return Ok(Any::Zero(s));
         }
         Err(PyTypeError::new_err(format!(
-            "expected a sort: Real, Int, Bool, Word, Event or Real0, got {}",
+            "expected a sort: Real, Int, Bool, Word, Enum, Event or Real0, got {}",
             ob.get_type()
         )))
     }
@@ -247,7 +250,8 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Any {
 
 /// Extracts a sort of the theories of each subset from an instance of its
 /// class, as a sort of [`Any`] that the subset holds: the Python constructor
-/// of `Ite`, of the matrix theories, and of `event::Xor` read them. Converts
+/// of `Ite`, of the matrix theories, of `event::Xor` and of the comparisons
+/// of enumerations read them. Converts
 /// it back into its class, as [`Any`] does: the getters `dom` and `cod` of the
 /// operations give the sorts of the subset of their theory.
 #[cfg(feature = "pyo3")]
@@ -280,7 +284,7 @@ macro_rules! py_subset {
 }
 
 #[cfg(feature = "pyo3")]
-py_subset!(Bools, Reals, Ints, Words);
+py_subset!(Bools, Reals, Ints, Words, Enums);
 
 /// Converts a sort into an instance of its class.
 #[cfg(feature = "pyo3")]
@@ -295,9 +299,7 @@ impl<'py> IntoPyObject<'py> for Any {
             Any::Int(s) => s.into_pyobject(py).map(Bound::into_any),
             Any::Bool(s) => s.into_pyobject(py).map(Bound::into_any),
             Any::Word(s) => s.into_pyobject(py).map(Bound::into_any),
-            Any::Enum(_) => Err(PyTypeError::new_err(
-                "enumerations are not yet exposed to Python",
-            )),
+            Any::Enum(s) => s.into_pyobject(py).map(Bound::into_any),
             Any::Event(s) => s.into_pyobject(py).map(Bound::into_any),
             Any::Zero(s) => s.into_pyobject(py).map(Bound::into_any),
         }
