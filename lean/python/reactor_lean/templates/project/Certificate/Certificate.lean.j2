@@ -63,7 +63,7 @@ theorem inv_imp_P : ∀ s, inv s → P s := by
 
 theorem hP : lts.StateSet_isInvariant P := by
   intro s hs
-  exact inv_imp_P s (hinv s hs)
+  exact inv_imp_P s (hinv hs)
 
 def safety := rule_globally
   lts
