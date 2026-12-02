@@ -10,7 +10,7 @@ runs them.
 
 A testbench drives the inputs of the design round by round (see
 [`testbench`]) and prints, after each round, the values of the signals of
-[`shown`] in hex, one line per round, as [`hex_line`] prints ours. A
+[`shown`] in binary, one line per round, as [`bit_line`] prints ours. A
 simulator gives `x` to bits read outside a signal, where the round
 semantics reads 0, and runs the blocks of a derived clock after the
 updates that make its edge ([`simulator_differs`]); otherwise the two
@@ -183,15 +183,16 @@ fn tb_init_twice(t: &Translation, init: &Values) -> String {
     format!("{}    #1;\n{}", tb_init(init), tb_init(&again))
 }
 
-/// `$display` of the signals compared, in hex.
+/// `$display` of the signals compared, in binary (every bit, so the
+/// widths show and an x shows per bit).
 fn tb_display(inst: &Inst) -> String {
     let shown: Vec<String> = shown(inst).iter().map(|x| format!("dut.{x}")).collect();
-    let format = vec!["%h"; shown.len()].join(" ");
+    let format = vec!["%b"; shown.len()].join(" ");
     format!("$display(\"{format}\", {});\n", shown.join(", "))
 }
 
 /// A testbench that runs `rounds` (a value for every input, clocks
-/// included) and prints all signals but the inputs in hex, one line per
+/// included) and prints all signals but the inputs in binary, one line per
 /// round.
 ///
 /// A round sets the clocks, waits, then sets the other inputs, waits and
@@ -229,7 +230,7 @@ pub fn testbench(inst: &Inst, t: &Translation, init: &Values, rounds: &[Values])
 /// A testbench of the cycle model: it sets the registers to `init` (as
 /// [`testbench`] says), then for each of `vectors` (a value for every
 /// input but the clock of `t`, if any) sets the inputs, prints all signals
-/// but the inputs in hex (one line per vector) and pulses the clock. The
+/// but the inputs in binary (one line per vector) and pulses the clock. The
 /// clock starts at 0, since a change from x to 1 would be a rising edge.
 pub fn cycle_testbench(inst: &Inst, t: &Translation, init: &Values, vectors: &[Values]) -> String {
     let clk = t.clocks.first().map(String::as_str);
@@ -271,14 +272,14 @@ pub fn shown(inst: &Inst) -> Vec<Name> {
     out
 }
 
-/// The signals of [`shown`] in `values`, as one line of hex numbers, as a
-/// testbench prints them.
-pub fn hex_line(inst: &Inst, values: &Values) -> String {
+/// The signals of [`shown`] in `values`, as one line of binary numbers of their
+/// widths, as a testbench prints them.
+pub fn bit_line(inst: &Inst, values: &Values) -> String {
     shown(inst)
         .into_iter()
         .map(|x| {
             let v = &values[&x];
-            format!("{:0w$x}", v.unsigned(), w = v.width().div_ceil(4))
+            format!("{:0w$b}", v.unsigned(), w = v.width())
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -459,15 +460,15 @@ pub fn run(
     lines
         .iter()
         .map(|line| {
-            let digits: Vec<&str> = line.split(' ').collect();
-            if digits.len() != names.len() {
+            let bits: Vec<&str> = line.split(' ').collect();
+            if bits.len() != names.len() {
                 return Err(format!("iverilog printed `{line}`"));
             }
-            let parse = |d: &str| BigUint::parse_bytes(d.as_bytes(), 16);
+            let parse = |b: &str| BigUint::parse_bytes(b.as_bytes(), 2);
             Ok(names
                 .iter()
                 .cloned()
-                .zip(digits.into_iter().map(parse))
+                .zip(bits.into_iter().map(parse))
                 .collect())
         })
         .collect()

@@ -16,7 +16,7 @@ use num_bigint::BigUint;
 use verilog::ast::{Dir, Edge, Error, ErrorKind, Item, Override, Ty};
 use verilog::ast_interp::{Interp, Values};
 use verilog::elab::{self, Inst};
-use verilog::iverilog::{hex_line, shown, simulator_differs, testbench};
+use verilog::iverilog::{bit_line, shown, simulator_differs, testbench};
 use verilog::lower::{Translation, init_name, lower_inst};
 use verilog::miter::{self, Verdict};
 use verilog::rm_sim::{Sim, Valuation};
@@ -588,10 +588,10 @@ pub fn exported_equal(label: &str, b: &qfbv::Bridged) -> export::Exported<Num> {
 // iverilog
 
 /// Whether iverilog's output line `got` agrees with the expected `line`
-/// (both as [`hex_line`] prints them). In a signal whose entry of `x` is
-/// set (see [`may_be_x`]), a hex digit that iverilog prints as x (wholly
-/// or partly unknown) agrees with any digit: iverilog gives x to bits read
-/// outside a signal, where we read 0. Other signals must agree exactly.
+/// (both as [`bit_line`] prints them, every signal at its width). In a
+/// signal whose entry of `x` is set (see [`may_be_x`]), a bit that iverilog
+/// prints as x agrees with either bit: iverilog gives x to bits read outside
+/// a signal, where we read 0. Other signals must agree exactly.
 pub fn agrees(got: &str, line: &str, x: &[bool]) -> bool {
     let got: Vec<&str> = got.split(' ').collect();
     let line: Vec<&str> = line.split(' ').collect();
@@ -599,9 +599,7 @@ pub fn agrees(got: &str, line: &str, x: &[bool]) -> bool {
         && got.iter().zip(&line).zip(x).all(|((g, e), &x)| {
             g == e
                 || x && g.len() == e.len()
-                    && g.chars()
-                        .zip(e.chars())
-                        .all(|(g, e)| g == e || matches!(g, 'x' | 'X'))
+                    && g.chars().zip(e.chars()).all(|(g, e)| g == e || g == 'x')
         })
 }
 
@@ -775,7 +773,7 @@ pub fn ast_matches_iverilog(
     let mut interp = Interp::new(inst, &init).unwrap();
     let expected: Vec<String> = trace
         .iter()
-        .map(|v| hex_line(inst, &interp.step(v).unwrap()))
+        .map(|v| bit_line(inst, &interp.step(v).unwrap()))
         .collect();
     let defparams: String = (overrides.iter())
         .map(|(name, value)| format!("  defparam dut.{name} = {value};\n"))

@@ -30,7 +30,7 @@ use std::path::Path;
 use verilog::ast::{Dir, Edge, Item};
 use verilog::ast_interp::{Interp, Values};
 use verilog::elab::{self, Inst};
-use verilog::iverilog::{cycle_testbench, hex_line, simulator_differs, testbench};
+use verilog::iverilog::{bit_line, cycle_testbench, simulator_differs, testbench};
 use verilog::lower::{Translation, init_name};
 use verilog::rm_sim::{Sim, Valuation};
 use verilog::smt::{self, Phase};
@@ -423,12 +423,12 @@ fn ast_matches_iverilog() {
         let mut interp = Interp::new(&inst, &init).unwrap();
         let expected: Vec<String> = rounds
             .iter()
-            .map(|v| hex_line(&inst, &interp.step(v).unwrap()))
+            .map(|v| bit_line(&inst, &interp.step(v).unwrap()))
             .collect();
         let mut sim = Sim::new(&t.module);
         let rm: Vec<String> = rounds
             .iter()
-            .map(|v| hex_line(&inst, &rm_step(&mut sim, &t, &init, v)))
+            .map(|v| bit_line(&inst, &rm_step(&mut sim, &t, &init, v)))
             .collect();
         let tb = testbench(&inst, &t, &init, &rounds);
         let got = run_iverilog(&bin, &path, &tb);
@@ -487,16 +487,16 @@ fn rounds_match_cycles() {
         let expected: Vec<String> = vectors
             .iter()
             .map(|v| match clk {
-                Some(clk) => hex_line(&inst, &cycle(&mut interp, clk, v)),
-                None => hex_line(&inst, &interp.step(v).unwrap()),
+                Some(clk) => bit_line(&inst, &cycle(&mut interp, clk, v)),
+                None => bit_line(&inst, &interp.step(v).unwrap()),
             })
             .collect();
         let mut sim = Sim::new(&t.module);
         let rm: Vec<String> = vectors
             .iter()
             .map(|v| match clk {
-                Some(clk) => hex_line(&inst, &rm_cycle(&mut sim, &t, &init, clk, v)),
-                None => hex_line(&inst, &rm_step(&mut sim, &t, &init, v)),
+                Some(clk) => bit_line(&inst, &rm_cycle(&mut sim, &t, &init, clk, v)),
+                None => bit_line(&inst, &rm_step(&mut sim, &t, &init, v)),
             })
             .collect();
         let tb = cycle_testbench(&inst, &t, &init, &vectors);
