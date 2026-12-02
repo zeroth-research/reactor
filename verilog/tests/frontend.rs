@@ -510,9 +510,9 @@ fn accepted_plain_always() {
         ),
     ];
     for (plain, written) in cases {
-        // the written form is compared with Yosys in any case
+        // the written form is compared with Yosys and iverilog in any case
         let check = if plain.contains("always @(m,") {
-            Check::NotYosys("Yosys rejects an array name in an event list")
+            Check::AstOnly("Yosys and iverilog reject an array name in an event list")
         } else {
             Check::All
         };
@@ -2647,12 +2647,40 @@ fn rejected_blocking_ff_race() {
     for (body, line, needle, msg) in &cases {
         rejects(Some(HEADER_RACE), body, *line, needle, msg);
     }
+    // in the same block, through combinational logic after the `=` (on
+    // some path): a simulator may update the logic before the read
+    let same = |x: &str, at: &str| {
+        format!(
+            "`c` (clocked by `clk`) reads `{x}`, which depends on `c`, after the blocking `=` at \
+             {at} in the same block may have assigned `c`: a simulator may update `{x}` before \
+             the read, so the read could see the value from after the assignment (a race); \
+             assign `c` with `<=`"
+        )
+    };
+    let cases = [
+        (
+            "  logic [7:0] t;\n  assign t = c + a;\n  always_ff @(posedge clk) begin c = a; y <= t; end",
+            4,
+            "t; end",
+            same("t", "4:34"),
+        ),
+        (
+            "  logic [7:0] t;\n  assign t = c + a;\n  \
+             always_ff @(posedge clk) begin if (a[0]) c = a; if (t[1]) y <= a; end",
+            4,
+            "t[1]",
+            same("t", "4:44"),
+        ),
+    ];
+    for (body, line, needle, msg) in &cases {
+        rejects(Some(HEADER_RACE), body, *line, needle, msg);
+    }
 }
 
 /// Reads of a signal assigned with a blocking `=` that cannot race: in
-/// the same block (after the `=` only through combinational logic, which
-/// is not updated while the block runs), or by a block that never runs at
-/// the same time as the assignment. A block on a clock derived by `<=`
+/// the same block before the `=` (directly or through combinational
+/// logic), or on another path, or by a block that never runs at the same
+/// time as the assignment. A block on a clock derived by `<=`
 /// runs after all blocks of the root edge; it reads the value from before
 /// the edge, as for registers assigned with `<=` (see the timing
 /// assumptions of the translation).
@@ -2660,7 +2688,10 @@ fn rejected_blocking_ff_race() {
 fn accepted_blocking_ff_reads() {
     let cases = [
         "  always_ff @(posedge clk) c = c + a;\n  always_ff @(negedge clk) y <= c;",
-        "  logic [7:0] t;\n  assign t = c + a;\n  always_ff @(posedge clk) begin c = a; y <= t; end",
+        "  logic [7:0] t;\n  assign t = c + a;\n  always_ff @(posedge clk) c = t;\n  assign y = t;",
+        "  logic [7:0] t;\n  assign t = c + a;\n  always_ff @(posedge clk) begin y <= t; c = a; end",
+        "  logic [7:0] t;\n  assign t = c + a;\n  \
+         always_ff @(posedge clk) if (a[0]) c = a; else y <= t;",
         "  logic s;\n  always_ff @(posedge clk) s <= !s;\n  always_ff @(posedge clk) c = a;\n  \
          always_ff @(posedge s) y <= c;",
         "  logic s;\n  always_ff @(posedge clk) s = !s;\n  always_ff @(posedge s) c = a;\n  \

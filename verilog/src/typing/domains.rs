@@ -4,7 +4,8 @@
 use super::Result;
 use super::definite::one_kind_of_assignment;
 use crate::ast::{
-    Dir, Edge, Error, ErrorKind, Expr, ExprKind, Index, Item, LvalueKind, Name, Select, Span,
+    Dir, Edge, Error, ErrorKind, Expr, ExprKind, Index, Item, LvalueKind, Name, Select, Span, Stmt,
+    StmtKind,
 };
 use crate::elab::{self, Inst, Path};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -491,6 +492,14 @@ fn event(
 /// ([`event`]); the two edges of one bit never do. Reads of `<=`
 /// registers are not affected: every block reads them before any of them
 /// changes, in simulation as in the translation.
+///
+/// Also rejects a read, through combinational logic, of a signal that
+/// depends on a variable its own block may have assigned with `=` before
+/// the read (on some path, see [`reads_after_blocking`]): a simulator may
+/// update the combinational logic before the block reads it (iverilog
+/// does), where the translation, reading `=` as `<=`, reads the value from
+/// before the edge. Direct reads after the `=` are rejected by the check
+/// of the block itself.
 fn blocking_races(h: &Hierarchy, comb: &[(Name, Name)]) -> Result<()> {
     // the registers assigned with `=`: their block (instance, item) and the
     // first such assignment
@@ -534,9 +543,34 @@ fn blocking_races(h: &Hierarchy, comb: &[(Name, Name)]) -> Result<()> {
     };
     for (k, (i, prefix)) in h.insts.iter().enumerate() {
         for (n, item) in i.module.items.iter().enumerate() {
-            let Item::AlwaysFf { clock, .. } = item else {
+            let Item::AlwaysFf { clock, body, .. } = item else {
                 continue;
             };
+            if blocking.values().any(|(writer, _)| *writer == (k, n)) {
+                let mut out = Vec::new();
+                reads_after_blocking(body, &mut BTreeSet::new(), &mut out);
+                for (x, span, before) in out {
+                    let canon = h.canon(k, x);
+                    let Some(qs) = dep.get(&canon) else {
+                        continue;
+                    };
+                    let Some(q) = qs
+                        .iter()
+                        .find(|q| **q != canon && before.iter().any(|b| h.canon(k, b) == **q))
+                    else {
+                        continue;
+                    };
+                    let at = blocking[q].1;
+                    let y = item.targets()[0];
+                    let msg = format!(
+                        "`{y}` (clocked by `{clock}`) reads `{x}`, which depends on `{q}`, after \
+                         the blocking `=` at {at} in the same block may have assigned `{q}`: a \
+                         simulator may update `{x}` before the read, so the read could see the \
+                         value from after the assignment (a race); assign `{q}` with `<=`"
+                    );
+                    return Err(elab::context(Error::new(span, msg), prefix));
+                }
+            }
             let reads = &events[&(k, n)];
             for (x, span) in item.reads() {
                 let Some(qs) = dep.get(&h.canon(k, x)) else {
@@ -567,6 +601,68 @@ fn blocking_races(h: &Hierarchy, comb: &[(Name, Name)]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The reads of the statement `s` of an `always_ff` block, in `out`, each
+/// with the variables that a blocking `=` may have assigned before it, on
+/// some path through the block. `before` holds those of the paths that
+/// reach `s`; the variables `s` may assign are added to it.
+fn reads_after_blocking<'a>(
+    s: &'a Stmt,
+    before: &mut BTreeSet<&'a Name>,
+    out: &mut Vec<(&'a Name, Span, BTreeSet<&'a Name>)>,
+) {
+    let mut read = |reads: Vec<(&'a Name, Span)>, before: &BTreeSet<&'a Name>| {
+        out.extend(reads.into_iter().map(|(x, span)| (x, span, before.clone())));
+    };
+    match &s.kind {
+        StmtKind::Block(ss) => {
+            for s in ss {
+                reads_after_blocking(s, before, out);
+            }
+        }
+        StmtKind::If(c, a, b) => {
+            let mut reads = Vec::new();
+            c.reads(&mut reads);
+            read(reads, before);
+            let mut other = before.clone();
+            reads_after_blocking(a, before, out);
+            reads_after_blocking(b, &mut other, out);
+            before.extend(other);
+        }
+        StmtKind::Case {
+            sel,
+            items,
+            default,
+            ..
+        } => {
+            let mut reads = Vec::new();
+            sel.reads(&mut reads);
+            for i in items {
+                i.labels.iter().for_each(|l| l.reads(&mut reads));
+            }
+            read(reads, before);
+            let start = before.clone();
+            for body in items.iter().map(|i| &i.body).chain(default.as_deref()) {
+                let mut path = start.clone();
+                reads_after_blocking(body, &mut path, out);
+                before.extend(path);
+            }
+        }
+        StmtKind::NonBlocking { lhs, rhs } | StmtKind::Blocking { lhs, rhs } => {
+            let mut reads = Vec::new();
+            rhs.reads(&mut reads);
+            lhs.reads(&mut reads);
+            read(reads, before);
+            if matches!(s.kind, StmtKind::Blocking { .. }) {
+                let mut targets = Vec::new();
+                lhs.targets(&mut targets);
+                before.extend(targets);
+            }
+        }
+        // a dead store, assigned again before any read
+        StmtKind::Unknown { .. } => {}
+    }
 }
 
 /// Rejects a read, in an `always_ff` block, of a signal on the chain of

@@ -168,7 +168,15 @@ all registers; a reset asserted just before an edge in hardware is a reset
 in an earlier round here. The same holds for registers clocked by an edge
 that a reset makes (the reset of a derived clock's register, see
 [`typing::domains`]): they change in the round of the reset, and blocks on
-other clocks see the change from their next edge on. When the reset comes
+other clocks see the change from their next edge on. A register used as a
+clock (directly or through copies) whose clock edge and reset fall into
+one round shows no edge in that round if it held its reset value before:
+in hardware where the reset follows the edge it would change and change
+back, a pulse that runs the blocks of the derived clock once. Rounds do
+not express such a pulse; the translation assumes it does not happen (the
+reset is asserted no later than the edge), and the comparison with
+iverilog leaves these designs out
+([`crate::iverilog::simulator_differs`]). When the reset comes
 from another clock domain, these registers and the reset registers
 themselves change at a time unrelated to the clocks of the blocks reading
 them, which could sample them during the change; this is assumed not to

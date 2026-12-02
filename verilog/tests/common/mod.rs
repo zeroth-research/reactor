@@ -13,13 +13,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use num_bigint::BigUint;
-use verilog::ast::{Edge, Error, ErrorKind, Item, Ty};
+use verilog::ast::{Dir, Edge, Error, ErrorKind, Item, Ty};
 use verilog::ast_interp::{Interp, Values};
 use verilog::elab::{self, Inst};
+use verilog::iverilog::{hex_line, shown, simulator_differs, testbench};
 use verilog::lower::{Translation, init_name, lower_inst};
 use verilog::miter::{self, Verdict};
 use verilog::rm_sim::{Sim, Valuation};
-use verilog::{BitVec, export, qfbv, typing, yosys, z3};
+use verilog::{BitVec, export, iverilog, qfbv, typing, yosys, z3};
 
 // ---------------------------------------------------------------------
 // external tools
@@ -583,21 +584,230 @@ pub fn exported_equal(label: &str, b: &qfbv::Bridged) -> export::Exported<Num> {
     e
 }
 
+// ---------------------------------------------------------------------
+// iverilog
+
+/// Whether iverilog's output line `got` agrees with the expected `line`
+/// (both as [`hex_line`] prints them). In a signal whose entry of `x` is
+/// set (see [`may_be_x`]), a hex digit that iverilog prints as x (wholly
+/// or partly unknown) agrees with any digit: iverilog gives x to bits read
+/// outside a signal, where we read 0. Other signals must agree exactly.
+pub fn agrees(got: &str, line: &str, x: &[bool]) -> bool {
+    let got: Vec<&str> = got.split(' ').collect();
+    let line: Vec<&str> = line.split(' ').collect();
+    got.len() == line.len()
+        && got.iter().zip(&line).zip(x).all(|((g, e), &x)| {
+            g == e
+                || x && g.len() == e.len()
+                    && g.chars()
+                        .zip(e.chars())
+                        .all(|(g, e)| g == e || matches!(g, 'x' | 'X'))
+        })
+}
+
+/// For each signal of [`shown`], whether iverilog may give it x bits where
+/// we compute values: whether it depends, through any item (registers
+/// included, which keep an x once they latch it), on a read that may select
+/// bits outside a signal (the reads of `t.out_of_range`). Each such read is
+/// found by its position, in the instance its warning names. Dependence is
+/// syntactic, per assignment: its targets depend on the reads of its
+/// right-hand side, of the indices of its target and of the conditions and
+/// `case` selectors around it.
+pub fn may_be_x(inst: &Inst, t: &Translation) -> Vec<bool> {
+    use verilog::ast::{Span, Stmt, StmtKind};
+    let naming: BTreeMap<String, String> = inst.naming().into_iter().collect();
+    // the out-of-range reads: instance prefix and position
+    let mut unseen: BTreeSet<(String, Span)> = t
+        .out_of_range
+        .iter()
+        .map(|w| {
+            let prefix = match w.msg.rsplit_once(" (in instance `") {
+                Some((_, p)) => format!("{}.", p.trim_end_matches("`)")),
+                None => String::new(),
+            };
+            (prefix, w.span)
+        })
+        .collect();
+    let oor = unseen.clone();
+    // the assignments of a block: targets and reads (with positions)
+    type Dep<'a> = (Vec<&'a String>, Vec<(&'a String, Span)>);
+    fn deps<'a>(s: &'a Stmt, around: &mut Vec<(&'a String, Span)>, out: &mut Vec<Dep<'a>>) {
+        match &s.kind {
+            StmtKind::Block(ss) => ss.iter().for_each(|s| deps(s, around, out)),
+            StmtKind::If(c, a, b) => {
+                let n = around.len();
+                c.reads(around);
+                deps(a, around, out);
+                deps(b, around, out);
+                around.truncate(n);
+            }
+            StmtKind::Case {
+                sel,
+                items,
+                default,
+                ..
+            } => {
+                let n = around.len();
+                sel.reads(around);
+                for i in items {
+                    i.labels.iter().for_each(|l| l.reads(around));
+                }
+                for i in items {
+                    deps(&i.body, around, out);
+                }
+                if let Some(d) = default {
+                    deps(d, around, out);
+                }
+                around.truncate(n);
+            }
+            StmtKind::NonBlocking { lhs, rhs } | StmtKind::Blocking { lhs, rhs } => {
+                let mut targets = Vec::new();
+                lhs.targets(&mut targets);
+                let mut reads = around.clone();
+                rhs.reads(&mut reads);
+                lhs.reads(&mut reads);
+                out.push((targets, reads));
+            }
+            StmtKind::Unknown { .. } => {}
+        }
+    }
+    // every assignment, by name; the targets of the ones with an
+    // out-of-range read
+    let mut edges: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+    let mut x: BTreeSet<String> = BTreeSet::new();
+    let mut walk = vec![(inst, String::new())];
+    while let Some((i, prefix)) = walk.pop() {
+        let canon = |n: &str| naming[&format!("{prefix}{n}")].clone();
+        for item in &i.module.items {
+            let mut assignments: Vec<Dep> = Vec::new();
+            match item {
+                Item::Instance(u) => {
+                    for (c, _) in u.conns(Dir::Input).filter(|(_, f)| !f.blackbox) {
+                        let Some(e) = &c.actual else { continue };
+                        let mut reads = Vec::new();
+                        e.reads(&mut reads);
+                        let port = format!("{}.{}", u.name, c.port);
+                        let hit = reads
+                            .iter()
+                            .any(|(_, s)| oor.contains(&(prefix.clone(), *s)));
+                        if hit {
+                            x.insert(canon(&port));
+                        }
+                        let read = reads.iter().map(|(n, _)| canon(n)).collect();
+                        edges.push((vec![canon(&port)], read));
+                        for (_, s) in reads {
+                            unseen.remove(&(prefix.clone(), s));
+                        }
+                    }
+                    continue;
+                }
+                Item::Assign { lhs, rhs, .. } => {
+                    let mut targets = Vec::new();
+                    lhs.targets(&mut targets);
+                    let mut reads = Vec::new();
+                    rhs.reads(&mut reads);
+                    lhs.reads(&mut reads);
+                    assignments.push((targets, reads));
+                }
+                Item::AlwaysFf { body, .. } | Item::AlwaysComb { body, .. } => {
+                    deps(body, &mut Vec::new(), &mut assignments)
+                }
+            }
+            for (targets, reads) in assignments {
+                let targets: Vec<String> = targets.into_iter().map(|q| canon(q)).collect();
+                if reads
+                    .iter()
+                    .any(|(_, s)| oor.contains(&(prefix.clone(), *s)))
+                {
+                    x.extend(targets.iter().cloned());
+                }
+                for (_, s) in &reads {
+                    unseen.remove(&(prefix.clone(), *s));
+                }
+                let read = reads.iter().map(|(n, _)| canon(n)).collect();
+                edges.push((targets, read));
+            }
+        }
+        for (u, child) in &i.children {
+            walk.push((child, format!("{prefix}{u}.")));
+        }
+    }
+    assert!(
+        unseen.is_empty(),
+        "out-of-range reads in no item: {unseen:?}"
+    );
+    loop {
+        let before = x.len();
+        for (targets, read) in &edges {
+            if read.iter().any(|r| x.contains(r)) {
+                x.extend(targets.iter().cloned());
+            }
+        }
+        if x.len() == before {
+            break;
+        }
+    }
+    shown(inst).iter().map(|s| x.contains(s)).collect()
+}
+
+/// Compiles and runs a testbench for the design at `path`, and returns
+/// its output lines.
+pub fn run_iverilog(bin: &Path, path: &Path, tb: &str) -> Vec<String> {
+    iverilog::simulate(bin, &[path], tb).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The AST semantics agree with iverilog on a random trace of `rounds`
+/// rounds of the design at `path`, round by round, up to the x bits
+/// [`agrees`] allows. `label` names the design in a failure.
+pub fn ast_matches_iverilog(
+    label: &str,
+    bin: &Path,
+    path: &Path,
+    (inst, t): (&Inst, &Translation),
+    rand: &mut Rand,
+    rounds: usize,
+) {
+    let init = rand.registers(inst);
+    let clocking = Gen::nth(rand.below(3));
+    let trace = rand.trace(inst, &t.clocks, clocking, rounds);
+    let mut interp = Interp::new(inst, &init).unwrap();
+    let expected: Vec<String> = trace
+        .iter()
+        .map(|v| hex_line(inst, &interp.step(v).unwrap()))
+        .collect();
+    let tb = testbench(inst, t, &init, &trace);
+    let got = iverilog::simulate(bin, &[path], &tb).unwrap_or_else(|e| panic!("{label}{e}"));
+    assert_eq!(got.len(), expected.len(), "{label}{got:?}");
+    let x = may_be_x(inst, t);
+    for (k, (g, e)) in got.iter().zip(&expected).enumerate() {
+        assert!(
+            agrees(g, e, &x),
+            "{label}iverilog vs AST in round {k} = {:?} from {init:?}\n{g}\n{e}",
+            trace[k]
+        );
+    }
+}
+
 /// How an accepted design is checked by [`accepted_with`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Check {
     /// Against the AST semantics and Yosys.
     All,
-    /// Against the AST semantics only, for the reason given: Yosys reads
-    /// the design otherwise than the standard, or the miter cannot compare
-    /// what Yosys makes of it.
+    /// Not against Yosys, for the reason given (the AST semantics is still
+    /// checked against iverilog): Yosys reads the design otherwise than the
+    /// standard, or the miter cannot compare what Yosys makes of it.
     NotYosys(&'static str),
+    /// Against the AST semantics only, neither against Yosys nor against
+    /// iverilog, for the reason given: both tools reject the design.
+    AstOnly(&'static str),
 }
 
 /// Translates the accepted design `src` (panics if it is rejected) and
 /// checks the translation: against the AST semantics on random traces,
 /// and against Yosys's translation with the miter (which needs Yosys and
-/// z3, see [`missing`]).
+/// z3, see [`missing`]). The AST semantics is checked against iverilog on
+/// a random trace (needs iverilog), except on designs where a simulator
+/// schedules derived clocks otherwise ([`simulator_differs`]).
 pub fn accepted(src: &str) -> Translation {
     accepted_with(src, Check::All)
 }
@@ -628,6 +838,17 @@ pub fn accepted_with(src: &str, check: Check) -> Translation {
     let label = format!("accepted design\n{src}\n");
     let mut rand = Rand(seed(0x9e37_79b9_7f4a_7c15, src));
     rm_matches_ast(&label, (&inst, &t), &mut rand, 3, 30);
+    match (check, simulator_differs(&inst)) {
+        (Check::AstOnly(_), _) => {}
+        (_, Some(why)) => eprintln!("{label}not compared with iverilog: {why}"),
+        (_, None) => match iverilog::find() {
+            Some(bin) => ast_matches_iverilog(&label, &bin, &path, (&inst, &t), &mut rand, 100),
+            None => missing(
+                "iverilog",
+                "the comparison of accepted designs with iverilog",
+            ),
+        },
+    }
     bridge_equal(&label, &t);
     if check == Check::All
         && let Some((yosys, z3)) = tools_for("the comparison of accepted designs with Yosys")

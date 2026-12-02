@@ -285,29 +285,50 @@ pub fn hex_line(inst: &Inst, values: &Values) -> String {
 }
 
 /// Why iverilog may disagree with the round semantics on a design, if it
-/// may. A simulator runs the blocks of a derived clock after the updates
-/// that make its edge, so they read the new values of the registers
-/// updated in the same time step (and the new level of their clock),
-/// where the round semantics reads the values from before the edge, as
-/// hardware meeting its hold times does. Found statically: a block whose
-/// clock is not an input of the top module reads a signal that depends on
-/// a register of another clock (one of its clock's own chain included).
+/// may. Found statically, in four cases:
+/// - A simulator runs the blocks of a derived clock after the updates that
+///   make its edge, so they read the new values of the registers updated
+///   in the same time step (and the new level of their clock), where the
+///   round semantics reads the values from before the edge, as hardware
+///   meeting its hold times does: a block whose clock is not an input of
+///   the top module reads a signal that depends on a register of another
+///   clock (one of its clock's own chain included).
+/// - An asynchronous reset is a level in the round semantics (and in
+///   Yosys), but an edge in a simulator, and an initial value makes no
+///   edge at time 0: a reset depends on a register with an initial value,
+///   which may make it active from the start.
+/// - A derived clock depends on a register with an asynchronous reset: a
+///   reset asserted in the round of that register's clock edge acts after
+///   the edge, so within the round the register may change and change
+///   back, a pulse of the derived clock that a simulator sees (and runs
+///   its blocks at) but rounds do not express.
+/// - A testbench changes all clock inputs in one time step, so a block
+///   that reads a clock input of other blocks as data reads its new level
+///   in a simulator, where the round semantics reads the latched one: a
+///   block reads a signal that depends on a clock input other than its own.
 pub fn simulator_differs(inst: &Inst) -> Option<String> {
     let naming: BTreeMap<Name, Name> = inst.naming().into_iter().collect();
     // the clock of every register, what every combinational signal reads,
-    // and every block with its clock and reads, by name
+    // every block with its clock and reads, and every register with an
+    // asynchronous reset with its reset, by name
     let mut clock: BTreeMap<Name, Name> = BTreeMap::new();
     let mut comb: Vec<(Name, Name)> = Vec::new();
     let mut blocks: Vec<(Name, Name, Vec<Name>)> = Vec::new();
+    let mut resets: BTreeMap<Name, Name> = BTreeMap::new();
     let mut walk = vec![(inst, String::new())];
     while let Some((i, prefix)) = walk.pop() {
         let canon = |x: &str| naming[&format!("{prefix}{x}")].clone();
         for item in &i.module.items {
             let reads = || item.reads().into_iter().map(|(x, _)| canon(x));
             match item {
-                Item::AlwaysFf { clock: c, .. } => {
+                Item::AlwaysFf {
+                    clock: c, reset, ..
+                } => {
                     for q in item.targets() {
                         clock.insert(canon(q), canon(c));
+                        if let Some(r) = reset {
+                            resets.insert(canon(q), canon(&r.name));
+                        }
                     }
                     let q = canon(item.targets()[0]);
                     blocks.push((q, canon(c), reads().collect()));
@@ -332,9 +353,19 @@ pub fn simulator_differs(inst: &Inst) -> Option<String> {
             walk.push((child, format!("{prefix}{u}.")));
         }
     }
-    // the registers each signal depends on
+    let inputs: BTreeSet<Name> = design_inputs(inst)
+        .into_iter()
+        .map(|(name, ..)| name)
+        .collect();
+    let clock_inputs: BTreeSet<Name> = clock
+        .values()
+        .filter(|c| inputs.contains(*c))
+        .cloned()
+        .collect();
+    // the registers and clock inputs each signal depends on
     let mut deps: BTreeMap<Name, BTreeSet<Name>> = clock
         .keys()
+        .chain(&clock_inputs)
         .map(|q| (q.clone(), BTreeSet::from([q.clone()])))
         .collect();
     loop {
@@ -350,20 +381,51 @@ pub fn simulator_differs(inst: &Inst) -> Option<String> {
             break;
         }
     }
-    let inputs: BTreeSet<Name> = design_inputs(inst)
-        .into_iter()
-        .map(|(name, ..)| name)
-        .collect();
-    for (q, c, reads) in blocks {
-        if inputs.contains(&c) {
+    let depends = |x: &Name| deps.get(x).into_iter().flatten();
+    for (q, c, reads) in &blocks {
+        if inputs.contains(c) {
             continue;
         }
         for x in reads {
-            if let Some(r) = deps.get(&x).into_iter().flatten().find(|r| clock[*r] != c) {
+            let mut registers = depends(x).filter(|r| clock.contains_key(*r));
+            if let Some(r) = registers.find(|r| clock[*r] != *c) {
                 return Some(format!(
                     "`{q}` (clocked by the derived clock `{c}`) reads `{x}`, which depends on \
                      `{r}` (clocked by `{}`)",
                     clock[r]
+                ));
+            }
+        }
+    }
+    let initialized: BTreeSet<Name> = inst
+        .initialized()
+        .iter()
+        .map(|p| naming[p].clone())
+        .collect();
+    for (q, r) in &resets {
+        if let Some(p) = depends(r).find(|p| initialized.contains(*p)) {
+            return Some(format!(
+                "the asynchronous reset `{r}` of `{q}` depends on `{p}`, which has an initial \
+                 value: a simulator sees no edge of the reset at time 0, where the round \
+                 semantics takes the reset as a level"
+            ));
+        }
+    }
+    for (q, c, reads) in &blocks {
+        if let Some(p) = depends(c).find(|p| resets.contains_key(*p)) {
+            return Some(format!(
+                "the clock `{c}` of `{q}` depends on `{p}`, a register with an asynchronous \
+                 reset: a reset in the round of an edge of the clock of `{p}` can make a pulse \
+                 of `{c}` within the round, which a simulator sees and rounds do not"
+            ));
+        }
+        for x in reads {
+            if let Some(d) = depends(x).find(|d| clock_inputs.contains(*d) && *d != c) {
+                return Some(format!(
+                    "`{q}` (clocked by `{c}`) reads `{x}`, which depends on the clock input \
+                     `{d}` of other blocks: the clocks change in one time step, so a simulator \
+                     reads the new level of `{d}`, where the round semantics reads the latched \
+                     one"
                 ));
             }
         }
