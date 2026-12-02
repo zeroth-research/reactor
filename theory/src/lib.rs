@@ -64,6 +64,7 @@ plural the sorts of a theory:
 | [`Ints`] | [`Int`], [`Bool`], [`Real0`] | `Ints` |
 | [`Nums`] | [`Real`], [`Int`], [`Bool`], [`Real0`] | `Reals_Ints` |
 | [`Words`] | [`Word`], [`Bool`], [`Real0`] | `FixedSizeBitVectors` |
+| [`Enums`] | [`Enum`], [`Bool`], [`Event`], [`Real0`] | none: an enumeration a datatype of constants, an event a `Bool` |
 
 [`Nums`], the sorts of both kinds of numbers, shortens `Reals_Ints`, and
 [`Words`] follows our sort [`Word`] rather than SMT-LIB2's longer name.
@@ -81,8 +82,9 @@ the trivial tangent of the discrete sorts [`Bool`], [`Int`] and [`Word`],
 and its own tangent. With it, each subset holds the tangents of its sorts,
 and so is closed under taking tangents, as [`Any`] is.
 
-The subsets hold sorts that are `Copy`, and so are `Copy` too; [`Any`] is
-only `Clone`, so that it may hold sorts that are not.
+The subsets hold sorts that are `Copy`, and so are `Copy` too, but for
+[`Enums`]: it is only `Clone`, as [`Any`] is, as an [`Enum`] shares the names
+of its members with its copies.
 */
 
 /// Implements the monomial [`Boundary`](base::mono::Boundary) of an
@@ -134,6 +136,7 @@ macro_rules! impl_boundary {
 }
 
 pub mod bool;
+pub mod r#enum;
 pub mod event;
 pub mod int;
 pub mod matrix;
@@ -145,7 +148,7 @@ pub mod zero;
 
 pub use matrix::Matrix;
 
-use self::{bool::Bool, event::Event, int::Int, real::Real, word::Word};
+use self::{bool::Bool, r#enum::Enum, event::Event, int::Int, real::Real, word::Word};
 use base::differentiable::Differentiable;
 use base::mono::Mono;
 use derive_more::{Display, From};
@@ -162,7 +165,8 @@ use zero::Real0;
     Reals(derive(Copy)),
     Ints(derive(Copy)),
     Nums(derive(Copy)),
-    Words(derive(Copy))
+    Words(derive(Copy)),
+    Enums
 )]
 #[derive(Clone, PartialEq, Debug, Eq, From, Display)]
 pub enum Any {
@@ -170,13 +174,15 @@ pub enum Any {
     Real(Real),
     #[subenum(Ints, Nums)]
     Int(Int),
-    #[subenum(Bools, Reals, Ints, Nums, Words)]
+    #[subenum(Bools, Reals, Ints, Nums, Words, Enums)]
     Bool(Bool),
     #[subenum(Words)]
     Word(Word),
-    #[subenum(Bools)]
+    #[subenum(Enums)]
+    Enum(Enum),
+    #[subenum(Bools, Enums)]
     Event(Event),
-    #[subenum(Bools, Reals, Ints, Nums, Words)]
+    #[subenum(Bools, Reals, Ints, Nums, Words, Enums)]
     Zero(Real0),
 }
 
@@ -191,6 +197,7 @@ impl Differentiable for Any {
             Any::Int(i) => i.tangent().into(),
             Any::Bool(b) => b.tangent().into(),
             Any::Word(w) => w.tangent().into(),
+            Any::Enum(e) => e.tangent().into(),
             Any::Event(e) => e.tangent().into(),
             Any::Zero(z) => z.tangent().into(),
         }
@@ -288,6 +295,9 @@ impl<'py> IntoPyObject<'py> for Any {
             Any::Int(s) => s.into_pyobject(py).map(Bound::into_any),
             Any::Bool(s) => s.into_pyobject(py).map(Bound::into_any),
             Any::Word(s) => s.into_pyobject(py).map(Bound::into_any),
+            Any::Enum(_) => Err(PyTypeError::new_err(
+                "enumerations are not yet exposed to Python",
+            )),
             Any::Event(s) => s.into_pyobject(py).map(Bound::into_any),
             Any::Zero(s) => s.into_pyobject(py).map(Bound::into_any),
         }
