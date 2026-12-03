@@ -2141,7 +2141,7 @@ def convert_method(
         params: dict[str, Wire] | None = None,
         live_layers: dict | None = None,
         builder: TermBuilder | None = None,
-        number=Real,
+        number_sort=Real,
         static_attrs: dict[str, Any] | None = None,
 ) -> list[Term]:
     """Convert a Python method to a list of Terms.
@@ -2154,15 +2154,16 @@ def convert_method(
         cls: Class owning the method, needed only for inlining self.helper() calls
         params: Read-only parameter wires (single wires, not pairs) for self.* constants
         live_layers: Optional dict of {layer_name: nn.Linear} for live tensor references
-        builder: Optional TermBuilder instance; if provided takes precedence over number
-        number: the numeric sort of the literals: Real (default), Int, or Word
-                (ignored if builder is provided)
+        builder: Optional TermBuilder instance; if provided takes precedence over
+                 number_sort
+        number_sort: the numeric sort of the literals: Real (default), Int, or Word
+                     (ignored if builder is provided)
 
     Returns:
         List of Terms representing the method as a reactive diagram
     """
     if builder is None:
-        builder = builder_for(number)
+        builder = builder_for(number_sort)
 
     source = textwrap.dedent(inspect.getsource(method))
     func_def = ast.parse(source).body[0]
