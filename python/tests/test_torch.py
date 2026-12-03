@@ -1,4 +1,4 @@
-"""Tests for reactor.torch.Module: interface sorts selected by `number=` (Real/Int/Word)
+"""Tests for reactor.torch.Module: interface sorts selected by `number_sort=` (Real/Int/Word)
 and weight-dtype validation."""
 
 import pytest
@@ -47,19 +47,19 @@ def test_default_number_is_real():
 
 
 def test_real_is_real():
-    e, i = _sorts(Module(Net(), number=Real))
+    e, i = _sorts(Module(Net(), number_sort=Real))
     assert isinstance(e, Real) and isinstance(i, Real)
 
 
 def test_int_is_int():
-    e, i = _sorts(Module(_to_int_weights(Net()), number=Int))
+    e, i = _sorts(Module(_to_int_weights(Net()), number_sort=Int))
     assert isinstance(e, Int) and isinstance(i, Int)
 
 
 def test_word_unsupported_for_nn():
     # words have no Transpose/Linear ops, so a neural module can't compile to them (yet).
     with pytest.raises(NotImplementedError, match="need real or integer numbers"):
-        Module(_to_int_weights(Net()), number=Word)
+        Module(_to_int_weights(Net()), number_sort=Word)
 
 
 # --- weight dtype must match the numeric sort (used as-is, no coercion) ------------
@@ -67,12 +67,12 @@ def test_word_unsupported_for_nn():
 
 def test_float_weights_under_int_raise():
     with pytest.raises(TypeError, match="integer"):
-        Module(Net(), number=Int)
+        Module(Net(), number_sort=Int)
 
 
 def test_int_weights_under_real_raise():
     with pytest.raises(TypeError, match="floating-point"):
-        Module(_to_int_weights(Net()), number=Real)
+        Module(_to_int_weights(Net()), number_sort=Real)
 
 
 # --- combinatorial (V(s')) vs sequential (V(s)) ------------------------------
@@ -103,7 +103,7 @@ def test_combinatorial_reads_next_only():
 
 
 def test_sequential_with_int_builds():
-    m = Module(_to_int_weights(Net()), number=Int)
+    m = Module(_to_int_weights(Net()), number_sort=Int)
     extl = list(m.extl)[0]
     assert isinstance(extl.dtype, Int)
     assert extl.id in _read_ids(m)

@@ -9,7 +9,7 @@ from ..int import Int
 from ..bool import Bool
 from ..word import Word
 from ..zero import Real0
-from ..builder import builder_for, number_sort
+from ..builder import builder_for, sort_constructor
 from ..analyzer import (
     convert_method,
     classify_attrs,
@@ -26,21 +26,21 @@ from ..eval import eval_itype, read_wire, getattr_wire
 # ============================================================================
 
 
-def space_to_dtype(space, number, is_action: bool) -> Real | Int | Bool | Word | Real0:
-    """Convert a gym.spaces.Space to a Sort, with numbers of the sort family `number`
+def space_to_dtype(space, number_sort, is_action: bool) -> Real | Int | Bool | Word | Real0:
+    """Convert a gym.spaces.Space to a Sort, with numbers of the sort family `number_sort`
     (Real, Int or Word; always 2-D)."""
     if isinstance(space, gym.spaces.Discrete):
         n = space.n
-        if number is Word:
+        if number_sort is Word:
             bits = max(1, int(math.ceil(math.log2(n + 1))))
             return Word(bits, [1, 1])
         if is_action:
             return Real([1, n])
-        return number_sort(number)([1, 1])
+        return sort_constructor(number_sort)([1, 1])
     elif isinstance(space, gym.spaces.Box):
         # a scalar or a vector is a matrix of one row, as `torch.atleast_2d` makes it
         shape = list(space.shape)
-        return number_sort(number)([1] * (2 - len(shape)) + shape)
+        return sort_constructor(number_sort)([1] * (2 - len(shape)) + shape)
     elif isinstance(space, gym.spaces.MultiBinary):
         return Bool([1, space.n])
     else:
@@ -126,7 +126,7 @@ def _to_wire_shape(t: torch.Tensor, wire) -> torch.Tensor:
 # ============================================================================
 
 
-def _extract_env_module(env_instance, number=Real, **kwargs):
+def _extract_env_module(env_instance, number_sort=Real, **kwargs):
     """Analyze a gym.Env instance and extract a symbolic Module.
 
     If env_instance is wrapped (e.g. TimeLimit from gym.make), the raw inner
@@ -152,11 +152,11 @@ def _extract_env_module(env_instance, number=Real, **kwargs):
         p for p in inspect.signature(env_cls.step).parameters if p != "self"
     )
 
-    _builder = builder_for(number)
+    _builder = builder_for(number_sort)
 
-    action_dtype = space_to_dtype(env_instance.action_space, number, is_action=True)
+    action_dtype = space_to_dtype(env_instance.action_space, number_sort, is_action=True)
     observation_dtype = space_to_dtype(
-        env_instance.observation_space, number, is_action=False
+        env_instance.observation_space, number_sort, is_action=False
     )
 
     # Reset so runtime-created attrs (e.g. self.state) are populated, then
@@ -278,7 +278,7 @@ class Env(Module, gym.Wrapper):
         Env(module1, module2)               → compose + pure symbolic
         Env(..., interpret=True)            → run every atom through the IR interpreter
                                               (no real-env delegation)
-        Env(..., number=Real|Int|Word)      → the numeric sort of the env (default Real)
+        Env(..., number_sort=Real|Int|Word) → the numeric sort of the env (default Real)
         Env(gym_env, attrs=...)             → declare the private-state sorts/wires
                                               (required when the env has private state):
                                               a Sort for all, or {name: Sort | (latched, next)}
@@ -287,7 +287,7 @@ class Env(Module, gym.Wrapper):
 
     def __new__(cls, *args, **kwargs):
         interpret = kwargs.pop("interpret", False)
-        number = kwargs.pop("number", Real)
+        number_sort = kwargs.pop("number_sort", Real)
         raw_envs = []
         modules = []
         backing_env = None
@@ -317,7 +317,7 @@ class Env(Module, gym.Wrapper):
 
         if len(raw_envs) == 1:
             gym_env = raw_envs[0]
-            extracted = _extract_env_module(gym_env, number=number, **kwargs)
+            extracted = _extract_env_module(gym_env, number_sort=number_sort, **kwargs)
             wire_names = extracted.pop("_wire_names", {})
             env_module = Module.__new__(Module, **extracted)
             env_ctrl_ids = {w for w in env_module.atoms[0].ctrl}

@@ -28,7 +28,7 @@ from .word import unsigned as _wu
 
 __all__ = [
     "TheoryError",
-    "number_sort",
+    "sort_constructor",
     "TermBuilder",
     "RealTermBuilder",
     "IntTermBuilder",
@@ -62,10 +62,10 @@ class TheoryError(Exception):
     """An operation that no theory provides."""
 
 
-def number_sort(number):
-    """The numeric sort family `number` as a function from shapes to sorts: `Real` and
-    `Int` as they are, `Word` as words of width 32 (or any such function itself)."""
-    return partial(Word, 32) if number is Word else number
+def sort_constructor(number_sort):
+    """The numeric sort family `number_sort` as a function from shapes to sorts: `Real`
+    and `Int` as they are, `Word` as words of width 32 (or any such function itself)."""
+    return partial(Word, 32) if number_sort is Word else number_sort
 
 
 class TermBuilder:
@@ -525,13 +525,13 @@ class WordTermBuilder(TermBuilder):
         return _ww.Num(tensor.to(torch.int64), cod)
 
 
-def builder_for(number=Real) -> TermBuilder:
-    """The term builder of the numeric sort family `number`: `Real` (the default), `Int`,
-    or `Word` (of width 32)."""
-    if number is Real:
+def builder_for(number_sort=Real) -> TermBuilder:
+    """The term builder of the numeric sort family `number_sort`: `Real` (the default),
+    `Int`, or `Word` (of width 32)."""
+    if number_sort is Real:
         return RealTermBuilder()
-    if number is Int:
+    if number_sort is Int:
         return IntTermBuilder()
-    if number is Word:
+    if number_sort is Word:
         return WordTermBuilder()
-    raise ValueError(f"unknown numeric sort: {number!r}; use Real, Int or Word")
+    raise ValueError(f"unknown numeric sort: {number_sort!r}; use Real, Int or Word")
