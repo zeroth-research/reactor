@@ -12,6 +12,8 @@ pub(super) struct Pending<'m> {
     /// The asynchronous reset of an `always_ff` block, by canonical name.
     pub(super) reset: Option<Name>,
     pub(super) ctrl: Vec<Name>,
+    /// The signals it awaits that an item of the module may control;
+    /// external variables such as the initial values `q@init` are left out.
     pub(super) awaits: BTreeSet<Name>,
     /// For an `always_comb` driving several signals, what each depends on.
     pub(super) deps: Option<BTreeMap<Name, BTreeSet<Name>>>,

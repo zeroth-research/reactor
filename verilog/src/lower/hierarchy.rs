@@ -98,7 +98,7 @@ pub(super) fn lower_rec<'i>(
         .iter()
         .filter(|item| !matches!(item, Item::Instance(_)))
         .chain(&connections);
-    let pending = pending(items, &inits, prefix, out.naming);
+    let pending = pending(items, prefix, out.naming);
     let own = Atoms {
         env: &env,
         vars: &vars,
@@ -199,7 +199,6 @@ fn declare(
 /// (`.a(y), .y(y)` makes `assign y = a` a loop).
 fn pending<'m>(
     items: impl Iterator<Item = &'m Item>,
-    inits: &BTreeMap<&Name, &Expr>,
     prefix: &Path,
     naming: &BTreeMap<Name, Name>,
 ) -> Vec<Pending<'m>> {
@@ -213,14 +212,15 @@ fn pending<'m>(
         .map(|item| {
             let ctrl: Vec<Name> = item.targets().into_iter().cloned().collect();
             let awaits: BTreeSet<Name> = match item {
-                // the init action awaits the initial values, the update
-                // the next value of the clock (for the edge test); both
-                // await the next value of an asynchronous reset
-                Item::AlwaysFf { clock, .. } => ctrl
-                    .iter()
-                    .filter(|q| !inits.contains_key(q))
-                    .map(|q| init_name(q))
-                    .chain([clock.clone()])
+                // the update awaits the next value of the clock (for the
+                // edge test), both actions the next value of an asynchronous
+                // reset; the init action also awaits the external initial
+                // values `q@init` (the atom does, through its terms), left
+                // out here: no item of this module controls them, so they
+                // cannot affect the order inside it (a module that drives
+                // them is ordered when the modules are composed)
+                Item::AlwaysFf { clock, .. } => [clock.clone()]
+                    .into_iter()
                     .chain(reset_of(item).map(|(r, _)| r.name.clone()))
                     .collect(),
                 // `assign y = y` awaits itself, a block reads its own
