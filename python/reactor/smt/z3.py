@@ -1,8 +1,16 @@
 """Translate terms to Z3 expressions.
 
-Each wire value is a numpy array of Z3 expressions (the tensor, as a matrix). Dispatch is
-by `match` on the op's class; reals and integers share cases. Words are Z3 bit-vectors of
-their width, whose operations follow SMT-LIB2, as those of `reactor.eval` do.
+The encoding is element-wise. An operation takes arguments of the same shape and applies
+the SMT-LIB2 operation on scalars to their entries, one by one. Everything that concerns
+matrices is left to numpy. The operations of the `broadcast` namespaces ask for
+broadcasting explicitly and use numpy's, while no other operation broadcasts. Those of
+the `reduce` namespaces use numpy's `reduce` along their axis. The matrix product and
+the transpose are numpy's too, so a product becomes sums and products of entries.
+
+Note that this module is a matrix wrapper around SMT, not an SMT encoding of matrices.
+Matrices exist on the Python side only, where each operation on them is interpreted as
+scalar operations on their entries. The resulting formulas contain scalar terms alone,
+and use no SMT-LIB2 theory of arrays.
 """
 
 import z3 as _z3
