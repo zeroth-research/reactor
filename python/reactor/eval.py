@@ -2,11 +2,21 @@
 
 Dispatch is by `match` on the operation's class, binding positionally its parameters,
 then its domain and codomain, each a tuple of sorts, `(x,)` for one
-(`case word.Extract(i, j, [Word(w)]):`). Values are tensors: booleans as `torch.bool`,
-reals as floating point, integers and words as `int64`. A word of width `w` is stored
-as its unsigned value in `[0, 2^w)`; the signed operations read it in two's complement,
-and every word result is reduced modulo `2^w`. Division by zero follows SMT-LIB2.
-An event is a `torch.bool` of the shape `[1, 1]` that flips when it happens.
+(`case word.Extract(i, j, [Word(w)]):`).
+
+Values are tensors, of the shape of their sort:
+
+- a boolean is a `torch.bool`;
+- a real is a floating point number;
+- an integer is an `int64`;
+- a word of width `w` is an `int64` holding its unsigned value, in `[0, 2^w)`: the
+  signed operations read it in two's complement, and every word result is reduced
+  modulo `2^w`;
+- an event is a `torch.bool` of the shape `[1, 1]` that flips when it happens.
+
+Division by zero never raises an error: a real gives an infinity or NaN, as floating
+point does; an integer gives the quotient 0 and the remainder `x`; a word gives the
+quotient of all ones, or of -1 or 1 by the sign of `x` when signed, and the remainder `x`.
 
 Disclaimer: the evaluator is not faithful to the semantics of the theories, which is
 that of SMT-LIB2, and so it is potentially unsound: a run it computes may be no run of
