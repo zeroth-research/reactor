@@ -219,7 +219,7 @@ Thus,
   Omitted colour fields, and the colour vectors of all other places, start zeroed.
 - `update`/`flow` dispatch by the token's resident place; inactive places have stuttering / zero flow behavior.
 - Transition events remove or produce tokens. Transitions take precedence over resident updates *globally*:
-  in a round where any transition fires, no token runs `update` (participants jump, all others stutter).
+  in a round where any transition is enabled, no token runs `update` (participants jump, all others stutter).
 
 ### Transitions
 
@@ -237,7 +237,8 @@ are re-evaluated after each firing, and time (`update`) advances only when no
 transition is enabled. Per round:
 
 1. **Transitions first (urgency).** Guards and `produce` read the latched colours.
-   If some transition can fire, exactly one fires and no token runs `update`.
+   If some transition is enabled, no token runs `update`; if moreover some
+   candidate can fire, exactly one fires.
 2. **At most one firing.** Candidates are (transition, binding) pairs, where a binding
    is an ordered tuple of distinct slots `(s_1, …, s_k)` residing in `inputs`, in order.
    They are ordered by transition definition order, then lexicographically by slot; the
@@ -247,6 +248,8 @@ transition is enabled. Per round:
    consumed slots `s_j` with `m < j ≤ k` become absent.
 4. **Overflow.** An enabled candidate without enough absent slots for its extra outputs
    cannot fire (later candidates are considered) and sets the sticky `overflow` flag.
+   If no enabled candidate can fire, the round stutters: time does not advance,
+   since the blocked transitions are still enabled.
    Verification should check `¬overflow` alongside the property of interest.
 
 Each firing is atomic: tokens await the controller's next-state outputs, while

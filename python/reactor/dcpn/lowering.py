@@ -6,9 +6,9 @@ with colors zero or False unless an initial marking initializes them. Resident
 place evolution (`update`) only affects the resident place's colors; inactive
 place colors stutter.
 
-A shared external Boolean transition_round signals that some transition fires in
-this round; non-pariticipating tokens do not perform the resident place update
-(i.e., they must stutter).
+A shared external Boolean transition_round signals that some transition is
+enabled in this round; non-participating tokens do not perform the resident
+place update (i.e., they must stutter).
 The per-token external Boolean in_transition signals that a token participates
 in the current round's firing and must change its state within the same round
 (it "jumps"). Both flags are levels, not toggles: the controller must assign
@@ -20,7 +20,7 @@ instead of performing a resident place update.
 A TransitionControllerModule implements the net's transition semantics: in
 each round, at most one (transition, binding) pair fires, chosen in transition
 definition order and then in lexicographic slot order. As resident token
-updates happen only in rounds where no transition fires, transitions are
+updates happen only in rounds where no transition is enabled, transitions are
 urgent. The controller's controlled variables are exactly the token modules'
 external transition variables, so composing all token modules of a net with
 their transition controller yields a closed system.
@@ -186,12 +186,12 @@ class TokenModule(Module):
     effect immediately.
 
     ``transition_round`` is shared by all tokens of a net and indicates if
-    any transition fires this round. If none does, the token runs its resident
-    update as usual.
+    any transition is enabled this round. If no transition is enabled, the token
+    runs its resident update as usual.
 
     ``in_transition`` indicates if this particular token participates in the
-    firing. If a transition fires but the token is not part of it, the token
-    keeps its state unchanged.
+    firing. If ``transition_round`` holds but the token is not part of a
+    firing, the token keeps its state unchanged.
 
     Both flags are plain Booleans, not toggles, so the controller has to set
     them in every round.
@@ -206,11 +206,11 @@ class TokenModule(Module):
         Args:
             net: The ``DCPN`` whose places the token can reside in.
             transition_round: External Boolean ``Var``; its next value holds
-                iff some transition fires in this round, including transitions
+                iff some transition is enabled in this round, including transitions
                 that do not involve this token. In such a round, an uninvolved
                 token stutters instead of performing its resident place update
                 (an involved token jumps to its new state), so time does not
-                advance while transitions fire. Thus, a token cannot evolve
+                advance while transitions are enabled. Thus, a token cannot evolve
                 past a state that enables a transition. When composed with
                 other tokens and a transition controller, all tokens of a net
                 must share the same ``Var``.
@@ -283,7 +283,7 @@ class TokenModule(Module):
                 event_payload = _color_record_to_tuple(new_colors[place])
                 # jumps_here := the token participates in the firing and moves to `place`
                 jumps_here = expr_Xin_transition & (net.place_ids[place] == expr_Xnew_place)
-                # evolves_here := no transition fires and the token resides in `place`
+                # evolves_here := no transition is enabled and the token resides in `place`
                 evolves_here = ~expr_Xtransition_round & (net.place_ids[place] == expr_current_place)
 
                 # Process one per-place color component `current_colors[place][i]`
@@ -292,7 +292,7 @@ class TokenModule(Module):
                 #    we're processing is the token's new place
                 #    -> set the component to the corresponding payload component
                 #       `new_colors[place][i]'` (the token jumps)
-                # B. NO transition fires in this round AND the place we're
+                # B. NO transition is enabled in this round AND the place we're
                 #    processing is the token's current place
                 #    -> update according to `update` (stutters if `update` is omitted)
                 # C. otherwise
@@ -342,7 +342,9 @@ class TransitionControllerModule(Module):
     Transition firing:
         Candidates are ordered by transition definition order, then
         lexicographically by token slot. The first candidate that can fire,
-        fires. ``transition_round`` is True iff some candidate fires.
+        fires. ``transition_round`` is True iff some candidate is enabled
+        (urgency), even if no candidate can fire due to overflow. In that
+        case, the round stutters: no token moves or updates.
 
     Output tokens:
         For a candidate with outputs ``o_1, ..., o_m``, output ``o_j`` with ``j
@@ -433,6 +435,7 @@ class TransitionControllerModule(Module):
             writes: list[list[_Write]] = [[] for _ in tokens]  # writes[s]: possible writes to slot s
             overflows: list[Expr] = []  # one per transition with extra outputs
             picked_a_candidate = _value(False, BOOL)  # some earlier candidate was picked to fire
+            enabled_candidates: list[Expr] = []  # one per candidate, over all transitions
             for transition in net.transitions:
                 n_inputs, n_outputs = len(transition.inputs), len(transition.outputs)
                 n_extra_tokens = max(n_outputs - n_inputs, 0)
@@ -493,12 +496,16 @@ class TransitionControllerModule(Module):
                             writes[slot].append(
                                 _Write(candidate_fires & slot_picked, net.place_ids[place], color))
 
+                enabled_candidates.extend(enabled_bindings)
                 # the transition overflows if some binding is enabled but lacks room for its extra outputs
                 if n_extra_tokens:
                     overflows.append(_any(enabled_bindings) & ~has_room)
 
-            # transition_round' := some candidate fires
-            update.append(Term(LIA.Id(), [X(transition_round)], [picked_a_candidate.wire]))
+            # transition_round' := some candidate is enabled (urgency). This includes
+            # candidates blocked by overflow: if none can fire, no token moves or
+            # updates, so the round stutters instead of advancing time.
+            any_enabled = _any(enabled_candidates)
+            update.append(Term(LIA.Id(), [X(transition_round)], [any_enabled.wire]))
             # overflow' := overflow | some transition overflows in this round
             sticky_overflow = _any([expr(overflow, theory=LIA), *overflows])
             update.append(Term(LIA.Id(), [X(overflow)], [sticky_overflow.wire]))

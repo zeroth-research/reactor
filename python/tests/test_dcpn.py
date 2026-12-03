@@ -773,9 +773,55 @@ def test_overflow():
     assert (system.places, system.transition_round, system.overflow) == ([Work, Work], True, False)
     assert [system.get_token_color(slot).progress for slot in (0, 1)] == [0, 0]
 
-    # capacity is exhausted: `Source` overflows and cannot fire
+    # capacity is exhausted: `Source` overflows and cannot fire; it is still
+    # enabled, so time does not advance and the system stutters
     system.step()
-    assert (system.places, system.transition_round, system.overflow) == ([Work, Work], False, True)
+    assert (system.places, system.transition_round, system.overflow) == ([Work, Work], True, True)
+    assert [system.get_token_color(slot).progress for slot in (0, 1)] == [0, 0]
+
+    system.step()
+    assert (system.places, system.transition_round, system.overflow) == ([Work, Work], True, True)
+    assert [system.get_token_color(slot).progress for slot in (0, 1)] == [0, 0]
+
+
+def test_overflow_does_not_block_later_candidates():
+    @obj
+    class Work(Place):
+        progress = Var(INT)
+
+        def update(self, progress):
+            return (progress + 1,)
+
+    @obj
+    class Finished(Place):
+        pass
+
+    @obj
+    class Split(ImmediateTransition):
+        inputs = (Work,)
+        outputs = (Work, Work)
+
+        def produce(self, token):
+            return (Work.Color(progress=token.progress), Work.Color(progress=token.progress))
+
+    @obj
+    class Complete(ImmediateTransition):
+        inputs = (Work,)
+        outputs = (Finished,)
+
+        def produce(self, token):
+            return (Finished.Color(),)
+
+    net = _net(Work, Finished, transitions=(Split, Complete))
+    system = _System(net, token_capacity=1, initial_marking=[(Work, {"progress": 0})])
+
+    # `Split` is enabled but overflows; the later `Complete` still fires
+    system.step()
+    assert (system.places, system.transition_round, system.overflow) == ([Finished], True, True)
+
+    # nothing is enabled any more: time advances
+    system.step()
+    assert (system.places, system.transition_round, system.overflow) == ([Finished], False, True)
 
 
 def test_firing():
