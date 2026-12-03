@@ -9,7 +9,7 @@ from ..int import Int
 from ..bool import Bool
 from ..word import Word
 from ..zero import Real0
-from ..builder import builder_for, sort_constructor
+from ..builder import builder_for
 from ..analyzer import (
     convert_method,
     classify_attrs,
@@ -36,11 +36,11 @@ def space_to_dtype(space, number_sort, is_action: bool) -> Real | Int | Bool | W
             return Word(bits, [1, 1])
         if is_action:
             return Real([1, n])
-        return sort_constructor(number_sort)([1, 1])
+        return builder_for(number_sort).number([1, 1])
     elif isinstance(space, gym.spaces.Box):
         # a scalar or a vector is a matrix of one row, as `torch.atleast_2d` makes it
         shape = list(space.shape)
-        return sort_constructor(number_sort)([1] * (2 - len(shape)) + shape)
+        return builder_for(number_sort).number([1] * (2 - len(shape)) + shape)
     elif isinstance(space, gym.spaces.MultiBinary):
         return Bool([1, space.n])
     else:

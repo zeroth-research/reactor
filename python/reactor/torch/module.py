@@ -4,13 +4,13 @@ import torch.nn as nn
 from ..reactor import Module as _BaseModule, X
 from ..real import Real
 from ..int import Int
-from ..builder import builder_for, sort_constructor
+from ..builder import builder_for
 from ..analyzer import convert_method, resolve_wire
 
 
 def _numeric_sort(number_sort, n):
     """The numeric row-vector sort of width `n`, of the sort family `number_sort`."""
-    return sort_constructor(number_sort)([1, n])
+    return builder_for(number_sort).number([1, n])
 
 
 def _validate_number_supports_nn(number_sort):

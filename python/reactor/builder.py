@@ -9,7 +9,6 @@ are ``Bool`` for booleans, and otherwise of the builder's numeric sort, unless a
 gives their sort. ``builder_for`` makes the builder of a numeric sort family.
 """
 
-from functools import partial
 
 import torch
 
@@ -28,7 +27,6 @@ from .word import unsigned as _wu
 
 __all__ = [
     "TheoryError",
-    "sort_constructor",
     "TermBuilder",
     "RealTermBuilder",
     "IntTermBuilder",
@@ -60,12 +58,6 @@ def _is_bool(t) -> bool:
 
 class TheoryError(Exception):
     """An operation that no theory provides."""
-
-
-def sort_constructor(number_sort):
-    """The numeric sort family `number_sort` as a function from shapes to sorts: `Real`
-    and `Int` as they are, `Word` as words of width 32 (or any such function itself)."""
-    return partial(Word, 32) if number_sort is Word else number_sort
 
 
 class TermBuilder:
@@ -370,7 +362,7 @@ class RealTermBuilder(TermBuilder):
         return self._compare(_rl.Ne, a, b)
 
     def _const(self, tensor, cod):
-        return _rl.Num(tensor.to(torch.float32), cod)
+        return _rl.Num(tensor.to(torch.float64), cod)
 
 
 class IntTermBuilder(TermBuilder):
@@ -445,11 +437,14 @@ class IntTermBuilder(TermBuilder):
 
 
 class WordTermBuilder(TermBuilder):
-    """Words of `width` bits (32 by default), with the operations of `reactor.word`,
-    sized by the width of their operands too. Division and comparisons are unsigned,
-    absolute values signed. On words, the logical operations are bitwise."""
+    """Words of `width` bits, with the operations of `reactor.word`, sized by the width of
+    their operands too. Division and comparisons are unsigned, absolute values signed. On
+    words, the logical operations are bitwise. The width is 64 by default, and at most
+    64, the bits of the `int64` that stores the constants."""
 
-    def __init__(self, width: int = 32):
+    def __init__(self, width: int = 64):
+        if width > 64:
+            raise ValueError(f"the width of the words of a builder is at most 64, got {width}")
         self.width = width
 
     def number(self, shape: list) -> Word:
@@ -519,15 +514,25 @@ class WordTermBuilder(TermBuilder):
         return self._apply(_wu.Extend(extra, _dtype(a)), a)
 
     def _const(self, tensor, cod):
-        # the tensor does not tell the width of its words: the codomain is required
+        # the tensor does not tell the width of its words: without a codomain, they take
+        # the width of the builder
         if cod is None:
             cod = self.number(list(tensor.shape))
+        # the constant is stored as `int64`, which holds words of at most 64 bits
+        w = cod.width
+        if w > 64:
+            raise ValueError(f"a word constant has at most 64 bits, got a codomain of {w}")
+        # a number must fit in the width of its words, in their unsigned or their two's
+        # complement reading, and in the `int64` that stores it: it is never cropped silently
+        lo, hi = -(1 << (w - 1)), min(1 << w, 1 << 63)
+        if not all(lo <= v < hi for v in tensor.flatten().tolist()):
+            raise ValueError(f"a word constant must fit in {w} bits, got {tensor.tolist()}")
         return _ww.Num(tensor.to(torch.int64), cod)
 
 
 def builder_for(number_sort=Real) -> TermBuilder:
     """The term builder of the numeric sort family `number_sort`: `Real` (the default),
-    `Int`, or `Word` (of width 32)."""
+    `Int`, or `Word` (of width 64)."""
     if number_sort is Real:
         return RealTermBuilder()
     if number_sort is Int:

@@ -6,7 +6,8 @@ import torch
 from reactor import T, Wire, TheoryError, real
 from reactor.real import Real
 from reactor.int import Int
-from reactor.builder import builder_for, RealTermBuilder
+from reactor.word import Word
+from reactor.builder import builder_for, RealTermBuilder, WordTermBuilder
 from reactor.eval import eval_itype
 
 
@@ -27,11 +28,35 @@ def test_mul_multiplies_pointwise(sort, dtype, n):
     assert out.flatten().tolist() == [3 * v for v in range(1, n + 1)]
 
 
-@pytest.mark.parametrize("sort,dtype", [(Real, torch.float32), (Int, torch.int64)])
+@pytest.mark.parametrize("sort,dtype", [(Real, torch.float64), (Int, torch.int64)])
 def test_const_takes_the_numeric_sort(sort, dtype):
     term = builder_for(sort).const(torch.tensor([[3]]))
     assert term.write[0].dtype == sort([1, 1])
     assert term.itype.tensor.dtype == dtype
+
+
+def test_word_constants_must_fit_in_their_width():
+    builder = builder_for(Word)
+    # of the width of the builder, without a codomain
+    assert builder.const(torch.tensor([[5]])).itype.tensor.item() == 5
+    with pytest.raises(ValueError):
+        builder.const(torch.tensor([[1e30]]))
+    # of the width of the codomain, in its unsigned or two's complement reading
+    byte = Wire(Word(8, [1, 1]))
+    for value in [255, -128]:
+        assert builder.const(torch.tensor([[value]]), output_wire=byte).itype.tensor.item() == value
+    for value in [256, -129]:
+        with pytest.raises(ValueError):
+            builder.const(torch.tensor([[value]]), output_wire=byte)
+    # and of no codomain past 64 bits
+    with pytest.raises(ValueError):
+        builder.const(torch.tensor([[5]]), output_wire=Wire(Word(65, [1, 1])))
+
+
+def test_the_width_of_a_word_builder_is_at_most_64():
+    assert WordTermBuilder().width == 64 and WordTermBuilder(64).width == 64
+    with pytest.raises(ValueError):
+        WordTermBuilder(65)
 
 
 def _real(degree):
