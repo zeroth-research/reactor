@@ -293,11 +293,6 @@ impl Design {
         }
     }
 
-    /// The paths of the files, in order.
-    pub fn paths(&self) -> Vec<&Path> {
-        self.files.iter().map(|f| f.path.as_path()).collect()
-    }
-
     /// A context for elaborating a module at `line`, whose `$readmem`
     /// files are found relative to the directory of its file.
     fn cx<'t>(&'t self, overrides: &'t [Override], line: usize) -> Cx<'t> {

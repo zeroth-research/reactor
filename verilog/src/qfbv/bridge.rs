@@ -62,25 +62,9 @@ pub struct Bridged {
 }
 
 impl Bridged {
-    /// A module over [`Op`] built otherwise than by [`bridge`], with the
-    /// names of its variables (`vars` is empty).
-    pub fn new(module: Module, names: HashMap<Var, Name>) -> Self {
-        Self {
-            module,
-            vars: HashMap::new(),
-            names,
-            wire_names: HashMap::new(),
-        }
-    }
-
     /// The name of `var`, or `?` if it is not a variable of the module.
     pub fn name(&self, var: &Var) -> &str {
         self.names.get(var).map(String::as_str).unwrap_or("?")
-    }
-
-    /// The variable named `name`; panics if there is none.
-    pub fn var(&self, t: &Translation, name: &str) -> Var {
-        self.vars[&t.var(name)]
     }
 }
 
