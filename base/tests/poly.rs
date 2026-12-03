@@ -274,6 +274,17 @@ fn the_units_and_zero_are_told_apart() {
 }
 
 #[test]
+fn len_counts_the_variants() {
+    assert_eq!(poly(&["xy", "", "z"]).len(), 3);
+    assert_eq!(Poly::<char>::zero().len(), 0);
+    // a product type, the unit among them, is a single variant
+    assert_eq!(Poly::<char>::unit().len(), 1);
+    assert_eq!(Poly::from(mono("xyz")).len(), 1);
+    // the sum adds them
+    assert_eq!((poly(&["x"]) + poly(&["y", "z"])).len(), 3);
+}
+
+#[test]
 fn as_slice_borrows_in_order() {
     let p = poly(&["xy", "z"]);
     assert_eq!(p.as_slice(), [mono("xy"), mono("z")]);
