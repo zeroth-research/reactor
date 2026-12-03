@@ -427,7 +427,7 @@ pub fn rm_matches_ast(
                 .filter(|(var, _)| t.module.extl().contains(var))
                 .collect();
             let got = sim.step(&extl).unwrap();
-            let mut compared = 0;
+            let mut compared = BTreeSet::new();
             for (var, value) in &got {
                 let name = t.name(var);
                 if name.contains('@') {
@@ -437,9 +437,21 @@ pub fn rm_matches_ast(
                     value, &expected[name],
                     "{label}: `{name}` in round {k} from {init:?} with inputs {inputs:?}"
                 );
-                compared += 1;
+                compared.insert(name);
             }
-            assert_eq!(compared, expected.len() - t.unread_inputs.len(), "{label}");
+            // the only signals without a variable: the inputs and the
+            // blackbox outputs that nothing reads
+            let external: BTreeSet<&str> = t.module.extl().iter().map(|v| t.name(v)).collect();
+            let unread: BTreeSet<&str> = (t.unread_inputs.iter())
+                .chain(&t.blackbox_outputs)
+                .map(String::as_str)
+                .filter(|n| !external.contains(n))
+                .collect();
+            let missing: BTreeSet<&str> = (expected.keys())
+                .map(String::as_str)
+                .filter(|n| !compared.contains(n))
+                .collect();
+            assert_eq!(missing, unread, "{label}: signals without a variable");
         }
     }
 }

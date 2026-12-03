@@ -96,6 +96,20 @@ fn accepted_blackboxes() {
     // an unused pin, a blackbox without connected outputs
     let src = top("  pad x (.pin(), .d(clk), .q());\n  assign y = a;");
     accepted(&src);
+    // a blackbox output connected to a signal nothing reads: no variable
+    // of ours, while Yosys keeps it as a wire
+    let src = top(
+        "  logic c;\n  logic [7:0] w;\n  gen g (.i(clk), .o(c), .w(w));\n  \
+         always_ff @(posedge c) y <= a;",
+    );
+    let t = accepted(&src);
+    let printed = t.print();
+    assert!(!printed.contains("w :"), "{printed}");
+    assert_eq!(
+        t.blackboxes[0].to_string(),
+        "4:7: `g` is an instance of the blackbox `gen`, whose behaviour is not modelled: \
+         `c`, `w` take any value in every time step, and nothing reads its inputs"
+    );
 }
 
 #[test]

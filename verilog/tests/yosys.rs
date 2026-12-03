@@ -14,7 +14,7 @@ use verilog::elab::{self, Inst};
 use verilog::lower::{Translation, lower_inst};
 use verilog::miter::{self, Side, Verdict};
 use verilog::smt::Phase;
-use verilog::{BitVec, constant, iverilog, yosys, z3};
+use verilog::{BitVec, constant, iverilog, smt, yosys, z3};
 
 /// The top ports in direction `dir`, with their widths.
 /// The ports of the top module with direction `dir` and its pins (`inout`
@@ -314,13 +314,19 @@ fn names_match_examples() {
         );
         assert_eq!(ys.inputs, ports(&inst, Dir::Input), "{}", at("inputs"));
         assert_eq!(ys.outputs, ports(&inst, Dir::Output), "{}", at("outputs"));
+        let mut checked = Vec::new();
         for (name, var) in &t.vars {
             if name.ends_with("@init") {
                 continue;
             }
             let width = var.dtype().width();
             assert_eq!(ys.wires.get(name), Some(&width), "{}", at(name));
+            checked.push(name);
         }
+        // The loop must have seen every variable, so it cannot pass vacuously.
+        let expected: Vec<_> = t.vars.keys().filter(|n| !n.ends_with("@init")).collect();
+        assert!(!expected.is_empty(), "{}", at("no variables"));
+        assert_eq!(checked, expected, "{}", at("variables checked"));
         if let Some(z3) = &z3 {
             let mut script = ys.text.clone();
             script += &format!("(declare-const s {})\n", ys.state_sort());
@@ -1453,6 +1459,157 @@ fn miter_timeout_gives_unknown() {
         };
         assert_eq!(verdict, expected, "`{n}` in the {phase:?} round");
     }
+}
+
+/// The interface refusals that keep "all equal" meaningful: each change to
+/// a matching pair of translations (ours and Yosys's) that leaves a
+/// variable unpaired, or a free value shared or not free, gives its
+/// message.
+#[test]
+fn miter_interface_refusals() {
+    let Some((yosys, _)) = tools() else { return };
+    let example = |name: &str| examples().into_iter().find(|p| p.ends_with(name)).unwrap();
+    let errors = |t: &Translation, ys: &yosys::Smt2| {
+        let (first, round) = (smt::round(t, Phase::Init), smt::round(t, Phase::Update));
+        miter::interfaces(t, ys, &first, &round)
+    };
+    let counter = example("counter.sv");
+    let (t, ys, _) = miter_of(&yosys, &counter);
+    assert_eq!(errors(&t, &ys), Vec::<String>::new());
+
+    // an input of ours that Yosys has no signal for
+    let mut other = ys.clone();
+    other.inputs.remove("en");
+    other.wires.remove("en");
+    assert_eq!(
+        errors(&t, &other),
+        ["`en` is free in every round, in Yosys not a wire"]
+    );
+
+    // an input that is also an output: an `inout` pin
+    let mut other = ys.clone();
+    other.outputs.insert("en".into(), 1);
+    assert_eq!(
+        errors(&t, &other),
+        [
+            "`en` is free in every round, in Yosys a pin",
+            "Yosys pin `en` is a variable of ours"
+        ]
+    );
+
+    let mut other = ys.clone();
+    other.inputs.insert("ghost".into(), 1);
+    assert_eq!(
+        errors(&t, &other),
+        ["Yosys input `ghost` is not an input of ours"]
+    );
+
+    let (first, mut round) = (smt::round(&t, Phase::Init), smt::round(&t, Phase::Update));
+    round.next.retain(|n| n != "q");
+    assert_eq!(
+        miter::interfaces(&t, &ys, &first, &round),
+        ["output `q` is not compared in both rounds"]
+    );
+
+    // a Yosys wire whose path names a signal of ours that is no variable
+    let (_, mut u) = load(&counter);
+    u.paths.insert("ghost".into(), "ghost".into());
+    let mut other = ys.clone();
+    other.wires.insert("ghost".into(), 1);
+    assert_eq!(
+        errors(&u, &other),
+        ["Yosys wire `ghost` is not a variable of ours"]
+    );
+
+    let bbtop = example("bbtop.sv");
+    let (t, ys, _) = miter_of(&yosys, &bbtop);
+    assert_eq!(errors(&t, &ys), Vec::<String>::new());
+
+    // a free value on Yosys's side that is no blackbox output of ours
+    let (_, mut u) = load(&bbtop);
+    u.blackbox_outputs.retain(|n| n != "b_neg");
+    assert_eq!(
+        errors(&u, &ys),
+        ["`b_neg` is free in every round, in Yosys the output of no blackbox of ours"]
+    );
+
+    // two blackbox outputs on one `$anyseq` value of Yosys's
+    let pos = ys.free_value("b_pos").unwrap().to_string();
+    let neg = ys.free_value("b_neg").unwrap().to_string();
+    let mut other = ys.clone();
+    other.text = (ys.text.lines())
+        .map(|l| {
+            if l.contains("_n b_neg|") {
+                l.replace(&format!("|{neg}|"), &format!("|{pos}|"))
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(other.free_value("b_neg"), Some(pos.as_str()));
+    assert_eq!(
+        errors(&t, &other),
+        ["`b_neg` and `b_pos` are free in every round, in Yosys one value"]
+    );
+}
+
+/// The check without a query that starts each round fails when z3 answers
+/// `unknown` there, within a time limit or not: the round may be vacuous,
+/// so its `unsat` queries would mean nothing. An answer to a query that is
+/// none of `sat`, `unsat`, `unknown` fails too. The update round is made
+/// hard to decide: it requires two 64-bit numbers greater than 1 to
+/// multiply to a large prime (which never happens but is hard to prove).
+#[test]
+fn miter_vacuity_unknown() {
+    let Some((yosys, z3)) = tools() else { return };
+    let path = examples()
+        .into_iter()
+        .find(|p| p.ends_with("counter.sv"))
+        .unwrap();
+    let (_, _, m) = miter_of(&yosys, &path);
+    // the largest prime below 2^64
+    let n: u128 = 18_446_744_073_709_551_557;
+    let wide = |x: &str| format!("((_ zero_extend 64) {x})");
+    let hard = format!(
+        "(declare-fun |hard a| () (_ BitVec 64))\n(declare-fun |hard b| () (_ BitVec 64))\n\
+         (assert (and (= (bvmul {} {}) (_ bv{n} 128)) (bvugt |hard a| (_ bv1 64)) \
+         (bvugt |hard b| (_ bv1 64))))\n",
+        wide("|hard a|"),
+        wide("|hard b|")
+    );
+
+    let mut timed = m.clone();
+    timed.update += &hard;
+    timed.timeout = Some(std::time::Duration::from_millis(300));
+    let e = miter::check(&z3, &timed).unwrap_err();
+    assert_eq!(
+        e,
+        "in the update round, Yosys's constraints and the ties may have no solution (z3: \
+         unknown, perhaps out of its time limit of 300 ms per query), so every query would be \
+         unsat: the comparison is not meaningful"
+    );
+
+    // without a time limit of ours, z3 gives up by its resource limit
+    let mut limited = m.clone();
+    limited.update += &format!("(set-option :rlimit 100000)\n{hard}");
+    let e = miter::check(&z3, &limited).unwrap_err();
+    assert_eq!(
+        e,
+        "in the update round, Yosys's constraints and the ties may have no solution (z3: \
+         unknown), so every query would be unsat: the comparison is not meaningful"
+    );
+
+    // a query z3 cannot read: it reports an error and goes on
+    let mut garbled = m.clone();
+    let q = garbled
+        .queries
+        .iter_mut()
+        .find(|q| q.phase == Phase::Init)
+        .unwrap();
+    q.theirs = "|no such symbol|".into();
+    let e = miter::check(&z3, &garbled).unwrap_err();
+    assert!(e.starts_with("unexpected z3 output for "), "{e}");
 }
 
 /// Wrong on both sides: our `q` counts down, Yosys's stays, the reference

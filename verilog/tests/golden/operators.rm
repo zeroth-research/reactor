@@ -1,0 +1,74 @@
+module operators
+  external
+    a : bv8
+    b : bv8
+  interface
+    red : bv4
+    ceq : bv2
+    oct : bv8
+    sh : bv8
+    fred : bv6
+    fbit : bv16
+    fcmp : bv7
+  atom controls red awaits a
+    init = update
+      %1 := REDAND X(a)
+      %2 := NOT %1
+      %3 := REDOR X(a)
+      %4 := NOT %3
+      %5 := REDXOR X(a)
+      %6 := NOT %5
+      %7 := REDXOR X(a)
+      %8 := NOT %7
+      %9 := CONCAT (%6, %8)
+      %10 := CONCAT (%4, %9)
+      X(red) := CONCAT (%2, %10)
+  atom controls ceq awaits a, b
+    init = update
+      %1 := EQ (X(a), X(b))
+      %2 := NE (X(a), X(b))
+      X(ceq) := CONCAT (%1, %2)
+  atom controls oct awaits a
+    init = update
+      %1 := 8'd15
+      X(oct) := ADD (X(a), %1)
+  atom controls fred
+    init = update
+      %1 := 1'd0
+      %2 := 1'd1
+      %3 := 1'd1
+      %4 := 1'd0
+      %5 := 1'd1
+      %6 := 1'd0
+      %7 := CONCAT (%5, %6)
+      %8 := CONCAT (%4, %7)
+      %9 := CONCAT (%3, %8)
+      %10 := CONCAT (%2, %9)
+      X(fred) := CONCAT (%1, %10)
+  atom controls fbit
+    init = update
+      %1 := 4'd1
+      %2 := 4'd6
+      %3 := 4'd6
+      %4 := 4'd9
+      %5 := CONCAT (%3, %4)
+      %6 := CONCAT (%2, %5)
+      X(fbit) := CONCAT (%1, %6)
+  atom controls fcmp
+    init = update
+      %1 := 1'd0
+      %2 := 1'd1
+      %3 := 1'd1
+      %4 := 1'd0
+      %5 := 1'd1
+      %6 := 1'd0
+      %7 := 1'd1
+      %8 := CONCAT (%6, %7)
+      %9 := CONCAT (%5, %8)
+      %10 := CONCAT (%4, %9)
+      %11 := CONCAT (%3, %10)
+      %12 := CONCAT (%2, %11)
+      X(fcmp) := CONCAT (%1, %12)
+  atom controls sh
+    init = update
+      X(sh) := 8'd224

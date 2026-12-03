@@ -167,6 +167,24 @@ fn rejected_expressions() {
             "call `$countones(a)`",
         ),
         ("  assign y = b;", "b;", "`b` is not declared"),
+        // reads inside a block are checked before definite assignment,
+        // which looks up every signal a block reads
+        ("  always_comb y = b;", "b;", "`b` is not declared"),
+        (
+            "  always_comb if (b) y = a; else y = 8'd0;",
+            "b)",
+            "`b` is not declared",
+        ),
+        (
+            "  always_comb case (b) 8'd0: y = a; default: y = 8'd0; endcase",
+            "b)",
+            "`b` is not declared",
+        ),
+        (
+            "  always_comb case (a) b: y = a; default: y = 8'd0; endcase",
+            "b:",
+            "`b` is not declared",
+        ),
     ];
     for (body, needle, msg) in cases {
         rejects(None, body, 2, needle, msg);
@@ -885,6 +903,13 @@ fn rejected_registers() {
         "z",
         "`z` is not declared",
     );
+    rejects(
+        Some(HEADER_FF),
+        "  always_ff @(posedge clk) y <= b;",
+        2,
+        "b;",
+        "`b` is not declared",
+    );
 }
 
 /// The statement of `always_comb <stmt>` in `body`, on one line.
@@ -937,7 +962,7 @@ fn accepted_always_comb() {
 
 #[test]
 fn rejected_always_comb() {
-    let cases: [(&str, usize, &str, &str); 13] = [
+    let cases: [(&str, usize, &str, &str); 14] = [
         (
             "  always_comb y <= a;",
             2,
@@ -1006,6 +1031,14 @@ fn rejected_always_comb() {
             "inside",
             "`case … inside` not supported",
         ),
+        // both branches assign the same bits, the rest is never assigned:
+        // no path assigns them, so the `if` is not to blame
+        (
+            "  always_comb if (a[0]) y[0] = a[1]; else y[0] = a[2];",
+            2,
+            "always_comb",
+            "`y[7:1]` is never assigned in this `always_comb`",
+        ),
     ];
     for (body, line, needle, msg) in cases {
         rejects(None, body, line, needle, msg);
@@ -1024,6 +1057,34 @@ fn rejected_always_comb() {
         3,
         "y =",
         "already driven at 2:15",
+    );
+}
+
+/// Definite assignment of signals wider than 64 bits: the bits past the
+/// first 64 are tracked like the others.
+#[test]
+fn wide_always_comb() {
+    let header = "module m(input logic [69:0] a, input logic c, output logic [69:0] y);";
+    let src = format!(
+        "{header}\n  always_comb begin y[69:64] = a[5:0]; y[63:0] = a[69:6]; \
+         if (c) y[68] = 1'b0; end\nendmodule\n"
+    );
+    common::accepted(&src);
+    rejects(
+        Some(header),
+        "  always_comb begin y[69:65] = a[4:0]; y[63:0] = a[69:6]; end",
+        2,
+        "always_comb",
+        "`y[64]` is never assigned in this `always_comb`",
+    );
+    // the branches assign different numbers of 64-bit words, the shorter
+    // first
+    rejects(
+        Some(header),
+        "  always_comb if (c) y[63:0] = a[63:0]; else y = a;",
+        2,
+        "if",
+        "`y[69:64]` is assigned on only some paths through this `if`",
     );
 }
 
@@ -2178,6 +2239,11 @@ fn accepted_x_stores() {
             "  always_comb begin y = a; y[7:4] = a[3:0]; y[3:0] = a[7:4]; end\n  \
              always_comb begin q = s[0]; end",
         ),
+        // x on one bit after a value: the other bits stay assigned
+        (
+            "  always_comb begin y = a; y[0] = 1'bx; y[0] = a[1]; end\n  assign q = 1'b0;",
+            "  always_comb begin y = a; y[0] = a[1]; end\n  assign q = 1'b0;",
+        ),
         // a concatenation target, a wider literal, x on one path only (the
         // condition is still evaluated, as for an empty branch)
         (
@@ -2215,7 +2281,7 @@ fn accepted_x_stores() {
 #[test]
 fn rejected_x_stores() {
     let live = "is assigned x here and not assigned again on every path";
-    let cases: [(&str, usize, &str, &str); 14] = [
+    let cases: [(&str, usize, &str, &str); 15] = [
         (
             "  always_comb begin y = 'x; if (a[0]) y = a; end\n  assign q = 1'b0;",
             2,
@@ -2223,6 +2289,13 @@ fn rejected_x_stores() {
             "`y` is assigned x here and not assigned again on every path before the end of \
              the block: x is accepted only when it is overwritten (a live x is a don't-care in \
              synthesis, which is not modelled)",
+        ),
+        // x on one bit after a value: only that bit is unassigned again
+        (
+            "  always_comb begin y = a; y[3] = 1'bx; end\n  assign q = 1'b0;",
+            2,
+            "y[3] = 1'bx",
+            "`y[3]` is assigned x here and not assigned again on every path before the end",
         ),
         (
             "  always_comb begin y = 'x; q = y[0]; y = a; end",
@@ -2510,6 +2583,18 @@ fn rejected_blocking_ff() {
             "y[0] =",
             "`y` is assigned with `=` here and with `<=` at 2:34".to_string(),
         ),
+        // an x stored with `=` is a blocking assignment too, even when
+        // assigned again before the end of the block
+        (
+            "  always_ff @(posedge clk) begin y = 'x; q <= y[0]; y = a; end",
+            "y[0]",
+            format!("`y` {}", after("2:34")),
+        ),
+        (
+            "  always_ff @(posedge clk) begin y[1] = 1'bx; q <= y[1]; y = a; end",
+            "y[1]; y",
+            format!("`y` {}", after("2:34")),
+        ),
     ];
     for (body, needle, msg) in &cases {
         rejects(Some(HEADER_X), body, 2, needle, msg);
@@ -2573,6 +2658,14 @@ fn rejected_own_clock_reads() {
             "t;",
             "`y` (clocked by `s`) reads `t`, which depends on `k`, from which its clock is \
              derived",
+        ),
+        // a register through a copy of it
+        (
+            "  logic s, c;\n  assign c = s;\n  always_ff @(posedge c) y <= y + {7'd0, s};\n  \
+             always_ff @(posedge clk) s <= !s;",
+            4,
+            "s};",
+            "`y` (clocked by `c`) reads `s`, from which its clock is derived",
         ),
     ];
     for (body, line, needle, msg) in cases {
@@ -2808,6 +2901,51 @@ fn derived_clocks_with_resets() {
         6,
         "q;",
         "the asynchronous reset `rb` of `n` sets bit 0 of it to 0",
+    );
+    // a reset value narrower than the register: its bit 1 extends the
+    // value by its own signedness, so `1'sb1` sets it to 1, `1'b1` to 0
+    let narrow = |v: &str, edge: &str| {
+        format!(
+            "  always_ff @(posedge ca or posedge rb) if (rb) n <= {v}; else n <= n + 2'd1;\n  \
+             always_ff @(posedge ca) q <= q + a;\n  logic c;\n  assign c = n[1];\n  \
+             always_ff @({edge} c) y <= q;"
+        )
+    };
+    accepted(&format!(
+        "{H2}\n{}\nendmodule\n",
+        narrow("1'sb1", "negedge")
+    ));
+    accepted(&format!("{H2}\n{}\nendmodule\n", narrow("1'b1", "posedge")));
+    rejects(
+        Some(H2),
+        &narrow("1'sb1", "posedge"),
+        6,
+        "q;",
+        "the asynchronous reset `rb` of `n` sets bit 1 of it to 1, a rising edge",
+    );
+    rejects(
+        Some(H2),
+        &narrow("1'b1", "negedge"),
+        6,
+        "q;",
+        "the asynchronous reset `rb` of `n` sets bit 1 of it to 0, a falling edge",
+    );
+    // a bit of a register clocked by `s`: past that register, the reset
+    // value of `s` counts as a whole (its rising edge moves `r`)
+    let past = |v: &str| {
+        format!(
+            "{}  logic [1:0] r;\n  always_ff @(posedge s) r <= r + 2'd1;\n  logic c;\n  \
+             assign c = r[1];\n  always_ff @(posedge c) y <= q;",
+            div(v)
+        )
+    };
+    accepts(format!("{}\n", past("1'b0")));
+    rejects(
+        Some(H),
+        &past("1'b1"),
+        8,
+        "q;",
+        "the asynchronous reset `rb` of `s` sets it to 1, a rising edge",
     );
     // further up the chain: `t` is clocked by the rising edge of `s`, so
     // the reset's falling edge does not move it, its rising edges do; `t`'s

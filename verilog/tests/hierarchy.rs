@@ -92,6 +92,71 @@ endmodule
     assert_eq!(t.clocks, ["clk"]);
 }
 
+/// A clock that reaches a module through an input port connected to an
+/// expression (a bit of a counter) and is copied there before it clocks a
+/// block: the chain of the clock continues through the connection, for its
+/// root, for reads of the chain, for blocking races and for asynchronous
+/// resets on the chain.
+#[test]
+fn clocks_through_port_connections() {
+    let child = |edge: &str| {
+        format!(
+            "module child(input logic ci, input logic [3:0] a, output logic [3:0] q);
+  logic c;
+  assign c = ci;
+  always_ff @({edge} c) q <= q + a;
+endmodule
+"
+        )
+    };
+    let head = "module top(input logic clk, input logic rst, input logic [3:0] a, \
+                output logic [3:0] q, cnt, b);\n";
+    let counter = "  always_ff @(posedge clk) cnt <= cnt + 4'd1;\n";
+    let t = accepted(&format!(
+        "{head}{counter}  assign b = a;\n  child u (.ci(cnt[3]), .a, .q);\nendmodule\n{}",
+        child("posedge")
+    ));
+    assert_eq!(t.clocks, ["clk"]);
+    // the child reads the counter its clock is a bit of
+    common::rejects(
+        &format!(
+            "{head}{counter}  assign b = a;\n  child u (.ci(cnt[3]), .a(cnt), .q);\nendmodule\n{}",
+            child("posedge")
+        ),
+        9,
+        "a;",
+        "`q` (clocked by `c`) reads `a`, from which its clock is derived",
+    );
+    // a block in the parent on the same edge of the same bit assigns what
+    // the child reads with a blocking `=`
+    common::rejects(
+        &format!(
+            "{head}{counter}  logic k;\n  assign k = cnt[3];\n  always_ff @(posedge k) b = a;\n  \
+             child u (.ci(cnt[3]), .a(b), .q);\nendmodule\n{}",
+            child("posedge")
+        ),
+        11,
+        "a;",
+        "`q` (clocked by `c`) reads `a`, assigned with a blocking `=` at 5:26 in another \
+         `always_ff` block that runs at the same clock edge",
+    );
+    // resetting the counter to 0 makes a falling edge of its bit 3 at a
+    // time unrelated to `clk`
+    common::rejects(
+        &format!(
+            "{head}  always_ff @(posedge clk or posedge rst) if (rst) cnt <= 4'd0; \
+             else cnt <= cnt + 4'd1;\n  always_ff @(posedge clk) b <= a;\n  \
+             child u (.ci(cnt[3]), .a(b), .q);\nendmodule\n{}",
+            child("negedge")
+        ),
+        9,
+        "a;",
+        "`q` (clocked by `u.c`, derived from `clk`) reads `a`, which depends on registers on \
+         other clocks or edges, but the asynchronous reset `rst` of `cnt` sets bit 3 of it to \
+         0, a falling edge at a time unrelated to `clk`",
+    );
+}
+
 #[test]
 fn overrides_from_outside() {
     let dir = TempDir::new("overrides");

@@ -502,6 +502,66 @@ const EQUIVALENT: &[(&str, &str, &str)] = &[
         "both labels are shadowed by earlier items",
     ),
     (
+        "elemsel.sv",
+        "20:17 `4` -> `'d4`",
+        "an array size: the unsigned 4 gives the same size",
+    ),
+    (
+        "elemsel.sv",
+        "21:17 `2` -> `'d2`",
+        "an array size: the unsigned 2 gives the same size",
+    ),
+    (
+        "elemsel.sv",
+        "22:18 `4` -> `'d4`",
+        "an array size: the unsigned 4 gives the same size",
+    ),
+    (
+        "elemsel.sv",
+        "26:18 `7` -> `'d7`",
+        "an unsized based index `'dN` is a variable index of the same value as the constant `N`, so the same bits are read",
+    ),
+    (
+        "elemsel.sv",
+        "30:13 `1` -> `'d1`",
+        "a constant element index: the unsigned 1 picks the same element",
+    ),
+    (
+        "elemsel.sv",
+        "30:24 `1` -> `'d1`",
+        "a constant element index: the unsigned 1 picks the same element",
+    ),
+    (
+        "elemsel.sv",
+        "30:27 `3` -> `'d3`",
+        "a constant bit select in an `assign` target: the unsigned 3 picks the same bit",
+    ),
+    (
+        "elemsel.sv",
+        "30:33 `1` -> `'d1`",
+        "a constant element index: the unsigned 1 picks the same element",
+    ),
+    (
+        "elemsel.sv",
+        "30:36 `2` -> `'d2`",
+        "the base of a constant indexed part select in an `assign` target: the unsigned 2 picks the same bits",
+    ),
+    (
+        "elemsel.sv",
+        "30:47 `0` -> `'d0`",
+        "a constant element index: the unsigned 0 picks the same element",
+    ),
+    (
+        "elemsel.sv",
+        "31:18 `0` -> `'d0`",
+        "an unsized based index `'dN` is a variable index of the same value as the constant `N`, so the same bits are read",
+    ),
+    (
+        "elemsel.sv",
+        "35:28 `0` -> `'d0`",
+        "an unsized based index `'dN` is a variable index of the same value as the constant `N`, so the same bits are read",
+    ),
+    (
         "ffblock.sv",
         "24:14 `0` -> `'d0`",
         "an unsized based index `'dN` is a variable index of the same value as the constant `N`, so the same bits are read",
@@ -775,6 +835,51 @@ const EQUIVALENT: &[(&str, &str, &str)] = &[
         "oorwr.sv",
         "19:30 `1` -> `'d1`",
         "an unsized based index `'dN` is a variable index of the same value as the constant `N`, so the same bits are read",
+    ),
+    (
+        "operators.sv",
+        "18:40 `4'b0110` -> `4'd7`",
+        "`|` of a constant with both 0 and 1 bits is 1 also for that constant plus one: the operand is mixed so that swapping `|` for `&` changes the result",
+    ),
+    (
+        "operators.sv",
+        "18:51 `4'b0110` -> `4'd7`",
+        "`~|` of a constant with both 0 and 1 bits is 0 also for that constant plus one: the operand is mixed so that swapping `|` for `&` changes the result",
+    ),
+    (
+        "operators.sv",
+        "22:26 `4'd15` -> `4'd0`",
+        "`15 < 0` is false like `15 < 15`: the operands are equal so that `<` and `<=` differ, and only one of them can wrap to a smaller value",
+    ),
+    (
+        "operators.sv",
+        "22:42 `<` -> `<=`",
+        "`-1 <= 0` is true like `-1 < 0`: this comparison has operands of different sign so that the signedness counts; `<` against `<=` is caught by the unsigned comparison before it",
+    ),
+    (
+        "operators.sv",
+        "22:44 `4'sd0` -> `4'sd1`",
+        "`-1 < 1` is true like `-1 < 0`",
+    ),
+    (
+        "operators.sv",
+        "22:51 `4'd15` -> `4'd0`",
+        "`0 <= 15` is true like `15 <= 15`: the operands are equal so that `<` and `<=` differ, and only one of them can wrap to a smaller value",
+    ),
+    (
+        "operators.sv",
+        "23:41 `2'd3` -> `2'd0`",
+        "`0 && 0` is false like `0 && 3`: the left operand is false so that swapping `&&` for `||` changes the result",
+    ),
+    (
+        "operators.sv",
+        "23:55 `2'd0` -> `2'd1`",
+        "`3 || 1` is true like `3 || 0`: the left operand is true so that it turns false when increased by one (3 wraps to 0)",
+    ),
+    (
+        "operators.sv",
+        "25:33 `2` -> `'d2`",
+        "the shift amount is self-determined and read as unsigned, so `'d2` shifts as far as the `int` 2",
     ),
     (
         "parcase.sv",

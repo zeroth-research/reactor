@@ -201,3 +201,43 @@ fn wide_words_refused() {
     );
     assert!(!e.msg.contains("`b`"), "{}", e.msg);
 }
+
+/// The z3 check of a bridged module finds a difference where there is one:
+/// the bridge of one design checked against the translation of another
+/// with the same ports names exactly the variables that differ, in exactly
+/// the rounds where they differ.
+#[test]
+fn check_finds_differences() {
+    let Some(z3) = verilog::z3::find() else {
+        common::missing("z3", "the check of the bridged modules");
+        return;
+    };
+    let differ = |ports: &str, ours: &str, theirs: &str| {
+        let t = accepted(&module("m", ports, ours));
+        let u = accepted(&module("m", ports, theirs));
+        let b = qfbv::bridge(&u).unwrap();
+        let d = qfbv::bridge::check(&z3, &t, &b).unwrap();
+        d.into_iter()
+            .map(|(phase, name, answer)| format!("{phase:?} {name} {answer}"))
+            .collect::<Vec<_>>()
+    };
+    // A combinational output differs in the init and in an update round.
+    assert_eq!(
+        differ(
+            "input logic [3:0] a, b, output logic [3:0] x, y",
+            "assign x = a & b;\nassign y = a + b;",
+            "assign x = a & b;\nassign y = a - b;",
+        ),
+        ["Init y sat", "Update y sat"]
+    );
+    // A register starts from the same value and differs in an update round
+    // only.
+    assert_eq!(
+        differ(
+            "input logic clk, input logic [3:0] d, output logic [3:0] q",
+            "always_ff @(posedge clk) q <= q + d;",
+            "always_ff @(posedge clk) q <= q - d;",
+        ),
+        ["Update q sat"]
+    );
+}
