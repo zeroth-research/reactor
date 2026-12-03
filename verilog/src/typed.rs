@@ -14,7 +14,7 @@ Every width rule of Verilog is applied before any term exists (in
 are known and checked when the term is built ([`term`]).
 */
 
-use base::boundary::{Boundary, Mono, Poly};
+use base::mono::{Boundary, Mono};
 use dataflow::diagram::{Block, Term, Wire};
 use std::fmt::{self, Debug, Display};
 use std::hash::Hash;
@@ -74,13 +74,15 @@ impl<O: OpSet> Typed<O> {
 }
 
 /// The boundary: the operand sorts, in order, to the result sort.
-impl<O: OpSet> Boundary<O::Sort> for Typed<O> {
-    fn dom(&self) -> Poly<O::Sort> {
-        self.dom.iter().copied().collect::<Mono<_>>().into()
+impl<O: OpSet> Boundary for Typed<O> {
+    type Gen = O::Sort;
+
+    fn dom(&self) -> Mono<O::Sort> {
+        self.dom.iter().copied().collect()
     }
 
-    fn cod(&self) -> Poly<O::Sort> {
-        Mono::from_iter([self.result()]).into()
+    fn cod(&self) -> Mono<O::Sort> {
+        Mono::from_iter([self.result()])
     }
 }
 
@@ -147,8 +149,8 @@ mod tests {
     use super::*;
     use crate::{Sort, SvOp};
 
-    fn poly(sorts: &[Sort]) -> Poly<Sort> {
-        sorts.iter().copied().collect::<Mono<_>>().into()
+    fn mono(sorts: &[Sort]) -> Mono<Sort> {
+        sorts.iter().copied().collect()
     }
 
     /// The boundary is the operand sorts to the result sort; the structural
@@ -158,14 +160,14 @@ mod tests {
         let (w8, w4) = (Sort(8), Sort(4));
         let (a, b, c) = (Wire::new(w8), Wire::new(w8), Wire::new(w8));
         let add = term(SvOp::Add, [c], [a, b]).unwrap();
-        assert_eq!(add.itype().dom(), poly(&[w8, w8]));
-        assert_eq!(add.itype().cod(), poly(&[w8]));
+        assert_eq!(add.itype().dom(), mono(&[w8, w8]));
+        assert_eq!(add.itype().cod(), mono(&[w8]));
         let extract = term(SvOp::Extract { hi: 7, lo: 4 }, [Wire::new(w4)], [a]).unwrap();
-        assert_eq!(extract.itype().cod(), poly(&[w4]));
+        assert_eq!(extract.itype().cod(), mono(&[w4]));
         let skip = <Typed<SvOp> as Sequential<Sort>>::skip(&w4);
-        assert_eq!((skip.dom(), skip.cod()), (poly(&[w4]), poly(&[w4])));
+        assert_eq!((skip.dom(), skip.cod()), (mono(&[w4]), mono(&[w4])));
         let havoc = <Typed<SvOp> as Combinatorial<Sort>>::havoc(&w4);
-        assert_eq!((havoc.dom(), havoc.cod()), (poly(&[]), poly(&[w4])));
+        assert_eq!((havoc.dom(), havoc.cod()), (mono(&[]), mono(&[w4])));
         assert!(term(SvOp::Add, [Wire::new(w4)], [a, b]).is_err());
     }
 }
