@@ -275,31 +275,10 @@ class RealTermBuilder(TermBuilder):
             return super().ite(cond, a, b, output_wire)
         return self._ite(_rl.Ite, cond, a, b, output_wire)
 
-    def _degree(self, a, b) -> int:
-        """The degree of both `a` and `b`, which their sum, difference, extremum or choice
-        keeps, and which their comparison requires: reals of different degrees, rates of
-        change of different orders, are not comparable."""
-        p, q = _dtype(a).degree, _dtype(b).degree
-        if p != q:
-            raise TheoryError(f"cannot combine reals of degrees {p} and {q}")
-        return p
-
-    def _compare(self, op, a, b) -> Term:
-        if isinstance(_dtype(a), Real):
-            self._degree(a, b)
-        return super()._compare(op, a, b)
-
-    def _ite(self, op, cond, a, b, output_wire) -> Term:
-        if isinstance(_dtype(a), Real):
-            self._degree(a, b)
-        return super()._ite(op, cond, a, b, output_wire)
-
     def add(self, a, b) -> Term:
-        self._degree(a, b)
         return self._binary(_rl.Add, a, b)
 
     def sub(self, a, b) -> Term:
-        self._degree(a, b)
         return self._binary(_rl.Sub, a, b)
 
     def mul(self, a, b) -> Term:
@@ -307,12 +286,7 @@ class RealTermBuilder(TermBuilder):
         return self._binary(_rl.Mul, a, b)
 
     def div(self, a, b) -> Term:
-        # the degree of the divisor is taken off that of the dividend, which it must not
-        # exceed: a negative degree is not defined
-        sa, sb = _dtype(a), _dtype(b)
-        p, q = sa.degree, sb.degree
-        if q > p:
-            raise TheoryError(f"cannot divide a real of degree {p} by one of degree {q}")
+        # the degree of the divisor is taken off that of the dividend
         return self._binary(_rl.Div, a, b)
 
     def neg(self, a) -> Term:
