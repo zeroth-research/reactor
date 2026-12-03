@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from reactor import T, Wire, TheoryError, real
+from reactor import T, Wire, real
 from reactor.real import Real
 from reactor.int import Int
 from reactor.word import Word
@@ -102,7 +102,8 @@ def test_add_keeps_the_degree_of_reals():
 def test_reals_of_different_degrees_do_not_add_up(op):
     x, y = Wire(T(Real([2, 3]))), Wire(Real([2, 3]))
 
-    with pytest.raises(TheoryError):
+    # the theory rejects them
+    with pytest.raises(ValueError):
         op(RealTermBuilder(), x, y)
 
 
@@ -139,7 +140,8 @@ def test_builder_takes_the_degree_of_reals():
     assert b.relu(dx).itype.dom == (T(Real([1, 1])),)
     assert b.lt(dx, dx).itype.dom == (T(Real([1, 1])),) * 2
     assert b.div(dx, x).write[0].dtype == T(Real([1, 1]))
-    with pytest.raises(TheoryError):
+    # the theory rejects the others
+    with pytest.raises(ValueError):
         b.div(x, dx)  # a negative degree is not defined
-    with pytest.raises(TheoryError):
+    with pytest.raises(ValueError):
         b.lt(x, dx)  # reals of different degrees are not comparable
