@@ -42,6 +42,16 @@ impl<G> Mono<G> {
         self.0.is_empty()
     }
 
+    /// The number of base types of the tuple, its components: 0 for the unit
+    /// type `I`.
+    #[expect(
+        clippy::len_without_is_empty,
+        reason = "the empty tuple is the unit type, told apart by `is_unit`"
+    )]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
     /// The base types of the tuple, in order.
     pub fn iter(&self) -> std::slice::Iter<'_, G> {
         self.0.iter()

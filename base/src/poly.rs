@@ -161,6 +161,16 @@ impl<G> Poly<G> {
         matches!(self.0.as_slice(), [m] if m.is_unit())
     }
 
+    /// The number of variants of the sum: 0 for the empty type `0`, 1 for a
+    /// product type, the unit type `I` among them.
+    #[expect(
+        clippy::len_without_is_empty,
+        reason = "the empty variant is the empty type, told apart by `is_zero`"
+    )]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
     /// The variants of the sum, each a product type, in order.
     pub fn iter(&self) -> std::slice::Iter<'_, Mono<G>> {
         self.0.iter()

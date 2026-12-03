@@ -150,6 +150,15 @@ fn the_unit_is_told_apart() {
 }
 
 #[test]
+fn len_counts_the_base_types() {
+    assert_eq!(mono("xyz").len(), 3);
+    assert_eq!(mono("xx").len(), 2);
+    assert_eq!(Mono::<char>::unit().len(), 0);
+    // the product adds them
+    assert_eq!((mono("xy") * mono("z")).len(), 3);
+}
+
+#[test]
 fn as_slice_borrows_in_order() {
     assert_eq!(mono("xyz").as_slice(), ['x', 'y', 'z']);
     assert_eq!(Mono::<char>::unit().as_slice(), [] as [char; 0]);
