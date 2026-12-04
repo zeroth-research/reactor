@@ -14,6 +14,7 @@ from reactor.real import Real
 from reactor.int import Int
 from reactor.bool import Bool
 from reactor.word import Word
+from reactor.enum import Enum
 from reactor import real, word
 import reactor as rr
 from reactor import Skip
@@ -21,6 +22,7 @@ from reactor.eval import eval_itype
 from reactor.smt import z3 as smt
 
 R, I, B, W = Real([2, 2]), Int([2, 2]), Bool([2, 2]), Word(8, [2, 2])
+E = Enum("idle", "busy", "done")
 
 signed, unsigned = word.signed, word.unsigned
 
@@ -154,6 +156,14 @@ CASES = [
     (unsigned.Extend(8, W), [WX]),
     (signed.Extend(8, W), [WX]),
     (word.Ite([B, W, W]), [BX, WX, WY]),
+    # enumerations, of a value each: a member, and the comparisons of two, equal or not
+    (rr.enum.Member("busy", E), []),
+    (rr.enum.Eq([E, E]), [torch.tensor([[1]]), torch.tensor([[1]])]),
+    (rr.enum.Eq([E, E]), [torch.tensor([[0]]), torch.tensor([[2]])]),
+    (rr.enum.Ne([E, E]), [torch.tensor([[1]]), torch.tensor([[1]])]),
+    (rr.enum.Ne([E, E]), [torch.tensor([[0]]), torch.tensor([[2]])]),
+    (rr.enum.Ite([Bool([1, 1]), E, E]), [torch.tensor([[True]]), torch.tensor([[0]]), torch.tensor([[2]])]),
+    (rr.enum.Ite([Bool([1, 1]), E, E]), [torch.tensor([[False]]), torch.tensor([[0]]), torch.tensor([[2]])]),
 ]
 
 
@@ -168,6 +178,10 @@ def _z3_value(sort, v):
             return z3.BoolVal(bool(v))
         case Word(w):
             return z3.BitVecVal(int(v), w)
+        case Enum():
+            # the member at the position `v`
+            _, members = smt._enum_sort(sort)
+            return members[list(sort)[int(v)]]
 
 
 def _z3_matrix(sort, t):
@@ -183,6 +197,10 @@ def _python_value(e):
         return float(e.as_fraction())
     if z3.is_int_value(e) or z3.is_bv_value(e):
         return e.as_long()
+    if e.sort().kind() == z3.Z3_DATATYPE_SORT:
+        # a member of an enumeration, as its position
+        s = e.sort()
+        return [s.constructor(i) for i in range(s.num_constructors())].index(e.decl())
     raise AssertionError(f"not a value: {e}")
 
 
@@ -204,3 +222,16 @@ def test_z3_agrees_with_eval(op, args):
     got = np.vectorize(_python_value, otypes=[object])(got)
     assert list(got.shape) == list(expected.shape)
     assert list(got.flat) == pytest.approx(expected.flatten().tolist())
+
+
+def test_a_value_of_an_enumeration_is_one_of_its_members():
+    # an arbitrary value is some member, and no other value
+    x = smt.eval(rr.Havoc(E), [])[0]
+    assert x.shape == (1, 1)
+    members = [smt.eval(m, [])[0][0, 0] for m in E]
+    solver = z3.Solver()
+    solver.add([x[0, 0] != m for m in members])
+    assert solver.check() == z3.unsat
+    # the members of two enumerations of the same names are of two sorts
+    f = Enum("idle", "busy", "done")
+    assert not smt.eval(f.idle, [])[0][0, 0].sort().eq(members[0].sort())

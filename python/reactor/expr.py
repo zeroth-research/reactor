@@ -10,10 +10,11 @@ are split by *operation family* (the sort picks the class):
     BExpr  — Boolean       Bool           &  |  ~  ^   and all(axis) / any(axis)
     SExpr  — Signed word   Word           arithmetic + bitwise + width, signed  // % and comparisons
     UExpr  — Unsigned word Word           arithmetic + bitwise + width, unsigned // % and comparisons
+    NExpr  — Enumeration   Enum           == != (-> BExpr), with members e.idle or their names "idle"; each its own sort
     EExpr  — Event         Event          ^ a boolean (shift: send), ^ itself (-> BExpr), ~, recv(e); each its own sort
 
 The operations are those of the namespace of the operands' sort, ``reactor.real``,
-``.int``, ``.bool``, ``.word`` or ``.event``, built from the operands' sorts,
+``.int``, ``.bool``, ``.word``, ``.enum`` or ``.event``, built from the operands' sorts,
 their domain: ``x + y`` on ``Real([2, 3])`` builds ``real.Add([Real([2, 3]), Real([2, 3])])``, and writes the sort of
 its codomain.
 
@@ -30,6 +31,8 @@ Construction and coercion go through ``expr()``:
     expr(True)                                 # a Bool constant
     expr(3, sort=Real)                         # a numeric constant (sort is REQUIRED)
     expr(5, sort=Word(32, [1, 1]), signed=True)
+    expr(e.idle)                               # a member of the enumeration e = Enum("idle", "busy")
+    expr("idle", sort=e)                       # the same member, by its name
     expr(var, tag="x")                         # `tag` is a display label only, no meaning
     expr(Havoc, sort=Int([1, 1]))              # an arbitrary value, as with no init
 
@@ -55,6 +58,7 @@ from .int import Int
 from .bool import Bool
 from .word import Word
 from .zero import Real0
+from .enum import Enum
 from .event import Event
 from . import real as _rl
 from .real import broadcast as _rb
@@ -68,6 +72,7 @@ from .word import broadcast as _wb
 from .word import signed as _ws
 from .word import unsigned as _wu
 from . import zero as _zz
+from . import enum as _en
 from . import event as _ev
 from .reactor import Term, Wire, Var
 
@@ -81,6 +86,7 @@ __all__ = [
     "WExpr",
     "SExpr",
     "UExpr",
+    "NExpr",
     "EExpr",
     "expr",
     "cast",
@@ -113,8 +119,8 @@ def _family(sort) -> str:
             return "Bool"
         case Word(w):
             return f"Word{w}"
-        # each event is its own sort: the values of two events never meet
-        case Event():
+        # each enumeration and each event is its own sort: the values of two never meet
+        case Enum() | Event():
             return str(sort)
     raise TypeError(f"unknown sort: {sort}")
 
@@ -156,6 +162,8 @@ def _wrap(wire, *, next=None, value=None, signed=False, tag=None) -> "Expr":
             return SExpr(wire, next=next, value=value, tag=tag)
         case Word() if not signed:
             return UExpr(wire, next=next, value=value, tag=tag)
+        case Enum():
+            return NExpr(wire, next=next, value=value, tag=tag)
         case Event():
             return EExpr(wire, next=next, value=value, tag=tag)
         case Real0():
@@ -171,7 +179,7 @@ def _wrap(wire, *, next=None, value=None, signed=False, tag=None) -> "Expr":
 
 class Expr:
     """Shared plumbing; instances are always one of IExpr / RExpr / BExpr / SExpr / UExpr /
-    EExpr (via ``expr()``), or, of the sort Real0, an Expr itself."""
+    NExpr / EExpr (via ``expr()``), or, of the sort Real0, an Expr itself."""
 
     def __init__(self, wire, *, next=None, value=None, tag=None):
         if next is not None and next.dtype != wire.dtype:
@@ -190,7 +198,7 @@ class Expr:
         return self._wire
 
     @property
-    def dtype(self) -> Real | Int | Bool | Word | Event | Real0:
+    def dtype(self) -> Real | Int | Bool | Word | Enum | Event | Real0:
         return self._wire.dtype
 
     @property
@@ -235,10 +243,12 @@ class Expr:
 
     # --- build helpers (emit the term, writing a wire of the codomain of its operation,
     # and wrap that wire by its sort, with my signedness) ---
-    def _nullary(self, op, *, value=None) -> "Expr":
-        """The constant Term of `op`, reading nothing, of the value `value`."""
+    @classmethod
+    def _nullary(cls, op, *, value=None, tag=None) -> "Expr":
+        """The constant Term of `op`, reading nothing, of the value `value`, with my
+        signedness."""
         _emit(term := Term.constant(op, [Wire(s) for s in op.cod]))
-        return _wrap(term.write[0], value=value, signed=isinstance(self, SExpr))
+        return _wrap(term.write[0], value=value, signed=issubclass(cls, SExpr), tag=tag)
 
     def _unary(self, op) -> "Expr":
         """The Term of `op` reading me."""
@@ -622,6 +632,41 @@ class UExpr(WExpr):
 
 
 # ---------------------------------------------------------------------------
+# NExpr — enumeration (Enum): the operations of `enum`
+# ---------------------------------------------------------------------------
+
+
+class NExpr(Expr):
+    """Enumerations (Enum): a value that is one of the members of its enumeration, and
+    that is compared to another of it by ``==`` and ``!=``, writing a scalar boolean. A raw
+    operand is a member of it, ``e.idle``, or the name of one, ``"idle"``, built as a
+    constant of it. Each enumeration is its own sort, so that the values of an enumeration
+    meet only its own: the ``idle`` of one is not the ``idle`` of another. The sorts are
+    checked by the theory, which rejects the operands of any other."""
+
+    @override
+    def _coerce(self, o) -> "Expr":
+        """The other operand `o` of a comparison of mine: an Expr as is, a member of my
+        enumeration or its name as a constant of it."""
+        return o if isinstance(o, Expr) else NExpr._member(o, self.dtype)
+
+    @staticmethod
+    def _member(value, sort, *, tag=None) -> "NExpr":
+        """The constant of `value`, a member of an enumeration, or the name of a member of
+        the enumeration `sort`; the theory rejects any other."""
+        member = value if isinstance(value, _en.Member) else _en.Member(value, sort)
+        return NExpr._nullary(member, value=member, tag=tag)
+
+    def __eq__(self, o):
+        o = self._coerce(o)
+        return self._binary(_en.Eq([self.dtype, o.dtype]), o)
+
+    def __ne__(self, o):
+        o = self._coerce(o)
+        return self._binary(_en.Ne([self.dtype, o.dtype]), o)
+
+
+# ---------------------------------------------------------------------------
 # EExpr — event (Event): the operations of `event`
 # ---------------------------------------------------------------------------
 
@@ -693,6 +738,8 @@ def expr(value, *, sort=None, signed=False, tag=None) -> Expr:
         return _wrap(value, signed=signed, tag=tag)
     elif isinstance(value, bool) and sort is None:
         return _const(value, Bool, signed=signed, tag=tag)
+    elif isinstance(value, _en.Member):  # a member carries its enumeration
+        return NExpr._member(value, sort, tag=tag)
     else:
         return _const(value, sort, signed=signed, tag=tag)
 
@@ -784,6 +831,10 @@ def _const(value, sort, *, signed, tag=None) -> Expr:
         _emit(term)
         return _wrap(term.write[0], value=value, tag=tag)
 
+    # a member of an enumeration, by its name
+    if sort is Enum or isinstance(sort, Enum):
+        return NExpr._member(value, sort, tag=tag)
+
     # an event has no constants: its state alone means nothing
     if sort is Event or isinstance(sort, Event):
         raise TypeError(f"expr(): an event has no constants, got {value!r}")
@@ -855,6 +906,9 @@ def ite(cond: "BExpr", iftrue, iffalse) -> Expr:
     # two booleans are of the scalar boolean sort, as `expr()` makes them
     if isinstance(a, bool) and isinstance(b, bool):
         a, b = expr(a), expr(b)
+    # a member carries its enumeration, so it needs no other branch to take its sort
+    if isinstance(a, _en.Member) and isinstance(b, _en.Member):
+        a, b = expr(a), expr(b)
     if not isinstance(a, Expr) and not isinstance(b, Expr):
         raise TypeError("ite(): at least one branch must be an Expr")
     if not isinstance(a, Expr):
@@ -882,6 +936,8 @@ def ite(cond: "BExpr", iftrue, iffalse) -> Expr:
             choice = _ww.Ite
         case WExpr() if cond.shape == [1, 1]:
             choice = _wb.Ite
+        case NExpr():
+            choice = _en.Ite
         case EExpr():
             raise TypeError(
                 "ite(): an event is not chosen between: shift it by the condition, e ^ c"
