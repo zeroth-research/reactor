@@ -992,9 +992,11 @@ def argmax(e: Expr) -> Expr:
 
 
 def bernoulli(p) -> "BExpr":
-    """A boolean matrix of the shape of `p`, each entry sampled independently, true with
-    the probability of its entry of `p`, a plain real; a raw `p`, a number, a list or a
-    tensor, is a real constant, of its own shape."""
+    """Draw an independent Bernoulli sample for each entry of `p`.
+
+    Returns a boolean matrix with the same shape as `p`. Each entry
+    is an independent boolean outcome that is true with the probability
+    given by the corresponding entry of `p`."""
     if not isinstance(p, Expr):
         p = expr(p, sort=Real)
     if not isinstance(p, RExpr):
@@ -1003,9 +1005,11 @@ def bernoulli(p) -> "BExpr":
 
 
 def exponential(rate) -> "RExpr":
-    """A real matrix of the shape of `rate`, each entry sampled independently from the
-    exponential distribution of its entry of `rate`, a plain real, of mean ``1 / rate``; a
-    raw `rate`, a number, a list or a tensor, is a real constant, of its own shape."""
+    """Draw an independent exponential sample for each entry of `rate`.
+
+    Returns a real matrix with the same shape as `rate`. Each entry is
+    a random waiting time until the next independent event, when events
+    happen at a mean waiting time of the corresponding ``1 / rate``."""
     if not isinstance(rate, Expr):
         rate = expr(rate, sort=Real)
     if not isinstance(rate, RExpr):
@@ -1014,10 +1018,11 @@ def exponential(rate) -> "RExpr":
 
 
 def poisson(rate) -> "IExpr":
-    """An integer matrix of the shape of `rate`, each entry sampled independently from the
-    Poisson distribution of its entry of `rate`, a plain real: the number of events in a
-    unit of time, of mean `rate`; a raw `rate`, a number, a list or a tensor, is a real
-    constant, of its own shape."""
+    """Draw an independent Poisson sample for each entry of `rate`.
+
+    Returns an integer matrix with the same shape as `rate`. Each entry is a random
+    number of independent events in a time interval, when events happen at an average
+    rate per interval given by the corresponding entry of `rate`."""
     if not isinstance(rate, Expr):
         rate = expr(rate, sort=Real)
     if not isinstance(rate, RExpr):
