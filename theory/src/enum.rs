@@ -25,7 +25,8 @@
 //! Every operation carries the enumerations it reads or writes, and so
 //! enough information to compute its [`Boundary`](base::mono::Boundary). The
 //! comparisons write a [`Bool`] of the shape `[1, 1]`, so their boundary is
-//! in the sorts of [`Enums`].
+//! in the sorts of [`Enums`]. [`Op`] gathers them all, with its boundary in
+//! [`Enums`] too.
 
 use crate::Enums;
 use crate::bool::Bool;
@@ -33,7 +34,7 @@ use crate::zero::Real0;
 use base::differentiable::Differentiable;
 use base::mono;
 use base::mono::Mono;
-use derive_more::Display;
+use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
 use std::fmt;
@@ -359,3 +360,54 @@ impl Ne {
 }
 
 impl_boundary!(Ne, Enums);
+
+/// The operations of the theory of enumerations, with their boundary in
+/// [`Enums`].
+#[derive(Clone, Debug, From, Display)]
+pub enum Op {
+    Member(Member),
+    Eq(Eq),
+    Ne(Ne),
+}
+
+impl_boundary!(Op, Enums; Member, Eq, Ne);
+
+/// Extracts an operation of the theory of enumerations from a Python object,
+/// trying each operation in turn, through its own class.
+#[cfg(feature = "pyo3")]
+impl<'a, 'py> FromPyObject<'a, 'py> for Op {
+    type Error = PyErr;
+
+    fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(op) = ob.extract::<Member>() {
+            return Ok(Op::Member(op));
+        }
+        if let Ok(op) = ob.extract::<Eq>() {
+            return Ok(Op::Eq(op));
+        }
+        if let Ok(op) = ob.extract::<Ne>() {
+            return Ok(Op::Ne(op));
+        }
+        Err(pyo3::exceptions::PyTypeError::new_err(format!(
+            "expected an operation of the theory of enumerations, got {}",
+            ob.get_type()
+        )))
+    }
+}
+
+/// Converts an operation of the theory of enumerations into its Python
+/// class.
+#[cfg(feature = "pyo3")]
+impl<'py> IntoPyObject<'py> for Op {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        match self {
+            Op::Member(op) => op.into_pyobject(py).map(Bound::into_any),
+            Op::Eq(op) => op.into_pyobject(py).map(Bound::into_any),
+            Op::Ne(op) => op.into_pyobject(py).map(Bound::into_any),
+        }
+    }
+}
