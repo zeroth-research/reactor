@@ -654,3 +654,75 @@ def test_havoc_is_an_arbitrary_value_of_a_concrete_sort():
     # a family does not say which sort
     with pytest.raises(TypeError):
         expr(Havoc, sort=Int)
+
+
+# --- enumerations ----------------------------------------------------------------
+
+from reactor.enum import Enum
+from reactor import enum as _en
+from reactor.expr import NExpr
+
+
+def test_a_member_is_a_constant_of_its_enumeration():
+    e = Enum("idle", "busy")
+    for build in [lambda: expr(e.idle), lambda: expr("idle", sort=e)]:
+        with collecting() as terms:
+            n = build()
+        assert isinstance(n, NExpr) and n.dtype == e and not hasattr(n, "shape")
+        assert [t.itype for t in terms] == [e.idle]
+    # a variable of it, and an arbitrary value of it
+    assert isinstance(expr(Var(e)), NExpr)
+    with collecting() as terms:
+        h = expr(Havoc, sort=e)
+    assert isinstance(h, NExpr) and [t.itype for t in terms] == [rr.Havoc(e)]
+    # the theory checks the members: no member of that name, a value that is no member,
+    # and no enumeration to take
+    with pytest.raises(ValueError):
+        expr("done", sort=e)
+    for build in [
+        lambda: expr(0, sort=e),
+        lambda: expr("idle"),
+        lambda: expr("idle", sort=Enum),
+        lambda: expr(Havoc, sort=Enum),
+    ]:
+        with pytest.raises(TypeError):
+            build()
+
+
+def test_values_of_an_enumeration_are_compared_to_a_boolean():
+    e = Enum("idle", "busy")
+    x, y = expr(Var(e)), expr(Var(e))
+    for build, op in [
+        (lambda: x == y, _en.Eq),
+        (lambda: x != y, _en.Ne),
+        (lambda: x == e.busy, _en.Eq),
+        (lambda: x != "busy", _en.Ne),
+        # the member on the left defers to the expression
+        (lambda: e.busy == x, _en.Eq),
+        (lambda: "busy" != x, _en.Ne),
+    ]:
+        with collecting() as terms:
+            r = build()
+        assert isinstance(r, BExpr) and r.dtype == COND
+        assert terms[-1].itype == op([e, e])
+        assert terms[-1].read[0].id == x.wire.id
+
+
+def test_an_enumeration_meets_no_other_enumeration_and_no_other_sort():
+    e, f = Enum("on", "off"), Enum("on", "off")
+    x, y = expr(Var(e)), expr(Var(f))
+    # the theory rejects the comparison of two enumerations, a member of another and a
+    # name of none
+    for build in [lambda: x == y, lambda: x == f.on, lambda: x == "dim"]:
+        with pytest.raises(ValueError):
+            build()
+    # and anything that is not an enumeration, which has no other operations
+    for build in [
+        lambda: x == expr(Var(COND)),
+        lambda: x == 0,
+        lambda: x & x,
+        lambda: x + x,
+        lambda: ite(expr(Var(COND)), x, e.off),
+    ]:
+        with pytest.raises(TypeError):
+            build()
