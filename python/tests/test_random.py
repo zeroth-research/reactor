@@ -55,6 +55,7 @@ def test_the_parameters_are_plain_reals():
 # --- sampling ---------------------------------------------------------------
 
 
+@torch.random.fork_rng()
 def test_bernoulli_samples_booleans_true_with_their_probability():
     torch.manual_seed(0)
     p = torch.tensor([[0.0, 1.0, 0.5]]).expand(10000, 3).contiguous()
@@ -64,6 +65,7 @@ def test_bernoulli_samples_booleans_true_with_their_probability():
     assert x[:, 2].float().mean().item() == pytest.approx(0.5, abs=0.03)
 
 
+@torch.random.fork_rng()
 def test_exponential_samples_non_negative_reals_of_mean_and_std_dev_the_inverse_rate():
     torch.manual_seed(0)
     rate = torch.tensor([[0.5, 4.0]]).expand(10000, 2).contiguous()
@@ -74,6 +76,7 @@ def test_exponential_samples_non_negative_reals_of_mean_and_std_dev_the_inverse_
     assert x.std(dim=0).tolist() == pytest.approx([2.0, 0.25], rel=0.1)
 
 
+@torch.random.fork_rng()
 def test_poisson_samples_non_negative_integers_of_mean_and_variance_the_rate():
     torch.manual_seed(0)
     rate = torch.tensor([[0.5, 4.0]]).expand(10000, 2).contiguous()
@@ -216,6 +219,7 @@ def _walk(module, steps, inputs={}):
     return positions
 
 
+@torch.random.fork_rng()
 def test_a_random_walk_branches_on_a_bernoulli_sample():
     x = Var(Int([1, 1]))
     walk = Walk(ctrl=(x,))
@@ -231,6 +235,7 @@ def test_a_random_walk_branches_on_a_bernoulli_sample():
     assert abs(sum(steps)) < 100
 
 
+@torch.random.fork_rng()
 def test_an_open_random_walk_drifts_with_its_input_probability():
     x, p = Var(Int([1, 1])), Var(Real([1, 1]))
     walk = OpenWalk(ctrl=(x,), extl=(p,))
@@ -255,6 +260,7 @@ class Gambler(sugar.Module):
         return sugar.ite(x == 0, x, sugar.ite(sugar.bernoulli(0.51), x + 1, x - 1))
 
 
+@torch.random.fork_rng()
 def test_the_gambler_is_ruined_at_0_and_stays_there():
     x = Var(Int([1, 1]))
     gambler = Gambler(ctrl=(x,))
