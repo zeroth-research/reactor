@@ -12,6 +12,7 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
 #status { font-size: 12px; padding: 2px 8px; border-radius: 10px; }
 #status.connected { background: #1f3d2a; color: #3fb950; }
 #status.disconnected { background: #3d1f2a; color: #f85149; }
+#status.snapshot { background: #1f2a3d; color: #58a6ff; }
 #breadcrumb { font-size: 13px; color: #8b949e; }
 .main { display: flex; flex: 1; overflow: hidden; }
 #graph { flex: 1; overflow: hidden; }
@@ -111,8 +112,8 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
   // ── Constants ──────────────────────────────────────────────
   const M=40,MP=30, AP=16,AGX=80,ACW=140,ACH=48,AHH=28, TW=100,TH=32,TGX=24,TRG=8, SGY=12,SLH=20, CR=4,CG=15,CCW=CR*2+20;
 
-  // ── WebSocket ──────────────────────────────────────────────
-  function connect(){const ws=new WebSocket(`ws://127.0.0.1:{{WS_PORT}}`);ws.onopen=()=>{statusEl.textContent='live';statusEl.className='connected';};ws.onclose=()=>{statusEl.textContent='disconnected';statusEl.className='disconnected';setTimeout(connect,2000);};ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='full'){MOD=m.data;render();}};} connect();
+  // ── WebSocket (live mode) ──────────────────────────────────
+  function connect(){const ws=new WebSocket(`ws://127.0.0.1:{{WS_PORT}}`);ws.onopen=()=>{statusEl.textContent='live';statusEl.className='connected';};ws.onclose=()=>{statusEl.textContent='disconnected';statusEl.className='disconnected';setTimeout(connect,2000);};ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='full'){MOD=m.data;render();}};}
 
   // ── Helpers ────────────────────────────────────────────────
   function el(tag,a){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);if(a)for(const[k,v]of Object.entries(a))k==='textContent'?e.textContent=v:e.setAttribute(k,v);return e;}
@@ -412,6 +413,12 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
   window.addEventListener('mousemove',e=>{if(!pan)return;const dx=e.clientX-sp.x,dy=e.clientY-sp.y;if(Math.abs(dx)>3||Math.abs(dy)>3)drag=true;if(!drag)return;const r=svg.getBoundingClientRect();vb.x-=dx/r.width*vb.w;vb.y-=dy/r.height*vb.h;sp={x:e.clientX,y:e.clientY};svg.setAttribute('viewBox',`${vb.x} ${vb.y} ${vb.w} ${vb.h}`);});
   window.addEventListener('mouseup',()=>{pan=false;});
   svg.addEventListener('click',e=>{if(drag){e.stopImmediatePropagation();drag=false;}},true);
+
+  // ── Start ──────────────────────────────────────────────────
+  // A static page (`to_html`) carries a snapshot of the module and renders it;
+  // otherwise (`show`) the module arrives, and keeps arriving, over the WebSocket.
+  const SNAPSHOT={{SNAPSHOT}};
+  if(SNAPSHOT){statusEl.textContent='snapshot';statusEl.className='snapshot';MOD=SNAPSHOT;render();}else connect();
 })();
 </script>
 </body>

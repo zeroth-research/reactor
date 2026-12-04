@@ -1,15 +1,18 @@
-"""Live module visualizer with auto-updating via WebSocket.
+"""Module visualizer: live, auto-updating via WebSocket, or as a static page.
 
 Usage:
-    from reactor.visual import show
+    from reactor.visual import show, to_html, embed
     show(module)           # opens browser, auto-refreshes on value changes
     show(module, poll=0.5) # custom poll interval in seconds
+    to_html(module, path="module.html")  # self-contained page, no server
+    embed(module)          # the static page inline in a Jupyter notebook
 """
 import json
 import os
 import socket
 import threading
 import webbrowser
+from html import escape
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -73,6 +76,79 @@ def _find_free_port():
         return s.getsockname()[1]
 
 
+def _wire_names(names):
+    """Map the keys of `names` (see `show`) to wire ids."""
+    wire_names = {}
+    for k, v in (names or {}).items():
+        if isinstance(k, Var):
+            wire_names[k.id] = str(v)
+            wire_names[X(k).id] = str(v) + "'"
+        else:
+            wire_names[k.id if hasattr(k, 'id') else int(k)] = str(v)
+    return wire_names
+
+
+def to_html(module, names=None, path=None):
+    """Render the visualizer of the given module as a self-contained HTML page.
+
+    Unlike `show`, this starts no server: the page carries a snapshot of the
+    module, taken when called, and needs nothing but a browser, so it can be
+    saved, shared and published (e.g., in documentation; see `embed`).
+
+    Args:
+        module: A reactor Module (or Env/torch.Module instance).
+        names: Optional display names of wires, as for `show`.
+        path: If given, the page is also written to this file.
+
+    Returns:
+        The page, as a string.
+    """
+    data = _serialize_module(module)
+    data['wire_names'] = _wire_names(names)
+    # `<` escaped, so that no label can end the <script> the snapshot sits in
+    snapshot = json.dumps(data).replace("<", "\\u003c")
+    page = (_TEMPLATE_PATH.read_text()
+            .replace("{{WS_PORT}}", "")
+            .replace("{{SNAPSHOT}}", snapshot))
+    if path is not None:
+        Path(path).write_text(page)
+    return page
+
+
+class _Embedded:
+    """A static visualizer page that Jupyter shows inline (see `embed`)."""
+
+    def __init__(self, page, height):
+        self.page = page
+        self.height = height
+
+    def _repr_html_(self):
+        return (f'<iframe srcdoc="{escape(self.page, quote=True)}" '
+                f'style="width: 100%; height: {self.height}px; border: 0;" '
+                'sandbox="allow-scripts"></iframe>')
+
+    def __repr__(self):
+        return "<module visualizer: rendered by frontends that display HTML>"
+
+
+def embed(module, names=None, height=600):
+    """Show the visualizer of the given module inline in a Jupyter notebook.
+
+    The cell's output is the static page of `to_html` in an iframe, so it stays
+    interactive with no server running, wherever the notebook's HTML outputs are
+    rendered: in Jupyter, and in documentation built from the notebook.
+
+    Args:
+        module: A reactor Module (or Env/torch.Module instance).
+        names: Optional display names of wires, as for `show`.
+        height: Height of the viewer in pixels.
+
+    Returns:
+        An object that Jupyter displays as the viewer.
+    """
+    return _Embedded(to_html(module, names), height)
+
+
 def show(module, names=None, poll=0.5, open_browser=True):
     """Start a live visualizer for the given module.
 
@@ -89,18 +165,13 @@ def show(module, names=None, poll=0.5, open_browser=True):
     Returns:
         A stop function that shuts down the server.
     """
-    wire_names = {}
-    if names:
-        for k, v in names.items():
-            if isinstance(k, Var):
-                wire_names[k.id] = str(v)
-                wire_names[X(k).id] = str(v) + "'"
-            else:
-                wire_names[k.id if hasattr(k, 'id') else int(k)] = str(v)
+    wire_names = _wire_names(names)
     http_port = _find_free_port()
     ws_port = _find_free_port()
 
-    html = _TEMPLATE_PATH.read_text().replace("{{WS_PORT}}", str(ws_port))
+    html = (_TEMPLATE_PATH.read_text()
+            .replace("{{WS_PORT}}", str(ws_port))
+            .replace("{{SNAPSHOT}}", "null"))
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
