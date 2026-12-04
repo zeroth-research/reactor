@@ -64,22 +64,24 @@ def test_bernoulli_samples_booleans_true_with_their_probability():
     assert x[:, 2].float().mean().item() == pytest.approx(0.5, abs=0.03)
 
 
-def test_exponential_samples_non_negative_reals_of_mean_the_inverse_rate():
+def test_exponential_samples_non_negative_reals_of_mean_and_std_dev_the_inverse_rate():
     torch.manual_seed(0)
     rate = torch.tensor([[0.5, 4.0]]).expand(10000, 2).contiguous()
     [x] = eval_itype(Exponential(Real([10000, 2])), [rate])
     assert x.is_floating_point() and list(x.shape) == [10000, 2]
     assert (x >= 0).all()
     assert x.mean(dim=0).tolist() == pytest.approx([2.0, 0.25], rel=0.1)
+    assert x.std(dim=0).tolist() == pytest.approx([2.0, 0.25], rel=0.1)
 
 
-def test_poisson_samples_non_negative_integers_of_mean_the_rate():
+def test_poisson_samples_non_negative_integers_of_mean_and_variance_the_rate():
     torch.manual_seed(0)
     rate = torch.tensor([[0.5, 4.0]]).expand(10000, 2).contiguous()
     [x] = eval_itype(Poisson(Real([10000, 2])), [rate])
     assert x.dtype == torch.int64 and list(x.shape) == [10000, 2]
     assert (x >= 0).all()
     assert x.float().mean(dim=0).tolist() == pytest.approx([0.5, 4.0], rel=0.1)
+    assert x.float().var(dim=0).tolist() == pytest.approx([0.5, 4.0], rel=0.1)
 
 
 def test_a_parameter_out_of_its_range_raises():
