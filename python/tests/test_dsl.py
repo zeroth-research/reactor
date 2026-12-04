@@ -6,6 +6,8 @@ These tests build small modules and step them through `reactor.eval` (mirroring 
 plus check the ctrl/extl partition and the config surface.
 """
 
+from itertools import product
+
 import pytest
 import torch
 
@@ -14,6 +16,7 @@ from reactor import Module, Wire, sugar, Var, T, TheoryError
 from reactor.bool import Bool
 from reactor.int import Int
 from reactor.real import Real
+from reactor.enum import Enum
 from reactor.event import Event
 from reactor.sugar import ite, d, X, Zero, expr, recv, Havoc
 from reactor import Skip
@@ -537,3 +540,119 @@ def test_an_event_is_initialised_arbitrarily_not_by_a_constant():
     # an event has no constants: its initial state, never observed, is arbitrary
     with pytest.raises(TypeError):
         Start(ctrl=(Var(Event()),))
+
+
+# --- enumerations and events: a railroad crossing ----------------------------
+#
+# The train-gate-controller of model checking: a train approaches, crosses and leaves,
+# whenever its environment sends it `go`; a controller turns its approach into lowering the
+# gate and its leaving into lifting it; and the gate is down whenever the train crosses.
+
+TRAIN = Enum("far", "near", "crossing")
+GATE = Enum("up", "down")
+
+
+class Train(sugar.Module):
+    """A train that moves on whenever it receives `go`: far, then near, sending
+    `approach`, then crossing, then far again, sending `leave`."""
+
+    def init(self, go):
+        return TRAIN.far, Havoc, Havoc
+
+    def update(self, train, approach, leave, go):
+        arrives = (train == TRAIN.far) & recv(go)
+        enters = (train == TRAIN.near) & recv(go)
+        exits = (train == TRAIN.crossing) & recv(go)
+        moved = ite(arrives, TRAIN.near, ite(enters, TRAIN.crossing, ite(exits, TRAIN.far, train)))
+        return moved, approach ^ arrives, leave ^ exits
+
+
+class Controller(sugar.Module):
+    """Lowers the gate when the train approaches, and lifts it when the train leaves."""
+
+    def init(self, approach, leave):
+        return Havoc, Havoc
+
+    def update(self, lower, lift, approach, leave):
+        return lower ^ recv(approach), lift ^ recv(leave)
+
+
+class FaultyController(sugar.Module):
+    """A controller that forgets to lower the gate."""
+
+    def init(self, approach, leave):
+        return Havoc, Havoc
+
+    def update(self, lower, lift, approach, leave):
+        return lower, lift ^ recv(leave)
+
+
+class CrossingGate(sugar.Module):
+    """A gate, up until lowered, and down until lifted."""
+
+    def init(self, lower, lift):
+        return GATE.up
+
+    def update(self, gate, lower, lift):
+        return ite(recv(lower), GATE.down, ite(recv(lift), GATE.up, gate))
+
+
+def _railroad(controller):
+    """The train, the controller `controller` and the gate, composed: open in `go` only,
+    which its environment sends."""
+    train, gate = Var(TRAIN), Var(GATE)
+    go, approach, leave, lower, lift = (Var(Event()) for _ in range(5))
+    m = Module.compose(
+        Train(ctrl=(train, approach, leave), extl=(go,)),
+        controller(ctrl=(lower, lift), extl=(approach, leave)),
+        CrossingGate(ctrl=(gate,), extl=(lower, lift)),
+    )
+    assert m.extl == [go]
+    return m, train, gate, go
+
+
+def _member(enum, state, v):
+    """The member of `enum` that `v` takes next in `state`, decoded from the evaluator's
+    encoding of it, its position."""
+    return list(enum)[state[reactor.X(v)].item()].name
+
+
+def _run(m, train, gate, go, moves):
+    """The positions of the train and the gate, after init and after each update, the
+    environment sending `go` in the steps of `moves` that are true, by flipping it."""
+    state = _init(m)
+    trace = [(_member(TRAIN, state, train), _member(GATE, state, gate))]
+    value = torch.tensor([[False]])
+    for moving in moves:
+        state = _latch(m, state)
+        state[go] = value
+        value = ~value if moving else value
+        state[reactor.X(go)] = value
+        state = _update(m, state)
+        trace.append((_member(TRAIN, state, train), _member(GATE, state, gate)))
+    return trace
+
+
+def test_the_gate_is_lowered_when_a_train_approaches_and_lifted_when_it_leaves():
+    m, train, gate, go = _railroad(Controller)
+    assert _run(m, train, gate, go, [True, False, True, True, True]) == [
+        ("far", "up"),
+        ("near", "down"),
+        ("near", "down"),
+        ("crossing", "down"),
+        ("far", "up"),
+        ("near", "down"),
+    ]
+
+
+def test_the_gate_is_down_whenever_a_train_crosses():
+    # in every run of 6 steps, whenever the environment sends the train `go`
+    m, train, gate, go = _railroad(Controller)
+    for moves in product([False, True], repeat=6):
+        for t, g in _run(m, train, gate, go, moves):
+            assert t != "crossing" or g == "down", moves
+
+
+def test_a_controller_that_forgets_the_gate_lets_a_train_cross_it_up():
+    m, train, gate, go = _railroad(FaultyController)
+    assert ("crossing", "up") in _run(m, train, gate, go, [True, True])
