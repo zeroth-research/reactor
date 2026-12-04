@@ -48,6 +48,21 @@ fn an_enumeration_gives_the_members_it_declares() {
 }
 
 #[test]
+fn an_enumeration_iterates_over_its_members_in_the_order_of_their_declaration() {
+    let e = Enum::new(["idle", "busy", "done"]).unwrap();
+    let names: Vec<String> = e.members().map(|m| m.name().to_string()).collect();
+    assert_eq!(names, ["idle", "busy", "done"]);
+    assert!(
+        e.members()
+            .eq(["idle", "busy", "done"].map(|n| e.get(n).unwrap()))
+    );
+    assert_eq!(
+        Enum::new(Vec::<String>::new()).unwrap().members().count(),
+        0
+    );
+}
+
+#[test]
 fn a_member_reads_nothing_and_writes_its_enumeration() {
     let e = Enum::new(["idle", "busy"]).unwrap();
     let m = e.get("busy").unwrap();

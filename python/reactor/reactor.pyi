@@ -15,7 +15,7 @@ an axis), `event` and `enum`, hold the sort of each theory (`real.Real([rows,
 cols])`, `word.Word(width, [rows, cols])`, `event.Event()`, a
 new event, each its own sort, and `enum.Enum("idle", "busy")`, a new enumeration of
 the members of these names, each its own sort too, which gives its members, the
-operations `enum.Member`, as its attributes, `e.idle`) and its
+operations `enum.Member`, as its attributes, `e.idle`, and by their names, `e["idle"]`) and its
 operations, each built from the parameters its sorts do not determine, then its domain,
 a single sort bare and several as a list, and optionally its codomain, which must
 agree (`real.Add([x, y])`, `word.Extract(i, j, x)`); an operation that reads nothing is
