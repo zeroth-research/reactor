@@ -18,9 +18,11 @@ Division by zero never raises an error: a real gives an infinity or NaN, as floa
 point does; an integer gives the quotient 0 and the remainder `x`; a word gives the
 quotient of all ones, or of -1 or 1 by the sign of `x` when signed, and the remainder `x`.
 
-The distributions of `reactor.random` are sampled by those of `torch.distributions`, which
-check the range of their parameters, from torch's global generator, which
-`torch.manual_seed` seeds.
+The distributions of `reactor.random` are sampled by those of
+`torch.distributions`, from torch's global generator. It checks the range of
+their parameters by default, but not under `python -O`, nor after
+`Distribution.set_default_validate_args(False)`. In the latter case, an
+out-of-range parameter may give a meaningless sample.
 
 Disclaimer: the evaluator is not faithful to the semantics of the theories, which is
 that of SMT-LIB2, and so it is potentially unsound: a run it computes may be no run of
@@ -338,7 +340,8 @@ def eval_itype(itype, read, out_sort=None):
 
         # --- distributions: sampled pointwise, each entry independently, by those of
         # `torch.distributions`, which raise a `ValueError` for a parameter out of its
-        # range; they sample booleans and counts as floating point, converted here ---
+        # range only while argument validation is on (see the module docstring); they
+        # sample booleans and counts as floating point, converted here ---
         case _rd.Bernoulli():
             return [torch.distributions.Bernoulli(probs=r[0]).sample().bool()]
         case _rd.Exponential():
