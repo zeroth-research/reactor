@@ -492,6 +492,10 @@ def test_a_member_is_its_position_in_its_enumeration():
     assert eval_itype(rr.enum.Eq([e, e]), [busy, busy])[0].tolist() == [[True]]
     assert eval_itype(rr.enum.Eq([e, e]), [busy, done])[0].tolist() == [[False]]
     assert eval_itype(rr.enum.Ne([e, e]), [busy, done])[0].tolist() == [[True]]
+    # the choice between two of them, by a scalar boolean
+    choice = rr.enum.Ite([Bool([1, 1]), e, e])
+    assert eval_itype(choice, [torch.tensor([[True]]), busy, done])[0].tolist() == [[1]]
+    assert eval_itype(choice, [torch.tensor([[False]]), busy, done])[0].tolist() == [[2]]
 
 
 @pytest.mark.parametrize("x,y,q,r", [
