@@ -110,11 +110,10 @@ rs-test:
     {{ CARGO }} test {{ profile_flag }}
     {{ CARGO }} test -p theory --features torch {{ profile_flag }}
 
-# Run clippy on the workspace on all targets and with all features (warnings are errors),
-# then on the python crate, which is not a default member of the workspace
+# Run clippy on every crate of the workspace, the python crate included, on all targets
+# and with all features (warnings are errors)
 rs-clippy:
-    {{ CARGO }} clippy --all-targets --all-features -- -D warnings
-    {{ CARGO }} clippy -p reactor-python --all-targets -- -D warnings
+    {{ CARGO }} clippy --workspace --all-targets --all-features -- -D warnings
 
 # `cargo fmt` needs no torch, so both fmt recipes skip the uv wrapper.
 
