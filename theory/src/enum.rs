@@ -87,6 +87,14 @@ impl Enum {
         })
     }
 
+    /// Its members, in the order of their declaration.
+    pub fn members(&self) -> impl Iterator<Item = Member> + '_ {
+        (0..self.members.len()).map(|position| Member {
+            sort: self.clone(),
+            position,
+        })
+    }
+
     /// Its member named `name`, or `None` when it declares none of that
     /// name.
     pub fn get(&self, name: &str) -> Option<Member> {
@@ -100,7 +108,8 @@ impl Enum {
 
 /// Python builds it from the names of its members, each an argument,
 /// `Enum("idle", "busy")`, a new enumeration, and matches it by nothing. It gives its members as its attributes, each by
-/// its name: `e.idle`.
+/// its name: `e.idle`, and by indexing it with that name: `e["idle"]`, and
+/// iterates over them, in the order of their declaration: `list(e)`.
 #[cfg(feature = "pyo3")]
 #[pymethods]
 impl Enum {
@@ -120,6 +129,29 @@ impl Enum {
     #[pyo3(name = "tangent")]
     fn py_tangent(&self) -> Real0 {
         Real0
+    }
+
+    /// Its members, in the order of their declaration.
+    fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyIterator>> {
+        self.members()
+            .collect::<Vec<_>>()
+            .into_pyobject(py)?
+            .try_iter()
+    }
+
+    /// The number of its members.
+    fn __len__(&self) -> usize {
+        self.members.len()
+    }
+
+    /// Its member named `name`, by indexing: `e["idle"]`, which reaches the
+    /// members of any name, those named as an attribute too, as `tangent`.
+    fn __getitem__(&self, name: &str) -> PyResult<Member> {
+        self.get(name).ok_or_else(|| {
+            pyo3::exceptions::PyKeyError::new_err(format!(
+                "the enumeration {self} declares no member named {name:?}"
+            ))
+        })
     }
 
     /// Its member named `name`, as the attribute of that name. Python asks
@@ -172,15 +204,23 @@ impl Differentiable for Enum {
 /// It holds its enumeration and the position of the member among those the
 /// enumeration declares, in the order of their declaration, from 0: not its
 /// name, which the enumeration keeps.
-#[derive(Clone, PartialEq, Debug, Eq)]
+///
+/// It is hashable, as its enumeration is, consistently with its equality:
+/// by its enumeration and its position in it.
+#[derive(Clone, PartialEq, Debug, Eq, Hash)]
 #[cfg_attr(
     feature = "pyo3",
-    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.enum")
+    pyo3::pyclass(frozen, from_py_object, eq, hash, str, module = "reactor.enum")
 )]
 pub struct Member {
     /// Its enumeration.
     sort: Enum,
     /// The position of the member in its enumeration.
+    ///
+    /// It is not exposed, intentionally: no getter gives it, in Rust or in
+    /// Python, and no implementation should rely on it. A member is told
+    /// apart by its identity, its enumeration and its name, and the position
+    /// is only how it is stored, which may change.
     position: usize,
 }
 
