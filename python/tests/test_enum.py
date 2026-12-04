@@ -78,6 +78,19 @@ def test_an_enumeration_gives_its_members_as_its_attributes():
         e.idle = e.busy
 
 
+def test_an_enumeration_gives_its_members_by_their_names_as_its_items():
+    e = Enum("idle", "busy")
+    assert e["idle"] == e.idle and e["busy"] == Member("busy", e)
+    # the members it declares only, by their names only
+    with pytest.raises(KeyError):
+        e["done"]
+    with pytest.raises(TypeError):
+        e[0]
+    # of any name, those of the attributes of every enumeration too
+    g = Enum("two words", "", "tangent")
+    assert [g[n].name for n in ["two words", "", "tangent"]] == ["two words", "", "tangent"]
+
+
 def test_a_member_reads_nothing_and_writes_its_enumeration():
     e, f = Enum("idle", "busy"), Enum("idle", "busy")
     for m, name in [(e.busy, "busy"), (e.idle, "idle"), (Member("busy", e), "busy")]:
@@ -129,3 +142,20 @@ def test_the_sort_goes_through_terms():
     ]:
         term = Term(op, write, read) if read else Term(op, write)
         assert term.itype == op
+
+
+def test_an_enumeration_iterates_over_its_members_in_the_order_of_their_declaration():
+    e = Enum("idle", "busy", "done")
+    assert list(e) == [e.idle, e.busy, e.done]
+    assert [m.name for m in e] == ["idle", "busy", "done"]
+    assert len(e) == 3 and len(Enum()) == 0 and list(Enum()) == []
+
+
+def test_a_member_is_hashable_consistently_with_its_equality():
+    e, f = Enum("idle", "busy"), Enum("idle", "busy")
+    # the same member, however got, hashes as itself
+    assert hash(e.idle) == hash(e["idle"]) == hash(Member("idle", e))
+    assert len({e.idle, e["idle"], e.busy, f.idle}) == 3
+    # a key of a dictionary, as a member of its enumeration only
+    names = {m: m.name for m in e}
+    assert names[e.busy] == "busy" and f.busy not in names
