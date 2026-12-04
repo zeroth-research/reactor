@@ -87,6 +87,11 @@ def test_poisson_samples_non_negative_integers_of_mean_and_variance_the_rate():
     assert x.float().var(dim=0).tolist() == pytest.approx([0.5, 4.0], rel=0.1)
 
 
+def test_a_poisson_count_of_rate_0_is_always_0():
+    [x] = eval_itype(Poisson(Real([1, 1])), [torch.tensor([[0.0]])])
+    assert x.tolist() == [[0]]
+
+
 def test_a_parameter_out_of_its_range_raises():
     with pytest.raises(ValueError):
         eval_itype(Bernoulli(Real([1, 2])), [torch.tensor([[0.5, 1.5]])])
@@ -94,8 +99,6 @@ def test_a_parameter_out_of_its_range_raises():
         eval_itype(Exponential(Real([1, 2])), [torch.tensor([[1.0, 0.0]])])
     with pytest.raises(ValueError):
         eval_itype(Poisson(Real([1, 2])), [torch.tensor([[1.0, -1.0]])])
-    # a Poisson count of rate 0 is always 0
-    assert eval_itype(Poisson(Real([1, 1])), [torch.tensor([[0.0]])])[0].tolist() == [[0]]
 
 
 # --- Z3 ---------------------------------------------------------------------
