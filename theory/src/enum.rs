@@ -21,11 +21,12 @@
 //! - [`Member`] — a member of an enumeration.
 //! - [`Eq`](struct@Eq), [`Ne`] — equality and disequality of two values of
 //!   an enumeration.
+//! - [`Ite`] — choice between two values of an enumeration, by a boolean.
 //!
 //! Every operation carries the enumerations it reads or writes, and so
 //! enough information to compute its [`Boundary`](base::mono::Boundary). The
-//! comparisons write a [`Bool`] of the shape `[1, 1]`, so their boundary is
-//! in the sorts of [`Enums`]. [`Op`] gathers them all, with its boundary in
+//! comparisons write, and the choice reads, a [`Bool`] of the shape
+//! `[1, 1]`, so their boundary is in the sorts of [`Enums`]. [`Op`] gathers them all, with its boundary in
 //! [`Enums`] too.
 
 use crate::Enums;
@@ -401,6 +402,75 @@ impl Ne {
 
 impl_boundary!(Ne, Enums);
 
+/// Choice `if c then x else y` between two values `x` and `y` of an
+/// enumeration, by the scalar boolean `c`, of the shape `[1, 1]`, read
+/// first.
+///
+/// SMT-LIB2: `(ite c x y)`.
+#[derive(Clone, PartialEq, Debug, Eq, Display)]
+#[display("Ite")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.enum")
+)]
+pub struct Ite {
+    sort: Enum,
+}
+
+impl Ite {
+    /// The choice reading the scalar boolean condition and the branches of
+    /// `dom`; fails unless the condition is of the shape `[1, 1]` and the
+    /// branches of the same enumeration.
+    pub fn with_dom(dom: [Enums; 3]) -> Result<Self, crate::Error> {
+        match &dom {
+            [Enums::Bool(c), Enums::Enum(x), Enums::Enum(y)] if x == y && c.shape() == [1, 1] => {
+                Ok(Ite { sort: x.clone() })
+            }
+            _ => Err(crate::unexpected_dom(
+                "a condition Bool([1, 1]) and two branches of the same enumeration",
+                &dom,
+            )),
+        }
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Ite {
+    /// Python builds it from its domain `dom`, the condition and the two
+    /// branches; its codomain `cod`, when given, must be the one it writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: [Enums; 3], cod: Option<Enum>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom(dom), cod)
+    }
+
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple: a boolean of the shape `[1, 1]`, then
+    /// its enumeration, twice.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Enums> {
+        mono![
+            Bool::new_unchecked([1, 1]).into(),
+            self.sort.clone().into(),
+            self.sort.clone().into()
+        ]
+    }
+
+    /// The sorts it writes, as a tuple: its enumeration.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Enums> {
+        mono![self.sort.clone().into()]
+    }
+}
+
+impl_boundary!(Ite, Enums);
+
 /// The operations of the theory of enumerations, with their boundary in
 /// [`Enums`].
 #[derive(Clone, Debug, From, Display)]
@@ -408,9 +478,10 @@ pub enum Op {
     Member(Member),
     Eq(Eq),
     Ne(Ne),
+    Ite(Ite),
 }
 
-impl_boundary!(Op, Enums; Member, Eq, Ne);
+impl_boundary!(Op, Enums; Member, Eq, Ne, Ite);
 
 /// Extracts an operation of the theory of enumerations from a Python object,
 /// trying each operation in turn, through its own class.
@@ -427,6 +498,9 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Op {
         }
         if let Ok(op) = ob.extract::<Ne>() {
             return Ok(Op::Ne(op));
+        }
+        if let Ok(op) = ob.extract::<Ite>() {
+            return Ok(Op::Ite(op));
         }
         Err(pyo3::exceptions::PyTypeError::new_err(format!(
             "expected an operation of the theory of enumerations, got {}",
@@ -448,6 +522,7 @@ impl<'py> IntoPyObject<'py> for Op {
             Op::Member(op) => op.into_pyobject(py).map(Bound::into_any),
             Op::Eq(op) => op.into_pyobject(py).map(Bound::into_any),
             Op::Ne(op) => op.into_pyobject(py).map(Bound::into_any),
+            Op::Ite(op) => op.into_pyobject(py).map(Bound::into_any),
         }
     }
 }

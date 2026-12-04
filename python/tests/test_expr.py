@@ -722,7 +722,31 @@ def test_an_enumeration_meets_no_other_enumeration_and_no_other_sort():
         lambda: x == 0,
         lambda: x & x,
         lambda: x + x,
-        lambda: ite(expr(Var(COND)), x, e.off),
     ]:
+        with pytest.raises(TypeError):
+            build()
+
+
+def test_a_value_of_an_enumeration_is_chosen_by_a_scalar_boolean():
+    e = Enum("red", "green", "yellow")
+    x, c = expr(Var(e)), expr(Var(COND))
+    for build in [
+        lambda: ite(c, x, x),
+        # a member carries its enumeration: no branch needs be an expression
+        lambda: ite(c, e.green, e.red),
+        lambda: ite(c, x, e.red),
+        lambda: ite(c, "green", x),
+        lambda: ite(x == e.red, e.green, ite(x == e.green, e.yellow, e.red)),
+    ]:
+        with collecting() as terms:
+            r = build()
+        assert isinstance(r, NExpr) and r.dtype == e
+        assert terms[-1].itype == _en.Ite([COND, e, e])
+    # the theory chooses by a scalar condition only
+    with pytest.raises(ValueError):
+        ite(expr(Var(Bool([2, 2]))), x, x)
+    # and between two values of one enumeration only
+    f = Enum("red", "green", "yellow")
+    for build in [lambda: ite(c, x, f.red), lambda: ite(c, e.red, f.red), lambda: ite(c, x, 0)]:
         with pytest.raises(TypeError):
             build()
