@@ -12,8 +12,8 @@ compute their own boundary.
 
 The operations are organised in two levels. Each theory module gathers its
 operations in an enum named after the logic of that theory alone:
-[`real::NRA`], [`int::NIA`], [`bool::Prop`] and [`word::BV`],
-while the events have their one operation, [`event::Xor`]. The arithmetic ones mark their linear operations with a
+[`real::NRA`], [`int::NIA`], [`bool::Prop`], [`word::BV`] and
+[`enum::Op`](r#enum::Op), while the events have their one operation, [`event::Xor`]. The arithmetic ones mark their linear operations with a
 subenum named after the linear logic: [`real::LRA`] and [`int::LIA`].
 Here, [`Op`] holds the operations of all theories, one variant per
 theory, and each logic picks the theories it combines, restricting
@@ -338,6 +338,7 @@ pub enum Op<T> {
     Bool(bool::Prop<T>),
     #[subenum(BV)]
     Word(word::BV<T>),
+    Enum(r#enum::Op),
     Event(event::Xor),
     Havoc(Havoc),
     Skip(Skip),
@@ -566,11 +567,11 @@ impl<T: Matrix> Differential<Any> for Op<T> {
 }
 
 // The boundary of each operation, lifted into the sorts of all theories.
-impl_boundary!(Op<T: Matrix>, Any; Real, Int, Bool, Word, Event, Havoc, Skip, Zero);
+impl_boundary!(Op<T: Matrix>, Any; Real, Int, Bool, Word, Enum, Event, Havoc, Skip, Zero);
 
 /// Extracts an operation from a Python object, trying each theory in turn
-/// through its own extraction: real, integer, boolean, bit-vector
-/// and event operations, and then the structural ones. The operations of each theory
+/// through its own extraction: real, integer, boolean, bit-vector,
+/// enumeration and event operations, and then the structural ones. The operations of each theory
 /// are distinct Python classes, so at most one theory accepts a given
 /// object.
 #[cfg(feature = "pyo3")]
@@ -595,6 +596,9 @@ where
         }
         if let Ok(op) = ob.extract::<word::BV<T>>() {
             return Ok(Op::Word(op));
+        }
+        if let Ok(op) = ob.extract::<r#enum::Op>() {
+            return Ok(Op::Enum(op));
         }
         if let Ok(op) = ob.extract::<event::Xor>() {
             return Ok(Op::Event(op));
