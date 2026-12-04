@@ -11,6 +11,11 @@ Note that this module is a matrix wrapper around SMT, not an SMT encoding of mat
 Matrices exist on the Python side only, where each operation on them is interpreted as
 scalar operations on their entries. The resulting formulas contain scalar terms alone,
 and use no SMT-LIB2 theory of arrays.
+
+A distribution of `reactor.random` is the nondeterministic choice of a value in its support,
+as `Havoc` is of any value: a Bernoulli sample is true unless `p <= 0` and false unless
+`p >= 1`, an exponential one is any non-negative real, and a Poisson one any non-negative
+integer. Its probabilities are lost.
 """
 
 import z3 as _z3
@@ -32,6 +37,7 @@ from ..word import broadcast as _wb
 from ..word import signed as _ws
 from ..word import unsigned as _wu
 from .. import zero as _zz
+from .. import random as _rd
 import numpy as _np
 import operator
 
@@ -96,6 +102,19 @@ def interpret(itype):
             raise RuntimeError("Zero writes the singleton sort, which is never encoded")
         case _rl.Zero([Real(shape)]):
             return lambda: _zeros(Real(shape))
+
+        # distributions: the nondeterministic choice of a value in the support
+        case _rd.Bernoulli([Real(shape)]):
+            choice = _np.frompyfunc(lambda p, c: _z3.If(p <= 0, False, _z3.If(p >= 1, True, c)), 2, 1)
+            return lambda p: choice(p, fresh(Bool(shape), "BERNOULLI"))
+        case _rd.Exponential([Real(shape)]):
+            # the absolute value of an arbitrary real: any non-negative one
+            choice = _np.frompyfunc(lambda x: _z3.If(x < 0, -x, x), 1, 1)
+            return lambda rate: choice(fresh(Real(shape), "EXPONENTIAL"))
+        case _rd.Poisson([Real(shape)]):
+            # the absolute value of an arbitrary integer: any non-negative one
+            choice = _np.frompyfunc(lambda x: _z3.If(x < 0, -x, x), 1, 1)
+            return lambda rate: choice(fresh(Int(shape), "POISSON"))
 
         # constants
         case _bl.Truth(t):

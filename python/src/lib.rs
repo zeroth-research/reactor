@@ -44,8 +44,9 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     // `theory` crate: `zero` holds the singleton sort `Real0`, shared by all
     // theories, and the operation `Zero`, writing its only value; `real`,
     // `int`, `bool`, `word` and `event` each hold the sort of their
-    // theory and its operations. The operations carrying tensors come from `theory::torch`,
-    // the others from the module of their theory.
+    // theory and its operations, and `random` the probability distributions.
+    // The operations carrying tensors come from `theory::torch`, the others
+    // from the module of their theory.
     let mut namespaces = Vec::new();
     {
         let zero = PyModule::new(py, "zero")?;
@@ -220,6 +221,14 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         event.add_class::<theory::event::Xor>()?;
         m.add("event", &event)?;
         namespaces.push(("event", event));
+    }
+    {
+        let random = PyModule::new(py, "random")?;
+        random.add_class::<theory::random::Bernoulli>()?;
+        random.add_class::<theory::random::Exponential>()?;
+        random.add_class::<theory::random::Poisson>()?;
+        m.add("random", &random)?;
+        namespaces.push(("random", random));
     }
 
     // Each namespace takes its dotted name in the package that holds this

@@ -14,9 +14,11 @@ condition, and `bool` with `.reduce`, the conjunction and disjunction of the ent
 an axis), and `event`, hold the sort of each theory (`real.Real([rows,
 cols])`, `word.Word(width, [rows, cols])`, and `event.Event()`, a
 new event, each its own sort) and its
-operations, each built from the parameters its sorts do not determine, then its domain,
-a single sort bare and several as a list, and optionally its codomain, which must
-agree (`real.Add([x, y])`, `word.Extract(i, j, x)`); an operation that reads nothing is
+operations, and `random` holds the probability distributions, which read their
+parameters as reals (`random.Bernoulli(p)`, `random.Exponential(rate)`,
+`random.Poisson(rate)`). Each operation is built from the parameters its sorts do not
+determine, then its domain, a single sort bare and several as a list, and optionally its
+codomain, which must agree (`real.Add([x, y])`, `word.Extract(i, j, x)`); an operation that reads nothing is
 built from its codomain (`real.Zero(x)`, `Havoc(x)`), except `zero.Zero()`, whose
 codomain, the singleton sort, carries no information. Its getters `dom` and `cod` give
 the sorts of its domain and codomain as tuples, `(x,)` for one and `()` for none, and
@@ -49,6 +51,7 @@ int: ModuleType
 bool: ModuleType
 word: ModuleType
 event: ModuleType
+random: ModuleType
 
 
 class Havoc:
