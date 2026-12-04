@@ -1,0 +1,462 @@
+"""Encode LIA-coloured Petri nets in stratified many-sorted EPR with LIA leaves.
+
+Encoding: Tokens are elements of an uninterpreted sort ``token``, places are an
+enumerated sort ``place`` with an extra ``absent`` element, and each place's
+colour fields are functions from tokens to Int (or Bool).
+
+A state is described by over an ``EPRVocabulary``. The encoding uses two of them
+to describe the pre-state and the primed post-state, so user formulas are
+callables over a vocabulary instance.
+
+The user methods ``guard``, ``produce`` and ``update`` are evaluated
+symbolically: we call them on placeholder expressions, and translate the
+collected terms to Z3 with ``reactor.smt.z3.eval``, substituting applications of
+colour functions for the placeholders.
+"""
+
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, fields
+from typing import TYPE_CHECKING
+
+import numpy as np
+import z3
+
+# `ReactorExpr` and `ReactorTerm`: reactor's expressions and terms, as opposed to Z3
+# expressions (`z3.ExprRef`)
+from ..expr import Expr as ReactorExpr, collecting, expr
+from ..reactor import LIA, Combinatorial, Term as ReactorTerm, Var, Wire
+from ..smt import z3 as smt_z3
+from ..sort import Bool, Int
+from .lowering import BOOL, _color_record_to_tuple, _update, _value
+
+if TYPE_CHECKING:
+    from .specs import ColorRecord, Place, Transition
+
+
+ABSENT = "absent"
+
+
+def _shape(dtype):
+    """Return the ``(rows, cols)`` shape of an LIA colour or external-input sort."""
+    match dtype:
+        case Int(shape) | Bool(shape):
+            return tuple(shape)
+    raise TypeError(f"LIA colors and external inputs must be Int or Bool, got {dtype}")
+
+
+def _z3_sort(dtype, ctx):
+    match dtype:
+        case Int(_):
+            return z3.IntSort(ctx)
+        case Bool(_):
+            return z3.BoolSort(ctx)
+    raise TypeError(f"LIA colors and external inputs must be Int or Bool, got {dtype}")
+
+
+def _object_array(shape, element):
+    """Return an object array of ``shape`` with entries ``element(i, j)``.
+
+    Filled element-wise, so that numpy does not inspect the Z3 objects.
+    """
+    result = np.empty(shape, dtype=object)
+    for i, j in np.ndindex(*shape):
+        result[i, j] = element(i, j)
+    return result
+
+
+def _element_name(name, shape, i, j):
+    return name if shape == (1, 1) else f"{name}[{i},{j}]"
+
+
+def _place_names(places):
+    """Return a unique enum-constant name for each place, in order.
+
+    A place is named after its class. Names shared by several places, or equal
+    to the reserved ``absent``, are suffixed with ``#k`` for the place's
+    occurrence ``k = 1, 2, ...`` of that name.
+    """
+    names = [type(place).__name__ for place in places]
+    counts = Counter(names)
+    seen = Counter()
+    result = []
+    for name in names:
+        seen[name] += 1
+        if counts[name] > 1 or name == ABSENT:
+            result.append(f"{name}#{seen[name]}")
+        else:
+            result.append(name)
+    return result
+
+
+# DCPN colours are matrix-valued: their ``Var``s have sorts such as ``Int([2, 1])``.
+# Z3 has no matrix sorts, so each matrix element gets its own Z3 function or
+# constant, and we keep them in a 2-D numpy object array shaped like the ``Var``'.
+#
+# 2-D numpy object arrays, holding one Z3 object per matrix element:
+# - ``Z3FuncArray``:  a colour function ``z3.FuncDeclRef``
+#                     (``token -> Int`` or ``token -> Bool``),
+#                     e.g. ``[[Work.progress]]``
+# - ``Z3ConstArray``: an external input's ``z3.ExprRef`` constant (Int or Bool)
+# - ``Z3TermArray``:  a Z3 term ``z3.ExprRef``, e.g. ``[[Work.progress(t)]]``
+type Z3FuncArray = np.ndarray
+type Z3ConstArray = np.ndarray
+type Z3TermArray = np.ndarray
+
+# The colours of one token in a place, as Z3 terms: the place's colour functions
+# applied to the token. One ``Z3TermArray`` per colour field, in declaration
+# order, even for a ``[1, 1]`` field; empty for an uncoloured place.
+#  E.g. ``([[Work.progress(t)]],)``.
+type Z3TokenColors = tuple[Z3TermArray, ...]
+
+# Wires (or ``Var``s, which stand for their latched wire) mapped to their
+# translation to Z3.
+type Env = dict[Wire | Var, Z3TermArray]
+
+
+@dataclass(frozen=True)
+class EPRVocabulary:
+    """The symbols of one state (pre or post) of the encoding.
+
+    Attributes:
+        ctx: The Z3 context of all symbols.
+        token_sort: The uninterpreted sort of tokens (shared by pre- and post-state).
+        place_sort: The enumerated sort of places (shared by pre- and post-state).
+        place_const: Maps each place to its constant of ``place_sort``, and
+            ``None`` to the constant ``absent`` (shared by pre- and post-state).
+        at: Function ``token -> place``; ``absent`` marks an absent token.
+        color_functions: Maps each place to its ``Color`` record whose
+            fields hold the colour functions, describing the colours of all
+            the place's tokens: ``token -> Int`` for an Int field, and
+            ``token -> Bool`` for a Bool field. A field of shape ``[1, 1]``
+            holds a single function, a larger field a ``Z3FuncArray`` with
+            one function per matrix element.
+            Use ``token_colors`` for the colours of one token.
+        extl: Maps each external-input ``Var`` to an object array of Z3
+            constants, one per matrix element.
+
+    Example: for the places::
+
+        class Work(Place):
+            progress = Var(Int([1, 1]))
+
+        class Moving(Place):
+            speed = Var(Int([1, 1]))
+            position = Var(Int([2, 1]))
+
+        class Finished(Place):  # uncoloured
+            pass
+
+    the vocabulary holds::
+
+        color_functions[Work]             == Work.Color(progress=Work.progress)
+        color_functions[Moving].speed     == Moving.speed
+        color_functions[Moving].position  -> (2, 1) array [[Moving.position[0,0]],
+                                                           [Moving.position[1,0]]]
+        color_functions[Finished]         == Finished.Color()
+
+    where ``Work.progress`` etc. name ``z3.FuncDeclRef``s from ``token``.
+
+    An invariant bounding the progress of every ``Work`` token reads::
+
+        def inv(v):
+            t = z3.Const("t", v.token_sort)
+            p = v.color_functions[Work].progress
+            return z3.ForAll(t, z3.Implies(v.at(t) == v.place_const[Work], p(t) >= 0))
+    """
+
+    ctx: z3.Context
+    token_sort: z3.SortRef
+    place_sort: z3.SortRef
+    place_const: "dict[Place | None, z3.ExprRef]"
+    at: z3.FuncDeclRef
+    extl: dict[Var, Z3ConstArray]
+    # user-facing: colour functions per place; `[1, 1]` fields contain their function directly
+    color_functions: "dict[Place, ColorRecord]"
+    # internal: the same colour functions, but uniform for the encoder:
+    # one `Z3FuncArray` per colour field, also for a `[1, 1]` field
+    _color_functions_array: "dict[Place, tuple[Z3FuncArray, ...]]" = field(repr=False)
+
+    @classmethod
+    def from_net(cls, net, token_sort, place_sort, place_const, prime) -> "EPRVocabulary":
+        """Declare the state symbols of ``net`` for one state.
+
+        ``token_sort``, ``place_sort`` and ``place_const`` are the shared
+        rigid symbols (see the attributes). The colour functions are named
+        after the place constants. Every state symbol's name ends in
+        ``prime``: ``""`` for the pre-state and ``"'"`` for the post-state.
+        """
+        ctx = token_sort.ctx
+        at = z3.Function(f"at{prime}", token_sort, place_sort)
+
+        color_functions = {}
+        color_functions_array = {}
+        for place in net.places:
+            place_name = str(place_const[place])
+            per_field = []
+            for color_field, var in zip(fields(place.Color), place.ctrl):
+                shape = _shape(var.dtype)
+                field_sort = _z3_sort(var.dtype, ctx)
+                name = f"{place_name}.{color_field.name}"
+                per_field.append(_object_array(shape, lambda i, j: z3.Function(
+                    _element_name(name, shape, i, j) + prime, token_sort, field_sort,
+                )))
+            color_functions_array[place] = tuple(per_field)
+            color_functions[place] = place.Color(*(
+                funcs[0, 0] if funcs.shape == (1, 1) else funcs for funcs in per_field
+            ))
+
+        extl = {}
+        for place in net.places:
+            for var in place.extl:
+                if var in extl:
+                    continue
+                shape = _shape(var.dtype)
+                field_sort = _z3_sort(var.dtype, ctx)
+                extl[var] = _object_array(shape, lambda i, j: z3.Const(
+                    _element_name(f"extl{var.id}", shape, i, j) + prime, field_sort,
+                ))
+
+        return cls(
+            ctx=ctx, token_sort=token_sort, place_sort=place_sort, place_const=place_const,
+            at=at, color_functions=color_functions, extl=extl,
+            _color_functions_array=color_functions_array,
+        )
+
+    def token_colors(self, place: "Place", token: z3.ExprRef) -> Z3TokenColors:
+        """Return the colours of ``token`` in ``place``, as Z3 terms.
+
+        These are ``place``'s colour functions applied to ``token``: one
+        object array of Z3 terms per colour field of ``place``, in declaration
+        order; empty for an uncoloured place.
+        """
+        return tuple(
+            _object_array(funcs.shape, lambda i, j, funcs=funcs: funcs[i, j](token))
+            for funcs in self._color_functions_array[place]
+        )
+
+
+def _vocabularies(net) -> tuple[EPRVocabulary, EPRVocabulary]:
+    """Declare the sorts and the pre- and post-state vocabularies of ``net``.
+
+    The symbols are declared in a fresh Z3 context. Both vocabularies share the
+    sorts and the place constants. Return the pair ``(pre, post)``.
+    """
+    ctx = z3.Context()
+    token_sort = z3.DeclareSort("token", ctx)
+    place_sort, constants = z3.EnumSort(
+        "place", [ABSENT, *_place_names(net.places)], ctx=ctx,
+    )
+    place_const = {None: constants[0], **dict(zip(net.places, constants[1:]))}
+    pre = EPRVocabulary.from_net(net, token_sort, place_sort, place_const, prime="")
+    post = EPRVocabulary.from_net(net, token_sort, place_sort, place_const, prime="'")
+    return pre, post
+
+
+# ---------------------------------------------------------------------------
+# Translating user methods
+# ---------------------------------------------------------------------------
+#
+# The user methods ``guard``, ``produce`` and ``update`` are ordinary Python
+# code, but they receive symbolic colours, reactor ``Expr``s instead of values,
+# and build a reactor ``Term`` and record it in the active ``collecting()``
+# collector.
+#
+# To obtain the methods' results as Z3 terms over the EPR vocabulary, we
+#
+# 1. call the method on fresh ``Var``s (placeholders) for each argument;
+# 2. collect the reactor ``Term``s that the call builds, in dependency order;
+# 3. translate them to Z3 terms with ``_translate``, starting from an
+#    environment that maps each placeholder to its corresponding Z3 expression.
+#
+# The translation of the method's result wire is then a Z3 term over the
+# colour functions and external-input constants of the vocabulary. For
+# example, a guard ``token.progress >= 3`` on a binding ``(a,)`` from
+# ``Work`` becomes the Z3 term ``Work.progress(a) >= 3``.
+
+
+def _translate(
+    terms: Iterable[ReactorTerm], env: Mapping[Wire | Var, Z3TermArray], ctx: z3.Context,
+) -> Env:
+    """Translate ``terms``, in dependency order, to Z3 terms in ``ctx``.
+
+    ``env`` maps the wires (or ``Var``s) read by ``terms`` to 2-D object arrays
+    of Z3 terms. Return a new environment that also maps each written wire to
+    its translation.
+    """
+    env = dict(env)
+    for term in terms:
+        if isinstance(term.itype, Combinatorial.HAVOC):
+            # TODO: HAVOC must be modeled with a fresh function or constant
+            raise NotImplementedError("HAVOC is not supported in the EPR encoding")
+        if len(term.write) != 1:
+            raise NotImplementedError(f"terms must write exactly one wire, got {term}")
+        result, = smt_z3.eval(term.itype, [env[wire] for wire in term.read])
+        if not term.read:
+            # Translate literals (= terms without reads)
+            # created by `smt.z3` in Z3's main context.
+            result = _object_array(result.shape, lambda i, j: result[i, j].translate(ctx))
+        env[term.write[0]] = result
+    return env
+
+
+def _placeholders(
+    place: "Place", z3_colors: Z3TokenColors,
+) -> tuple[tuple[ReactorExpr, ...], dict[Var, Z3TermArray]]:
+    """Return placeholder ``Expr``s for one token's colours in ``place``.
+
+    For example, for ``place = Work`` and ``z3_colors = ([[Work.progress(a)]],)``,
+    the placeholders are ``(p,)`` for a fresh ``Var`` ``p``, and the
+    environment maps ``p`` to ``[[Work.progress(a)]]``.
+
+    Args:
+        place: The place whose colour fields the placeholders stand for.
+        z3_colors: The token's colours in ``place``, as Z3 terms: one object
+            array per colour field, in declaration order.
+
+    Returns:
+        A pair of the placeholders and the environment for ``_translate``.
+        The placeholders are reactor ``Expr``s backed by a fresh ``Var`` per
+        colour field of ``place``, in declaration order. The environment maps
+        each fresh ``Var`` to the corresponding entry of ``z3_colors``.
+    """
+    variables = tuple(Var(var.dtype) for var in place.ctrl)
+    return tuple(expr(var, theory=LIA) for var in variables), dict(zip(variables, z3_colors))
+
+
+def _input_colors(
+    vocab: EPRVocabulary, input_places: "Sequence[Place]", z3_tokens: Sequence[z3.ExprRef],
+) -> "tuple[tuple[ColorRecord, ...], Env]":
+    """Prepare the arguments for calling ``guard`` or ``produce`` on a binding.
+
+    For example, for ``input_places = (Work, Work)`` and ``z3_tokens = (a, b)``,
+    produce fresh placeholder ``Var``s ``p_a`` and ``p_b``, and return the
+    input colours ``Work.Color(progress=p_a)`` and ``Work.Color(progress=p_b)``
+    and the environment mapping reactor ``Var`` ``p_a`` to the Z3 term
+    ``[[Work.progress(a)]]`` and ``p_b`` to ``[[Work.progress(b)]]``.
+
+    Args:
+        vocab: The vocabulary over which the state is described.
+        input_places: The input places of a transition, in order.
+        z3_tokens: The symbolic binding: one Z3 term of sort ``token`` per
+            place in ``input_places``, in the same order.
+
+    Returns:
+        A pair of the input colours and the environment for ``_translate``.
+        The input colours contain one ``Color`` record of placeholder ``Expr``s
+        per place in ``input_places``, to pass to the user method. The environment
+        maps each placeholder ``Var`` to its token's colour as an object array
+        of Z3 terms.
+    """
+    if len(z3_tokens) != len(input_places):
+        raise ValueError(f"expected {len(input_places)} tokens, got {len(z3_tokens)}")
+    input_placeholders, env = [], {}
+    for place, token in zip(input_places, z3_tokens):
+        z3_colors = vocab.token_colors(place, token)
+        placeholders, token_env = _placeholders(place, z3_colors)
+        input_placeholders.append(place.Color(*placeholders))
+        env.update(token_env)
+    return tuple(input_placeholders), env
+
+
+def guard_term(
+    vocab: EPRVocabulary, transition: "Transition", z3_binding: Sequence[z3.ExprRef],
+) -> z3.BoolRef:
+    """Return the transition's ``guard`` for the binding ``z3_binding``, containing
+    one token per input place of ``transition``.
+
+    Args:
+        vocab: The state whose colour functions the guard reads.
+        transition: The transition whose ``guard`` is evaluated.
+        z3_binding: The symbolic binding: one Z3 term of sort ``token`` per
+            input place, in the order of ``transition.inputs``. The terms are
+            constants or bound variables that stand for tokens, not concrete
+            tokens.
+
+    Returns:
+        ``transition.guard`` evaluated on the tokens' colours, where each
+        token's colours are read from the colour functions of its input place
+        in ``vocab``.
+        ``True`` for a transition without ``guard`` (= an immediate transition).
+    """
+    guard = getattr(transition, "guard", None)
+    if guard is None:
+        return z3.BoolVal(True, vocab.ctx)
+    # evaluate `guard` over placeholder reactor `Expr`s
+    expr_colors, env = _input_colors(vocab, transition.inputs, z3_binding)
+    with collecting() as terms:
+        result = _value(guard(*expr_colors), BOOL)
+    # then translate it into Z3 terms
+    return _translate(terms, env, vocab.ctx)[result.wire][0, 0]
+
+
+def produce_terms(
+    vocab: EPRVocabulary, transition: "Transition", z3_binding: Sequence[z3.ExprRef],
+) -> tuple[Z3TokenColors, ...]:
+    """Return the colours of the new tokens that the transition's ``produce``
+    creates for the binding ``z3_binding``.
+
+    Args:
+        vocab: The state whose colour functions ``produce`` reads.
+        transition: The transition whose ``produce`` is evaluated.
+        z3_binding: The symbolic binding: one Z3 term of sort ``token`` per
+            input place, in the order of ``transition.inputs``. The terms are
+            constants or bound variables that stand for tokens, not concrete
+            tokens.
+
+    Returns:
+        Returns the output colours, one per output place, in the order of
+        ``transition.outputs``; ``()`` for a transition without ``produce`` (=
+        without outputs). That is, ``transition.produce`` evaluated on the
+        tokens' colours, where each token's colours are read from the colour
+        functions of its input place in ``vocab``.
+    """
+    produce = getattr(transition, "produce", None)
+    if produce is None:
+        return ()
+    # evaluate `produce` over placeholder reactor `Expr`s
+    expr_colors, env = _input_colors(vocab, transition.inputs, z3_binding)
+    with collecting() as terms:
+        outputs: tuple[ColorRecord, ...] = produce(*expr_colors)
+        # turn the tuple of color records into a list of tuples of reactor `Expr`s
+        results: list[tuple[ReactorExpr, ...]] = [
+            tuple(
+                _value(value, var.dtype)
+                for value, var in zip(_color_record_to_tuple(color), place.ctrl)
+            )
+            for place, color in zip(transition.outputs, outputs)
+        ]
+    # then translate the produced colours into Z3 terms
+    translation = _translate(terms, env, vocab.ctx)
+    return tuple(tuple(translation[value.wire] for value in output) for output in results)
+
+
+def update_terms(vocab: EPRVocabulary, place: "Place", z3_token: z3.ExprRef) -> Z3TokenColors:
+    """Return the colours of ``z3_token`` after the resident ``update`` of ``place``.
+
+    Args:
+        vocab: The state whose colour functions and external-input constants
+            ``update`` reads.
+        place: The place whose ``update`` is evaluated.
+        z3_token: The token whose colours in ``place`` are updated: a Z3 term
+            of sort ``token``. It is a constant or bound variable that stands
+            for a token, not a concrete token.
+
+    Returns:
+        Returns the token's evolved colours; unchanged for a place without
+        ``update``. That is, ``place.update`` evaluated on the token's colours,
+        read from ``place``'s colour functions in ``vocab``, and on ``vocab``'s
+        constants for ``place``'s external inputs.
+    """
+    z3_colors = vocab.token_colors(place, z3_token)
+    if getattr(place, "update", None) is None:
+        return z3_colors
+    # evaluate `update` over placeholder reactor `Expr`s
+    placeholders, env = _placeholders(place, z3_colors)
+    external = tuple(expr(var, theory=LIA) for var in place.extl)
+    env.update((var, vocab.extl[var]) for var in place.extl)
+    with collecting() as terms:
+        results = _update(place, placeholders, external)
+    # then translate the updated colours into Z3 terms
+    translation = _translate(terms, env, vocab.ctx)
+    return tuple(translation[value.wire] for value in results)
