@@ -7,8 +7,7 @@ classifiers = [
     "Programming Language :: Python :: Implementation :: PyPy",
 ]
 
-# version = "0.1.0"
-dynamic = ["version"]
+version = "0.1.0"
 description = "Reactor Python interface"
 readme = "README.md"
 
