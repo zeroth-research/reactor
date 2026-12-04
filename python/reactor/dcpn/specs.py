@@ -36,6 +36,16 @@ def obj(cls=None, **kwargs):
     return cls(**kwargs)
 
 
+class ColorRecord:
+    """Base class of the ``Color`` records that each place generates.
+
+    A place's ``Color`` record is a frozen dataclass with one field per
+    color of the place, e.g. ``Work.Color(progress=0)``. Each place generates
+    its own record class ``Place.Color``, so ``ColorRecord`` is their only
+    common type.
+    """
+
+
 class Place:
     """A colored Petri net place specification.
 
@@ -50,8 +60,9 @@ class Place:
     Attributes:
         ctrl: Ordered tuple of controlled color declarations.
         extl: Ordered tuple of external input variables.
-        Color: Generated frozen dataclass with one required field per color.
-            Transitions return these records to specify produced token colors.
+        Color: Generated frozen dataclass with one required field per color,
+            a subclass of ``ColorRecord``. Transitions return these
+            records to specify produced token colors.
 
     Example:
         A place whose tokens advance by an externally supplied increment::
@@ -72,7 +83,7 @@ class Place:
     """
 
     ctrl: tuple[Var, ...] = ()
-    Color = make_dataclass("Color", [], frozen=True)
+    Color = make_dataclass("Color", [], bases=(ColorRecord,), frozen=True)
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -94,6 +105,7 @@ class Place:
         cls.Color = make_dataclass(
             f"{cls.__name__}Color",
             [(name, object) for name in declarations],
+            bases=(ColorRecord,),
             frozen=True,
             namespace={"__module__": cls.__module__},
         )

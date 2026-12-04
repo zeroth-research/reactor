@@ -21,8 +21,8 @@ import torch
 
 from reactor import Bool, Int, LIA, LRA, Module, NonLinearError, Real, Var, X
 from reactor.dcpn import (
-    DCPN, DCPNReactiveModules, GuardedTransition, ImmediateTransition, Place, TokenModule,
-    TransitionControllerModule, obj,
+    DCPN, ColorRecord, DCPNReactiveModules, GuardedTransition, ImmediateTransition, Place,
+    TokenModule, TransitionControllerModule, obj,
 )
 from reactor.dcpn.lowering import _all, _any
 from reactor.eval import execute_init, execute_update
@@ -136,6 +136,10 @@ def test_place_color_declarations():
 
     # test `Color` construction
     color = ChildPlace.Color(x=3, ready=True)
+    # every generated `Color` record class derives from the common base class
+    assert isinstance(color, ColorRecord)
+    assert issubclass(BasePlace.Color, ColorRecord)
+    assert issubclass(Place.Color, ColorRecord)
     with pytest.raises(FrozenInstanceError):
         color.x = 4
     with pytest.raises(TypeError):
