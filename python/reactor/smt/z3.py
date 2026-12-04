@@ -190,6 +190,7 @@ def interpret(itype):
             | _ib.Ite()
             | _bb.Ite()
             | _wb.Ite()
+            | _en.Ite()
         ):
             # pointwise, or by a scalar condition, broadcast to the whole matrix
             return _np.frompyfunc(lambda c, tt, ff: _z3.If(c, tt, ff), 3, 1)

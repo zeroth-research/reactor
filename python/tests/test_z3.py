@@ -162,6 +162,8 @@ CASES = [
     (rr.enum.Eq([E, E]), [torch.tensor([[0]]), torch.tensor([[2]])]),
     (rr.enum.Ne([E, E]), [torch.tensor([[1]]), torch.tensor([[1]])]),
     (rr.enum.Ne([E, E]), [torch.tensor([[0]]), torch.tensor([[2]])]),
+    (rr.enum.Ite([Bool([1, 1]), E, E]), [torch.tensor([[True]]), torch.tensor([[0]]), torch.tensor([[2]])]),
+    (rr.enum.Ite([Bool([1, 1]), E, E]), [torch.tensor([[False]]), torch.tensor([[0]]), torch.tensor([[2]])]),
 ]
 
 

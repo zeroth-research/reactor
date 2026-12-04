@@ -906,6 +906,9 @@ def ite(cond: "BExpr", iftrue, iffalse) -> Expr:
     # two booleans are of the scalar boolean sort, as `expr()` makes them
     if isinstance(a, bool) and isinstance(b, bool):
         a, b = expr(a), expr(b)
+    # a member carries its enumeration, so it needs no other branch to take its sort
+    if isinstance(a, _en.Member) and isinstance(b, _en.Member):
+        a, b = expr(a), expr(b)
     if not isinstance(a, Expr) and not isinstance(b, Expr):
         raise TypeError("ite(): at least one branch must be an Expr")
     if not isinstance(a, Expr):
@@ -934,7 +937,7 @@ def ite(cond: "BExpr", iftrue, iffalse) -> Expr:
         case WExpr() if cond.shape == [1, 1]:
             choice = _wb.Ite
         case NExpr():
-            raise TypeError("ite(): the theory of enumerations has no choice between their values yet")
+            choice = _en.Ite
         case EExpr():
             raise TypeError(
                 "ite(): an event is not chosen between: shift it by the condition, e ^ c"
