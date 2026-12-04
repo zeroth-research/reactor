@@ -205,6 +205,7 @@ def eval_itype(itype, read, out_sort=None):
             | _ib.Ite()
             | _bb.Ite()
             | _wb.Ite()
+            | _en.Ite()
         ):
             # pointwise, or by a scalar condition, broadcast to the whole matrix
             return [torch.where(r[0], r[1], r[2])]

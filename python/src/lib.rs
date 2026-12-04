@@ -227,6 +227,7 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         r#enum.add_class::<theory::r#enum::Member>()?;
         r#enum.add_class::<theory::r#enum::Eq>()?;
         r#enum.add_class::<theory::r#enum::Ne>()?;
+        r#enum.add_class::<theory::r#enum::Ite>()?;
         m.add("enum", &r#enum)?;
         namespaces.push(("enum", r#enum));
     }
