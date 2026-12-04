@@ -169,6 +169,10 @@ class GuardedTransition(_Transition):
             raise TypeError("a guarded transition must define guard")
 
 
+# The transitions a net may contain.
+type Transition = ImmediateTransition | GuardedTransition
+
+
 class DCPN:
     """A LIA net specification.
 
