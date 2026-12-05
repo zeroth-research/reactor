@@ -1,7 +1,7 @@
 //! Enumerations: finite sets of members, each set a sort of its own.
 //!
 //! An enumeration declares its members by their names, such as `idle`,
-//! `busy` and `done`. It is *nominal*: each declaration is a new
+//! `busy` and `done`, at least one. It is *nominal*: each declaration is a new
 //! enumeration, of a process-unique identity, as a wire is. Two enumerations
 //! declared with the same names are different sorts, and so are their
 //! members, which are told apart by the enumeration they belong to: the
@@ -56,8 +56,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 )]
 pub struct Enum {
     id: usize,
-    /// The names of the members, in the order of their declaration, none
-    /// repeated.
+    /// The names of the members, in the order of their declaration, at
+    /// least one and none repeated.
     members: Arc<[String]>,
 }
 
@@ -68,13 +68,18 @@ impl Enum {
     /// `members`, in order: a sort that no other enumeration is, whatever
     /// its names.
     ///
-    /// Fails when a name is repeated.
+    /// Fails when it declares no member, or a name is repeated.
     pub fn new<I>(members: I) -> Result<Self, crate::Error>
     where
         I: IntoIterator,
         I::Item: Into<String>,
     {
         let members: Vec<String> = members.into_iter().map(Into::into).collect();
+        if members.is_empty() {
+            return Err(crate::Error(
+                "an enumeration declares at least one member, got none".to_string(),
+            ));
+        }
         for (i, m) in members.iter().enumerate() {
             if members[..i].contains(m) {
                 return Err(crate::Error(format!(

@@ -16,9 +16,10 @@ COND = Bool([1, 1])
 def test_an_enumeration_is_built_from_the_names_of_its_members():
     Enum("idle", "busy", "done")
     Enum(*["on", "off"])
-    # of any strings, and of none
+    # of any strings, but at least one
     Enum("my-state", "two words", "")
-    Enum()
+    with pytest.raises(ValueError, match="at least one member"):
+        Enum()
     # a string is one name, not its characters
     assert str(Enum("idle")).endswith("(idle)")
     # the members are distinct
@@ -148,7 +149,7 @@ def test_an_enumeration_iterates_over_its_members_in_the_order_of_their_declarat
     e = Enum("idle", "busy", "done")
     assert list(e) == [e.idle, e.busy, e.done]
     assert [m.name for m in e] == ["idle", "busy", "done"]
-    assert len(e) == 3 and len(Enum()) == 0 and list(Enum()) == []
+    assert len(e) == 3
 
 
 def test_a_member_is_hashable_consistently_with_its_equality():
