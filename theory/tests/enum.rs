@@ -12,9 +12,14 @@ fn an_enumeration_is_built_from_any_iterable_of_strings() {
     let names = vec![String::from("on"), String::from("off")];
     assert!(Enum::new(names.iter().map(String::as_str)).is_ok());
     assert!(Enum::new(names).is_ok());
-    // of any strings, and of none
+    // of any strings
     assert!(Enum::new(["my-state", "two words", ""]).is_ok());
-    assert!(Enum::new(Vec::<String>::new()).is_ok());
+}
+
+#[test]
+fn an_enumeration_declares_at_least_one_member() {
+    assert!(Enum::new(Vec::<String>::new()).is_err());
+    assert!(Enum::new(["idle"]).is_ok());
 }
 
 #[test]
@@ -55,10 +60,6 @@ fn an_enumeration_iterates_over_its_members_in_the_order_of_their_declaration() 
     assert!(
         e.members()
             .eq(["idle", "busy", "done"].map(|n| e.get(n).unwrap()))
-    );
-    assert_eq!(
-        Enum::new(Vec::<String>::new()).unwrap().members().count(),
-        0
     );
 }
 
