@@ -7,7 +7,7 @@ use base::mono::Boundary;
 use theory::bool::Bool;
 use theory::r#enum::Enum;
 use theory::int::Int;
-use theory::random::{Bernoulli, Categorical, Exponential, Poisson};
+use theory::random::{Bernoulli, Categorical, Exponential, Normal, Poisson};
 use theory::real::Real;
 
 #[test]
@@ -50,6 +50,22 @@ fn the_parameters_and_samples_are_plain_reals() {
     assert!(Exponential::with_dom([rate]).is_err());
     assert!(Exponential::with_cod([rate]).is_err());
     assert!(Poisson::with_dom([rate]).is_err());
+    assert!(Normal::with_dom([rate, rate]).is_err());
+    assert!(Normal::with_cod([rate]).is_err());
+}
+
+#[test]
+fn normal_samples_reals_of_the_shape_of_its_means_and_standard_deviations() {
+    let x = Real::new_unchecked([3, 2]);
+    let op = Normal::with_dom([x, x]).unwrap();
+    assert_eq!(op.dom(), mono![x; 2]);
+    assert_eq!(op.cod(), mono![x]);
+    assert_eq!(op, Normal::with_cod([x]).unwrap());
+    assert_eq!(op.to_string(), "Normal");
+    // the means and the standard deviations are of the same shape
+    assert!(Normal::with_dom([x, Real::new_unchecked([2, 3])]).is_err());
+    let op = theory::random::Op::from(op);
+    assert_eq!(op.dom(), mono![theory::Any::from(x); 2]);
 }
 
 #[test]

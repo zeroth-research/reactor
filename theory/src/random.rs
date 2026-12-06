@@ -11,6 +11,10 @@ plain real matrices, of degree 0:
 - [`Exponential`] — reads the rates `λ` of an `[m, n]` real matrix, and
   writes the real matrix of the same shape, each entry exponentially
   distributed with the rate of its own entry of `λ`, of mean `1 / λ`.
+- [`Normal`] — reads the means `μ` and the standard deviations `σ` of two
+  `[m, n]` real matrices, and writes the real matrix of the same shape, each
+  entry normally distributed with the mean and the standard deviation of its
+  own entries of `μ` and `σ`.
 - [`Poisson`] — reads the rates `λ` of an `[m, n]` real matrix, and writes
   the integer matrix of the same shape, each entry Poisson distributed with
   the rate of its own entry of `λ`: the number of events in a unit of time,
@@ -22,8 +26,8 @@ plain real matrices, of degree 0:
 
 The entries are sampled independently. The parameters are read, rather than
 held as constants, so that a distribution can depend on the state; their
-ranges, `0 ≤ p ≤ 1`, `λ > 0` and, for [`Categorical`], `Σ pᵢ = 1`, are not
-checked by the sorts.
+ranges, `0 ≤ p ≤ 1`, `λ > 0`, `σ > 0` and, for [`Categorical`], `Σ pᵢ = 1`,
+are not checked by the sorts.
 
 As [`Bernoulli`] writes booleans, its boundary is in [`Reals`], the sorts of
 the theory of reals, as that of the comparisons is; as [`Poisson`] writes
@@ -190,6 +194,87 @@ impl Exponential {
 
 impl_boundary!(Exponential, Real);
 
+/// The pointwise normal distribution: reads the means `μ` and the standard
+/// deviations `σ` of two `[m, n]` real matrices, and writes an `[m, n]` real
+/// matrix, each entry independently normally distributed with the mean and
+/// the standard deviation of its entries of `μ` and `σ`.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Normal")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.random")
+)]
+pub struct Normal {
+    shape: [usize; 2],
+}
+
+impl Normal {
+    /// The distribution reading the means and the standard deviations of
+    /// `dom`, in this order; fails unless they are two plain real matrices,
+    /// of degree 0, of the same shape.
+    pub fn with_dom(dom: [Real; 2]) -> Result<Self, crate::Error> {
+        let [mean, std] = dom;
+        if mean != std || mean.degree() != 0 {
+            return Err(crate::unexpected_dom(
+                "2 plain real matrices of the same shape, of degree 0",
+                &dom,
+            ));
+        }
+        Ok(Normal {
+            shape: mean.shape(),
+        })
+    }
+
+    /// The distribution writing the real matrix of `cod`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_cod(cod: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = cod;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_cod(
+                "1 plain real matrix, of degree 0",
+                &cod,
+            ));
+        }
+        Ok(Normal { shape: s.shape() })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Normal {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its domain `dom`, the means and the standard deviations; its
+    /// codomain `cod`, when given, must be the one it writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: [Real; 2], cod: Option<Real>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom(dom), cod)
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple: the means, then the standard
+    /// deviations.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape); 2]
+    }
+
+    /// The sorts it writes, as a tuple: the samples.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+}
+
+impl_boundary!(Normal, Real);
+
 /// The pointwise Poisson distribution: reads the rates `λ` of an `[m, n]`
 /// real matrix, and writes an `[m, n]` integer matrix, each entry
 /// independently Poisson distributed with the rate of its entry of `λ`.
@@ -323,11 +408,12 @@ impl_boundary!(Categorical, EReals);
 pub enum Op {
     Bernoulli(Bernoulli),
     Exponential(Exponential),
+    Normal(Normal),
     Poisson(Poisson),
     Categorical(Categorical),
 }
 
-impl_boundary!(Op, Any; Bernoulli, Exponential, Poisson, Categorical);
+impl_boundary!(Op, Any; Bernoulli, Exponential, Normal, Poisson, Categorical);
 
 /// Extracts a distribution from an instance of its class.
 #[cfg(feature = "pyo3")]
@@ -340,6 +426,9 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Op {
         }
         if let Ok(op) = ob.extract::<Exponential>() {
             return Ok(Op::Exponential(op));
+        }
+        if let Ok(op) = ob.extract::<Normal>() {
+            return Ok(Op::Normal(op));
         }
         if let Ok(op) = ob.extract::<Poisson>() {
             return Ok(Op::Poisson(op));
@@ -365,6 +454,7 @@ impl<'py> IntoPyObject<'py> for Op {
         match self {
             Op::Bernoulli(op) => op.into_pyobject(py).map(Bound::into_any),
             Op::Exponential(op) => op.into_pyobject(py).map(Bound::into_any),
+            Op::Normal(op) => op.into_pyobject(py).map(Bound::into_any),
             Op::Poisson(op) => op.into_pyobject(py).map(Bound::into_any),
             Op::Categorical(op) => op.into_pyobject(py).map(Bound::into_any),
         }

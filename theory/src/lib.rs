@@ -7,9 +7,9 @@ propositional logic, and [`word`] for fixed-size bit-vectors, whose
 operations act on matrices; and [`event`] for the events, booleans whose change
 signals them, each its own sort, whose operations act on values of no shape and read and write
 the booleans of the shape `[1, 1]`. [`random`] holds the probability distributions,
-[`random::Bernoulli`], [`random::Exponential`], [`random::Poisson`] and
-[`random::Categorical`], which sample booleans, reals, integers and the members
-of enumerations from parameters they read as reals. Each module defines the sort of its
+[`random::Bernoulli`], [`random::Exponential`], [`random::Normal`],
+[`random::Poisson`] and [`random::Categorical`], which sample booleans, reals,
+integers and the members of enumerations from parameters they read as reals. Each module defines the sort of its
 theory, with its operations, which read and write the sorts of [`Any`] and
 compute their own boundary.
 

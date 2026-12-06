@@ -365,6 +365,8 @@ def eval_itype(itype, read, out_sort=None):
             return [torch.distributions.Bernoulli(probs=r[0]).sample().bool()]
         case _rd.Exponential():
             return [torch.distributions.Exponential(r[0]).sample()]
+        case _rd.Normal():
+            return [torch.distributions.Normal(r[0], r[1]).sample()]
         case _rd.Poisson():
             return [torch.distributions.Poisson(r[0]).sample().to(torch.int64)]
         case _rd.Categorical():

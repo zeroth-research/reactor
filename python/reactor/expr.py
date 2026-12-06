@@ -18,7 +18,8 @@ The operations are those of the namespace of the operands' sort, ``reactor.real`
 their domain: ``x + y`` on ``Real([2, 3])`` builds ``real.Add([Real([2, 3]), Real([2, 3])])``, and writes the sort of
 its codomain. The distributions of ``reactor.random`` are functions: ``bernoulli(p)`` samples
 a ``BExpr`` from the probabilities of an ``RExpr``, ``exponential(rate)`` an ``RExpr`` from
-its rates, ``poisson(rate)`` an ``IExpr`` from its rates, and ``categorical(e, probs)`` an
+its rates, ``normal(mean, std)`` an ``RExpr`` from its means and standard deviations,
+``poisson(rate)`` an ``IExpr`` from its rates, and ``categorical(e, probs)`` an
 ``NExpr`` of the enumeration ``e`` from the probabilities of its members, real scalars, or
 uniformly when they are not given.
 
@@ -103,6 +104,7 @@ __all__ = [
     "recv",
     "bernoulli",
     "exponential",
+    "normal",
     "poisson",
     "categorical",
     "Havoc",
@@ -1024,6 +1026,28 @@ def exponential(rate) -> "RExpr":
     if not isinstance(rate, RExpr):
         raise TypeError(f"exponential() needs a Real operand, got {rate!r}")
     return rate._unary(_rd.Exponential(rate.dtype))
+
+
+def normal(mean, std) -> "RExpr":
+    """Draw an independent normal sample for each entry of `mean` and `std`.
+
+    Returns a real matrix with the same shape as `mean` and `std`, which are of the same
+    shape. Each entry is normally distributed with the mean and the standard deviation
+    given by the corresponding entries of `mean` and `std`. A raw number is a real
+    constant, broadcast to the shape of the other operand when that is an expression."""
+    for x in (mean, std):
+        if isinstance(x, Expr) and not isinstance(x, RExpr):
+            raise TypeError(f"normal() needs Real operands, got {x!r}")
+    if not isinstance(mean, Expr):
+        mean = std._coerce(mean) if isinstance(std, Expr) else expr(mean, sort=Real)
+    if not isinstance(std, Expr):
+        std = mean._coerce(std)
+    if mean.shape != std.shape:
+        raise TypeError(
+            f"normal() needs a mean and a standard deviation of the same shape, "
+            f"got {mean.shape} and {std.shape}"
+        )
+    return RExpr._apply(_rd.Normal([mean.dtype, std.dtype]), [mean, std])
 
 
 def poisson(rate) -> "IExpr":

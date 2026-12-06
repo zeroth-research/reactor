@@ -19,8 +19,8 @@ SMT-LIB2 symbols, distinct for the members of two enumerations of the same names
 
 A distribution of `reactor.random` is a nondeterministic choice, as `Havoc` is, and its
 probabilities are lost: a Bernoulli sample is true unless `p <= 0` and false unless
-`p >= 1`, an exponential one is any non-negative real, and a Poisson one any non-negative
-integer, each a value in its support. A categorical sample is any member of its
+`p >= 1`, an exponential one is any non-negative real, a normal one any real, and a
+Poisson one any non-negative integer, each a value in its support. A categorical sample is any member of its
 enumeration, including a member of probability 0, which the distribution never samples:
 its probabilities are ignored, so that the choice is that of `Havoc`.
 """
@@ -136,6 +136,9 @@ def interpret(itype):
             # the absolute value of an arbitrary real: any non-negative one
             choice = _np.frompyfunc(lambda x: _z3.If(x < 0, -x, x), 1, 1)
             return lambda rate: choice(fresh(Real(shape), "EXPONENTIAL"))
+        case _rd.Normal([Real(shape), _]):
+            # any real, whatever the mean and the standard deviation
+            return lambda mean, std: fresh(Real(shape), "NORMAL")
         case _rd.Poisson([Real(shape)]):
             # the absolute value of an arbitrary integer: any non-negative one
             choice = _np.frompyfunc(lambda x: _z3.If(x < 0, -x, x), 1, 1)
