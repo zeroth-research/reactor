@@ -367,6 +367,12 @@ def eval_itype(itype, read, out_sort=None):
             return [torch.distributions.Exponential(r[0]).sample()]
         case _rd.Poisson():
             return [torch.distributions.Poisson(r[0]).sample().to(torch.int64)]
+        case _rd.Categorical():
+            # one probability per member, in the order of their declaration, which is
+            # that of the iteration of the enumeration: the sample is the position of a
+            # member, the evaluator's encoding of a value of an enumeration
+            probs = torch.cat([p.reshape(1) for p in r])
+            return [torch.distributions.Categorical(probs=probs).sample().reshape(1, 1)]
 
     raise RuntimeError(f"cannot evaluate op: {itype}")
 

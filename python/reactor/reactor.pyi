@@ -18,7 +18,8 @@ the members of these names, each its own sort too, which gives its members, the
 operations `enum.Member`, as its attributes, `e.idle`, and by their names, `e["idle"]`) and its
 operations, and `random` holds the probability distributions, which read their
 parameters as reals (`random.Bernoulli(p)`, `random.Exponential(rate)`,
-`random.Poisson(rate)`). Each operation is built from the parameters its sorts do not
+`random.Poisson(rate)`, and `random.Categorical(e)`, from the enumeration `e` it writes,
+which determines its probabilities, one real scalar per member). Each operation is built from the parameters its sorts do not
 determine, then its domain, a single sort bare and several as a list, and optionally its
 codomain, which must agree (`real.Add([x, y])`, `word.Extract(i, j, x)`); an operation that reads nothing is
 built from its codomain (`real.Zero(x)`, `Havoc(x)`, `enum.Member("idle", e)`), except `zero.Zero()`, whose

@@ -15,21 +15,30 @@ plain real matrices, of degree 0:
   the integer matrix of the same shape, each entry Poisson distributed with
   the rate of its own entry of `λ`: the number of events in a unit of time,
   of mean `λ`.
+- [`Categorical`] — reads the probabilities `p₀, …, pₙ₋₁` of `n` real
+  scalars, of the shape `[1, 1]`, one per member of an enumeration of `n`
+  members, in the order of their declaration, and writes a value of that
+  enumeration, each member with its own probability.
 
 The entries are sampled independently. The parameters are read, rather than
 held as constants, so that a distribution can depend on the state; their
-ranges, `0 ≤ p ≤ 1` and `λ > 0`, are not checked by the sorts.
+ranges, `0 ≤ p ≤ 1`, `λ > 0` and, for [`Categorical`], `Σ pᵢ = 1`, are not
+checked by the sorts.
 
 As [`Bernoulli`] writes booleans, its boundary is in [`Reals`], the sorts of
 the theory of reals, as that of the comparisons is; as [`Poisson`] writes
-integers, its boundary is in [`Nums`], the sorts of both kinds of numbers.
-[`Op`] gathers the distributions, with their boundary in [`Nums`].
+integers, its boundary is in [`Nums`], the sorts of both kinds of numbers;
+as [`Categorical`] reads reals and writes an enumeration, its boundary is in
+[`EReals`], the sorts of the reals extended with the enumerations. [`Op`]
+gathers the distributions, with their boundary in [`Any`], as no smaller
+subset holds both the integers and the enumerations.
 */
 
 use crate::bool::Bool;
+use crate::r#enum::Enum;
 use crate::int::Int;
 use crate::real::Real;
-use crate::{Nums, Reals};
+use crate::{Any, EReals, Nums, Reals};
 use base::mono;
 use base::mono::Mono;
 use derive_more::{Display, From};
@@ -250,15 +259,75 @@ impl Poisson {
 
 impl_boundary!(Poisson, Nums);
 
-/// The probability distributions, with their boundary in [`Nums`].
-#[derive(Clone, Copy, PartialEq, Debug, Eq, From, Display)]
+/// The categorical distribution: reads the probabilities `p₀, …, pₙ₋₁` of
+/// `n` real scalars, of the shape `[1, 1]`, and writes a value of an
+/// enumeration of `n` members, the `i`-th member, in the order of their
+/// declaration, with the probability `pᵢ`.
+#[derive(Clone, PartialEq, Debug, Eq, Display)]
+#[display("Categorical")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.random")
+)]
+pub struct Categorical {
+    sort: Enum,
+}
+
+impl Categorical {
+    /// The distribution writing the enumeration of `cod`, reading one
+    /// probability per member.
+    pub fn with_cod(cod: [Enum; 1]) -> Result<Self, crate::Error> {
+        let [sort] = cod;
+        Ok(Categorical { sort })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Categorical {
+    /// Python builds it from its codomain `cod`, the enumeration, which
+    /// determines its domain, one real scalar per member.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (cod))]
+    fn py_new(cod: Enum) -> Result<Self, crate::Error> {
+        Self::with_cod([cod])
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple: the probabilities, one real scalar per
+    /// member of its enumeration.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<EReals> {
+        mono![Real::new_unchecked([1, 1]).into(); self.sort.len()]
+    }
+
+    /// The sorts it writes, as a tuple: the sample, a value of its
+    /// enumeration.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<EReals> {
+        mono![self.sort.clone().into()]
+    }
+}
+
+impl_boundary!(Categorical, EReals);
+
+/// The probability distributions, with their boundary in [`Any`].
+#[derive(Clone, PartialEq, Debug, Eq, From, Display)]
 pub enum Op {
     Bernoulli(Bernoulli),
     Exponential(Exponential),
     Poisson(Poisson),
+    Categorical(Categorical),
 }
 
-impl_boundary!(Op, Nums; Bernoulli, Exponential, Poisson);
+impl_boundary!(Op, Any; Bernoulli, Exponential, Poisson, Categorical);
 
 /// Extracts a distribution from an instance of its class.
 #[cfg(feature = "pyo3")]
@@ -274,6 +343,9 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Op {
         }
         if let Ok(op) = ob.extract::<Poisson>() {
             return Ok(Op::Poisson(op));
+        }
+        if let Ok(op) = ob.extract::<Categorical>() {
+            return Ok(Op::Categorical(op));
         }
         Err(pyo3::exceptions::PyTypeError::new_err(format!(
             "expected a probability distribution, got {}",
@@ -294,6 +366,7 @@ impl<'py> IntoPyObject<'py> for Op {
             Op::Bernoulli(op) => op.into_pyobject(py).map(Bound::into_any),
             Op::Exponential(op) => op.into_pyobject(py).map(Bound::into_any),
             Op::Poisson(op) => op.into_pyobject(py).map(Bound::into_any),
+            Op::Categorical(op) => op.into_pyobject(py).map(Bound::into_any),
         }
     }
 }

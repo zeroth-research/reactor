@@ -5,8 +5,9 @@ use base::differentiable::T;
 use base::mono;
 use base::mono::Boundary;
 use theory::bool::Bool;
+use theory::r#enum::Enum;
 use theory::int::Int;
-use theory::random::{Bernoulli, Exponential, Poisson};
+use theory::random::{Bernoulli, Categorical, Exponential, Poisson};
 use theory::real::Real;
 
 #[test]
@@ -53,7 +54,7 @@ fn the_parameters_and_samples_are_plain_reals() {
 
 #[test]
 fn the_distributions_are_operations_of_rand_and_of_all_theories() {
-    use theory::{Any, Matrix, Nums, Op};
+    use theory::{Any, Matrix, Op};
 
     /// A matrix carrying its shape only, enough to compute boundaries.
     struct Mat([usize; 2]);
@@ -66,13 +67,35 @@ fn the_distributions_are_operations_of_rand_and_of_all_theories() {
 
     let p = Real::new_unchecked([2, 2]);
     let op = theory::random::Op::from(Bernoulli::with_dom([p]).unwrap());
-    assert_eq!(op.dom(), mono![Nums::from(p)]);
+    assert_eq!(op.dom(), mono![Any::from(p)]);
     assert_eq!(op.cod(), mono![Bool::new_unchecked([2, 2]).into()]);
     let op = theory::random::Op::from(Poisson::with_dom([p]).unwrap());
     assert_eq!(op.cod(), mono![Int::new_unchecked([2, 2]).into()]);
     let op = theory::random::Op::from(Exponential::with_dom([p]).unwrap());
-    assert_eq!(op.cod(), mono![Nums::from(p)]);
+    assert_eq!(op.cod(), mono![Any::from(p)]);
+    let e = Enum::new(["idle", "busy"]).unwrap();
+    let c = theory::random::Op::from(Categorical::with_cod([e.clone()]).unwrap());
+    assert_eq!(c.cod(), mono![Any::from(e)]);
     let op: Op<Mat> = op.into();
     assert_eq!(op.dom(), mono![Any::from(p)]);
     assert_eq!(op.cod(), mono![Any::from(p)]);
+}
+
+#[test]
+fn categorical_samples_a_member_with_the_probability_of_its_scalar() {
+    let e = Enum::new(["idle", "busy", "done"]).unwrap();
+    let op = Categorical::with_cod([e.clone()]).unwrap();
+    assert_eq!(op.dom(), mono![Real::new_unchecked([1, 1]).into(); 3]);
+    assert_eq!(op.cod(), mono![e.into()]);
+    assert_eq!(op.to_string(), "Categorical");
+}
+
+#[test]
+fn categorical_tells_its_enumerations_apart() {
+    let e = Enum::new(["idle", "busy"]).unwrap();
+    let other = Enum::new(["idle", "busy"]).unwrap();
+    assert_ne!(
+        Categorical::with_cod([e]).unwrap(),
+        Categorical::with_cod([other]).unwrap()
+    );
 }
