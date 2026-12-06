@@ -110,6 +110,14 @@ impl Enum {
             position,
         })
     }
+
+    pub fn len(&self) -> usize {
+        self.members.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
+    }
 }
 
 /// Python builds it from the names of its members, each an argument,
@@ -147,7 +155,7 @@ impl Enum {
 
     /// The number of its members.
     fn __len__(&self) -> usize {
-        self.members.len()
+        self.len()
     }
 
     /// Its member named `name`, by indexing: `e["idle"]`, which reaches the
