@@ -14,9 +14,9 @@ from reactor.int import Int
 from reactor.real import Real
 from reactor import real
 from reactor.enum import Enum
-from reactor.random import Bernoulli, Categorical, Exponential, Poisson
+from reactor.random import Bernoulli, Categorical, Exponential, Normal, Poisson
 from reactor.eval import eval_itype
-from reactor.expr import expr, collecting, bernoulli, exponential, poisson, categorical, BExpr, IExpr, NExpr, RExpr
+from reactor.expr import expr, collecting, bernoulli, exponential, normal, poisson, categorical, BExpr, IExpr, NExpr, RExpr
 from reactor.smt import z3 as smt
 from reactor import Var, sugar, X
 from reactor.eval import execute_init, execute_update
@@ -79,6 +79,17 @@ def test_exponential_samples_non_negative_reals_of_mean_and_std_dev_the_inverse_
 
 
 @torch.random.fork_rng()
+def test_normal_samples_reals_of_their_mean_and_standard_deviation():
+    torch.manual_seed(0)
+    mean = torch.tensor([[-3.0, 5.0]]).expand(10000, 2).contiguous()
+    std = torch.tensor([[0.5, 2.0]]).expand(10000, 2).contiguous()
+    [x] = eval_itype(Normal([Real([10000, 2])] * 2), [mean, std])
+    assert x.is_floating_point() and list(x.shape) == [10000, 2]
+    assert x.mean(dim=0).tolist() == pytest.approx([-3.0, 5.0], abs=0.1)
+    assert x.std(dim=0).tolist() == pytest.approx([0.5, 2.0], rel=0.1)
+
+
+@torch.random.fork_rng()
 def test_poisson_samples_non_negative_integers_of_mean_and_variance_the_rate():
     torch.manual_seed(0)
     rate = torch.tensor([[0.5, 4.0]]).expand(10000, 2).contiguous()
@@ -101,6 +112,8 @@ def test_a_parameter_out_of_its_range_raises():
         eval_itype(Exponential(Real([1, 2])), [torch.tensor([[1.0, 0.0]])])
     with pytest.raises(ValueError):
         eval_itype(Poisson(Real([1, 2])), [torch.tensor([[1.0, -1.0]])])
+    with pytest.raises(ValueError):
+        eval_itype(Normal([Real([1, 2])] * 2), [torch.tensor([[0.0, 0.0]]), torch.tensor([[1.0, -1.0]])])
 
 
 # --- Z3 ---------------------------------------------------------------------
@@ -125,6 +138,13 @@ def test_exponential_is_the_choice_of_a_non_negative_real():
     s = z3.Solver()
     assert s.check(v < 0) == z3.unsat
     assert s.check(v == 0) == z3.sat and s.check(v == 7) == z3.sat
+
+
+def test_normal_is_the_choice_of_any_real():
+    [x] = smt.eval(Normal([Real([1, 1])] * 2), [_reals([[2]]), _reals([[0.5]])])
+    [v] = x.flat
+    s = z3.Solver()
+    assert s.check(v == -100) == z3.sat and s.check(v == 0) == z3.sat and s.check(v == 7) == z3.sat
 
 
 def test_poisson_is_the_choice_of_a_non_negative_integer():
@@ -183,7 +203,39 @@ def test_the_distributions_coerce_a_raw_parameter_into_a_real_constant():
 
 def test_sugar_reexports_the_distributions():
     assert sugar.bernoulli is bernoulli and sugar.exponential is exponential
-    assert sugar.poisson is poisson
+    assert sugar.poisson is poisson and sugar.normal is normal
+
+
+def test_normal_reads_a_mean_and_a_standard_deviation_of_the_same_shape():
+    r = Real([2, 3])
+    n = Normal([r, r])
+    assert type(n).__module__ == "reactor.random" and str(n) == "Normal"
+    assert n.dom == (r, r) and n.cod == (r,)
+    assert Normal([r, r], r) == n
+    match n:
+        case Normal([mean, std], [cod]):
+            assert (mean, std, cod) == (r, r, r)
+    with pytest.raises(ValueError, match="same shape"):
+        Normal([r, Real([3, 2])])
+    with pytest.raises(ValueError, match="degree 0"):
+        Normal([T(r), T(r)])
+
+
+def test_normal_samples_from_real_expressions_and_raw_numbers():
+    with collecting() as terms:
+        mean, std = expr(Var(Real([2, 2]))), expr(Var(Real([2, 2])))
+        n = normal(mean, std)
+        assert isinstance(n, RExpr) and n.shape == [2, 2]
+        # a raw number is a real constant of the shape of the other operand
+        assert normal(mean, 1.0).shape == [2, 2] and normal(0.0, std).shape == [2, 2]
+        assert normal(0.0, 1.0).shape == [1, 1]
+        with pytest.raises(TypeError, match="Real"):
+            normal(bernoulli(mean), std)
+        with pytest.raises(TypeError, match="same shape"):
+            normal(mean, expr(Var(Real([1, 2]))))
+    [term] = [t for t in terms if isinstance(t.itype, Normal)][:1]
+    assert term.itype == Normal([Real([2, 2])] * 2)
+    assert list(term.read) == [mean.wire, std.wire]
 
 
 # --- random walks -----------------------------------------------------------
