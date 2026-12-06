@@ -18,7 +18,9 @@ The operations are those of the namespace of the operands' sort, ``reactor.real`
 their domain: ``x + y`` on ``Real([2, 3])`` builds ``real.Add([Real([2, 3]), Real([2, 3])])``, and writes the sort of
 its codomain. The distributions of ``reactor.random`` are functions: ``bernoulli(p)`` samples
 a ``BExpr`` from the probabilities of an ``RExpr``, ``exponential(rate)`` an ``RExpr`` from
-its rates, and ``poisson(rate)`` an ``IExpr`` from its rates.
+its rates, ``poisson(rate)`` an ``IExpr`` from its rates, and ``categorical(e, probs)`` an
+``NExpr`` of the enumeration ``e`` from the probabilities of its members, real scalars, or
+uniformly when they are not given.
 
 An ``Expr`` itself is a pure handle — it stores its wire, the ``next`` wire (for a
 variable), and, for a constant, its tensor ``value``. It does **not** hold the term: terms
@@ -102,6 +104,7 @@ __all__ = [
     "bernoulli",
     "exponential",
     "poisson",
+    "categorical",
     "Havoc",
 ]
 
@@ -255,6 +258,12 @@ class Expr:
         signedness."""
         _emit(term := Term.constant(op, [Wire(s) for s in op.cod]))
         return _wrap(term.write[0], value=value, signed=issubclass(cls, SExpr), tag=tag)
+
+    @classmethod
+    def _apply(cls, op, operands) -> "Expr":
+        """The Term of `op` reading `operands`, in order, with my signedness."""
+        _emit(term := Term(op, [Wire(s) for s in op.cod], [o._wire for o in operands]))
+        return _wrap(term.write[0], signed=issubclass(cls, SExpr))
 
     def _unary(self, op) -> "Expr":
         """The Term of `op` reading me."""
@@ -1028,3 +1037,21 @@ def poisson(rate) -> "IExpr":
     if not isinstance(rate, RExpr):
         raise TypeError(f"poisson() needs a Real operand, got {rate!r}")
     return rate._unary(_rd.Poisson(rate.dtype))
+
+
+def categorical(sort, probs=None) -> "NExpr":
+    """Draw a member of the enumeration `sort`, each with its own probability.
+
+    `probs` holds one real scalar per member of `sort`, in the order of their declaration,
+    an expression or a raw number; when it is not given, each member has the same
+    probability, `1 / len(sort)`. The member it draws is the value of the returned
+    expression."""
+    if probs is None:
+        probs = [1 / len(sort)] * len(sort)
+    probs = [p if isinstance(p, Expr) else expr(p, sort=Real) for p in probs]
+    if len(probs) != len(sort):
+        raise TypeError(f"categorical() needs {len(sort)} probabilities, one per member, got {len(probs)}")
+    for p in probs:
+        if not isinstance(p, RExpr) or p.shape != [1, 1]:
+            raise TypeError(f"categorical() needs Real scalar probabilities, got {p!r}")
+    return NExpr._apply(_rd.Categorical(sort), probs)

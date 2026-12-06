@@ -7,8 +7,9 @@ propositional logic, and [`word`] for fixed-size bit-vectors, whose
 operations act on matrices; and [`event`] for the events, booleans whose change
 signals them, each its own sort, whose operations act on values of no shape and read and write
 the booleans of the shape `[1, 1]`. [`random`] holds the probability distributions,
-[`random::Bernoulli`], [`random::Exponential`] and [`random::Poisson`], which
-sample booleans, reals and integers from parameters they read as reals. Each module defines the sort of its
+[`random::Bernoulli`], [`random::Exponential`], [`random::Poisson`] and
+[`random::Categorical`], which sample booleans, reals, integers and the members
+of enumerations from parameters they read as reals. Each module defines the sort of its
 theory, with its operations, which read and write the sorts of [`Any`] and
 compute their own boundary.
 
@@ -69,6 +70,7 @@ plural the sorts of a theory:
 | [`Nums`] | [`Real`], [`Int`], [`Bool`], [`Real0`] | `Reals_Ints` |
 | [`Words`] | [`Word`], [`Bool`], [`Real0`] | `FixedSizeBitVectors` |
 | [`Enums`] | [`Enum`], [`Bool`], [`Event`], [`Real0`] | none: an enumeration a datatype of constants, an event a `Bool` |
+| [`EReals`] | [`Real`], [`Enum`], [`Bool`], [`Event`], [`Real0`] | none: the reals extended with [`Enums`] |
 
 [`Nums`], the sorts of both kinds of numbers, shortens `Reals_Ints`, and
 [`Words`] follows our sort [`Word`] rather than SMT-LIB2's longer name.
@@ -171,23 +173,24 @@ use zero::Real0;
     Ints(derive(Copy)),
     Nums(derive(Copy)),
     Words(derive(Copy)),
-    Enums
+    Enums,
+    EReals
 )]
 #[derive(Clone, PartialEq, Debug, Eq, From, Display)]
 pub enum Any {
-    #[subenum(Reals, Nums)]
+    #[subenum(Reals, Nums, EReals)]
     Real(Real),
     #[subenum(Ints, Nums)]
     Int(Int),
-    #[subenum(Bools, Reals, Ints, Nums, Words, Enums)]
+    #[subenum(Bools, Reals, Ints, Nums, Words, Enums, EReals)]
     Bool(Bool),
     #[subenum(Words)]
     Word(Word),
-    #[subenum(Enums)]
+    #[subenum(Enums, EReals)]
     Enum(Enum),
-    #[subenum(Bools, Enums)]
+    #[subenum(Bools, Enums, EReals)]
     Event(Event),
-    #[subenum(Bools, Reals, Ints, Nums, Words, Enums)]
+    #[subenum(Bools, Reals, Ints, Nums, Words, Enums, EReals)]
     Zero(Real0),
 }
 
@@ -289,7 +292,7 @@ macro_rules! py_subset {
 }
 
 #[cfg(feature = "pyo3")]
-py_subset!(Bools, Reals, Ints, Nums, Words, Enums);
+py_subset!(Bools, Reals, Ints, Nums, Words, Enums, EReals);
 
 /// Converts a sort into an instance of its class.
 #[cfg(feature = "pyo3")]
@@ -679,9 +682,7 @@ impl<T> TryFrom<Op<T>> for LIA<T> {
 
 /// The sorts of the reals embedded into those of both kinds of numbers,
 /// which `subenum` cannot express: it casts between `Any` and each subset,
-/// but not between two of them. The distributions of [`random`] read reals
-/// and write booleans, reals or integers, so their boundaries meet in
-/// [`Nums`].
+/// but not between two of them.
 impl From<Reals> for Nums {
     fn from(sort: Reals) -> Self {
         match sort {

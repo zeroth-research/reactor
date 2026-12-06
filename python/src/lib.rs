@@ -237,6 +237,7 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         random.add_class::<theory::random::Bernoulli>()?;
         random.add_class::<theory::random::Exponential>()?;
         random.add_class::<theory::random::Poisson>()?;
+        random.add_class::<theory::random::Categorical>()?;
         m.add("random", &random)?;
         namespaces.push(("random", random));
     }

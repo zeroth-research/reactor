@@ -12,9 +12,11 @@ from reactor import T
 from reactor.bool import Bool
 from reactor.int import Int
 from reactor.real import Real
-from reactor.random import Bernoulli, Exponential, Poisson
+from reactor import real
+from reactor.enum import Enum
+from reactor.random import Bernoulli, Categorical, Exponential, Poisson
 from reactor.eval import eval_itype
-from reactor.expr import expr, collecting, bernoulli, exponential, poisson, BExpr, IExpr, RExpr
+from reactor.expr import expr, collecting, bernoulli, exponential, poisson, categorical, BExpr, IExpr, NExpr, RExpr
 from reactor.smt import z3 as smt
 from reactor import Var, sugar, X
 from reactor.eval import execute_init, execute_update
@@ -288,3 +290,80 @@ def test_the_gambler_is_ruined_at_0_and_stays_there():
             ruined += 1
             assert all(c == 0 for c in capital[capital.index(0):])
     assert ruined > 0
+
+
+# --- categorical ------------------------------------------------------------
+
+
+def test_categorical_reads_a_real_scalar_per_member_and_writes_its_enumeration():
+    e, p = Enum("idle", "busy", "done"), Real([1, 1])
+    c = Categorical(e)
+    assert type(c).__module__ == "reactor.random"
+    assert c.dom == (p, p, p) and c.cod == (e,)
+    assert str(c) == "Categorical"
+    match c:
+        case Categorical(dom, [cod]):
+            assert (dom, cod) == ((p, p, p), e)
+    assert Categorical(e) == c
+    assert Categorical(Enum("idle", "busy", "done")) != c
+
+
+@torch.random.fork_rng()
+def test_categorical_samples_the_position_of_a_member_with_its_probability():
+    torch.manual_seed(0)
+    e = Enum("idle", "busy", "done")
+    op = Categorical(e)
+    probs = [torch.tensor([[0.2]]), torch.tensor([[0.0]]), torch.tensor([[0.8]])]
+    samples = [eval_itype(op, probs)[0] for _ in range(5000)]
+    assert all(x.dtype == torch.int64 and list(x.shape) == [1, 1] for x in samples)
+    counts = torch.bincount(torch.cat(samples).flatten(), minlength=3)
+    assert counts[1] == 0
+    assert (counts.float() / 5000).tolist() == pytest.approx([0.2, 0.0, 0.8], abs=0.03)
+
+
+def test_categorical_is_the_choice_of_any_member_whatever_its_probability():
+    e = Enum("idle", "busy", "done")
+    op = Categorical(e)
+    _, members = smt._enum_sort(e)
+    s = z3.Solver()
+    # even a member of probability 0, and even when another is of probability 1
+    for probs in ([[0.5]], [[0]], [[0.5]]), ([[0]], [[1]], [[0]]):
+        [x] = smt.eval(op, [_reals(p) for p in probs])
+        [v] = x.flat
+        assert all(s.check(v == m) == z3.sat for m in members.values())
+
+
+def test_categorical_samples_a_member_from_real_expressions_and_raw_numbers():
+    e = Enum("idle", "busy")
+    with collecting() as terms:
+        q = expr(Var(Real([1, 1])))
+        c = categorical(e, [q, 0.5])
+        assert isinstance(c, NExpr) and c.dtype == e
+        assert categorical(e, probs=[q, 0.5]).dtype == e
+        with pytest.raises(TypeError, match="Real scalar"):
+            categorical(e, [q, expr(Var(Real([2, 1])))])
+        with pytest.raises(TypeError, match="Real scalar"):
+            categorical(e, [q, bernoulli(q)])
+        with pytest.raises(TypeError, match="2 probabilities"):
+            categorical(e, [q])
+    [term, _] = [t for t in terms if isinstance(t.itype, Categorical)]
+    assert term.itype == Categorical(e)
+    assert term.read[0] == q.wire
+    assert sugar.categorical is categorical
+
+
+def test_categorical_is_uniform_when_no_probability_is_given():
+    e = Enum("idle", "busy", "done", "off")
+    with collecting() as terms:
+        c = categorical(e)
+        assert isinstance(c, NExpr) and c.dtype == e
+    [term] = [t for t in terms if isinstance(t.itype, Categorical)]
+    # it reads a real constant 1 / 4 for each member
+    consts = {t.write[0]: t for t in terms}
+    assert len(term.read) == 4
+    for w in term.read:
+        match consts[w].itype:
+            case real.Num(t, [Real([1, 1])]):
+                assert t.tolist() == [[pytest.approx(0.25)]]
+            case op:
+                pytest.fail(f"expected a real constant 1 / 4, got {op}")

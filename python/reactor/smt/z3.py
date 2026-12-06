@@ -17,10 +17,12 @@ declared once for each enumeration, and a value of it a `[1, 1]` matrix of one e
 The sort and its members are named as they are written, `Enum3` and `Enum3.idle`: plain
 SMT-LIB2 symbols, distinct for the members of two enumerations of the same names.
 
-A distribution of `reactor.random` is the nondeterministic choice of a value in its support,
-as `Havoc` is of any value: a Bernoulli sample is true unless `p <= 0` and false unless
+A distribution of `reactor.random` is a nondeterministic choice, as `Havoc` is, and its
+probabilities are lost: a Bernoulli sample is true unless `p <= 0` and false unless
 `p >= 1`, an exponential one is any non-negative real, and a Poisson one any non-negative
-integer. Its probabilities are lost.
+integer, each a value in its support. A categorical sample is any member of its
+enumeration, including a member of probability 0, which the distribution never samples:
+its probabilities are ignored, so that the choice is that of `Havoc`.
 """
 
 import z3 as _z3
@@ -138,6 +140,10 @@ def interpret(itype):
             # the absolute value of an arbitrary integer: any non-negative one
             choice = _np.frompyfunc(lambda x: _z3.If(x < 0, -x, x), 1, 1)
             return lambda rate: choice(fresh(Int(shape), "POISSON"))
+        case _rd.Categorical(_, [sort]):
+            # any member, as Havoc: the probabilities are read and ignored, so that a
+            # member of probability 0 is a possible choice too
+            return lambda *probs: fresh(sort, "CATEGORICAL")
 
         # constants
         case _bl.Truth(t):
