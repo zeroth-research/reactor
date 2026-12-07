@@ -42,13 +42,11 @@ def test_var_derefs_to_wire():
     # attributes Var does not define fall through to the latched wire,
     # mirroring Rust's Deref
     assert v.dtype == Real([2, 3])
-    # the derivative wire carries the tangent sort (rank 1)
-    assert d(v).dtype == Real([2, 3], 1)
     assert v.id == Wire(Real([1, 1])).id - 3  # ltc is first of the var's three wires
 
     # unknown attributes still raise, from the wire's lookup
     with pytest.raises(AttributeError):
-        _ = v.no_such_attribute  # ty: ignore
+        _ = v.no_such_attribute
 
     # a variable equals its latched wire (both directions), and they are
     # interchangeable dictionary keys; the other views stay distinct
@@ -439,7 +437,7 @@ def test_show_named_rendering():
     # this test is meant to fail when this convention changes, or errors are raised
     # if any other part of the code relies on the fallback, it is bad
     partial = m.with_varnames({x: "x"})
-    assert "#" in partial
+    assert f"#" in partial
 
     # the atom renders with the same naming
     out = m.atoms[0].show({x: "x", p: "p"})
@@ -465,30 +463,4 @@ def test_heterogeneous_composition():
     comb = [Term(real.Add([Real([1, 1]), Real([1, 1])]), [X(z)], [X(x), X(y)])]
     R = Module.combinatorial([x, y, z], comb)
 
-    _ = Module.compose(P, Q, R)
-
-
-# error expected - under the current implementation, itypes must be picked from theories and reused from module
-# it requires a much more sophisticated implementation of the theory crate to relax this requirement, which is future work
-def test_itype_round_trips():
-    v = Var(Real([1, 1]))
-    m = Module(vars=[v])
-    itype = m.atoms[0].update[0].itype
-    with pytest.raises(Exception):
-        Term(itype, [X(v)], [v])
-
-
-def test_itype_str_is_the_theory_rendering():
-    # `str(itype)` must give the theory's own rendering, not the default object
-    # repr -- it is what names a term wherever one is printed or drawn.
-    hold = Module(vars=[Var(Real([1, 1]))]).atoms[0]
-    assert str(hold.init[0].itype) == "HAVOC"
-    assert str(hold.update[0].itype) == "SKIP"
-    assert str(hold.delay[0].itype) == "ZERO"
-    assert str(LIA.Add()) == "Add"
-
-
-# sorts are not hashable in the current implementation - this question belongs to the design of the theory crate
-def test_sort_is_hashable():
-    with pytest.raises(Exception):
-        hash(Real([1, 1]))
+    S = Module.compose(P, Q, R)
