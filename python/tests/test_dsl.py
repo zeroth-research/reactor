@@ -234,7 +234,7 @@ def test_simple_clock():
 
     x = Var(Real1)
     t = Var(Real1)
-    m = Simple(ctrl=(x,), extl=(t,))
+    Simple(ctrl=(x,), extl=(t,))
 
 
 def test_differential_sugar_module():

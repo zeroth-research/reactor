@@ -464,3 +464,6 @@ def test_heterogeneous_composition():
     R = Module.combinatorial([x, y, z], comb)
 
     S = Module.compose(P, Q, R)
+    assert S.intf == [x, y, z]
+    assert S.closed()
+    assert len(S.atoms) == 3
