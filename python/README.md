@@ -31,7 +31,7 @@ Opening in browser ...
 
 Use `--output` to write somewhere other than `module.html`. The page carries a
 snapshot of the module, so it needs no server and keeps working once the command
-exits; for a live view that tracks the module as it steps, use `zrth.visual.show`
+exits; for a live view that tracks the module as it steps, use `reactor.visual.show`
 from Python instead.
 
 ## Building without `just` and `uv`

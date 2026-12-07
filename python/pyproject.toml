@@ -28,7 +28,7 @@ dependencies = [
 
 [project.scripts]
 # `uv run vis path/to/module.py:module_fun --open`
-vis = "zrth.visual.cli:main"
+vis = "reactor.visual.cli:main"
 
 # [project.optional-dependencies]
 # torch = [
