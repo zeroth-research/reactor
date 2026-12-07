@@ -843,7 +843,7 @@ def cast(e: Expr, sort) -> Any:
     conversion op between the matrix sorts is not yet in the IR."""
     if isinstance(e, EExpr) and sort == e.dtype:
         return e
-    if isinstance(e, EExpr) or isinstance(sort, Event) or sort is Event:
+    if not isinstance(e, _MatrixExpr) or isinstance(sort, Event) or sort is Event:
         raise TypeError(f"cannot cast {e.dtype} to {sort}")
     target = _resolve_sort(sort, e.shape)
     if e.dtype == target:

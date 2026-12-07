@@ -1401,6 +1401,13 @@ class MethodVisitor(ast.NodeVisitor):
         self.written_wires = set()
         self.builder = builder or builder_for()
 
+    def _state_var(self, name: str) -> Var:
+        """The state variable `name`, of which an assignment writes the next wire."""
+        binding = self.wire_pairs[name]
+        if not isinstance(binding, Var):
+            raise TypeError(f"`{name}` is not a state variable, so it cannot be assigned")
+        return binding
+
     @staticmethod
     def _w(val) -> Wire:
         """Extract wire from Term or Wire."""
@@ -1485,7 +1492,7 @@ class MethodVisitor(ast.NodeVisitor):
                 # value to the output wire — replacing any earlier Id term, since
                 # this if-branch supersedes whatever was assigned before it.
                 if var in self.wire_pairs and len(self.scopes) == 0:
-                    output_wire = X(self.wire_pairs[var])
+                    output_wire = X(self._state_var(var))
                     if var in self.written_wires:
                         for i in range(len(self.terms) - 1, -1, -1):
                             t = self.terms[i]
@@ -1505,7 +1512,7 @@ class MethodVisitor(ast.NodeVisitor):
                         and var not in parent_scope
                         and var not in self.written_wires
                 ):
-                    output_wire = X(self.wire_pairs[var])
+                    output_wire = X(self._state_var(var))
                     term = self.builder.id_(if_wire, output_wire=output_wire)
                     self.terms.append(term)
                     self.written_wires.add(var)
@@ -1545,12 +1552,12 @@ class MethodVisitor(ast.NodeVisitor):
 
         elif isinstance(target, ast.Attribute) and target.attr in self.wire_pairs:
             wire_name = target.attr
-            target_dtype = X(self.wire_pairs[wire_name]).dtype
+            target_dtype = X(self._state_var(wire_name)).dtype
             result_val = self._convert_expr(node.value, target_dtype=target_dtype)
             self.temp_vars[wire_name] = result_val
 
             if len(self.scopes) == 0:
-                output_wire = X(self.wire_pairs[wire_name])
+                output_wire = X(self._state_var(wire_name))
                 if wire_name in self.written_wires:
                     # Re-assignment: drop the previous Id term for this output wire
                     for i in range(len(self.terms) - 1, -1, -1):

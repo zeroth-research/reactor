@@ -55,6 +55,14 @@ def _dtype(t) -> Real | Int | Bool | Word | Event | Real0:
     return _wire(t).dtype
 
 
+def _word_dtype(t) -> Word:
+    """The sort of `t`, a word: an operation on the bits of words reads no other."""
+    sort = _dtype(t)
+    if not isinstance(sort, Word):
+        raise TypeError(f"expected a word, got {sort}")
+    return sort
+
+
 def _is_bool(t) -> bool:
     return isinstance(_dtype(t), Bool)
 
@@ -485,10 +493,10 @@ class WordTermBuilder(TermBuilder):
         return self._compare(_ww.Ne, a, b)
 
     def bit_select(self, a, high: int, low: int) -> Term:
-        return self._apply(_ww.Extract(high, low, _dtype(a)), a)
+        return self._apply(_ww.Extract(high, low, _word_dtype(a)), a)
 
     def extend(self, a, extra: int) -> Term:
-        return self._apply(_wu.Extend(extra, _dtype(a)), a)
+        return self._apply(_wu.Extend(extra, _word_dtype(a)), a)
 
     def _const(self, tensor, cod):
         # the tensor does not tell the width of its words: without a codomain, they take

@@ -456,15 +456,17 @@ class _Lowerer:
 
     def _binary_op(self, name: str, left: _Wire, right: _Wire, target=None) -> Wire:
         sort = left.dtype
-        dom = [left.dtype, right.dtype]
         match sort:
             case Bool():
+                dom = _sorts(Bool, left, right)
                 if name == "Xnor":  # x <-> y is x = y
                     return self._emit(_bl.Eq(dom), sort, [left, right], target)
                 return self._emit(getattr(_bl, name)(dom), sort, [left, right], target)
             case Int() if name in ("Add", "Sub", "Mul", "Div", "Mod"):
+                dom = _sorts(Int, left, right)
                 return self._emit(getattr(_ii, name)(dom), sort, [left, right], target)
             case Word():
+                dom = _sorts(Word, left, right)
                 signed = self._is_signed(left) or self._is_signed(right)
                 if name == "Div":
                     op = (_ws.Div if signed else _wu.Div)(dom)
@@ -562,12 +564,11 @@ class _Lowerer:
         raise TypeError(f"no Not on {x.dtype}")
 
     def _ite(self, cond: _Wire, then_w: _Wire, else_w: _Wire, target=None) -> _Wire:
-        dom = [cond.dtype, then_w.dtype, else_w.dtype]
         match then_w.dtype:
             case Bool():
-                op = _bl.Ite(dom)
+                op = _bl.Ite(_sorts(Bool, cond, then_w, else_w))
             case Word():
-                op = _ww.Ite(dom)
+                op = _ww.Ite([*_sorts(Bool, cond), *_sorts(Word, then_w, else_w)])
             case other:
                 raise TypeError(f"no Ite on {other}")
         w = self._emit(op, then_w.dtype, [cond, then_w, else_w], target)
@@ -585,8 +586,9 @@ class _Lowerer:
 
     def _bool_of_word1(self, w: _Wire) -> Wire:
         """`bool(x)` of a word `x`: its lowest bit, `Extract(0, 0, x) = 1`."""
-        s = list(w.dtype.shape)
-        bit = self._emit(_ww.Extract(0, 0, w.dtype), Word(1, s), [w])
+        sort = _word_sort(w.dtype)
+        s = list(sort.shape)
+        bit = self._emit(_ww.Extract(0, 0, sort), Word(1, s), [w])
         one = self._emit(_const_op(1, Word(1, s)), Word(1, s), [])
         return self._emit(_ww.Eq([Word(1, s), Word(1, s)]), Bool(s), [bit, one])
 
@@ -752,7 +754,7 @@ class _Lowerer:
         ):
             bs = tree.children[idx]
             high, low = int(str(bs.children[0])), int(str(bs.children[1]))
-            op = _ww.Extract(high, low, base_w.dtype)
+            op = _ww.Extract(high, low, _word_sort(base_w.dtype))
             w = self._fresh(target, Word(high - low + 1, _SCALAR))
             self.terms.append(Term(op, [w], [base_w]))
             return self._enforce(w, target)
