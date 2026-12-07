@@ -9,9 +9,9 @@ a place to a transition (the place's output, the transition's input): a consumpt
 needs `multiplicity` tokens and takes them, an enabling arc needs them and leaves them, an
 inhibitor arc needs fewer than `multiplicity` and leaves them.
 
-    from zrth import Module as compose
-    from zrth.petri import Arc, Place, Transition
-    from zrth.simulate import simulate
+    from reactor import Module as compose
+    from reactor.petri import Arc, Place, Transition
+    from reactor.simulate import simulate
 
     bth, dth = Arc("production"), Arc("consumption")
     birth, death = Transition(rate=2.0, outputs=[bth]), Transition(rate=1.0, inputs=[dth])
@@ -22,18 +22,21 @@ inhibitor arc needs fewer than `multiplicity` and leaves them.
     trace.series(queue.count)
 
 A transition owns a clock, armed with an exponential delay at its rate and run down against
-the time reference `TIME` (`t=` for another) while it is non-negative; whenever it expires
-the clock is re-armed, and the transition fires if every input arc is enabled (an expiry
-otherwise is a lost attempt; for exponential rates this is the same process as a clock that
-waits). `scale=` lists the factors of the rate: a place stands for its token count, the law
-of mass action (`scale=[s, i]` for an infection at `rate * s * i`), and a `Var(Real([1, 1]))`
-for a control input scaling the rate, driven by a `Simulation` step or a controller module.
-The clock runs that many times faster and stands still while a factor is zero. The clock is
-private, reachable as `transition.clock` to plot a trace. A place owns
-its token count: the tokens of each firing input come in, those of each firing consumption
-go out while there are enough, and it keeps each output arc's `enabled` current in the same
-round the count changes. Two transitions firing in one round and competing for the tokens
-are served in the order of `outputs`, a firing the count cannot serve dropped there.
+the time reference `TIME` (`t=` for another); when it reaches zero the transition fires if
+every input arc is enabled (an expiry otherwise is a lost attempt; for exponential rates this
+is the same process as a clock that waits) and the clock is re-armed. The module arms the
+clock with an arbitrary value, `Havoc`, and the simulator draws it from the exponential
+distribution of `transition.rate`; the expression of the distribution replaces the `Havoc`
+once the theory has one. The clock is private, reachable as `transition.clock` to plot a
+trace. `scale=` will list the factors of the rate: a place stands for its token count, the
+law of mass action (`scale=[s, i]` for an infection at `rate * s * i`), and a
+`Var(Real([1, 1]))` for a control input scaling the rate. It waits for the product of a
+count and a clock speed, the conversion of an integer to a real, and raises until then. A
+place owns its token count: the tokens of each firing input come in, those of each firing
+consumption go out while there are enough, and it keeps each output arc's `enabled` current
+in the same round the count changes. Two transitions firing in one round and competing for
+the tokens are served in the order of `outputs`, a firing the count cannot serve dropped
+there.
 
 A transition reads `enabled` on its input arcs without caring who writes it, so an enabling
 arc with no place behind it is a control: whatever drives its `enabled`, a composed
@@ -48,12 +51,15 @@ and the other as its input place (tokens leave, none come in), glue by `place_fu
 instead: the two places become one, with the arcs of both.
 """
 
-from .zrth import SPN, Var
-from .zrth import Module as _compose
-from .sort import Bool, Clock, Event, Nat, Real
-from .sugar import Module, d, exp, fired, ite
+from .reactor import Var
+from .reactor import Module as _compose
+from .bool import Bool
+from .event import Event
+from .int import Int
+from .real import Real
+from .sugar import Havoc, Module, Zero, d, expr, ite, recv
 
-TIME = Var(Clock())
+TIME = Var(Real([1, 1]))
 """The time reference every clock runs against unless told otherwise: a net's one external."""
 
 KINDS = ("production", "consumption", "enabling", "inhibitor")
@@ -96,67 +102,62 @@ def _arcs(arcs, to_place, what):
     return arcs
 
 
-def _factor(f) -> Var:
-    """The variable a factor of a rate stands for: a place's count, or a real variable."""
-    if isinstance(f, Place):
-        return f.count
-    if isinstance(f, Var) and f.dtype == Real([1, 1]):
-        return f
-    raise TypeError(f"a transition's scale lists places and Var(Real([1, 1])), got {f!r}")
+def _armed():
+    """The value a clock is armed with: arbitrary to the module, an exponential sample of
+    the transition's rate to the simulator."""
+    return expr(Havoc, sort=Real([1, 1]))
 
 
 def _build(cls, blocks, **config):
-    """The module of `blocks` (`init`/`next`/`flow`), as an instance of a subclass of `cls`."""
-    return Module.__new__(type(cls.__name__, (cls,), blocks), theory=SPN, **config)
+    """The module of `blocks` (`init`/`update`/`delay`), as an instance of a subclass of `cls`."""
+    return Module.__new__(type(cls.__name__, (cls,), blocks), **config)
 
 
 class Transition(Module):
     """A stochastic transition: `inputs` are the arcs it takes tokens through, `outputs` the
     arcs it produces through; it fires `arc.fired` on every one of them. `rate` is the
-    rate of its exponential delay, times every factor in `scale`: the token count of a
-    place, or the value of a real variable."""
+    rate of its exponential delay. `scale`, the factors of the rate, is not available yet."""
 
     def __new__(cls, rate, *, t=TIME, inputs=(), outputs=(), scale=(), name=None):
         if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not rate > 0:
             raise TypeError(f"a transition's rate is a positive number, got {rate!r}")
-        if not isinstance(t, Var) or t.dtype != Clock():
-            raise TypeError(f"the time reference is a Var(Clock()), got {t!r}")
+        if not isinstance(t, Var) or t.dtype != Real([1, 1]):
+            raise TypeError(f"the time reference is a Var(Real([1, 1])), got {t!r}")
         inputs = _arcs(inputs, False, "a transition's inputs")
         outputs = _arcs(outputs, True, "a transition's outputs")
         if not inputs and not outputs:
             raise TypeError("a transition needs at least one arc")
         scale = tuple(scale)
-        factors = tuple(dict.fromkeys(_factor(f) for f in scale))
+        if scale:
+            raise NotImplementedError(
+                "a transition's scale waits for the product of a count and a clock speed, "
+                "the conversion of an integer to a real"
+            )
         rate = float(rate)
-        clock = Var(Clock())
+        clock = Var(Real([1, 1]))
         events = [a.fired for a in inputs + outputs]
         k = len(events)
-        m = len(inputs)
 
-        # the variables bind positionally: clk, *events, t, *enabled, *factors
-        def init(self, t, *rest):
-            return exp(rate), *[False] * k
+        # the variables bind positionally: clk, *events, t, *enabled
+        def init(self, t, *enabled):
+            return _armed(), *[Havoc] * k
 
-        def next(self, clk, *rest):
-            events, enabled = rest[:k], rest[k + 1 : k + 1 + m]
-            expired = clk == 0
+        def update(self, clk, *rest):
+            events, enabled = rest[:k], rest[k + 1 :]
+            expired = clk <= 0
             fires = expired
             for e in enabled:
                 fires = fires & e
-            return ite(expired, exp(rate), clk), *[ite(fires, ~ev, ev) for ev in events]
+            return ite(expired, _armed(), clk), *[ev ^ fires for ev in events]
 
-        def flow(self, clk, *rest):
-            by = dict(zip(factors, rest[k + 1 + m :]))
-            speed = -1 * d(rest[k])
-            for f in scale:
-                speed = by[_factor(f)] * speed
-            return ite(clk >= 0, speed, None), *[0] * k
+        def delay(self, clk, *rest):
+            return -1 * d(rest[k]), *[Zero()] * k
 
         self = _build(
             cls,
-            {"init": init, "next": next, "flow": flow},
+            {"init": init, "update": update, "delay": delay},
             ctrl=(clock, *events),
-            extl=(t, *[a.enabled for a in inputs], *factors),
+            extl=(t, *[a.enabled for a in inputs]),
             hide={clock},
         )
         self.rate, self.t, self.name = rate, t, name
@@ -170,7 +171,7 @@ class Transition(Module):
 class Place(Module):
     """A place: `count` is its token count, `inputs` the arcs tokens come in through,
     `outputs` the arcs they leave through, whose `enabled` it writes. `count=` makes it
-    control an existing `Var(Nat())` instead of a new one."""
+    control an existing `Var(Int([1, 1]))` instead of a new one."""
 
     def __new__(cls, initial=0, *, inputs=(), outputs=(), count=None, name=None):
         if isinstance(initial, bool) or not isinstance(initial, int) or initial < 0:
@@ -180,9 +181,9 @@ class Place(Module):
         if not inputs and not outputs:
             raise TypeError("a place needs at least one input or output")
         if count is None:
-            count = Var(Nat())
-        elif not isinstance(count, Var) or count.dtype != Nat():
-            raise TypeError(f"a place's count is a Var(Nat()), got {count!r}")
+            count = Var(Int([1, 1]))
+        elif not isinstance(count, Var) or count.dtype != Int([1, 1]):
+            raise TypeError(f"a place's count is a Var(Int([1, 1])), got {count!r}")
         k = len(outputs)
         moving = [a for a in inputs + outputs if a.to_place or a.consumes]
 
@@ -193,10 +194,10 @@ class Place(Module):
         def init(self, *events):
             return initial, *[(initial < a.multiplicity) == (a.kind == "inhibitor") for a in outputs]
 
-        def next(self, n, *rest):
+        def update(self, n, *rest):
             events = rest[k:]
             for arc, ev in zip(moving, events):
-                f = fired(ev)
+                f = recv(ev)
                 moved = n
                 for _ in range(arc.multiplicity):
                     moved = moved + 1 if arc.to_place else moved - 1
@@ -205,7 +206,7 @@ class Place(Module):
 
         self = _build(
             cls,
-            {"init": init, "next": next},
+            {"init": init, "update": update},
             ctrl=(count, *[a.enabled for a in outputs]),
             extl=tuple(a.fired for a in moving),
         )
