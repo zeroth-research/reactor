@@ -8,7 +8,7 @@ import torch
 import pytest
 
 import reactor
-from reactor import Wire, T, Var, TheoryError
+from reactor import Wire, T, Var
 import reactor as rr
 from reactor.bool import Bool
 from reactor.int import Int
