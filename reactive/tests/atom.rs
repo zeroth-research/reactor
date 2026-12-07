@@ -3,9 +3,10 @@
 
 mod common;
 
+use base::mono::Mono;
 use common::{Atom, Module, Ops, Sort, example_counter, example_peterson1, mk_op};
-use dataflow::diagram::Term;
 use dataflow::diagram::Wire;
+use dataflow::diagram::{Block, Term};
 use reactive::var::{Var, X, d};
 
 #[test]
@@ -369,4 +370,140 @@ fn interface_membership_and_disjointness() {
     assert!(xy.is_disjoint(&z_) & z_.is_disjoint(&xy));
     assert!(empty.is_empty() & empty.is_disjoint(&xy) & xy.is_disjoint(&empty));
     assert!(!empty.contains(&x));
+}
+
+/// Builds a block of the test theory from infallible terms.
+fn block(terms: Vec<Term<Ops, Sort>>) -> Block<Ops, Sort> {
+    Block::try_from_iter(terms.into_iter().map(Ok)).unwrap()
+}
+
+/// `new` takes the interfaces as declared, in declaration order: `r`
+/// steps by the read input `b` and the awaited input `t`. The blocks'
+/// ports line up with the declaration: init `t → r`, update `b ++ t → r`,
+/// delay `b ++ T(t) → T(r)`.
+#[test]
+fn new_keeps_declared_interfaces() {
+    let b = Var::new(Sort("bool"));
+    let t = Var::new(Sort("int"));
+    let r = Var::new(Sort("real"));
+
+    let init = block(vec![term!(mk_op("INIT"), [X(r)], [X(t)]).unwrap()]);
+    let update = block(vec![term!(mk_op("STEP"), [X(r)], [*b, X(t)]).unwrap()]);
+    let delay = block(vec![term!(mk_op("FLOW"), [d(r)], [*b, d(t)]).unwrap()]);
+
+    let atom = Atom::new([b], [t], [r], init, update, delay).unwrap();
+
+    assert_eq!(atom.read().iter().copied().collect::<Vec<_>>(), vec![b]);
+    assert_eq!(atom.wait().iter().copied().collect::<Vec<_>>(), vec![t]);
+    assert_eq!(atom.ctrl().iter().copied().collect::<Vec<_>>(), vec![r]);
+}
+
+/// The declaration order must match the order of the blocks' ports.
+#[test]
+fn new_checks_declaration_order() {
+    let b = Var::new(Sort("bool"));
+    let r = Var::new(Sort("real"));
+
+    // the update reads `b` then `r`: its domain is `bool ⊗ real`
+    let init = || block(vec![term!(mk_op("INIT"), [X(r)]).unwrap()]);
+    let update = || block(vec![term!(mk_op("STEP"), [X(r)], [*b, *r]).unwrap()]);
+    let delay = || block(vec![term!(mk_op("FLOW"), [d(r)], [*b, *r]).unwrap()]);
+
+    assert!(Atom::new([b, r], [], [r], init(), update(), delay()).is_ok());
+    assert!(Atom::new([r, b], [], [r], init(), update(), delay()).is_err());
+}
+
+/// Each block's domain is exactly the declared inputs: an awaited variable
+/// is an input of every block, a read variable of update and delay.
+#[test]
+fn new_rejects_domain_mismatch() {
+    let b = Var::new(Sort("bool"));
+    let t = Var::new(Sort("int"));
+    let r = Var::new(Sort("real"));
+
+    let init = || block(vec![term!(mk_op("INIT"), [X(r)], [X(t)]).unwrap()]);
+    let update = || block(vec![term!(mk_op("STEP"), [X(r)], [*b, X(t)]).unwrap()]);
+    let delay = || block(vec![term!(mk_op("FLOW"), [d(r)], [*b, d(t)]).unwrap()]);
+
+    // init does not read the awaited `t`
+    let bad = block(vec![term!(mk_op("INIT"), [X(r)]).unwrap()]);
+    assert!(Atom::new([b], [t], [r], bad, update(), delay()).is_err());
+
+    // update does not read the read `b`
+    let bad = block(vec![term!(mk_op("STEP"), [X(r)], [X(t)]).unwrap()]);
+    assert!(Atom::new([b], [t], [r], init(), bad, delay()).is_err());
+
+    // delay reads an undeclared input
+    let bad = block(vec![term!(mk_op("FLOW"), [d(r)], [*b, d(t), *r]).unwrap()]);
+    assert!(Atom::new([b], [t], [r], init(), update(), bad).is_err());
+
+    // all declared and read: accepted
+    assert!(Atom::new([b], [t], [r], init(), update(), delay()).is_ok());
+}
+
+/// Each block's codomain is exactly the controlled variables: an
+/// unwritten one, or an extra local output, is rejected.
+#[test]
+fn new_rejects_codomain_mismatch() {
+    let x = Var::new(Sort("real"));
+    let tmp = Wire::new(Sort("real"));
+
+    let init = || block(vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()]);
+    let update = || block(vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()]);
+    let delay = || block(vec![term!(mk_op("ZERO"), [d(x)]).unwrap()]);
+
+    // a controlled variable not written
+    assert!(Atom::new([], [], [x], block(vec![]), update(), delay()).is_err());
+    assert!(Atom::new([], [], [x], init(), block(vec![]), delay()).is_err());
+    assert!(Atom::new([], [], [x], init(), update(), block(vec![])).is_err());
+
+    // a local temporary is an extra output
+    let bad = block(vec![
+        term!(mk_op("CONST(0)"), [tmp]).unwrap(),
+        term!(mk_op("ID"), [X(x)], [tmp]).unwrap(),
+    ]);
+    assert!(Atom::new([], [], [x], init(), bad, delay()).is_err());
+}
+
+/// A variable is not both awaited and controlled; it may be both read and
+/// controlled, the usual case.
+#[test]
+fn new_rejects_awaited_and_controlled() {
+    let x = Var::new(Sort("real"));
+
+    let init = || block(vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()]);
+    let update = || block(vec![term!(mk_op("STEP"), [X(x)], [*x]).unwrap()]);
+    let delay = || block(vec![term!(mk_op("FLOW"), [d(x)], [*x]).unwrap()]);
+
+    // rejected on the interfaces, before the blocks are looked at
+    assert!(Atom::new([], [x], [x], init(), update(), delay()).is_err());
+    assert!(Atom::new([x], [], [x], init(), update(), delay()).is_ok());
+}
+
+/// A controlled variable is declared once: it has a single writer.
+#[test]
+fn new_rejects_duplicate_ctrl() {
+    let x = Var::new(Sort("real"));
+
+    let init = || block(vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()]);
+    let update = || block(vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()]);
+    let delay = || block(vec![term!(mk_op("ZERO"), [d(x)]).unwrap()]);
+
+    assert!(Atom::new([], [], [x, x], init(), update(), delay()).is_err());
+}
+
+/// The tuple type of an interface is the sorts of its variables, in
+/// declaration order.
+#[test]
+fn interface_dtype() {
+    let b = Var::new(Sort("bool"));
+    let r = Var::new(Sort("real"));
+
+    let i: reactive::atom::Interface<_> = [r, b, r].into_iter().collect();
+    let expected: Mono<_> = Mono::from_iter([Sort("real"), Sort("bool"), Sort("real")]);
+    assert_eq!(i.dtype(), expected);
+    assert_eq!(
+        reactive::atom::Interface::<Sort>::empty().dtype(),
+        Mono::from_iter([])
+    );
 }

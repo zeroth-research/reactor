@@ -7,6 +7,8 @@ use std::fmt;
 use theory::{Combinatorial, Differential, Sequential};
 
 use crate::var::Var;
+use base::differentiable::{Differentiable, T};
+use base::mono::{Boundary, Mono};
 use std::fmt::Debug;
 
 //============================================================
@@ -56,6 +58,14 @@ impl<S> Interface<S> {
     /// it belongs to the interface.
     pub fn var(&self, wire: &Wire<S>) -> Option<&Var<S>> {
         self.vars.iter().find(|v| v.wires().contains(&wire))
+    }
+
+    /// The sorts of the variables, in declaration order, as a tuple type.
+    pub fn dtype(&self) -> Mono<S>
+    where
+        S: Clone,
+    {
+        self.vars.iter().map(|v| v.dtype().clone()).collect()
     }
 
     /// Returns true if no variable belongs to both interfaces, in
@@ -493,6 +503,92 @@ where
     F: Differential<S>,
     S: Clone + Debug + Eq,
 {
+    /// Constructs an atom from **declared** interfaces and blocks.
+    ///
+    /// Unlike the other public constructors, nothing is inferred: the read,
+    /// awaited, and controlled variables are taken as given, in declaration
+    /// order, and the blocks are checked against them through their
+    /// boundaries only, port by port:
+    ///
+    /// ```text
+    ///     init   : wait             -> ctrl
+    ///     update : read ++ wait     -> ctrl
+    ///     delay  : read ++ T(wait)  -> T(ctrl)
+    /// ```
+    ///
+    /// where each variable stands for its sort and `T` for the tangent sort.
+    ///
+    /// # Parameters
+    /// - `read`: The read variables, the first inputs of `update` and `delay`.
+    /// - `wait`: The awaited variables, the inputs of `init` and the last
+    ///   inputs of `update` and `delay`.
+    /// - `ctrl`: The controlled variables, the outputs of every block.
+    /// - `init`, `update`, `delay`: The blocks of the atom.
+    ///
+    /// # Returns
+    /// A `Result` containing the constructed atom if successful, or an error
+    /// string if a controlled variable is declared twice, if a variable is
+    /// both awaited and controlled, or if the domain or codomain of a block
+    /// does not match the interfaces.
+    ///
+    /// # See Also
+    /// - [`Atom::sequential`], [`Atom::hybrid`] and the other public
+    ///   constructors, which infer the interfaces from the blocks.
+    pub fn new<R, W, C>(
+        read: R,
+        wait: W,
+        ctrl: C,
+        init: Block<I, S>,
+        update: Block<J, S>,
+        delay: Block<F, S>,
+    ) -> Result<Self, String>
+    where
+        R: IntoIterator<Item = Var<S>>,
+        W: IntoIterator<Item = Var<S>>,
+        C: IntoIterator<Item = Var<S>>,
+        S: Differentiable<Tangent = S>,
+    {
+        let read: Interface<S> = read.into_iter().collect();
+        let wait: Interface<S> = wait.into_iter().collect();
+        let ctrl: Interface<S> = ctrl.into_iter().collect();
+
+        for (n, var) in ctrl.iter().enumerate() {
+            if ctrl.iter().take(n).any(|v| v == var) {
+                return Err(format!("Controlled variable {:?} is declared twice", var));
+            }
+            if wait.contains(var) {
+                return Err(format!("Variable {:?} is both awaited and controlled", var));
+            }
+        }
+
+        //================================================================================
+        // Check the boundaries of the blocks, port by port in declaration order:
+        //   init   : wait            -> ctrl
+        //   update : read * wait     -> ctrl
+        //   delay  : read * T(wait)  -> T(ctrl)
+        //================================================================================
+        if init.dom() != wait.dtype() {
+            return Err("Init domain mismatch".to_string());
+        }
+        if init.cod() != ctrl.dtype() {
+            return Err("Init codomain mismatch".to_string());
+        }
+        if update.dom() != read.dtype() * wait.dtype() {
+            return Err("Update domain mismatch".to_string());
+        }
+        if update.cod() != ctrl.dtype() {
+            return Err("Update codomain mismatch".to_string());
+        }
+        if delay.dom() != read.dtype() * wait.dtype().map(T) {
+            return Err("Delay domain mismatch".to_string());
+        }
+        if delay.cod() != ctrl.dtype().map(T) {
+            return Err("Delay codomain mismatch".to_string());
+        }
+
+        Ok(Self::new_unchecked(ctrl, wait, read, init, update, delay))
+    }
+
     /// Constructs a **sequential atom**: behaviour that evolves over discrete
     /// time steps.
     ///
