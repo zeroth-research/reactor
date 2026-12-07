@@ -20,6 +20,7 @@
 \newcommand{\Dom}{\mathbb{D}}
 \newcommand{\mset}[1]{\{\!\{#1\}\!\}}
 \newcommand{\cvec}{\overline{c}}
+\newcommand{\ovec}{\overline{o}}
 \newcommand{\bfm}{\mathbf{m}}
 \newcommand{\bfNabla}{\boldsymbol{\nabla}}
 \newcommand{\tickto}[1]{\xrightarrow{\mathit{tick}(#1)}}
@@ -1081,6 +1082,155 @@ fixed, rather than reachability of a specific marking.
 \end{remark}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{\DCPN{nd}}\label{sec:dcpnnd}
+
+The Petrinaut examples draw colours from probability distributions, for
+example, from a Gaussian. \DCPN{0} cannot express this, since its firing is
+deterministic. In this section, we extend \DCPN{0} with nondeterministic
+firing: instead of an affine function, a formula of linear arithmetic relates
+the colours of the consumed tokens to the colours of the produced tokens.
+Everything else is as in \DCPN{0}. Strictly speaking, this fragment does not
+formally fit into DCPNs. It is an abstraction that replaces probabilities with
+non-determinism: While it should be fine to use it for safety properties,
+it would not allow us evaluate quantitative properties.
+
+\begin{definition}[\DCPN{nd}]\label{def:dcpnnd}
+  A \emph{\DCPN{nd}} is a tuple as in Definition~\ref{def:dcpn0}, except for
+  the firing measures:
+  \begin{enumerate}
+    \item[10.] $\mathcal{F}$: For every transition~$T$ with $m$ input arcs and
+      $n$ output arcs, let $\psi_T(\cvec, \ovec)$ be a quantifier-free
+      formula over $\cvec \in \Dom^{km}$ and $\ovec \in \Dom^{kn}$, of LIA if
+      $\Dom = \NatZero$ and of LRA if $\Dom = \Real$. Here,
+      $\cvec = (c_1, \dots, c_m)$ and $\ovec = (o_1, \dots, o_n)$ consist of
+      colours $c_i, o_j \in \Dom^k$: $c_i$ is the colour of the token consumed
+      along~$A_i$, and $o_j$ is the colour of the token produced
+      along~$A'_j$. We call $\psi_T$ the \emph{firing relation} of~$T$. It
+      must be \emph{total}: for every $\cvec$ that enables~$T$, that is,
+      every $\cvec$ if $T \in \mathcal{T}_I$, and every $\cvec$ with
+      $\mathcal{G}_T(\cvec) = \mathit{True}$ if $T \in \mathcal{T}_G$, there
+      is $\ovec \in \Dom^{kn}$ with $\psi_T(\cvec, \ovec)$. We read
+      $\mathcal{F}_T$ nondeterministically: $T$ produces a token along each of
+      its output arcs, and the colours~$\ovec$ of the produced tokens are any
+      colours with $\psi_T(\cvec, \ovec)$.
+  \end{enumerate}
+\end{definition}
+
+A \DCPN{0} is the special case
+$\psi_T(\cvec, \ovec) \equiv \ovec = M_T \cvec + b_T$. Hence, the
+undecidability results of Section~\ref{sec:undecidability} carry over to
+\DCPN{nd}.
+
+The semantics is as in \DCPN{0}, except that condition~3 of
+Definition~\ref{def:firing} becomes: $\bfm' = \bfm - \mathit{in}_T(\cvec)$ and
+$\bfNabla' = \bfNabla + \mset{(P(A'_1), o_1), \dots, (P(A'_n), o_n)}$ for some
+$\ovec = (o_1, \dots, o_n) \in \Dom^{kn}$ with $\psi_T(\cvec, \ovec)$.
+
+\begin{remark}[Nondeterminism in DCPNs]\label{rem:nondet}
+  DCPNs~\cite{EverdijBlom2005} have no nondeterminism. The firing
+  measure~$\mathcal{F}_T(\cvec)$ is a probability measure, the delays are
+  random, and rules R2 and~R4 resolve conflicts randomly. Hence, a DCPN
+  defines a stochastic process, a piecewise deterministic Markov process.
+  A \DCPN{nd} abstracts from the probabilities: its firing relation says
+  which colours can be produced, but not how likely they are. If a firing
+  measure $\mathcal{F}_T(\cvec)$ assigns probability~1 to the
+  colours~$\ovec$ with $\psi_T(\cvec, \ovec)$, for every~$\cvec$, then every
+  firing of~$T$ in the DCPN is a firing of~$T$ in the \DCPN{nd}.
+\end{remark}
+
+\subsection{Example: truing wheels}\label{sec:wheels}
+
+In the Petrinaut example ``Wheel Truing''~\cite{Petrinaut}, a batch of wheels
+goes over a truing stand until each wheel is within tolerance or has had its
+last pass. A pass draws the new runout of a wheel from a Gaussian around a
+fraction of the old runout, with a standard deviation proportional to the old
+runout. We replace the Gaussian with a nondeterministic choice from an
+interval.
+
+We fix $\Dom = \Real$ and $k = 2$, and write $(r, p)$ for the colour of a
+wheel: its runout and the number of passes it has had. We write $(r', p')$
+for the colour of a produced token. The places are $\mathit{Laced}$,
+$\mathit{Measured}$, $\mathit{Accepted}$, and $\mathit{Rejected}$, and
+$\mathcal{V}_P = 0$ for every place. The rational constants are the tolerance
+$\tau = 0.5$, the maximal number of passes $N = 4$, the correction
+$\gamma = 0.45$, the spread $\sigma = 0.25$, and the width $\kappa \ge 0$ of
+the interval in standard deviations. Let $\ell = 1 - \gamma - \kappa \sigma$
+and $u = 1 - \gamma + \kappa \sigma$. All transitions are guard transitions
+with one input arc and one output arc:
+\begin{itemize}
+  \item $\mathit{TruingPass}$ from $\mathit{Laced}$ to $\mathit{Measured}$,
+    with the guard $r \ge 0$ and the firing relation
+    $p' = p + 1 \wedge r' \ge 0.05 \wedge r' \ge \ell r
+      \wedge r' \le u r$;
+  \item $\mathit{Accept}$ from $\mathit{Measured}$ to $\mathit{Accepted}$,
+    with the guard $r \le \tau$;
+  \item $\mathit{Retrue}$ from $\mathit{Measured}$ to $\mathit{Laced}$, with
+    the guard $r > \tau \wedge p < N$;
+  \item $\mathit{Reject}$ from $\mathit{Measured}$ to $\mathit{Rejected}$,
+    with the guard $r > \tau \wedge p \ge N$.
+\end{itemize}
+The last three transitions copy the colour, that is, their firing relation is
+$r' = r \wedge p' = p$. Initially, $\mathit{Laced}$ holds $W$ tokens of the
+colour $(3, 0)$. Figure~\ref{fig:wheels} shows the net.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[
+      >={Stealth[length=2mm]},
+      every place/.style={draw, thick, minimum size=9mm, font=\small},
+      every transition/.style={draw, thick, fill=black!15,
+        minimum width=3mm, minimum height=8mm},
+      every label/.style={font=\small, align=center},
+      arc/.style={->, thick},
+      ins/.style={font=\footnotesize}]
+    \node[place, label=above:$\mathit{Laced}$] (L) at (0, 0) {$W$};
+    \node[transition,
+      label=above:{$\mathit{TruingPass}$\\$[r \ge 0]$}] (TP) at (2.8, 0) {};
+    \node[place, label=above:$\mathit{Measured}$] (M) at (5.6, 0) {};
+    \node[transition,
+      label=above:{$\mathit{Accept}$\\$[r \le \tau]$}] (A) at (8.4, 1.3) {};
+    \node[place, label=above:$\mathit{Accepted}$] (Acc) at (11.2, 1.3) {};
+    \node[transition,
+      label=below:{$\mathit{Reject}$\\$[r > \tau \wedge p \ge N]$}] (Rj)
+      at (8.4, -1.3) {};
+    \node[place, label=below:$\mathit{Rejected}$] (Rej) at (11.2, -1.3) {};
+    \node[transition,
+      label=below:{$\mathit{Retrue}$\\$[r > \tau \wedge p < N]$}] (Rt)
+      at (2.8, -2.2) {};
+    \draw[arc] (L) -- node[ins, above] {$(r, p)$} (TP);
+    \draw[arc] (TP) -- node[ins, above] {$(r', p')$} (M);
+    \draw[arc] (M) -- node[ins, pos=0.65, above left] {$(r, p)$} (A);
+    \draw[arc] (A) -- node[ins, above] {$(r, p)$} (Acc);
+    \draw[arc] (M) -- node[ins, pos=0.65, below left] {$(r, p)$} (Rj);
+    \draw[arc] (Rj) -- node[ins, below] {$(r, p)$} (Rej);
+    \draw[arc] (M) |- node[ins, pos=0.75, above] {$(r, p)$} (Rt);
+    \draw[arc] (Rt) -| node[ins, pos=0.25, above] {$(r, p)$} (L);
+  \end{tikzpicture}
+  \caption{The wheel-truing net. Guards are in brackets, and the arcs carry
+    the colours of the consumed and produced tokens. Initially,
+    $\mathit{Laced}$ holds $W$ tokens of the colour $(3, 0)$.
+    $\mathit{TruingPass}$ produces the colour $(r', p')$ with $p' = p + 1$
+    and $\max(0.05, \ell r) \le r' \le \max(0.05, u r)$. The other
+    transitions copy the colour.}
+  \label{fig:wheels}
+\end{figure}
+
+The firing relation of $\mathit{TruingPass}$ chooses $r'$ from the interval
+\[
+  [\max(0.05, \ell r), \max(0.05, u r)].
+\]
+This is exactly the set of values of
+Petrinaut's $\max(0.05, X)$ when the Gaussian~$X$, with mean $(1 - \gamma) r$
+and standard deviation $\sigma r$, is truncated to $\kappa$ standard
+deviations. For a finite~$\kappa$, the net is not an over-approximation of
+the Petrinaut model, whose Gaussian has unbounded support: it ignores the
+passes that land further than $\kappa$ standard deviations from the mean.
+
+Every pass increments~$p$, and $\mathit{Retrue}$ requires $p < N$. Hence,
+every wheel ends in $\mathit{Accepted}$ or $\mathit{Rejected}$ within $2N$
+rounds, since a pass and the decision after it take two consecutive rounds.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{\DCPN{1}}
 
 In this section, we extend \DCPN{0} with a \emph{delay clock} that is carried
@@ -1132,11 +1282,13 @@ the first component~$c_1$ the \emph{delay clock}.
       \item if $\Dom = \NatZero$, then $\rho_{T, j} = \mathrm{Geom}(p)$ on
         $\{1, 2, \dots\}$ for some $0 < p \le 1$.
     \end{itemize}
-    Then $\mathcal{F}_T(\cvec)$ is the distribution of $(\mathbf{1}, a)$,
-    where $a = (a^1, \dots, a^n) \in \Dom^{kn}$ is defined as follows. For
-    every $j \in \mathcal{R}_T$, the delay clock $a^j_1$ is sampled
-    from~$\rho_{T, j}$, independently of all other samples. All other
-    components of~$a$ are the corresponding components of~$\pi_T(\cvec)$.
+    Then $\mathcal{F}_T(\cvec)$ is the distribution of
+    $(\mathbf{1}, \ovec)$, where the output colours
+    $\ovec = (o_1, \dots, o_n) \in \Dom^{kn}$ are defined as follows. For
+    every $j \in \mathcal{R}_T$, the delay clock $o_{j, 1}$ of~$o_j$ is
+    sampled from~$\rho_{T, j}$, independently of all other samples. All
+    other components of~$\ovec$ are the corresponding components
+    of~$\pi_T(\cvec)$.
     Hence, a transition still produces a token along each of its output arcs,
     and only the reset delay clocks are random. If
     $\mathcal{R}_T = \emptyset$, then $\mathcal{F}_T$ is the Dirac measure of
@@ -1158,9 +1310,9 @@ change the produced tokens and the clock ticks.
 We take the nondeterministic reading of the firing measures, as we did for the
 rules R2 and~R4: a firing may produce any colours in the support of the firing
 measure. For a binding~$\cvec$ of a transition~$T$, let $\mathit{Out}_T(\cvec)$
-be the set of multisets $\mset{(P(A'_1), a^1), \dots, (P(A'_n), a^n)}$ such
-that $(\mathbf{1}, a)$ is in the support of~$\mathcal{F}_T(\cvec)$. That is,
-every reset delay clock takes an arbitrary value in $\Real_{> 0}$ if
+be the set of multisets $\mset{(P(A'_1), o_1), \dots, (P(A'_n), o_n)}$ such
+that $(\mathbf{1}, \ovec)$ is in the support of~$\mathcal{F}_T(\cvec)$. That
+is, every reset delay clock takes an arbitrary value in $\Real_{> 0}$ if
 $\Dom = \Real$, and in $\{1, 2, \dots\}$ if $\Dom = \NatZero$. Then, in
 Definition~\ref{def:firing}, we replace
 $\bfNabla' = \bfNabla + \mathit{out}_T(\cvec)$ with
@@ -1460,11 +1612,13 @@ the components $c_1, \dots, c_d$ the \emph{delay clocks}.
     is definable by a quantifier-free formula of LIA if $\Dom = \NatZero$,
     and of LRA if $\Dom = \Real$, such that $\rho_{T, j, l}(S_{T, j, l}) = 1$.
     We call $S_{T, j, l}$ the \emph{support} of the noise. Then
-    $\mathcal{F}_T(\cvec)$ is the distribution of $(\mathbf{1}, a)$, where
-    $a^j_l = \pi^j_l(\cvec) + x_{j, l}$ for $(j, l) \in \mathcal{R}_T$, with
-    every $x_{j, l}$ sampled from~$\rho_{T, j, l}$ independently of all
-    other samples, and $a^j_l = \pi^j_l(\cvec)$ for
-    $(j, l) \notin \mathcal{R}_T$. We require $a \in \Dom^{kn}$ for all
+    $\mathcal{F}_T(\cvec)$ is the distribution of $(\mathbf{1}, \ovec)$, where
+    $\ovec = (o_1, \dots, o_n)$ consists of the output colours
+    $o_j \in \Dom^k$, and the $l$-th component $o_{j, l}$ of~$o_j$ is
+    $o_{j, l} = \pi^j_l(\cvec) + x_{j, l}$ for $(j, l) \in \mathcal{R}_T$,
+    with every $x_{j, l}$ sampled from~$\rho_{T, j, l}$ independently of all
+    other samples, and $o_{j, l} = \pi^j_l(\cvec)$ for
+    $(j, l) \notin \mathcal{R}_T$. We require $\ovec \in \Dom^{kn}$ for all
     values of the noise in the supports.
 \end{enumerate}
 
@@ -1513,11 +1667,11 @@ $T \in \mathcal{T}_G$ and $\mathcal{G}_T(\cvec) = \mathit{True}$.
 For a binding~$\cvec$ of~$T$, let $\mathit{Out}_T(\cvec)$ be the set of
 multisets
 \[
-  \mset{(P(A'_1), a^1), \dots, (P(A'_n), a^n)},
+  \mset{(P(A'_1), o_1), \dots, (P(A'_n), o_n)},
 \]
 where
-$a^j_l = \pi^j_l(\cvec) + x_{j, l}$ for some $x_{j, l} \in S_{T, j, l}$ if
-$(j, l) \in \mathcal{R}_T$, and $a^j_l = \pi^j_l(\cvec)$ otherwise. As in
+$o_{j, l} = \pi^j_l(\cvec) + x_{j, l}$ for some $x_{j, l} \in S_{T, j, l}$ if
+$(j, l) \in \mathcal{R}_T$, and $o_{j, l} = \pi^j_l(\cvec)$ otherwise. As in
 \DCPN{1}, this is the nondeterministic reading of the firing measures. We
 replace the conditions of Definition~\ref{def:firing} with:
 \begin{enumerate}
