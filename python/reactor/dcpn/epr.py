@@ -235,10 +235,6 @@ class EPRVocabulary:
             for funcs in self._color_functions_array[place]
         )
 
-    def extl_tuple(self, place: "Place") -> tuple[Z3ConstArray, ...]:
-        """Return the Z3 constants of ``place``'s external inputs, in constructor order."""
-        return tuple(self.extl[var] for var in place.extl)
-
 
 @dataclass(frozen=True)
 class _Signature:
@@ -337,7 +333,7 @@ def _placeholders(
 
 def _input_colors(
     vocab: EPRVocabulary, input_places: "Sequence[Place]", z3_tokens: Sequence[z3.ExprRef],
-) -> tuple[tuple[ColorRecord, ...], Env]:
+) -> "tuple[tuple[ColorRecord, ...], Env]":
     """Prepare the arguments for calling ``guard`` or ``produce`` on a binding.
 
     For example, for ``input_places = (Work, Work)`` and ``z3_binding = (a, b)``,
@@ -465,7 +461,7 @@ def update_terms(vocab: EPRVocabulary, place: "Place", token: z3.ExprRef) -> Z3T
     # evaluate `update` over placeholder reactor `Expr`s
     placeholders, env = _placeholders(place, z3_colors)
     external = tuple(expr(var, theory=LIA) for var in place.extl)
-    env.update(zip(place.extl, vocab.extl_tuple(place)))
+    env.update((var, vocab.extl[var]) for var in place.extl)
     with collecting() as terms:
         results = _update(place, placeholders, external)
     # then translate the updated colours into Z3 terms
