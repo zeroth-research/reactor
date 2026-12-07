@@ -18,7 +18,9 @@ module is built in the constructor:
 
 The methods receive the variables **unpacked, as positional parameters**: ``init`` takes
 the ``extl`` variables, ``update`` and ``delay`` take ``ctrl`` followed by ``extl`` (all
-of them — arities are checked). A parameter reads as the variable's latched value;
+of them — arities are checked). A method written with ``*args`` takes however many there
+are, for a module whose variables are a list; it then owns the binding, and only the
+number of returned values is checked. A parameter reads as the variable's latched value;
 ``X(v)`` is its next and ``d(v)`` its derivative expression. Each method returns a tuple
 aligned with ``ctrl`` (a single value for a single variable): entry *i* drives
 ``ctrl[i]``'s next wire (``init`` / ``update``) or its derivative wire (``delay``).
@@ -77,21 +79,29 @@ def _as_tuple(r) -> tuple:
     return (r,)
 
 
-def _build_init_block(cls, ctrl, extl) -> list:
-    fn = getattr(cls, "init", None)
+def _call(cls, name, ctrl, variables):
+    """Run the method `name` of `cls` on one `Expr` per variable, bound positionally, and
+    return its values, aligned with `ctrl`; `None` when the method is not defined."""
+    fn = getattr(cls, name, None)
     if fn is None:
         return None
-    nparams = len(inspect.signature(fn).parameters)
+    params = list(inspect.signature(fn).parameters.values())
+    variadic = any(p.kind is p.VAR_POSITIONAL for p in params)
+    args = tuple(expr(v) for v in variables)
+    fixed = len(params) - 1 - variadic
+    if fixed > len(args) or (not variadic and fixed != len(args)):
+        raise ValueError(f"{name} expects {len(args)} params, got {fixed}")
+    vals = _as_tuple(fn(None, *args))
+    if len(vals) != len(ctrl):
+        raise ValueError(f"{name} expects {len(ctrl)} return values, got {len(vals)}")
+    return vals
 
-    # we assume all arguments are taken , otherwise it's too ambiguous
-    args = tuple(expr(v) for v in extl)
-    if nparams != len(args) + 1:
-        raise ValueError(f"init expects len(extl) == {len(args)} params, got {nparams - 1}")
 
+def _build_init_block(cls, ctrl, extl) -> list:
     with collecting() as terms:
-        vals = _as_tuple(fn(None, *args))
-        if len(vals) != len(ctrl):
-            raise ValueError(f"init expects {len(ctrl)} return values, got {len(vals)}")
+        vals = _call(cls, "init", ctrl, extl)
+        if vals is None:
+            return None
         for var, val in zip(ctrl, vals):
             e = val if isinstance(val, Expr) else expr(val, sort=var.dtype)
             terms.append(_Term(Skip(var.dtype), [_rr.X(var)], [e.wire]))
@@ -99,20 +109,10 @@ def _build_init_block(cls, ctrl, extl) -> list:
 
 
 def _build_update_block(cls, ctrl, extl) -> list:
-    fn = getattr(cls, "update", None)
-    if fn is None:
-        return None
-    nparams = len(inspect.signature(fn).parameters)
-
-    # we assume all arguments are taken, otherwise it's too ambiguous
-    args = tuple(expr(v) for v in ctrl + extl)
-    if nparams != len(args) + 1:
-        raise ValueError(f"update expects len(ctrl + extl) == {len(args)} params, got {nparams - 1}")
-
     with collecting() as terms:
-        vals = _as_tuple(fn(None, *args))
-        if len(vals) != len(ctrl):
-            raise ValueError(f"update expects {len(ctrl)} return values, got {len(vals)}")
+        vals = _call(cls, "update", ctrl, ctrl + extl)
+        if vals is None:
+            return None
         for var, val in zip(ctrl, vals):
             e = val if isinstance(val, Expr) else expr(val, sort=var.dtype)
             terms.append(_Term(Skip(var.dtype), [_rr.X(var)], [e.wire]))
@@ -120,20 +120,10 @@ def _build_update_block(cls, ctrl, extl) -> list:
 
 
 def _build_delay_block(cls, ctrl, extl) -> list:
-    fn = getattr(cls, "delay", None)
-    if fn is None:
-        return None
-    nparams = len(inspect.signature(fn).parameters)
-
-    # we assume all arguments are taken, otherwise it's too ambiguous
-    args = tuple(expr(v) for v in ctrl + extl)
-    if nparams != len(args) + 1:
-        raise ValueError(f"delay expects len(ctrl + extl) == {len(args)} params, got {nparams - 1}")
-
     with collecting() as terms:
-        vals = _as_tuple(fn(None, *args))
-        if len(vals) != len(ctrl):
-            raise ValueError(f"delay expects {len(ctrl)} return values, got {len(vals)}")
+        vals = _call(cls, "delay", ctrl, ctrl + extl)
+        if vals is None:
+            return None
         for var, val in zip(ctrl, vals):
             e = val if isinstance(val, Expr) else expr(val, sort=T(var.dtype))
             terms.append(_Term(Skip(T(var.dtype)), [_rr.d(var)], [e.wire]))
