@@ -990,7 +990,8 @@ class AbstractInterpreter:
             if not v.is_const():
                 all_const = False
 
-        py_type = {ast.List: list, ast.Tuple: tuple, ast.Set: set}[type(expr)]
+        py_types = {ast.List: list, ast.Tuple: tuple, ast.Set: set}
+        py_type = py_types[type(expr)]
         if all_const:
             return AbstractValue.const(py_type(e.value for e in elts)), s
         return AbstractValue.typed(py_type), s

@@ -198,6 +198,11 @@ class Expr:
         """Optional label for display/debugging only — it has no logical meaning."""
         return self._tag
 
+    @property
+    def shape(self) -> list:
+        """The ``[rows, cols]`` matrix shape of my sort (always 2-D)."""
+        return self.dtype.shape
+
     # --- coercion (raw literal -> Expr of my sort; never converts an Expr) ---
     def _coerce(self, o) -> "Expr":
         """The other operand `o` of an operation of mine: an Expr as is, a raw literal as
@@ -264,11 +269,6 @@ class Expr:
 class AExpr(Expr):
     """The arithmetic shared by integers and reals: the product, by a variable or by a
     constant, and the operations with the operands reversed."""
-
-    @property
-    def shape(self) -> list:
-        """The ``[rows, cols]`` matrix shape of my sort (always 2-D)."""
-        return self.dtype.shape
 
     def __mul__(self, o):
         self_is_constant = self._value is not None
@@ -446,11 +446,6 @@ class RExpr(AExpr):
 
 
 class BExpr(Expr):
-    @property
-    def shape(self) -> list:
-        """The ``[rows, cols]`` matrix shape of my sort (always 2-D)."""
-        return self.dtype.shape
-
     def __eq__(self, o):
         o = self._coerce(o)
         return self._binary(_bl.Eq([self.dtype, o.dtype]), o)
@@ -503,11 +498,6 @@ class BExpr(Expr):
 class WExpr(Expr):
     """The operations shared by signed and unsigned words: arithmetic modulo 2^width,
     equality and the bitwise operations, which do not depend on the sign."""
-
-    @property
-    def shape(self) -> list:
-        """The ``[rows, cols]`` matrix shape of my sort (always 2-D)."""
-        return self.dtype.shape
 
     @property
     def width(self) -> int:
@@ -734,7 +724,7 @@ def _term_from_torch(value, sort):
         op = _rl.Num(value, cod)
     elif family is Int and integer:
         op = _ii.Num(value, cod)
-    elif family is Word and integer:
+    elif isinstance(cod, Word) and integer:
         op = _ww.Num(value, cod)
     else:
         raise TypeError(f"expr() unsupported literal type {value.dtype} / {sort}")
@@ -886,12 +876,14 @@ def ite(cond: "BExpr", iftrue, iffalse) -> Expr:
             raise TypeError(
                 "ite(): an event is not chosen between: shift it by the condition, e ^ c"
             )
-        case _:
+        case AExpr() | BExpr() | WExpr():
             raise TypeError(
                 f"ite(): the condition must be of the shape {a.shape} of the branches, "
                 f"choosing pointwise, or a scalar, [1, 1], choosing the whole matrix; "
                 f"got {cond.shape}"
             )
+        case _:
+            raise TypeError(f"ite(): values of {a.dtype} are not chosen between")
     op = choice([cond.dtype, a.dtype, b.dtype])
     _emit(term := Term(op, [Wire(s) for s in op.cod], [cond.wire, a.wire, b.wire]))
     return _wrap(term.write[0], signed=isinstance(a, SExpr))
