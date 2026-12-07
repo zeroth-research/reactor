@@ -12,9 +12,7 @@ from gymnasium import spaces
 
 from reactor.gym import Env
 from reactor import TheoryError
-from reactor.bool import Bool
 from reactor.real import Real
-from reactor.int import Int
 from reactor import Havoc
 
 
@@ -44,11 +42,11 @@ class _MinEnv(gym.Env):
 
 class _AugAssign(_MinEnv):
     def __init__(self):
-        super().__init__();
+        super().__init__()
         self.x = 0.0
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 0.0
         return self.x, 0.0, False, False
 
@@ -59,19 +57,19 @@ class _AugAssign(_MinEnv):
 
 
 def test_augmented_assignment():
-    e = _wrap(_AugAssign(), interpret=True);
-    e.reset();
+    e = _wrap(_AugAssign(), interpret=True)
+    e.reset()
     e.step(0)
     assert e.x == 3.0  # (0 + 1.5) * 2
 
 
 class _IfNoElse(_MinEnv):
     def __init__(self):
-        super().__init__();
+        super().__init__()
         self.x = 0.0
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 0.0
         return self.x, 0.0, False, False
 
@@ -83,7 +81,7 @@ class _IfNoElse(_MinEnv):
 
 
 def test_if_without_else():
-    e = _wrap(_IfNoElse(), interpret=True);
+    e = _wrap(_IfNoElse(), interpret=True)
     e.reset()
     for _ in range(3):
         e.step(0)
@@ -92,11 +90,11 @@ def test_if_without_else():
 
 class _IfElse(_MinEnv):
     def __init__(self):
-        super().__init__();
+        super().__init__()
         self.x = 0.0
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 0.0
         return self.x, 0.0, False, False
 
@@ -110,23 +108,23 @@ class _IfElse(_MinEnv):
 
 
 def test_if_else():
-    e = _wrap(_IfElse(), interpret=True);
+    e = _wrap(_IfElse(), interpret=True)
     e.reset()
-    e.step(0);
+    e.step(0)
     assert e.x == 100.0  # 1 > 5 False → else
-    e.step(0);
+    e.step(0)
     assert e.x == 0.0  # 101 > 5 True → if
-    e.step(0);
+    e.step(0)
     assert e.x == 100.0  # 1 > 5 False → else
 
 
 class _IfElif(_MinEnv):
     def __init__(self):
-        super().__init__();
+        super().__init__()
         self.x = 0.0
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 0.0
         return self.x, 0.0, False, False
 
@@ -142,23 +140,23 @@ class _IfElif(_MinEnv):
 
 
 def test_if_elif_else():
-    e = _wrap(_IfElif(), interpret=True);
+    e = _wrap(_IfElif(), interpret=True)
     e.reset()
-    e.step(0);
+    e.step(0)
     assert e.x == 0.5  # 0+1=1 → if-branch
-    e.step(0);
+    e.step(0)
     assert e.x == 1.5  # 0.5+1=1.5 → elif-branch
-    e.step(0);
+    e.step(0)
     assert e.x == 2.5  # 1.5+1=2.5 → else-branch
 
 
 class _NestedIf(_MinEnv):
     def __init__(self):
-        super().__init__();
+        super().__init__()
         self.x = 0.0
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 0.0
         return self.x, 0.0, False, False
 
@@ -171,13 +169,13 @@ class _NestedIf(_MinEnv):
 
 
 def test_nested_if():
-    e = _wrap(_NestedIf(), interpret=True);
+    e = _wrap(_NestedIf(), interpret=True)
     e.reset()
-    e.step(0);
+    e.step(0)
     assert e.x == 1.0  # 1>1.5 False → unchanged
-    e.step(0);
+    e.step(0)
     assert e.x == 2.0  # 2>1.5 True, 2>2.5 False → unchanged
-    e.step(0);
+    e.step(0)
     assert e.x == 0.0  # 3>1.5 True, 3>2.5 True → reset
 
 
@@ -185,11 +183,11 @@ class _BoolChainTernary(_MinEnv):
     """One expression covering boolean ops, a chained comparison, and a ternary."""
 
     def __init__(self):
-        super().__init__();
+        super().__init__()
         self.x = 0.0
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 0.0
         return self.x, 0.0, False, False
 
@@ -201,12 +199,12 @@ class _BoolChainTernary(_MinEnv):
 
 
 def test_bool_chained_ternary():
-    e = _wrap(_BoolChainTernary(), interpret=True);
+    e = _wrap(_BoolChainTernary(), interpret=True)
     e.reset()
     for _ in range(4):
         e.step(0)
     assert e.x == 4.0  # 0 < 4 < 10 and not(4==5) → 4
-    e.step(0);
+    e.step(0)
     assert e.x == -1.0  # next_x=5; not(5==5) is False → ternary else
 
 
@@ -215,14 +213,14 @@ class _InlineMethod(_MinEnv):
     its return expression. The callee uses self.* (parameter binding isn't supported)."""
 
     def __init__(self):
-        super().__init__();
+        super().__init__()
         self.x = 0.0
 
     def _next_x(self):
         return self.x + 1.5
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 0.0
         return self.x, 0.0, False, False
 
@@ -232,21 +230,21 @@ class _InlineMethod(_MinEnv):
 
 
 def test_inline_method():
-    e = _wrap(_InlineMethod(), interpret=True);
+    e = _wrap(_InlineMethod(), interpret=True)
     e.reset()
-    e.step(0);
+    e.step(0)
     assert e.x == 1.5
-    e.step(0);
+    e.step(0)
     assert e.x == 3.0
 
 
 class _Power(_MinEnv):
     def __init__(self):
-        super().__init__();
+        super().__init__()
         self.x = 2.0
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 2.0
         return self.x, 0.0, False, False
 
@@ -261,19 +259,19 @@ class _Power(_MinEnv):
     strict=True,
 )
 def test_power_operator():
-    e = _wrap(_Power(), interpret=True);
-    e.reset();
+    e = _wrap(_Power(), interpret=True)
+    e.reset()
     e.step(0)
     assert e.x == 8.0
 
 
 class _NpClip(_MinEnv):
     def __init__(self):
-        super().__init__();
+        super().__init__()
         self.x = 0.0
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 0.0
         return self.x, 0.0, False, False
 
@@ -283,19 +281,19 @@ class _NpClip(_MinEnv):
 
 
 def test_np_clip():
-    e = _wrap(_NpClip(), interpret=True);
-    e.reset();
+    e = _wrap(_NpClip(), interpret=True)
+    e.reset()
     e.step(0)
     assert e.x == 3.0
 
 
 class _BoolCast(_MinEnv):
     def __init__(self):
-        super().__init__();
+        super().__init__()
         self.x = 0.0
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 0.0
         return self.x, 0.0, False, False
 
@@ -307,11 +305,11 @@ class _BoolCast(_MinEnv):
 
 
 def test_bool_cast():
-    e = _wrap(_BoolCast(), interpret=True);
+    e = _wrap(_BoolCast(), interpret=True)
     e.reset()
-    e.step(0);
+    e.step(0)
     assert e.x == 1.0
-    e.step(0);
+    e.step(0)
     assert e.x == 100.0  # bool(2 > 1.5) → True branch
 
 
@@ -322,11 +320,11 @@ def _external_double(x):
 
 class _Untraced(_MinEnv):
     def __init__(self):
-        super().__init__();
+        super().__init__()
         self.x = 1.0
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 1.0
         return self.x, 0.0, False, False
 
@@ -339,19 +337,19 @@ def test_untraced_call():
     e = _wrap(_Untraced())  # real env runs the function via delegation
     havocs = [t for atom in e.atoms for t in list(atom.update) if isinstance(t.itype, Havoc)]
     assert havocs, "expected a Havoc term for the untraced call"
-    e.reset();
+    e.reset()
     e.step(0)
     assert e.x == 2.0
 
 
 class _ListLiteral(_MinEnv):
     def __init__(self):
-        super().__init__();
+        super().__init__()
         self.state = [1.0, 2.0]
         self.observation_space = spaces.Box(low=-1e6, high=1e6, shape=(2,))
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.state = [1.0, 2.0]
         return np.array(self.state), 0.0, False, False
 
@@ -366,7 +364,7 @@ class _ListLiteral(_MinEnv):
     strict=True,
 )
 def test_list_literal_and_subscript():
-    e = _wrap(_ListLiteral(), attrs={"state": Real([1, 2])}, interpret=True);
+    e = _wrap(_ListLiteral(), attrs={"state": Real([1, 2])}, interpret=True)
     e.reset()
     e.step(0)
     assert torch.allclose(e.state, torch.tensor([2.0, 1.0]))
@@ -380,7 +378,7 @@ class _StaticAttrs(_MinEnv):
         self.x = 0.0
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 0.0
         return self.x, 0.0, False, False
 
@@ -393,8 +391,8 @@ class _StaticAttrs(_MinEnv):
 
 
 def test_static_attrs():
-    e = _wrap(_StaticAttrs(), interpret=True);
-    e.reset();
+    e = _wrap(_StaticAttrs(), interpret=True)
+    e.reset()
     e.step(0)
     assert e.x == 2.0  # both static comparisons resolve True at compile time
 
@@ -405,11 +403,11 @@ def _external_pair():
 
 class _TupleUnpack(_MinEnv):
     def __init__(self):
-        super().__init__();
+        super().__init__()
         self.x = 0.0
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 0.0
         return self.x, 0.0, False, False
 
@@ -422,18 +420,18 @@ class _TupleUnpack(_MinEnv):
 
 def test_tuple_unpacking():
     e = _wrap(_TupleUnpack())  # real env (untraced call)
-    e.reset();
+    e.reset()
     e.step(0)
     assert e.x == 10.0  # 3 + 4 + 1 + 2
 
 
 class _Reassign(_MinEnv):
     def __init__(self):
-        super().__init__();
+        super().__init__()
         self.x = 0.0
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 0.0
         return self.x, 0.0, False, False
 
@@ -445,19 +443,19 @@ class _Reassign(_MinEnv):
 
 
 def test_reassignment():
-    e = _wrap(_Reassign(), interpret=True);
-    e.reset();
+    e = _wrap(_Reassign(), interpret=True)
+    e.reset()
     e.step(0)
     assert e.x == 7.0
 
 
 class _ComplexSig(_MinEnv):
     def __init__(self):
-        super().__init__();
+        super().__init__()
         self.x = 0.0
 
     def reset(self, *args, seed: int = None, **kwargs) -> tuple:
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 0.0
         return self.x, 0.0, False, False
 
@@ -468,7 +466,7 @@ class _ComplexSig(_MinEnv):
 
 def test_complex_signature_and_varargs():
     """Abstract interpreter must accept *args/**kwargs and skip complex annotations."""
-    e = _wrap(_ComplexSig(), interpret=True);
-    e.reset();
+    e = _wrap(_ComplexSig(), interpret=True)
+    e.reset()
     e.step(0)
     assert e.x == 1.0

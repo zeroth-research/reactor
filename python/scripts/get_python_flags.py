@@ -38,7 +38,7 @@ def torch_libdir():
     """
     try:
         import torch  # type: ignore
-    except Exception as e:
+    except Exception:
         # If torch isn't available, we just don't emit torch-related flags.
         # You might want to hard-fail instead depending on your project guarantees.
         return None

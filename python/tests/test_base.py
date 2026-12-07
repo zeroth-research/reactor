@@ -437,7 +437,7 @@ def test_show_named_rendering():
     # this test is meant to fail when this convention changes, or errors are raised
     # if any other part of the code relies on the fallback, it is bad
     partial = m.with_varnames({x: "x"})
-    assert f"#" in partial
+    assert "#" in partial
 
     # the atom renders with the same naming
     out = m.atoms[0].show({x: "x", p: "p"})

@@ -10,7 +10,7 @@ import pytest
 import torch
 
 import reactor
-from reactor import Module, Wire, sugar, Var, T, TheoryError
+from reactor import Module, sugar, Var, T
 from reactor.bool import Bool
 from reactor.int import Int
 from reactor.real import Real

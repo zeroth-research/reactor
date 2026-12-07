@@ -1,4 +1,3 @@
-import pytest
 import gymnasium as gym
 from reactor import Module, Wire, Term, Var, X
 from reactor.real import Real

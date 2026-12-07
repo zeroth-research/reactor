@@ -14,7 +14,6 @@ and use no SMT-LIB2 theory of arrays.
 """
 
 import z3 as _z3
-import torch
 from ..reactor import Havoc, Skip
 from ..real import Real
 from ..int import Int
