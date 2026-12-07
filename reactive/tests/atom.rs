@@ -319,3 +319,54 @@ fn coupled_atoms_can_construct_module() {
     let m = Module::observable([a1, a2]);
     assert!(m.is_ok());
 }
+
+/// An atom interface keeps the declaration order, not the creation order of
+/// its variables, and still answers membership.
+#[test]
+fn interface_keeps_declaration_order() {
+    let x = Var::new(Sort("real"));
+    let y = Var::new(Sort("real"));
+    let z = Var::new(Sort("real"));
+
+    let i = reactive::atom::Interface::from_iter([z, x, y]);
+
+    assert_eq!(i.iter().copied().collect::<Vec<_>>(), vec![z, x, y]);
+    assert_eq!(i.get(0), Some(&z));
+    assert_eq!(i.get(1), Some(&x));
+    assert_eq!(i.get(3), None);
+    assert!(i.contains(&z));
+    assert_eq!(i.into_iter().collect::<Vec<_>>(), vec![z, x, y]);
+}
+
+/// An atom interface keeps repeated variables, each at its declared
+/// position.
+#[test]
+fn interface_keeps_duplicates() {
+    let x = Var::new(Sort("real"));
+    let y = Var::new(Sort("real"));
+
+    let i: reactive::atom::Interface<_> = [y, x, y, x].into_iter().collect();
+    assert_eq!(i.len(), 4);
+    assert_eq!(i.iter().copied().collect::<Vec<_>>(), vec![y, x, y, x]);
+    assert_eq!(i.get(2), Some(&y));
+    assert!(i.contains(&x));
+}
+
+/// Membership and disjointness do not depend on the declaration order.
+#[test]
+fn interface_membership_and_disjointness() {
+    let x = Var::new(Sort("real"));
+    let y = Var::new(Sort("real"));
+    let z = Var::new(Sort("real"));
+
+    let xy = reactive::atom::Interface::from_iter([y, x]);
+    let zy = reactive::atom::Interface::from_iter([z, y]);
+    let z_ = reactive::atom::Interface::from_iter([z]);
+    let empty = reactive::atom::Interface::<Sort>::empty();
+
+    assert!(!xy.contains(&z) & zy.contains(&y));
+    assert!(!xy.is_disjoint(&zy) & !zy.is_disjoint(&xy));
+    assert!(xy.is_disjoint(&z_) & z_.is_disjoint(&xy));
+    assert!(empty.is_empty() & empty.is_disjoint(&xy) & xy.is_disjoint(&empty));
+    assert!(!empty.contains(&x));
+}

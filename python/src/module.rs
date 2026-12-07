@@ -411,7 +411,7 @@ struct ModuleInterface {
 }
 
 impl ModuleInterface {
-    fn base(&self) -> &reactive::Interface<Any> {
+    fn base(&self) -> &reactive::module::Interface<Any> {
         let module = &self.module.get().base;
         match self.interface {
             ModuleInterfaceType::Extl => module.extl(),
