@@ -335,6 +335,31 @@ impl<'a, S> WireMap<'a, S> {
     }
 }
 
+/// The block of `terms`, with the interfaces the terms imply: the inputs
+/// are the wires read before any term writes them, the outputs all the wires
+/// the terms write, both in wire order.
+///
+/// A stop-gap for the constructors that take terms, until they take declared
+/// interfaces: [`Block::new`] itself only checks.
+fn infer_block<T, S, V>(terms: V) -> Result<Block<T, S>, String>
+where
+    S: Clone + Debug,
+    V: IntoIterator<Item = Term<T, S>>,
+{
+    let terms: Vec<Term<T, S>> = terms.into_iter().collect();
+    let mut read: BTreeSet<Wire<S>> = BTreeSet::new();
+    let mut write: BTreeSet<Wire<S>> = BTreeSet::new();
+    for term in terms.iter() {
+        for rd in term.read().iter() {
+            if !write.contains(rd) {
+                read.insert(rd.clone());
+            }
+        }
+        write.extend(term.write().iter().cloned());
+    }
+    Block::new(read, write, terms.into_iter().map(Ok))
+}
+
 fn infer_ctrl<T, S: Clone>(
     block: &Block<T, S>,
     pool: &HashMap<&Wire<S>, &Var<S>>,
@@ -461,19 +486,19 @@ where
         }
 
         for ctr in ctrl.iter() {
-            if init.write().binary_search(ctr.nxt()).is_err() {
+            if !init.write().contains(ctr.nxt()) {
                 return Err(format!(
                     "Controlled X wire {:?} is not written in init",
                     ctr.nxt()
                 ));
             }
-            if update.write().binary_search(ctr.nxt()).is_err() {
+            if !update.write().contains(ctr.nxt()) {
                 return Err(format!(
                     "Controlled X wire {:?} is not written in update",
                     ctr.nxt()
                 ));
             }
-            if delay.write().binary_search(ctr.der()).is_err() {
+            if !delay.write().contains(ctr.der()) {
                 return Err(format!(
                     "Controlled d wire {:?} is not written in delay",
                     ctr.der()
@@ -623,12 +648,12 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let init = Block::try_from_iter(init.into_iter().map(Ok))?;
+        let init = infer_block(init)?;
         let ctrl = infer_ctrl(&init, &wires.nxt);
         let ctrl_der = ctrl.iter().map(Var::der).cloned();
 
-        let update = Block::try_from_iter(update.into_iter().map(Ok))?;
-        let delay = Block::zero(ctrl_der)?;
+        let update = infer_block(update)?;
+        let delay = Block::zero([], ctrl_der)?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }
@@ -666,13 +691,13 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let init = Block::try_from_iter(init.into_iter().map(Ok))?;
+        let init = infer_block(init)?;
         let ctrl = infer_ctrl(&init, &wires.nxt);
         let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
         let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
 
-        let update = Block::skip(ctrl_nxt, ctrl_ltc)?;
-        let delay = Block::try_from_iter(delay.into_iter().map(Ok))?;
+        let update = Block::skip(ctrl_ltc.clone(), ctrl_nxt, ctrl_ltc)?;
+        let delay = infer_block(delay)?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }
@@ -713,9 +738,9 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let init = Block::try_from_iter(init.into_iter().map(Ok))?;
-        let update = Block::try_from_iter(update.into_iter().map(Ok))?;
-        let delay = Block::try_from_iter(delay.into_iter().map(Ok))?;
+        let init = infer_block(init)?;
+        let update = infer_block(update)?;
+        let delay = infer_block(delay)?;
 
         let ctrl = infer_ctrl(&init, &wires.nxt);
 
@@ -750,13 +775,13 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let update = Block::try_from_iter(update.into_iter().map(Ok))?;
+        let update = infer_block(update)?;
         let ctrl = infer_ctrl(&update, &wires.nxt);
         let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
         let ctrl_der = ctrl.iter().map(Var::der).cloned();
 
-        let init = Block::havoc(ctrl_nxt)?;
-        let delay = Block::zero(ctrl_der)?;
+        let init = Block::havoc([], ctrl_nxt)?;
+        let delay = Block::zero([], ctrl_der)?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }
@@ -791,12 +816,12 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let update = Block::try_from_iter(update.into_iter().map(Ok))?;
+        let update = infer_block(update)?;
         let ctrl = infer_ctrl(&update, &wires.nxt);
         let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
 
-        let init = Block::havoc(ctrl_nxt)?;
-        let delay = Block::try_from_iter(delay.into_iter().map(Ok))?;
+        let init = Block::havoc([], ctrl_nxt)?;
+        let delay = infer_block(delay)?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }
@@ -829,14 +854,14 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let init = Block::try_from_iter(init.into_iter().map(Ok))?;
+        let init = infer_block(init)?;
         let ctrl = infer_ctrl(&init, &wires.nxt);
         let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
         let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
         let ctrl_der = ctrl.iter().map(Var::der).cloned();
 
-        let update = Block::skip(ctrl_nxt, ctrl_ltc)?;
-        let delay = Block::zero(ctrl_der)?;
+        let update = Block::skip(ctrl_ltc.clone(), ctrl_nxt, ctrl_ltc)?;
+        let delay = Block::zero([], ctrl_der)?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }
@@ -874,9 +899,9 @@ where
         let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
         let ctrl_der = ctrl.iter().map(Var::der).cloned();
 
-        let init = Block::havoc(ctrl_nxt.clone())?;
-        let update = Block::skip(ctrl_nxt, ctrl_ltc)?;
-        let delay = Block::zero(ctrl_der)?;
+        let init = Block::havoc([], ctrl_nxt.clone())?;
+        let update = Block::skip(ctrl_ltc.clone(), ctrl_nxt, ctrl_ltc)?;
+        let delay = Block::zero([], ctrl_der)?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }
@@ -909,13 +934,13 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let delay = Block::try_from_iter(delay.into_iter().map(Ok))?;
+        let delay = infer_block(delay)?;
         let ctrl = infer_ctrl(&delay, &wires.der);
         let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
         let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
 
-        let init = Block::havoc(ctrl_nxt.clone())?;
-        let update = Block::skip(ctrl_nxt, ctrl_ltc)?;
+        let init = Block::havoc([], ctrl_nxt.clone())?;
+        let update = Block::skip(ctrl_ltc.clone(), ctrl_nxt, ctrl_ltc)?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }
@@ -952,12 +977,12 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let assign: Block<T, S> = Block::try_from_iter(assign.into_iter().map(Ok))?;
+        let assign: Block<T, S> = infer_block(assign)?;
         let ctrl = infer_ctrl(&assign, &wires.nxt);
 
         let init: Block<I, S> = Block::convert(assign.clone());
         let update: Block<J, S> = Block::convert(assign);
-        let delay: Block<F, S> = Block::zero(ctrl.iter().map(Var::der).cloned())?;
+        let delay: Block<F, S> = Block::zero([], ctrl.iter().map(Var::der).cloned())?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }

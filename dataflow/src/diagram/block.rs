@@ -20,17 +20,17 @@ impl<T, S> Block<T, S> {
 
     /// Returns a reference to the *read interface* of the block.
     ///
-    /// The read interface lists all wires that must be provided externally
-    /// for the block to operate, and are not written internally by the block.
-    /// These wires are inputs required by the block as a whole.
+    /// The read interface lists, in declared order, the wires provided
+    /// externally to the block: its inputs, which no term writes.
     pub fn read(&self) -> &[Wire<S>] {
         self.read.as_slice()
     }
 
     /// Returns a reference to the *write interface* of the block.
     ///
-    /// The write interface lists all wires that the block writes. These wires represent
-    /// the outputs of the block as a whole; they can all be read outside the block.
+    /// The write interface lists, in declared order, the wires the block
+    /// exposes: its outputs, each written by a term. Other wires the terms
+    /// write are local to the block.
     pub fn write(&self) -> &[Wire<S>] {
         self.write.as_slice()
     }
@@ -59,8 +59,8 @@ impl<T, S> Block<T, S> {
 
 /// A block is a morphism from its read interface to its write interface: the
 /// domain is the tuple of the sorts of [`Block::read`], the codomain that of
-/// [`Block::write`], both in wire order, so the ports of the boundary are
-/// positional in the same order as the wires.
+/// [`Block::write`], both in their declared order, so the ports of the
+/// boundary are positional in the same order as the wires.
 ///
 /// It is a single product on either side, hence a [monomial
 /// boundary](base::mono::Boundary), and a [polynomial
@@ -99,47 +99,69 @@ impl<T, S> Block<T, S>
 where
     S: Clone + Debug,
 {
-    /// Builds a block from an iterator of *fallible* elements, mirroring the
-    /// standard library's `FromIterator<Result<A, E>> for Result<V, E>`: the
-    /// first `Err` element short-circuits and is returned as the block's
-    /// error. Elements over a convertible theory (`U: Into<T>`) are embedded
-    /// into `T`. Infallible sources wrap their terms with `.map(Ok)`.
+    /// Builds a block of `terms` with the declared read and write
+    /// interfaces, which are kept **as given**: the domain is the sorts of
+    /// `read` and the codomain the sorts of `write`, in their order. Nothing
+    /// is inferred; the terms are checked against the interfaces:
     ///
-    /// The error type is fixed to `String` — the crate's uniform error
-    /// model — so that `Ok` needs no annotation at infallible call sites.
-    pub fn try_from_iter<U, V>(iter: V) -> Result<Self, String>
+    /// - every wire a term reads is an input in `read` or written by an
+    ///   earlier term,
+    /// - no term writes an input, and no wire is written twice,
+    /// - every output in `write` is written by a term.
+    ///
+    /// Inputs need not be read and may repeat, each repetition a port of its
+    /// own; outputs are unique. Wires the terms write but `write` does not
+    /// list are local to the block.
+    ///
+    /// `terms` are *fallible* elements, mirroring the standard library's
+    /// `FromIterator<Result<A, E>> for Result<V, E>`: the first `Err`
+    /// short-circuits and is returned as the block's error. Terms over a
+    /// convertible theory (`U: Into<T>`) are embedded into `T`. Infallible
+    /// sources wrap their terms with `.map(Ok)`. The error type is fixed to
+    /// `String`, the crate's uniform error model, so that `Ok` needs no
+    /// annotation at infallible call sites.
+    pub fn new<U, R, W, V>(read: R, write: W, terms: V) -> Result<Self, String>
     where
         U: Into<T>,
+        R: IntoIterator<Item = Wire<S>>,
+        W: IntoIterator<Item = Wire<S>>,
         V: IntoIterator<Item = Result<Term<U, S>, String>>,
     {
-        let mut read: BTreeSet<Wire<S>> = BTreeSet::new();
-        let mut write: BTreeSet<Wire<S>> = BTreeSet::new();
+        let read: Vec<Wire<S>> = read.into_iter().collect();
+        let write: Vec<Wire<S>> = write.into_iter().collect();
+        let terms = terms.into_iter().map(|t| t.map(Term::convert));
+        let terms: Vec<Term<T, S>> = terms.collect::<Result<Vec<_>, _>>()?;
 
-        let iter = iter.into_iter().map(|t| t.map(Term::convert));
-        let terms: Vec<Term<T, S>> = iter.collect::<Result<Vec<_>, _>>()?;
+        let read_set: BTreeSet<&Wire<S>> = read.iter().collect();
 
+        let mut written: BTreeSet<&Wire<S>> = BTreeSet::new();
         for term in terms.iter() {
             for rd in term.read().iter() {
-                if !write.contains(rd) {
-                    read.insert(rd.clone());
+                if !read_set.contains(rd) & !written.contains(rd) {
+                    return Err(format!("Wire {:?} is read but not an input", rd));
                 }
             }
-
             for wt in term.write().iter() {
-                if read.contains(wt) {
-                    return Err(format!("Wire {:?} is read before being written", wt));
+                if read_set.contains(wt) {
+                    return Err(format!("Input wire {:?} is written", wt));
                 }
-                if !write.insert(wt.clone()) {
+                if !written.insert(wt) {
                     return Err(format!("Wire {:?} is written more than once", wt));
                 }
             }
         }
 
-        Ok(Block {
-            terms,
-            read: Vec::from_iter(read),
-            write: Vec::from_iter(write),
-        })
+        let mut write_set: BTreeSet<&Wire<S>> = BTreeSet::new();
+        for wt in write.iter() {
+            if !write_set.insert(wt) {
+                return Err(format!("Output wire {:?} is declared twice", wt));
+            }
+            if !written.contains(wt) {
+                return Err(format!("Output wire {:?} is not written", wt));
+            }
+        }
+
+        Ok(Block { terms, read, write })
     }
 
     pub fn convert<U>(block: Block<U, S>) -> Self
@@ -161,10 +183,18 @@ where
 {
     /// Builds a block of one `ZERO` term per write wire, so that theories can
     /// keep `ZERO` at a fixed arity and each term stays a single-wire node in
-    /// the compute graph.
-    pub fn zero<W: IntoIterator<Item = Wire<S>>>(write: W) -> Result<Self, String> {
-        let write = write.into_iter();
-        Block::try_from_iter(write.map(|w| Term::constant(F::zero(w.dtype()), [w])))
+    /// the compute graph. The inputs `read` are taken but not read, as in
+    /// [`Block::new`].
+    pub fn zero<R, W>(read: R, write: W) -> Result<Self, String>
+    where
+        R: IntoIterator<Item = Wire<S>>,
+        W: IntoIterator<Item = Wire<S>>,
+    {
+        let write: Vec<Wire<S>> = write.into_iter().collect();
+        let terms = write
+            .iter()
+            .map(|w| Term::constant(F::zero(w.dtype()), [w.clone()]));
+        Block::new(read, write.clone(), terms)
     }
 }
 
@@ -173,23 +203,26 @@ where
     J: Sequential<S>,
     S: Clone + Debug + Eq,
 {
-    /// Builds a block of one `SKIP` term per `(write, read)` wire pair, so
+    /// Builds a block of one `SKIP` term per `(write, from)` wire pair, so
     /// that theories can keep `SKIP` at a fixed arity and each pair is an
     /// independent edge in the compute graph (no spurious dependency of one
-    /// write on all the other reads).
-    pub fn skip<W: IntoIterator<Item = Wire<S>>, R: IntoIterator<Item = Wire<S>>>(
-        write: W,
-        read: R,
-    ) -> Result<Self, String> {
-        let mut write = write.into_iter();
-        let mut read = read.into_iter();
-        Block::try_from_iter(std::iter::from_fn(move || {
-            match (write.next(), read.next()) {
-                (Some(w), Some(r)) => Some(Term::function(J::skip(w.dtype()), [w], [r])),
-                (None, None) => None,
-                _ => Some(Err("skip requires as many write as read wires".to_string())),
-            }
-        }))
+    /// write on all the other reads). The wires `from` must be among the
+    /// inputs `read`, which may hold more, as in [`Block::new`].
+    pub fn skip<R, W, X>(read: R, write: W, from: X) -> Result<Self, String>
+    where
+        R: IntoIterator<Item = Wire<S>>,
+        W: IntoIterator<Item = Wire<S>>,
+        X: IntoIterator<Item = Wire<S>>,
+    {
+        let write: Vec<Wire<S>> = write.into_iter().collect();
+        let from: Vec<Wire<S>> = from.into_iter().collect();
+        if write.len() != from.len() {
+            return Err("skip requires as many write as from wires".to_string());
+        }
+        let pairs = write.iter().zip(from.iter());
+        let terms =
+            pairs.map(|(w, r)| Term::function(J::skip(w.dtype()), [w.clone()], [r.clone()]));
+        Block::new(read, write.clone(), terms)
     }
 }
 
@@ -198,9 +231,17 @@ where
     I: Combinatorial<S>,
     S: Clone + Debug + Eq,
 {
-    /// Builds a block of one `HAVOC` term per write wire
-    pub fn havoc<W: IntoIterator<Item = Wire<S>>>(write: W) -> Result<Self, String> {
-        let write = write.into_iter();
-        Block::try_from_iter(write.map(|w| Term::constant(I::havoc(w.dtype()), [w])))
+    /// Builds a block of one `HAVOC` term per write wire. The inputs `read`
+    /// are taken but not read, as in [`Block::new`].
+    pub fn havoc<R, W>(read: R, write: W) -> Result<Self, String>
+    where
+        R: IntoIterator<Item = Wire<S>>,
+        W: IntoIterator<Item = Wire<S>>,
+    {
+        let write: Vec<Wire<S>> = write.into_iter().collect();
+        let terms = write
+            .iter()
+            .map(|w| Term::constant(I::havoc(w.dtype()), [w.clone()]));
+        Block::new(read, write.clone(), terms)
     }
 }

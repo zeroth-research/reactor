@@ -372,9 +372,13 @@ fn interface_membership_and_disjointness() {
     assert!(!empty.contains(&x));
 }
 
-/// Builds a block of the test theory from infallible terms.
-fn block(terms: Vec<Term<Ops, Sort>>) -> Block<Ops, Sort> {
-    Block::try_from_iter(terms.into_iter().map(Ok)).unwrap()
+/// Builds a block of the test theory with the declared inputs and outputs.
+fn block(
+    read: Vec<Wire<Sort>>,
+    write: Vec<Wire<Sort>>,
+    terms: Vec<Term<Ops, Sort>>,
+) -> Block<Ops, Sort> {
+    Block::new(read, write, terms.into_iter().map(Ok)).unwrap()
 }
 
 /// `new` takes the interfaces as declared, in declaration order: `r`
@@ -387,9 +391,21 @@ fn new_keeps_declared_interfaces() {
     let t = Var::new(Sort("int"));
     let r = Var::new(Sort("real"));
 
-    let init = block(vec![term!(mk_op("INIT"), [X(r)], [X(t)]).unwrap()]);
-    let update = block(vec![term!(mk_op("STEP"), [X(r)], [*b, X(t)]).unwrap()]);
-    let delay = block(vec![term!(mk_op("FLOW"), [d(r)], [*b, d(t)]).unwrap()]);
+    let init = block(
+        vec![X(t)],
+        vec![X(r)],
+        vec![term!(mk_op("INIT"), [X(r)], [X(t)]).unwrap()],
+    );
+    let update = block(
+        vec![*b, X(t)],
+        vec![X(r)],
+        vec![term!(mk_op("STEP"), [X(r)], [*b, X(t)]).unwrap()],
+    );
+    let delay = block(
+        vec![*b, d(t)],
+        vec![d(r)],
+        vec![term!(mk_op("FLOW"), [d(r)], [*b, d(t)]).unwrap()],
+    );
 
     let atom = Atom::new([b], [t], [r], init, update, delay).unwrap();
 
@@ -398,19 +414,29 @@ fn new_keeps_declared_interfaces() {
     assert_eq!(atom.ctrl().iter().copied().collect::<Vec<_>>(), vec![r]);
 }
 
-/// The declaration order must match the order of the blocks' ports.
+/// The declaration order must match the declared order of the blocks'
+/// ports, whatever the creation order of the variables.
 #[test]
 fn new_checks_declaration_order() {
     let b = Var::new(Sort("bool"));
     let r = Var::new(Sort("real"));
 
-    // the update reads `b` then `r`: its domain is `bool ⊗ real`
-    let init = || block(vec![term!(mk_op("INIT"), [X(r)]).unwrap()]);
-    let update = || block(vec![term!(mk_op("STEP"), [X(r)], [*b, *r]).unwrap()]);
-    let delay = || block(vec![term!(mk_op("FLOW"), [d(r)], [*b, *r]).unwrap()]);
+    let init = || {
+        block(
+            vec![],
+            vec![X(r)],
+            vec![term!(mk_op("INIT"), [X(r)]).unwrap()],
+        )
+    };
+    let step = || term!(mk_op("STEP"), [X(r)], [*b, *r]).unwrap();
+    let flow = || term!(mk_op("FLOW"), [d(r)], [*b, *r]).unwrap();
 
-    assert!(Atom::new([b, r], [], [r], init(), update(), delay()).is_ok());
-    assert!(Atom::new([r, b], [], [r], init(), update(), delay()).is_err());
+    // the blocks take `r` then `b`, against the creation order
+    let update = || block(vec![*r, *b], vec![X(r)], vec![step()]);
+    let delay = || block(vec![*r, *b], vec![d(r)], vec![flow()]);
+
+    assert!(Atom::new([r, b], [], [r], init(), update(), delay()).is_ok());
+    assert!(Atom::new([b, r], [], [r], init(), update(), delay()).is_err());
 }
 
 /// Each block's domain is exactly the declared inputs: an awaited variable
@@ -421,48 +447,73 @@ fn new_rejects_domain_mismatch() {
     let t = Var::new(Sort("int"));
     let r = Var::new(Sort("real"));
 
-    let init = || block(vec![term!(mk_op("INIT"), [X(r)], [X(t)]).unwrap()]);
-    let update = || block(vec![term!(mk_op("STEP"), [X(r)], [*b, X(t)]).unwrap()]);
-    let delay = || block(vec![term!(mk_op("FLOW"), [d(r)], [*b, d(t)]).unwrap()]);
+    let init_term = || term!(mk_op("INIT"), [X(r)], [X(t)]).unwrap();
+    let step = || term!(mk_op("STEP"), [X(r)], [*b, X(t)]).unwrap();
+    let flow = || term!(mk_op("FLOW"), [d(r)], [*b, d(t)]).unwrap();
 
-    // init does not read the awaited `t`
-    let bad = block(vec![term!(mk_op("INIT"), [X(r)]).unwrap()]);
+    let init = || block(vec![X(t)], vec![X(r)], vec![init_term()]);
+    let update = || block(vec![*b, X(t)], vec![X(r)], vec![step()]);
+    let delay = || block(vec![*b, d(t)], vec![d(r)], vec![flow()]);
+
+    // init does not take the awaited `t`
+    let konst = term!(mk_op("INIT"), [X(r)]).unwrap();
+    let bad = block(vec![], vec![X(r)], vec![konst]);
     assert!(Atom::new([b], [t], [r], bad, update(), delay()).is_err());
 
-    // update does not read the read `b`
-    let bad = block(vec![term!(mk_op("STEP"), [X(r)], [X(t)]).unwrap()]);
+    // update does not take the read `b`
+    let bad = block(
+        vec![X(t)],
+        vec![X(r)],
+        vec![term!(mk_op("STEP"), [X(r)], [X(t)]).unwrap()],
+    );
     assert!(Atom::new([b], [t], [r], init(), bad, delay()).is_err());
 
-    // delay reads an undeclared input
-    let bad = block(vec![term!(mk_op("FLOW"), [d(r)], [*b, d(t), *r]).unwrap()]);
+    // delay takes an undeclared input
+    let bad = block(vec![*b, d(t), *r], vec![d(r)], vec![flow()]);
     assert!(Atom::new([b], [t], [r], init(), update(), bad).is_err());
 
-    // all declared and read: accepted
+    // all declared: accepted
     assert!(Atom::new([b], [t], [r], init(), update(), delay()).is_ok());
+
+    // an input need not be read: init takes `t` without reading it
+    let konst = term!(mk_op("INIT"), [X(r)]).unwrap();
+    let unread = block(vec![X(t)], vec![X(r)], vec![konst]);
+    assert!(Atom::new([b], [t], [r], unread, update(), delay()).is_ok());
 }
 
 /// Each block's codomain is exactly the controlled variables: an
-/// unwritten one, or an extra local output, is rejected.
+/// unwritten one, or an extra output, is rejected; local temporaries that
+/// are not outputs are fine.
 #[test]
 fn new_rejects_codomain_mismatch() {
     let x = Var::new(Sort("real"));
     let tmp = Wire::new(Sort("real"));
 
-    let init = || block(vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()]);
-    let update = || block(vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()]);
-    let delay = || block(vec![term!(mk_op("ZERO"), [d(x)]).unwrap()]);
+    let konst = |w: Wire<Sort>| term!(mk_op("CONST(0)"), [w]).unwrap();
+    let init = || block(vec![], vec![X(x)], vec![konst(X(x))]);
+    let update = || block(vec![], vec![X(x)], vec![konst(X(x))]);
+    let delay = || {
+        block(
+            vec![],
+            vec![d(x)],
+            vec![term!(mk_op("ZERO"), [d(x)]).unwrap()],
+        )
+    };
 
     // a controlled variable not written
-    assert!(Atom::new([], [], [x], block(vec![]), update(), delay()).is_err());
-    assert!(Atom::new([], [], [x], init(), block(vec![]), delay()).is_err());
-    assert!(Atom::new([], [], [x], init(), update(), block(vec![])).is_err());
+    let none = || block(vec![], vec![], vec![]);
+    assert!(Atom::new([], [], [x], none(), update(), delay()).is_err());
+    assert!(Atom::new([], [], [x], init(), none(), delay()).is_err());
+    assert!(Atom::new([], [], [x], init(), update(), none()).is_err());
 
-    // a local temporary is an extra output
-    let bad = block(vec![
-        term!(mk_op("CONST(0)"), [tmp]).unwrap(),
-        term!(mk_op("ID"), [X(x)], [tmp]).unwrap(),
-    ]);
-    assert!(Atom::new([], [], [x], init(), bad, delay()).is_err());
+    // through a local temporary: accepted
+    let via_tmp = || vec![konst(tmp), term!(mk_op("ID"), [X(x)], [tmp]).unwrap()];
+    let local = block(vec![], vec![X(x)], via_tmp());
+    assert!(Atom::new([], [], [x], init(), local, delay()).is_ok());
+
+    // the temporary declared an output: an extra output
+    let extra = block(vec![], vec![tmp, X(x)], via_tmp());
+    assert!(Atom::new([], [], [x], init(), extra, delay()).is_err());
 }
 
 /// A variable is not both awaited and controlled; it may be both read and
@@ -471,9 +522,27 @@ fn new_rejects_codomain_mismatch() {
 fn new_rejects_awaited_and_controlled() {
     let x = Var::new(Sort("real"));
 
-    let init = || block(vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()]);
-    let update = || block(vec![term!(mk_op("STEP"), [X(x)], [*x]).unwrap()]);
-    let delay = || block(vec![term!(mk_op("FLOW"), [d(x)], [*x]).unwrap()]);
+    let init = || {
+        block(
+            vec![],
+            vec![X(x)],
+            vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()],
+        )
+    };
+    let update = || {
+        block(
+            vec![*x],
+            vec![X(x)],
+            vec![term!(mk_op("STEP"), [X(x)], [*x]).unwrap()],
+        )
+    };
+    let delay = || {
+        block(
+            vec![*x],
+            vec![d(x)],
+            vec![term!(mk_op("FLOW"), [d(x)], [*x]).unwrap()],
+        )
+    };
 
     // rejected on the interfaces, before the blocks are looked at
     assert!(Atom::new([], [x], [x], init(), update(), delay()).is_err());
@@ -485,9 +554,27 @@ fn new_rejects_awaited_and_controlled() {
 fn new_rejects_duplicate_ctrl() {
     let x = Var::new(Sort("real"));
 
-    let init = || block(vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()]);
-    let update = || block(vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()]);
-    let delay = || block(vec![term!(mk_op("ZERO"), [d(x)]).unwrap()]);
+    let init = || {
+        block(
+            vec![],
+            vec![X(x)],
+            vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()],
+        )
+    };
+    let update = || {
+        block(
+            vec![],
+            vec![X(x)],
+            vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()],
+        )
+    };
+    let delay = || {
+        block(
+            vec![],
+            vec![d(x)],
+            vec![term!(mk_op("ZERO"), [d(x)]).unwrap()],
+        )
+    };
 
     assert!(Atom::new([], [], [x, x], init(), update(), delay()).is_err());
 }
