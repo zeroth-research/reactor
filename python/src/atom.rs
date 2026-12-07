@@ -249,7 +249,7 @@ struct AtomInterface {
 }
 
 impl AtomInterface {
-    fn base(&self) -> &reactive::Interface<Any> {
+    fn base(&self) -> &reactive::atom::Interface<Any> {
         let atom = &self.atom.get().base;
         match self.interface {
             AtomInterfaceType::Read => atom.read(),
@@ -266,7 +266,7 @@ impl AtomInterface {
 
     fn __getitem__(&self, index: usize) -> PyResult<Var> {
         self.base()
-            .nth(index)
+            .get(index)
             .map(|v| Var::from(v.clone()))
             .ok_or(PyIndexError::new_err("index out of bounds"))
     }

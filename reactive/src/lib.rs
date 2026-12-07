@@ -4,7 +4,6 @@ pub mod var;
 
 pub use crate::atom::Atom;
 pub use crate::module::Module;
-pub use crate::var::Interface;
 pub use crate::var::Var;
 
 /// Computes a topological ordering of a directed graph using **Kahn’s algorithm**.
