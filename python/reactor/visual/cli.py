@@ -10,7 +10,7 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from ..zrth import Module
+from ..reactor import Module
 from .server import to_html
 
 
@@ -82,7 +82,7 @@ def _call(func, spec):
         _fail(f"{spec} raised {type(e).__name__}: {e}")
 
     if not isinstance(module, Module):
-        _fail(f"{spec} returned {type(module).__name__}, not a zrth Module")
+        _fail(f"{spec} returned {type(module).__name__}, not a reactor Module")
     return module
 
 

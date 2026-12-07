@@ -57,6 +57,7 @@ def _serialize_module(module):
             "read": [{"id": v.id, "dtype": str(v.dtype)} for v in atom.read],
             "init": _serialize_terms(atom.init, atom_idx, "init", counter),
             "update": _serialize_terms(atom.update, atom_idx, "update", counter),
+            "flow": _serialize_terms(atom.delay, atom_idx, "flow", counter),
         })
 
     def wire_pairs(iface):
