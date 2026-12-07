@@ -1,5 +1,6 @@
 use super::Term;
 use super::Wire;
+use base::mono::{Boundary, Mono};
 use std::collections::BTreeSet;
 use std::fmt::Debug;
 use std::vec;
@@ -53,6 +54,26 @@ impl<T, S> Block<T, S> {
             read: Vec::new(),
             write: Vec::new(),
         }
+    }
+}
+
+/// A block is a morphism from its read interface to its write interface: the
+/// domain is the tuple of the sorts of [`Block::read`], the codomain that of
+/// [`Block::write`], both in wire order, so the ports of the boundary are
+/// positional in the same order as the wires.
+///
+/// It is a single product on either side, hence a [monomial
+/// boundary](base::mono::Boundary), and a [polynomial
+/// boundary](base::poly::Boundary) by the blanket implementation.
+impl<T, S: Clone> Boundary for Block<T, S> {
+    type Gen = S;
+
+    fn dom(&self) -> Mono<S> {
+        self.read.iter().map(|w| w.dtype().clone()).collect()
+    }
+
+    fn cod(&self) -> Mono<S> {
+        self.write.iter().map(|w| w.dtype().clone()).collect()
     }
 }
 
