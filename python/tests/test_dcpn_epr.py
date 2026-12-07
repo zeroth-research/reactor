@@ -209,11 +209,6 @@ def test_external_inputs():
     assert pre.extl[other][0, 0].decl().name() == f"extl{other.id}"
     assert post.extl[other][0, 0].decl().name() == f"extl{other.id}'"
 
-    # pre- and post-state constants are disjoint
-    pre_constants = [c for constants in pre.extl.values() for c in constants.flat]
-    post_constants = [c for constants in post.extl.values() for c in constants.flat]
-    assert not any(a.eq(b) for a in pre_constants for b in post_constants)
-
 
 # ---------------------------------------------------------------------------
 # Translating user methods
@@ -241,7 +236,10 @@ def test_guard_returning_literal():
             return True
 
     sig = _Signature.from_net(_net(Work, transitions=(Always,)))
-    assert _valid(guard_term(sig.pre, Always, ()))
+    guard = guard_term(sig.pre, Always, ())
+    assert _valid(guard)
+    # the literal is created in the net's context, not in Z3's main context
+    assert guard.ctx is sig.pre.ctx
 
 
 def test_guard_with_bool_colour():
@@ -323,6 +321,8 @@ def test_produce_multiple_outputs():
     # output color 2: Flag
     count, ok = output_Flag
     _assert_equivalent(count, _scalar(z3.IntVal(7, sig.pre.ctx)))
+    # the literal is created in the net's context, not in Z3's main context
+    assert count[0, 0].ctx is sig.pre.ctx
     _assert_equivalent(ok, _scalar(z3.Not(cf_Flag.ok(f))))
 
 

@@ -274,7 +274,7 @@ class _Signature:
 # 1. call the method on fresh ``Var``s (placeholders) for each argument;
 # 2. collect the reactor ``Term``s that the call builds, in dependency order;
 # 3. translate them to Z3 terms with ``_translate``, starting from an
-#    environment that maps each placeholder corresponding Z3 expression.
+#    environment that maps each placeholder to its corresponding Z3 expression.
 #
 # The translation of the method's result wire is then a Z3 term over the
 # colour functions and external-input constants of the vocabulary. For
@@ -336,7 +336,7 @@ def _input_colors(
 ) -> "tuple[tuple[ColorRecord, ...], Env]":
     """Prepare the arguments for calling ``guard`` or ``produce`` on a binding.
 
-    For example, for ``input_places = (Work, Work)`` and ``z3_binding = (a, b)``,
+    For example, for ``input_places = (Work, Work)`` and ``z3_tokens = (a, b)``,
     produce fresh placeholder ``Var``s ``p_a`` and ``p_b``, and return the
     input colours ``Work.Color(progress=p_a)`` and ``Work.Color(progress=p_b)``
     and the environment mapping reactor ``Var`` ``p_a`` to the Z3 term
@@ -385,7 +385,7 @@ def guard_term(
         token's colours are read from the colour functions of its input place
         in ``vocab``.
         ``True`` for a transition without ``guard`` (= an immediate transition).
-        """
+    """
     guard = getattr(transition, "guard", None)
     if guard is None:
         return z3.BoolVal(True, vocab.ctx)
@@ -438,14 +438,14 @@ def produce_terms(
     return tuple(tuple(translation[value.wire] for value in output) for output in results)
 
 
-def update_terms(vocab: EPRVocabulary, place: "Place", token: z3.ExprRef) -> Z3TokenColors:
-    """Return the colours of ``token`` after the resident ``update`` of ``place``.
+def update_terms(vocab: EPRVocabulary, place: "Place", z3_token: z3.ExprRef) -> Z3TokenColors:
+    """Return the colours of ``z3_token`` after the resident ``update`` of ``place``.
 
     Args:
         vocab: The state whose colour functions and external-input constants
             ``update`` reads.
         place: The place whose ``update`` is evaluated.
-        token: The token whose colours in ``place`` are updated: a Z3 term
+        z3_token: The token whose colours in ``place`` are updated: a Z3 term
             of sort ``token``. It is a constant or bound variable that stands
             for a token, not a concrete token.
 
@@ -455,7 +455,7 @@ def update_terms(vocab: EPRVocabulary, place: "Place", token: z3.ExprRef) -> Z3T
         read from ``place``'s colour functions in ``vocab``, and on ``vocab``'s
         constants for ``place``'s external inputs.
     """
-    z3_colors = vocab.token_colors(place, token)
+    z3_colors = vocab.token_colors(place, z3_token)
     if getattr(place, "update", None) is None:
         return z3_colors
     # evaluate `update` over placeholder reactor `Expr`s
