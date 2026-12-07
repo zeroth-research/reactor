@@ -16,12 +16,17 @@ are split by *operation family* (the sort picks the class):
 The operations are those of the namespace of the operands' sort, ``reactor.real``,
 ``.int``, ``.bool``, ``.word``, ``.enum`` or ``.event``, built from the operands' sorts,
 their domain: ``x + y`` on ``Real([2, 3])`` builds ``real.Add([Real([2, 3]), Real([2, 3])])``, and writes the sort of
-its codomain. The distributions of ``reactor.random`` are functions: ``bernoulli(p)`` samples
-a ``BExpr`` from the probabilities of an ``RExpr``, ``exponential(rate)`` an ``RExpr`` from
-its rates, ``normal(mean, std)`` an ``RExpr`` from its means and standard deviations,
-``poisson(rate)`` an ``IExpr`` from its rates, and ``categorical(e, probs)`` an
-``NExpr`` of the enumeration ``e`` from the probabilities of its members, real scalars, or
-uniformly when they are not given.
+its codomain.
+
+The probability distributions of ``reactor.random`` take their parameters as
+expressions, and return an expression whose value is a random sample:
+
+    bernoulli(p)            BExpr, true with probability p
+    exponential(rate)       RExpr, exponentially distributed with the given rate
+    normal(mean, std)       RExpr, normally distributed
+    poisson(rate)           IExpr, Poisson distributed with the given rate
+    categorical(e, probs)   NExpr, a member of the enumeration e, chosen by probs
+                            (one real scalar per member), or uniformly without them
 
 An ``Expr`` itself is a pure handle — it stores its wire, the ``next`` wire (for a
 variable), and, for a constant, its tensor ``value``. It does **not** hold the term: terms

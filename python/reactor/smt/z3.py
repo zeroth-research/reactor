@@ -17,12 +17,14 @@ declared once for each enumeration, and a value of it a `[1, 1]` matrix of one e
 The sort and its members are named as they are written, `Enum3` and `Enum3.idle`: plain
 SMT-LIB2 symbols, distinct for the members of two enumerations of the same names.
 
-A distribution of `reactor.random` is a nondeterministic choice, as `Havoc` is, and its
-probabilities are lost: a Bernoulli sample is true unless `p <= 0` and false unless
-`p >= 1`, an exponential one is any non-negative real, a normal one any real, and a
-Poisson one any non-negative integer, each a value in its support. A categorical sample is any member of its
-enumeration, including a member of probability 0, which the distribution never samples:
-its probabilities are ignored, so that the choice is that of `Havoc`.
+Z3 cannot express probabilities, so a distribution of ``reactor.random`` becomes a
+nondeterministic choice of a value in its support:
+
+    Bernoulli     any boolean, but false when p <= 0 and true when p >= 1
+    Exponential   any non-negative real
+    Normal        any real
+    Poisson       any non-negative integer
+    Categorical   any member of the enumeration
 """
 
 import z3 as _z3
