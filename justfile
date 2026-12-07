@@ -42,6 +42,8 @@ export CARGO_TARGET_DIR := TARGET_DIR
 # checkout breaks `inspect.getsource` here. Pytest's rewritten test modules honour it too.
 export PYTHONPYCACHEPREFIX := env("PYTHONPYCACHEPREFIX", TARGET_DIR / "pycache")
 NBSTRIPOUT := "uvx nbstripout@0.9.1 --max-size 16k --drop-empty-cells"
+# Pinned like nbstripout, so that CI and every checkout lint with the same rules
+RUFF := "uvx ruff@0.15.13"
 
 # Convert FEATURES into a flag only if set
 
@@ -149,6 +151,14 @@ py-test *args: (py-run "pytest" args)
 # Run a command inside the `python` crate (with rebuilding the Python crate). The command given is executed from *within* the `python` crate, i.e., with paths relative to the root of the crate.
 py-run *args: py-build
     cd python && uv run {{ args }}
+
+# Lint the Python crate with ruff (used by CI)
+py-ruff:
+    cd python && {{ RUFF }} check
+
+# Apply ruff's safe lint fixes to the Python crate in place
+py-ruff-fix:
+    cd python && {{ RUFF }} check --fix
 
 # -------------------------------------------------
 # Notebooks (nb-)
