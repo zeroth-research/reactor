@@ -124,12 +124,11 @@ def _reals(values):
 
 
 def test_bernoulli_is_the_choice_of_a_boolean_in_its_support():
+    # even true at the probability 0, and false at the probability 1
     [x] = smt.eval(Bernoulli(Real([1, 3])), [_reals([[0, 1, 0.5]])])
-    never, always, either = x.flat
     s = z3.Solver()
-    assert s.check(never) == z3.unsat
-    assert s.check(z3.Not(always)) == z3.unsat
-    assert s.check(either) == z3.sat and s.check(z3.Not(either)) == z3.sat
+    for v in x.flat:
+        assert s.check(v) == z3.sat and s.check(z3.Not(v)) == z3.sat
 
 
 def test_exponential_is_the_choice_of_a_non_negative_real():
