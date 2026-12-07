@@ -18,9 +18,10 @@ The sort and its members are named as they are written, `Enum3` and `Enum3.idle`
 SMT-LIB2 symbols, distinct for the members of two enumerations of the same names.
 
 Z3 cannot express probabilities, so a distribution of ``reactor.random`` becomes a
-nondeterministic choice of a value in its support:
+nondeterministic choice of any value it can take, whatever its parameters (so a
+value of probability 0 is a possible choice):
 
-    Bernoulli     any boolean, but false when p <= 0 and true when p >= 1
+    Bernoulli     any boolean
     Exponential   any non-negative real
     Normal        any real
     Poisson       any non-negative integer
@@ -130,20 +131,19 @@ def interpret(itype):
         case _rl.Zero([Real(shape)]):
             return lambda: _zeros(Real(shape))
 
-        # distributions: the nondeterministic choice of a value in the support
+        # distributions: nondeterministic choice of any value
         case _rd.Bernoulli([Real(shape)]):
-            choice = _np.frompyfunc(lambda p, c: _z3.If(p <= 0, False, _z3.If(p >= 1, True, c)), 2, 1)
-            return lambda p: choice(p, fresh(Bool(shape), "BERNOULLI"))
+            return lambda p: fresh(Bool(shape), "BERNOULLI")
         case _rd.Exponential([Real(shape)]):
             # the absolute value of an arbitrary real: any non-negative one
-            choice = _np.frompyfunc(lambda x: _z3.If(x < 0, -x, x), 1, 1)
+            choice = _np.frompyfunc(_z3.Abs, 1, 1)
             return lambda rate: choice(fresh(Real(shape), "EXPONENTIAL"))
         case _rd.Normal([Real(shape), _]):
             # any real, whatever the mean and the standard deviation
             return lambda mean, std: fresh(Real(shape), "NORMAL")
         case _rd.Poisson([Real(shape)]):
             # the absolute value of an arbitrary integer: any non-negative one
-            choice = _np.frompyfunc(lambda x: _z3.If(x < 0, -x, x), 1, 1)
+            choice = _np.frompyfunc(_z3.Abs, 1, 1)
             return lambda rate: choice(fresh(Int(shape), "POISSON"))
         case _rd.Categorical(_, [sort]):
             # any member, as Havoc: the probabilities are read and ignored, so that a
