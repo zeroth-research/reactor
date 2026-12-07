@@ -6,8 +6,97 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use theory::{Combinatorial, Differential, Sequential};
 
-use crate::var::{Interface, Var};
+use crate::var::Var;
 use std::fmt::Debug;
+
+//============================================================
+// Interface
+//============================================================
+
+/// An interface of an atom: a list of variables kept in **declaration
+/// order**, repetitions included.
+///
+/// Iteration and [`Interface::get`] follow the order in which the variables
+/// were declared; membership is looked up linearly.
+#[derive(Clone)]
+pub struct Interface<S> {
+    /// The variables, in declaration order.
+    vars: Vec<Var<S>>,
+}
+
+impl<S> Interface<S> {
+    /// Constructs the interface with no variables.
+    pub fn empty() -> Self {
+        Self { vars: Vec::new() }
+    }
+
+    pub fn len(&self) -> usize {
+        self.vars.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.vars.is_empty()
+    }
+
+    /// Iterates over the variables in declaration order.
+    pub fn iter(&self) -> impl Iterator<Item = &Var<S>> {
+        self.vars.iter()
+    }
+
+    /// Returns the `index`-th declared variable.
+    pub fn get(&self, index: usize) -> Option<&Var<S>> {
+        self.vars.get(index)
+    }
+
+    pub fn contains(&self, var: &Var<S>) -> bool {
+        self.vars.contains(var)
+    }
+
+    /// Returns the variable of the wire (latched, next, or derivative), if
+    /// it belongs to the interface.
+    pub fn var(&self, wire: &Wire<S>) -> Option<&Var<S>> {
+        self.vars.iter().find(|v| v.wires().contains(&wire))
+    }
+
+    /// Returns true if no variable belongs to both interfaces, in
+    /// O(self.len() * other.len()) time.
+    pub fn is_disjoint(&self, other: &Interface<S>) -> bool {
+        self.vars.iter().all(|v| !other.contains(v))
+    }
+}
+
+/// Collects the variables in the order they come, repetitions included.
+impl<S> FromIterator<Var<S>> for Interface<S> {
+    fn from_iter<V: IntoIterator<Item = Var<S>>>(iter: V) -> Self {
+        Self {
+            vars: iter.into_iter().collect(),
+        }
+    }
+}
+
+impl<S> IntoIterator for Interface<S> {
+    type Item = Var<S>;
+    type IntoIter = std::vec::IntoIter<Var<S>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.vars.into_iter()
+    }
+}
+
+impl<'a, S> IntoIterator for &'a Interface<S> {
+    type Item = &'a Var<S>;
+    type IntoIter = std::slice::Iter<'a, Var<S>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.vars.iter()
+    }
+}
+
+impl<S: Debug> Debug for Interface<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Interface {{ vars: {:?} }}", self.vars)
+    }
+}
 
 //============================================================
 // Atom
@@ -383,9 +472,9 @@ where
         }
 
         Ok(Self::new_unchecked(
-            Interface::from_exact_iter_unchecked(ctrl),
-            Interface::from_exact_iter_unchecked(wait),
-            Interface::from_exact_iter_unchecked(read),
+            ctrl.into_iter().collect(),
+            wait.into_iter().collect(),
+            read.into_iter().collect(),
             init,
             update,
             delay,

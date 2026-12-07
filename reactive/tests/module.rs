@@ -172,7 +172,7 @@ fn compose_hiding() {
 
     // hiding the shared variable privatises it in the composite
     let m = Module::compose_hiding([m1.clone(), m2.clone()], |v| v == x).unwrap();
-    let ids = |i: &reactive::var::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
+    let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
     assert_eq!(ids(m.prvt()), vec![x.id()]);
     assert_eq!(ids(m.intf()), vec![z.id()]);
     assert_eq!(ids(m.extl()), vec![y.id()]);
@@ -207,7 +207,7 @@ fn constructor_then_hiding() {
     let update = term!(mk_op("STEP"), [X(x), X(p)], [*p, *e]).unwrap();
     let m = Module::sequential([x, p, e], [init], [update]).unwrap();
 
-    let ids = |i: &reactive::var::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
+    let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
     assert_eq!(ids(m.intf()), vec![x.id(), p.id()]);
     assert_eq!(m.prvt().len(), 0);
 
@@ -416,7 +416,7 @@ fn constructor_interfaces_are_exact() {
     let update = term!(mk_op("STEP"), [X(x), X(p)], [*p, *e]).unwrap();
     let m = Module::sequential([x, p, e], [init], [update]).unwrap();
 
-    let ids = |i: &reactive::var::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
+    let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
     assert_eq!(ids(m.extl()), vec![e.id()]);
     assert_eq!(ids(m.intf()), vec![x.id(), p.id()]);
     assert_eq!(ids(m.prvt()), Vec::<usize>::new());
@@ -439,7 +439,7 @@ fn hiding_interfaces_are_exact() {
         .hide(|v| v == p)
         .unwrap();
 
-    let ids = |i: &reactive::var::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
+    let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
     assert_eq!(ids(m.extl()), vec![e.id()]);
     assert_eq!(ids(m.intf()), vec![x.id()]);
     assert_eq!(ids(m.prvt()), vec![p.id()]);
@@ -459,7 +459,7 @@ fn duplicate_scope_variable_is_collapsed() {
     let update = term!(mk_op("STEP"), [X(x), X(p)], [*p, *e]).unwrap();
     let m = Module::sequential([x, p, e, x, e], [init], [update]).unwrap();
 
-    let ids = |i: &reactive::var::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
+    let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
     assert_eq!(ids(m.extl()), vec![e.id()]);
     assert_eq!(ids(m.intf()), vec![x.id(), p.id()]);
     assert_eq!(ids(m.prvt()), Vec::<usize>::new());
@@ -480,7 +480,7 @@ fn unused_scope_variable_does_not_leak() {
     let update = term!(mk_op("STEP"), [X(x), X(p)], [*p, *e]).unwrap();
     let m = Module::sequential([x, p, e, unused], [init], [update]).unwrap();
 
-    let ids = |i: &reactive::var::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
+    let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
     assert_eq!(ids(m.extl()), vec![e.id()]);
     assert_eq!(ids(m.intf()), vec![x.id(), p.id()]);
     assert_eq!(ids(m.prvt()), Vec::<usize>::new());

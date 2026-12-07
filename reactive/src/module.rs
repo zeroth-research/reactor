@@ -1,11 +1,126 @@
 use crate::atom::Atom;
 use crate::topological_order;
-use crate::var::{Interface, Var};
+use crate::var::Var;
+use dataflow::diagram::Wire;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::fmt::Debug;
 use theory::{Combinatorial, Differential, Sequential};
+
+//============================================================
+// Interface
+//============================================================
+
+#[derive(Clone)]
+pub struct Interface<S> {
+    vars: Vec<Var<S>>,
+    wires: Vec<(Wire<S>, Var<S>)>,
+}
+
+impl<S> Interface<S> {
+    pub fn empty() -> Self {
+        Self {
+            vars: Vec::new(),
+            wires: Vec::new(),
+        }
+    }
+
+    /// Returns true if the variables of self are disjoint from the variables of other
+    /// This function runs in place, in O(self.len() * log(other.len())) time
+    pub fn is_disjoint(&self, other: &Interface<S>) -> bool {
+        for a in self.vars.iter() {
+            if other.vars.binary_search(a).is_ok() {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn len(&self) -> usize {
+        self.vars.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.vars.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Var<S>> {
+        self.vars.iter()
+    }
+
+    pub fn var(&self, wire: &Wire<S>) -> Option<&Var<S>> {
+        let res = self.wires.binary_search_by_key(&wire, |(w, _)| w);
+        res.map(|idx| &self.wires[idx].1).ok()
+    }
+
+    pub fn nth(&self, index: usize) -> Option<&Var<S>> {
+        self.vars.get(index)
+    }
+
+    pub fn contains(&self, var: &Var<S>) -> bool {
+        self.vars.binary_search(var).is_ok()
+    }
+}
+
+impl<S: Debug + Clone> Interface<S> {
+    pub(crate) fn from_iter_unchecked<I>(iter: I) -> Self
+    where
+        I: IntoIterator<Item = Var<S>>,
+    {
+        let vars: Vec<Var<S>> = iter.into_iter().collect();
+        Self::from_exact_iter_unchecked(vars)
+    }
+
+    pub(crate) fn from_exact_iter_unchecked<I>(iter: I) -> Self
+    where
+        I: IntoIterator<Item = Var<S>>,
+        I::IntoIter: ExactSizeIterator,
+    {
+        let iter = iter.into_iter();
+        let mut vars = Vec::with_capacity(iter.len());
+        vars.extend(iter);
+
+        let mut wires: Vec<(Wire<S>, Var<S>)> = Vec::with_capacity(3 * vars.len());
+        wires.extend(vars.iter().map(|v: &Var<S>| (v.ltc().clone(), v.clone())));
+        wires.extend(vars.iter().map(|v: &Var<S>| (v.nxt().clone(), v.clone())));
+        wires.extend(vars.iter().map(|v: &Var<S>| (v.der().clone(), v.clone())));
+        wires.sort_unstable();
+
+        // variables must be unique and sorted
+        debug_assert!(
+            vars.is_sorted_by(|a, b| a < b),
+            "duplicate or unsorted {:?}",
+            vars
+        );
+
+        Self { vars, wires }
+    }
+}
+
+impl<S> IntoIterator for Interface<S> {
+    type Item = Var<S>;
+    type IntoIter = std::vec::IntoIter<Var<S>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.vars.into_iter()
+    }
+}
+
+impl<'a, S> IntoIterator for &'a Interface<S> {
+    type Item = &'a Var<S>;
+    type IntoIter = std::slice::Iter<'a, Var<S>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.vars.iter()
+    }
+}
+
+impl<S: Debug> Debug for Interface<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Interface {{ vars: {:?} }}", self.vars)
+    }
+}
 
 //============================================================
 // Module
