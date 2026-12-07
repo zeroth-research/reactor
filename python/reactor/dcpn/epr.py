@@ -12,6 +12,10 @@ The user methods ``guard``, ``produce`` and ``update`` are evaluated
 symbolically: we call them on placeholder expressions, and translate the
 collected terms to Z3 with ``reactor.smt.z3.eval``, substituting applications of
 colour functions for the placeholders.
+
+``transition_relation`` builds the transition relation from these terms: one
+firing per transition and a tick (resident update), each relating the pre- and
+post-state vocabularies.
 """
 
 from collections import Counter
@@ -69,20 +73,15 @@ def _element_name(name, shape, i, j):
     return name if shape == (1, 1) else f"{name}[{i},{j}]"
 
 
-def _place_names(places):
-    """Return a unique enum-constant name for each place, in order.
-
-    A place is named after its class. Names shared by several places, or equal
-    to the reserved ``absent``, are suffixed with ``#k`` for the place's
-    occurrence ``k = 1, 2, ...`` of that name.
-    """
-    names = [type(place).__name__ for place in places]
+def _unique_names(objects, reserved=()):
+    """Name each object after its class, suffixing shared or reserved names with ``#k``."""
+    names = [type(obj).__name__ for obj in objects]
     counts = Counter(names)
     seen = Counter()
     result = []
     for name in names:
         seen[name] += 1
-        if counts[name] > 1 or name == ABSENT:
+        if counts[name] > 1 or name in reserved:
             result.append(f"{name}#{seen[name]}")
         else:
             result.append(name)
@@ -251,9 +250,8 @@ class _Signature:
         """
         ctx = z3.Context()
         token_sort = z3.DeclareSort("token", ctx)
-        place_sort, constants = z3.EnumSort(
-            "place", [ABSENT, *_place_names(net.places)], ctx=ctx,
-        )
+        place_names = [ABSENT, *_unique_names(net.places, reserved=(ABSENT,))]
+        place_sort, constants = z3.EnumSort("place", place_names, ctx=ctx)
         place_const = {None: constants[0], **dict(zip(net.places, constants[1:]))}
         pre = EPRVocabulary.from_net(net, token_sort, place_sort, place_const, prime="")
         post = EPRVocabulary.from_net(net, token_sort, place_sort, place_const, prime="'")
@@ -467,3 +465,194 @@ def update_terms(vocab: EPRVocabulary, place: "Place", z3_token: z3.ExprRef) -> 
     # then translate the updated colours into Z3 terms
     translation = _translate(terms, env, vocab.ctx)
     return tuple(translation[value.wire] for value in results)
+
+
+# ---------------------------------------------------------------------------
+# Transition relation
+# ---------------------------------------------------------------------------
+#
+# The transition relation is a disjunction of one firing per transition and one
+# tick (resident update):
+#
+#     TR = Fire_T1 or ... or Fire_Tn or Tick
+#
+# A firing chooses a binding of input tokens and fresh output tokens using
+# existential quantification. The relation occurs only as the hypothesis of a
+# verification condition, so we Skolemize up front: each firing gets its own
+# constants for its binding and its outputs. This gives us model names for the
+# tokens that fire in a firing.
+#
+# The post-state is defined by one universal ``forall t`` per firing or tick:
+# the post-state place and colours of every token ``t``, as an ``If`` chain over
+# the Skolem constants. Since the bound and produced tokens are pairwise
+# distinct, the chain also states that every other token is unchanged (the
+# frame).
+
+
+def _equal(left: Z3TermArray, right: Z3TermArray) -> list[z3.BoolRef]:
+    """Return the element-wise equalities between two arrays of Z3 terms."""
+    return [lhs == rhs for lhs, rhs in zip(left.flat, right.flat)]
+
+
+def _ite(condition: z3.BoolRef, then: Z3TermArray, otherwise: Z3TermArray) -> Z3TermArray:
+    """Return the element-wise ``If(condition, then, otherwise)`` of two arrays."""
+    return _object_array(then.shape, lambda i, j: z3.If(condition, then[i, j], otherwise[i, j]))
+
+
+def _distinct(ctx: z3.Context, terms: Sequence[z3.ExprRef]) -> z3.BoolRef:
+    """Return that ``terms`` are pairwise distinct; ``True`` for fewer than two terms."""
+    return z3.Distinct(*terms) if len(terms) > 1 else z3.BoolVal(True, ctx)
+
+
+def enabled_term(
+    vocab: EPRVocabulary, transition: "Transition", z3_binding: Sequence[z3.ExprRef],
+) -> z3.BoolRef:
+    """Return whether ``transition`` is enabled for the binding ``z3_binding``.
+
+    Args:
+        vocab: The state in which enabledness is evaluated.
+        transition: The transition.
+        z3_binding: The symbolic binding: one Z3 term of sort ``token`` per
+            input place, in the order of ``transition.inputs``.
+
+    Returns:
+        The conjunction of: the tokens are pairwise distinct; each token
+        resides in its input place; and the transition's ``guard`` holds on
+        their colours (see ``guard_term``).
+    """
+    resident = [
+        vocab.at(token) == vocab.place_const[place]
+        for place, token in zip(transition.inputs, z3_binding)
+    ]
+    return z3.And(
+        _distinct(vocab.ctx, z3_binding), *resident, guard_term(vocab, transition, z3_binding),
+    )
+
+
+@dataclass(frozen=True)
+class Firing:
+    """The firing of one transition: a disjunct of the transition relation.
+
+    Attributes:
+        transition: The transition that fires.
+        binding: The Skolem constants for the consumed tokens, one per input
+            place, in the order of ``transition.inputs``.
+        outputs: The Skolem constants for the produced tokens, one per output
+            place, in the order of ``transition.outputs``.
+        formula: The firing, over the pre- and post-state vocabularies.
+    """
+
+    transition: "Transition"
+    binding: tuple[z3.ExprRef, ...]
+    outputs: tuple[z3.ExprRef, ...]
+    formula: z3.BoolRef
+
+
+def _firing(
+    sig: _Signature, places: "Sequence[Place]", transition: "Transition", name: str,
+) -> Firing:
+    """Return the firing of ``transition``, with Skolem constants named after ``name``.
+
+    The firing states that the binding is enabled in the pre-state, that the
+    produced tokens are pairwise distinct and absent in the pre-state, and,
+    for every token ``t``:
+
+    - a consumed token becomes absent, a produced token resides in its output
+      place, and every other token stays where it is;
+    - a produced token has the colours that ``produce`` gives it, and all
+      other colours are unchanged.
+    """
+    pre, post = sig.pre, sig.post
+    ctx, absent = pre.ctx, pre.place_const[None]
+    binding = tuple(
+        z3.Const(f"{name}.in{i}", pre.token_sort) for i in range(len(transition.inputs))
+    )
+    outputs = tuple(
+        z3.Const(f"{name}.out{j}", pre.token_sort) for j in range(len(transition.outputs))
+    )
+    produced = produce_terms(pre, transition, binding)
+
+    t = z3.Const("t", pre.token_sort)
+    # post-state place: consumed tokens become absent, produced tokens reside
+    # in their output place, all other tokens stay
+    post_place = pre.at(t)
+    for token, place in zip(outputs, transition.outputs):
+        post_place = z3.If(t == token, pre.place_const[place], post_place)
+    for token in binding:
+        post_place = z3.If(t == token, absent, post_place)
+    # post-state colours: produced tokens get their produced colours, all other
+    # colours are unchanged
+    color_equations = []
+    for place in places:
+        post_colors = pre.token_colors(place, t)
+        for token, output_place, colors in zip(outputs, transition.outputs, produced):
+            if output_place is place:
+                post_colors = tuple(
+                    _ite(t == token, new, old) for new, old in zip(colors, post_colors)
+                )
+        for lhs, rhs in zip(post.token_colors(place, t), post_colors):
+            color_equations += _equal(lhs, rhs)
+
+    formula = z3.And(
+        enabled_term(pre, transition, binding),
+        _distinct(ctx, outputs),
+        *(pre.at(token) == absent for token in outputs),
+        z3.ForAll([t], z3.And(post.at(t) == post_place, *color_equations)),
+    )
+    return Firing(transition=transition, binding=binding, outputs=outputs, formula=formula)
+
+
+def _tick(sig: _Signature, net) -> z3.BoolRef:
+    """Return the tick: every token runs its resident place's ``update``.
+
+    A tick is possible only if no transition is enabled for any binding
+    (urgency). Every token stays where it is; a token's colours in its
+    resident place evolve by the place's ``update``, reading the pre-state's
+    external inputs, and its colours in all other places are unchanged.
+    """
+    pre, post = sig.pre, sig.post
+    urgency = []
+    for transition in net.transitions:
+        binding = tuple(z3.Const(f"b{i}", pre.token_sort) for i in range(len(transition.inputs)))
+        not_enabled = z3.Not(enabled_term(pre, transition, binding))
+        urgency.append(z3.ForAll(list(binding), not_enabled) if binding else not_enabled)
+
+    t = z3.Const("t", pre.token_sort)
+    color_equations = []
+    for place in net.places:
+        resident = pre.at(t) == pre.place_const[place]
+        updated = update_terms(pre, place, t)
+        unchanged = pre.token_colors(place, t)
+        for lhs, new, old in zip(post.token_colors(place, t), updated, unchanged):
+            color_equations += _equal(lhs, _ite(resident, new, old))
+
+    return z3.And(*urgency, z3.ForAll([t], z3.And(post.at(t) == pre.at(t), *color_equations)))
+
+
+@dataclass(frozen=True)
+class TransitionRelation:
+    """The transition relation of a net, as its disjuncts.
+
+    Attributes:
+        firings: One firing per transition, keyed by a unique name derived
+            from the transition's class (see ``_unique_names``), in the
+            order of ``net.transitions``.
+        tick: The tick (resident update).
+    """
+
+    firings: dict[str, Firing]
+    tick: z3.BoolRef
+
+    @property
+    def formula(self) -> z3.BoolRef:
+        """The transition relation: the disjunction of the tick and all firings."""
+        return z3.Or(self.tick, *(firing.formula for firing in self.firings.values()))
+
+
+def transition_relation(net, sig: _Signature) -> TransitionRelation:
+    """Return the transition relation of ``net`` over the vocabularies of ``sig``."""
+    firings = {
+        name: _firing(sig, net.places, transition, name)
+        for name, transition in zip(_unique_names(net.transitions), net.transitions)
+    }
+    return TransitionRelation(firings=firings, tick=_tick(sig, net))

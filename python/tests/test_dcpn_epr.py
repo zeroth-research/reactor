@@ -9,7 +9,8 @@ import z3
 from reactor import Bool, Int, LIA, Var
 from reactor.dcpn import DCPN, GuardedTransition, ImmediateTransition, Place, obj
 from reactor.dcpn.epr import (
-    EPRVocabulary, _Signature, _translate, guard_term, produce_terms, update_terms,
+    EPRVocabulary, _Signature, _translate, enabled_term, guard_term, produce_terms,
+    transition_relation, update_terms,
 )
 from reactor.expr import ite
 from reactor.reactor import Combinatorial, Wire
@@ -27,6 +28,12 @@ def _valid(formula):
     solver = z3.Solver(ctx=formula.ctx)
     solver.add(z3.Not(formula))
     return solver.check() == z3.unsat
+
+
+def _satisfiable(formula):
+    solver = z3.Solver(ctx=formula.ctx)
+    solver.add(formula)
+    return solver.check() == z3.sat
 
 
 def _assert_equivalent(actual, expected):
@@ -369,3 +376,203 @@ def test_havoc_is_rejected():
     havoc = SimpleNamespace(itype=Combinatorial.HAVOC(INT), write=[Wire(INT)], read=[])
     with pytest.raises(NotImplementedError, match="HAVOC"):
         _translate([havoc], {}, z3.Context())
+
+
+# ---------------------------------------------------------------------------
+# Transition relation
+# ---------------------------------------------------------------------------
+
+
+@obj
+class Complete(GuardedTransition):
+    """Move a `Work` token with progress at least 3 to `Finished`."""
+
+    inputs = (Work,)
+    outputs = (Finished,)
+
+    def guard(self, token):
+        return token.progress >= 3
+
+    def produce(self, token):
+        return (Finished.Color(),)
+
+
+@obj
+class Fork(ImmediateTransition):
+    """Replace a `Work` token by two, with progress `p` and `p + 1`."""
+
+    inputs = (Work,)
+    outputs = (Work, Work)
+
+    def produce(self, token):
+        return (Work.Color(progress=token.progress), Work.Color(progress=token.progress + 1))
+
+
+def test_enabled_term():
+    @obj
+    class Pair(GuardedTransition):
+        inputs = (Work, Flag)
+
+        def guard(self, work, flag):
+            return work.progress >= flag.count
+
+    sig = _Signature.from_net(_net(Work, Flag, transitions=(Pair,)))
+    pre = sig.pre
+    a, b = z3.Consts("a b", pre.token_sort)
+    progress, count = pre.color_functions[Work].progress, pre.color_functions[Flag].count
+    assert _valid(enabled_term(pre, Pair, (a, b)) == z3.And(
+        a != b,
+        pre.at(a) == pre.place_const[Work],
+        pre.at(b) == pre.place_const[Flag],
+        progress(a) >= count(b),
+    ))
+
+
+def test_enabled_term_without_inputs_is_guard():
+    @obj
+    class Source(ImmediateTransition):
+        outputs = (Finished,)
+
+        def produce(self):
+            return (Finished.Color(),)
+
+    sig = _Signature.from_net(_net(Finished, transitions=(Source,)))
+    assert _valid(enabled_term(sig.pre, Source, ()))
+
+
+def test_firing_consumes_and_produces():
+    net = _net(Work, Finished, transitions=(Complete,))
+    sig = _Signature.from_net(net)
+    pre, post = sig.pre, sig.post
+    firing = transition_relation(net, sig).firings["Complete"]
+    assert firing.transition is Complete
+    b, = firing.binding
+    u, = firing.outputs
+    progress = pre.color_functions[Work].progress
+
+    # the binding is enabled, and the produced token is fresh
+    assert _valid(z3.Implies(firing.formula, z3.And(
+        pre.at(b) == pre.place_const[Work],
+        progress(b) >= 3,
+        pre.at(u) == pre.place_const[None],
+    )))
+    # the bound token is consumed, and the produced token resides in `Finished`
+    assert _valid(z3.Implies(firing.formula, z3.And(
+        post.at(b) == pre.place_const[None],
+        post.at(u) == pre.place_const[Finished],
+    )))
+    # the firing is possible
+    assert _satisfiable(firing.formula)
+
+
+def test_firing_leaves_other_tokens_unchanged():
+    net = _net(Work, Finished, transitions=(Complete,))
+    sig = _Signature.from_net(net)
+    pre, post = sig.pre, sig.post
+    firing = transition_relation(net, sig).firings["Complete"]
+    b, = firing.binding
+    u, = firing.outputs
+    t = z3.Const("t", pre.token_sort)
+    progress = pre.color_functions[Work].progress
+    post_progress = post.color_functions[Work].progress
+
+    assert _valid(z3.Implies(z3.And(firing.formula, t != b, t != u), z3.And(
+        post.at(t) == pre.at(t),
+        post_progress(t) == progress(t),
+    )))
+    # the consumed token's colours are unchanged too; they are no longer read
+    assert _valid(z3.Implies(firing.formula, post_progress(b) == progress(b)))
+
+
+def test_firing_produces_colours():
+    net = _net(Work, transitions=(Fork,))
+    sig = _Signature.from_net(net)
+    pre, post = sig.pre, sig.post
+    firing = transition_relation(net, sig).firings["Fork"]
+    b, = firing.binding
+    u0, u1 = firing.outputs
+    progress = pre.color_functions[Work].progress
+    post_progress = post.color_functions[Work].progress
+    work = pre.place_const[Work]
+
+    assert _valid(z3.Implies(firing.formula, z3.And(
+        # two distinct fresh tokens, both residing in `Work`
+        u0 != u1,
+        post.at(u0) == work,
+        post.at(u1) == work,
+        # with the produced colours, computed from the consumed token's
+        post_progress(u0) == progress(b),
+        post_progress(u1) == progress(b) + 1,
+    )))
+    assert _satisfiable(firing.formula)
+
+
+def test_tick_applies_resident_updates():
+    net = _net(Work, Finished, transitions=(Complete,))
+    sig = _Signature.from_net(net)
+    pre, post = sig.pre, sig.post
+    tick = transition_relation(net, sig).tick
+    t = z3.Const("t", pre.token_sort)
+    progress = pre.color_functions[Work].progress
+    post_progress = post.color_functions[Work].progress
+
+    # every token stays where it is
+    assert _valid(z3.Implies(tick, post.at(t) == pre.at(t)))
+    # a `Work` token's progress evolves by `update`, reading the pre-state's input
+    assert _valid(z3.Implies(
+        z3.And(tick, pre.at(t) == pre.place_const[Work]),
+        post_progress(t) == progress(t) + pre.extl[increment][0, 0],
+    ))
+    # other tokens' `Work` colours are unchanged
+    assert _valid(z3.Implies(
+        z3.And(tick, pre.at(t) != pre.place_const[Work]),
+        post_progress(t) == progress(t),
+    ))
+
+
+def test_tick_is_urgent():
+    net = _net(Work, Finished, transitions=(Complete,))
+    sig = _Signature.from_net(net)
+    pre = sig.pre
+    tick = transition_relation(net, sig).tick
+    c = z3.Const("c", pre.token_sort)
+    progress = pre.color_functions[Work].progress
+    in_work = pre.at(c) == pre.place_const[Work]
+
+    # no tick while `Complete` is enabled for some token
+    assert not _satisfiable(z3.And(tick, in_work, progress(c) >= 3))
+    # but a tick while it is not
+    assert _satisfiable(z3.And(tick, in_work, progress(c) == 0))
+
+
+def test_tick_is_impossible_with_an_unguarded_source():
+    # a transition without inputs and guard is always enabled: the net is Zeno
+    @obj
+    class Source(ImmediateTransition):
+        outputs = (Finished,)
+
+        def produce(self):
+            return (Finished.Color(),)
+
+    net = _net(Finished, transitions=(Source,))
+    sig = _Signature.from_net(net)
+    assert not _satisfiable(transition_relation(net, sig).tick)
+
+
+def test_transition_relation_names_and_formula():
+    first, second = type(Complete)(), type(Complete)()
+    net = _net(Work, Finished, transitions=(first, second, Fork))
+    sig = _Signature.from_net(net)
+    relation = transition_relation(net, sig)
+
+    assert list(relation.firings) == ["Complete#1", "Complete#2", "Fork"]
+    assert relation.firings["Complete#1"].transition is first
+    assert relation.firings["Complete#2"].transition is second
+    # the firings have their own Skolem constants
+    assert relation.firings["Complete#1"].binding[0].decl().name() == "Complete#1.in0"
+    assert relation.firings["Complete#2"].binding[0].decl().name() == "Complete#2.in0"
+    # the relation is the disjunction of the tick and the firings
+    assert relation.formula.eq(z3.Or(
+        relation.tick, *(firing.formula for firing in relation.firings.values()),
+    ))
+
