@@ -45,7 +45,9 @@ silently yielding a bool would make a wrong branch look correct — use ``ite()`
 is also not hashable (no use as a dict key or in a set).
 """
 
-from typing import override
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Self, overload, override
 
 import torch
 
@@ -144,7 +146,8 @@ def _emit(term: Term) -> Term:
 # --- result-sort -> subclass (the ONE place mapping sort to class) ----------
 
 
-def _wrap(wire, *, next=None, value=None, signed=False, tag=None) -> "Expr":
+def _wrap(wire, *, next=None, value=None, signed=False, tag=None) -> Any:
+    # the class of the result is that of the sort of `wire`, known only at runtime
     match wire.dtype:
         case Bool():
             return BExpr(wire, next=next, value=value, tag=tag)
@@ -169,9 +172,10 @@ def _wrap(wire, *, next=None, value=None, signed=False, tag=None) -> "Expr":
 # ---------------------------------------------------------------------------
 
 
-class Expr:
+class Expr[S: Real | Int | Bool | Word | Event | Real0]:
     """Shared plumbing; instances are always one of IExpr / RExpr / BExpr / SExpr / UExpr /
-    EExpr (via ``expr()``), or, of the sort Real0, an Expr itself."""
+    EExpr (via ``expr()``), or, of the sort Real0, an Expr itself. `S` is the sort of
+    the values it stands for, which its class determines."""
 
     def __init__(self, wire, *, next=None, value=None, tag=None):
         if next is not None and next.dtype != wire.dtype:
@@ -190,7 +194,7 @@ class Expr:
         return self._wire
 
     @property
-    def dtype(self) -> Real | Int | Bool | Word | Event | Real0:
+    def dtype(self) -> S:
         return self._wire.dtype
 
     @property
@@ -213,17 +217,17 @@ class Expr:
 
     # --- build helpers (emit the term, writing a wire of the codomain of its operation,
     # and wrap that wire by its sort, with my signedness) ---
-    def _nullary(self, op, *, value=None) -> "Expr":
+    def _nullary(self, op, *, value=None) -> Any:
         """The constant Term of `op`, reading nothing, of the value `value`."""
         _emit(term := Term.constant(op, [Wire(s) for s in op.cod]))
         return _wrap(term.write[0], value=value, signed=isinstance(self, SExpr))
 
-    def _unary(self, op) -> "Expr":
+    def _unary(self, op) -> Any:
         """The Term of `op` reading me."""
         _emit(term := Term(op, [Wire(s) for s in op.cod], [self._wire]))
         return _wrap(term.write[0], signed=isinstance(self, SExpr))
 
-    def _binary(self, op, o: "Expr") -> "Expr":
+    def _binary(self, op, o: "Expr") -> Any:
         """The Term of `op` reading me and `o`."""
         _emit(term := Term(op, [Wire(s) for s in op.cod], [self._wire, o._wire]))
         return _wrap(term.write[0], signed=isinstance(self, SExpr))
@@ -239,17 +243,17 @@ class Expr:
 # ---------------------------------------------------------------------------
 
 
-class _MatrixExpr(Expr):
+class _MatrixExpr[S: Real | Int | Bool | Word](Expr[S]):
     """The exprs of the matrix sorts, which have a shape, and to whose sort a raw literal
     operand is coerced; not those of an event or of `Real0`."""
 
     @property
-    def shape(self) -> list:
+    def shape(self) -> list[int]:
         """The ``[rows, cols]`` matrix shape of my sort (always 2-D)."""
         return self.dtype.shape
 
     # --- coercion (raw literal -> Expr of my sort; never converts an Expr) ---
-    def _coerce(self, o) -> "Expr":
+    def _coerce(self, o) -> Self:
         """The other operand `o` of an operation of mine: an Expr as is, a raw literal as
         an Expr of my sort; either way, of my family and signedness, or it raises."""
         # a coerced literal inherits this expr's signedness (so `5 + xs` and `xs + 5`
@@ -276,11 +280,20 @@ class _MatrixExpr(Expr):
 # ---------------------------------------------------------------------------
 
 
-class AExpr(_MatrixExpr):
+class AExpr[S: Real | Int](_MatrixExpr[S]):
     """The arithmetic shared by integers and reals: the product, by a variable or by a
     constant, and the operations with the operands reversed."""
 
-    def __mul__(self, o):
+    if TYPE_CHECKING:
+        # the operations each of IExpr and RExpr defines, which those here build on
+        def __add__(self, o) -> Self: ...
+        def __sub__(self, o) -> Self: ...
+        def __truediv__(self, o) -> Self: ...
+        def _mul(self, o) -> Self: ...
+        def _scale(self, c) -> Self: ...
+
+    def __mul__(self, o) -> Self:
+        x: Self  # the variable factor: me, or `o`, of my family
         self_is_constant = self._value is not None
         o_is_constant = not isinstance(o, Expr) or o._value is not None
 
@@ -304,27 +317,27 @@ class AExpr(_MatrixExpr):
         else:
             return x._scale(c)
 
-    def __radd__(self, o):  return self._coerce(o).__add__(self)
+    def __radd__(self, o) -> Self:  return self._coerce(o).__add__(self)
 
-    def __rsub__(self, o):  return self._coerce(o).__sub__(self)
+    def __rsub__(self, o) -> Self:  return self._coerce(o).__sub__(self)
 
-    def __rmul__(self, o):  return self.__mul__(o)  # pointwise, so it commutes
+    def __rmul__(self, o) -> Self:  return self.__mul__(o)  # pointwise, so it commutes
 
-    def __rtruediv__(self, o):  return self._coerce(o).__truediv__(self)
+    def __rtruediv__(self, o) -> Self:  return self._coerce(o).__truediv__(self)
 
 
-class IExpr(AExpr):
+class IExpr(AExpr[Int]):
     """Integer arithmetic (Int): the operations of `_rr.int`; `/` is Euclidean division."""
 
-    def __add__(self, o):
+    def __add__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_ii.Add([self.dtype, o.dtype]), o)
 
-    def __sub__(self, o):
+    def __sub__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_ii.Sub([self.dtype, o.dtype]), o)
 
-    def _mul(self, o) -> "Expr":
+    def _mul(self, o) -> Self:
         """The pointwise product with the variable `o`."""
         assert isinstance(o, Expr) and o._value is None, "the other factor must be a variable"
         assert self._value is None, "a constant factor goes second, as a Scale"
@@ -332,7 +345,7 @@ class IExpr(AExpr):
         o = self._coerce(o)
         return self._binary(_ii.Mul([self.dtype, o.dtype]), o)
 
-    def _scale(self, c) -> "Expr":
+    def _scale(self, c) -> Self:
         """The linear map `x ↦ C ⊙ x` by the constant `c` of my shape, sharing its tensor
         unless its element kind is not of my sort."""
         assert isinstance(c, torch.Tensor), f"the constant must be a tensor, got {type(c)}"
@@ -340,59 +353,59 @@ class IExpr(AExpr):
         integer = not c.is_floating_point() and c.dtype != torch.bool
         return self._unary(_ii.Scale(c if integer else c.long(), self.dtype))
 
-    def __neg__(self):
+    def __neg__(self) -> Self:
         return self._unary(_ii.Neg(self.dtype))
 
-    def __abs__(self):
+    def __abs__(self) -> Self:
         return self._unary(_ii.Abs(self.dtype))
 
-    def __truediv__(self, o):
+    def __truediv__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_ii.Div([self.dtype, o.dtype]), o)
 
-    def __matmul__(self, o):
+    def __matmul__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_ii.MatMul([self.dtype, o.dtype]), o)
 
     # comparisons -> Bool -> BExpr
-    def __eq__(self, o):
+    def __eq__(self, o) -> BExpr:  # ty: ignore[invalid-method-override]
         o = self._coerce(o)
         return self._binary(_ii.Eq([self.dtype, o.dtype]), o)
 
-    def __ne__(self, o):
+    def __ne__(self, o) -> BExpr:  # ty: ignore[invalid-method-override]
         o = self._coerce(o)
         return self._binary(_ii.Ne([self.dtype, o.dtype]), o)
 
-    def __lt__(self, o):
+    def __lt__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_ii.Lt([self.dtype, o.dtype]), o)
 
-    def __le__(self, o):
+    def __le__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_ii.Le([self.dtype, o.dtype]), o)
 
-    def __gt__(self, o):
+    def __gt__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_ii.Gt([self.dtype, o.dtype]), o)
 
-    def __ge__(self, o):
+    def __ge__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_ii.Ge([self.dtype, o.dtype]), o)
 
 
-class RExpr(AExpr):
+class RExpr(AExpr[Real]):
     """Real arithmetic (Real): the operations of `real`, which keep, add up or take
     off the degrees of their operands."""
 
-    def __add__(self, o):
+    def __add__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_rl.Add([self.dtype, o.dtype]), o)
 
-    def __sub__(self, o):
+    def __sub__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_rl.Sub([self.dtype, o.dtype]), o)
 
-    def _mul(self, o) -> "Expr":
+    def _mul(self, o) -> Self:
         """The pointwise product with the variable `o`."""
         assert isinstance(o, Expr) and o._value is None, "the other factor must be a variable"
         assert self._value is None, "a constant factor goes second, as a Scale"
@@ -401,51 +414,51 @@ class RExpr(AExpr):
         # the degrees of the factors add up
         return self._binary(_rl.Mul([self.dtype, o.dtype]), o)
 
-    def _scale(self, c) -> "Expr":
+    def _scale(self, c) -> Self:
         """The linear map `x ↦ C ⊙ x` by the constant `c` of my shape, sharing its tensor
         unless its element kind is not of my sort."""
         assert isinstance(c, torch.Tensor), f"the constant must be a tensor, got {type(c)}"
         assert list(c.shape) == self.shape, f"cannot scale {self.shape} by a constant of {list(c.shape)}"
         return self._unary(_rl.Scale(c if c.is_floating_point() else c.float(), self.dtype))
 
-    def __neg__(self):
+    def __neg__(self) -> Self:
         return self._unary(_rl.Neg(self.dtype))
 
-    def __abs__(self):
+    def __abs__(self) -> Self:
         return self._unary(_rl.Abs(self.dtype))
 
-    def __truediv__(self, o):
+    def __truediv__(self, o) -> Self:
         o = self._coerce(o)
         # the degree of the divisor is taken off that of the dividend
         return self._binary(_rl.Div([self.dtype, o.dtype]), o)
 
-    def __matmul__(self, o):
+    def __matmul__(self, o) -> Self:
         o = self._coerce(o)
         # the degrees of the factors add up
         return self._binary(_rl.MatMul([self.dtype, o.dtype]), o)
 
     # comparisons -> Bool -> BExpr
-    def __eq__(self, o):
+    def __eq__(self, o) -> BExpr:  # ty: ignore[invalid-method-override]
         o = self._coerce(o)
         return self._binary(_rl.Eq([self.dtype, o.dtype]), o)
 
-    def __ne__(self, o):
+    def __ne__(self, o) -> BExpr:  # ty: ignore[invalid-method-override]
         o = self._coerce(o)
         return self._binary(_rl.Ne([self.dtype, o.dtype]), o)
 
-    def __lt__(self, o):
+    def __lt__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_rl.Lt([self.dtype, o.dtype]), o)
 
-    def __le__(self, o):
+    def __le__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_rl.Le([self.dtype, o.dtype]), o)
 
-    def __gt__(self, o):
+    def __gt__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_rl.Gt([self.dtype, o.dtype]), o)
 
-    def __ge__(self, o):
+    def __ge__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_rl.Ge([self.dtype, o.dtype]), o)
 
@@ -455,31 +468,35 @@ class RExpr(AExpr):
 # ---------------------------------------------------------------------------
 
 
-class BExpr(_MatrixExpr):
-    def __eq__(self, o):
+class BExpr(_MatrixExpr[Bool]):
+    def __eq__(self, o) -> BExpr:  # ty: ignore[invalid-method-override]
         o = self._coerce(o)
         return self._binary(_bl.Eq([self.dtype, o.dtype]), o)
 
-    def __ne__(self, o):
+    def __ne__(self, o) -> BExpr:  # ty: ignore[invalid-method-override]
         o = self._coerce(o)
         return self._binary(_bl.Ne([self.dtype, o.dtype]), o)
 
-    def __and__(self, o):
+    def __and__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_bl.And([self.dtype, o.dtype]), o)
 
-    def __or__(self, o):
+    def __or__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_bl.Or([self.dtype, o.dtype]), o)
 
-    def __xor__(self, o):
+    @overload
+    def __xor__(self, o: EExpr) -> EExpr: ...
+    @overload
+    def __xor__(self, o) -> Self: ...
+    def __xor__(self, o) -> EExpr | Self:
         # an event, shifted by me
         if isinstance(o, EExpr):
             return self._binary(_ev.Xor([self.dtype, o.dtype]), o)
         o = self._coerce(o)
         return self._binary(_bl.Xor([self.dtype, o.dtype]), o)
 
-    def __invert__(self):
+    def __invert__(self) -> Self:
         return self._unary(_bl.Not(self.dtype))
 
     def all(self, axis: int | None = None) -> "BExpr":
@@ -505,7 +522,7 @@ class BExpr(_MatrixExpr):
 # ---------------------------------------------------------------------------
 
 
-class WExpr(_MatrixExpr):
+class WExpr(_MatrixExpr[Word]):
     """The operations shared by signed and unsigned words: arithmetic modulo 2^width,
     equality and the bitwise operations, which do not depend on the sign."""
 
@@ -514,50 +531,50 @@ class WExpr(_MatrixExpr):
         """The number of bits of the words of my sort."""
         return self.dtype.width
 
-    def __eq__(self, o):
+    def __eq__(self, o) -> BExpr:  # ty: ignore[invalid-method-override]
         o = self._coerce(o)
         return self._binary(_ww.Eq([self.dtype, o.dtype]), o)
 
-    def __ne__(self, o):
+    def __ne__(self, o) -> BExpr:  # ty: ignore[invalid-method-override]
         o = self._coerce(o)
         return self._binary(_ww.Ne([self.dtype, o.dtype]), o)
 
     # arithmetic, modulo 2^width
-    def __add__(self, o):
+    def __add__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_ww.Add([self.dtype, o.dtype]), o)
 
-    def __sub__(self, o):
+    def __sub__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_ww.Sub([self.dtype, o.dtype]), o)
 
-    def __mul__(self, o):
+    def __mul__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_ww.Mul([self.dtype, o.dtype]), o)
 
-    def __radd__(self, o):  return self._coerce(o).__add__(self)
+    def __radd__(self, o) -> Self:  return self._coerce(o).__add__(self)
 
-    def __rsub__(self, o):  return self._coerce(o).__sub__(self)
+    def __rsub__(self, o) -> Self:  return self._coerce(o).__sub__(self)
 
-    def __rmul__(self, o):  return self._coerce(o).__mul__(self)
+    def __rmul__(self, o) -> Self:  return self._coerce(o).__mul__(self)
 
-    def __neg__(self):
+    def __neg__(self) -> Self:
         return self._unary(_ww.Neg(self.dtype))
 
     # bitwise, width-preserving
-    def __and__(self, o):
+    def __and__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_ww.And([self.dtype, o.dtype]), o)
 
-    def __or__(self, o):
+    def __or__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_ww.Or([self.dtype, o.dtype]), o)
 
-    def __xor__(self, o):
+    def __xor__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_ww.Xor([self.dtype, o.dtype]), o)
 
-    def __invert__(self):
+    def __invert__(self) -> Self:
         return self._unary(_ww.Not(self.dtype))
 
 
@@ -565,28 +582,28 @@ class SExpr(WExpr):
     """Signed words (Word): two's complement division, remainder and comparisons, of
     `word.signed`."""
 
-    def __floordiv__(self, o):
+    def __floordiv__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_ws.Div([self.dtype, o.dtype]), o)
 
-    def __mod__(self, o):
+    def __mod__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_ws.Mod([self.dtype, o.dtype]), o)
 
     # comparisons write booleans
-    def __lt__(self, o):
+    def __lt__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_ws.Lt([self.dtype, o.dtype]), o)
 
-    def __le__(self, o):
+    def __le__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_ws.Le([self.dtype, o.dtype]), o)
 
-    def __gt__(self, o):
+    def __gt__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_ws.Gt([self.dtype, o.dtype]), o)
 
-    def __ge__(self, o):
+    def __ge__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_ws.Ge([self.dtype, o.dtype]), o)
 
@@ -595,28 +612,28 @@ class UExpr(WExpr):
     """Unsigned words (Word): the division, remainder and comparisons of
     `word.unsigned`."""
 
-    def __floordiv__(self, o):
+    def __floordiv__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_wu.Div([self.dtype, o.dtype]), o)
 
-    def __mod__(self, o):
+    def __mod__(self, o) -> Self:
         o = self._coerce(o)
         return self._binary(_wu.Rem([self.dtype, o.dtype]), o)
 
     # comparisons write booleans
-    def __lt__(self, o):
+    def __lt__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_wu.Lt([self.dtype, o.dtype]), o)
 
-    def __le__(self, o):
+    def __le__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_wu.Le([self.dtype, o.dtype]), o)
 
-    def __gt__(self, o):
+    def __gt__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_wu.Gt([self.dtype, o.dtype]), o)
 
-    def __ge__(self, o):
+    def __ge__(self, o) -> BExpr:
         o = self._coerce(o)
         return self._binary(_wu.Ge([self.dtype, o.dtype]), o)
 
@@ -626,7 +643,7 @@ class UExpr(WExpr):
 # ---------------------------------------------------------------------------
 
 
-class EExpr(Expr):
+class EExpr(Expr[Event]):
     """Events (Event): a value that flips when the event happens, and is kept when it does
     not; its state alone means nothing. Its values form a torsor over the booleans, both
     by ``^``, the exclusive or of the theory: ``e ^ c``, or ``c ^ e``, is the event shifted
@@ -640,25 +657,29 @@ class EExpr(Expr):
 
     # the exclusive or of the theory, whose domain chooses its typing, and which rejects
     # any other; a raw value is built as `expr()` makes it, a raw boolean a scalar one
-    def __xor__(self, o) -> "EExpr | BExpr":
+    @overload
+    def __xor__(self, o: EExpr) -> BExpr: ...
+    @overload
+    def __xor__(self, o) -> EExpr: ...
+    def __xor__(self, o) -> EExpr | BExpr:
         o = o if isinstance(o, Expr) else expr(o)
         return self._binary(_ev.Xor([self.dtype, o.dtype]), o)
 
-    def __rxor__(self, o) -> "EExpr":
+    def __rxor__(self, o) -> EExpr:
         o = expr(o)
         return o._binary(_ev.Xor([o.dtype, self.dtype]), self)
 
-    def __invert__(self) -> "EExpr":
+    def __invert__(self) -> EExpr:
         """The event flipped, `e ^ True`: returned for it, it is sent."""
         return self ^ True
 
-    def __ne__(self, o) -> "BExpr":
+    def __ne__(self, o) -> BExpr:  # ty: ignore[invalid-method-override]
         return self._difference(o)
 
-    def __eq__(self, o) -> "BExpr":
+    def __eq__(self, o) -> BExpr:  # ty: ignore[invalid-method-override]
         return ~self._difference(o)
 
-    def _difference(self, o: "EExpr") -> "BExpr":
+    def _difference(self, o: EExpr) -> BExpr:
         """The difference ``self ^ o``. Raises if `o` is not an ``Event``. """
         if not isinstance(o, EExpr):
             raise TypeError(
@@ -685,7 +706,7 @@ class _Havoc:
 Havoc = _Havoc()
 
 
-def expr(value, *, sort=None, signed=False, tag=None) -> Expr:
+def expr(value, *, sort=None, signed=False, tag=None) -> Any:
     if isinstance(value, Expr):
         raise TypeError("expr() builds from a raw value; got an Expr already")
 
@@ -760,7 +781,7 @@ def _term_from_other(value, sort):
     return _term_from_torch(torch.tensor(value, dtype=dtype), sort)
 
 
-def _const(value, sort, *, signed, tag=None) -> Expr:
+def _const(value, sort, *, signed, tag=None) -> Any:
     # a sort is either None, or a type/family, or a concrete sort instance
     if sort is None:
         raise TypeError("expr(): a numeric literal needs an explicit sort= ")
@@ -817,7 +838,7 @@ def _resolve_sort(sort, shape) -> Real | Int | Bool | Word:
     return sort
 
 
-def cast(e: Expr, sort) -> Expr:
+def cast(e: Expr, sort) -> Any:
     """Explicit sort conversion: only trivial (same-sort) casts, for now; a genuine
     conversion op between the matrix sorts is not yet in the IR."""
     if isinstance(e, EExpr) and sort == e.dtype:
@@ -835,7 +856,7 @@ def cast(e: Expr, sort) -> Expr:
 # ---------------------------------------------------------------------------
 
 
-def X(v: Expr) -> Expr:
+def X[E: Expr](v: E) -> E:
     """The `next` wire of a variable expr."""
     if isinstance(v, Expr):
         return _wrap(_rr.X(v._wire), signed=isinstance(v, SExpr))
@@ -843,12 +864,12 @@ def X(v: Expr) -> Expr:
         raise ValueError(f"expr.X expects an expression, got {v}")
 
 
-def d(v: Expr) -> Expr:
+def d(v: Expr) -> Any:
     """The `derived` wire of a variable expr."""
     return _wrap(_rr.d(v._wire), signed=isinstance(v, SExpr))
 
 
-def ite(cond: "BExpr", iftrue, iffalse) -> Expr:
+def ite(cond: BExpr, iftrue, iffalse) -> Any:
     if not isinstance(cond, BExpr):
         raise TypeError(f"ite(): the condition must be a boolean expression, got {cond!r}")
     a, b = iftrue, iffalse
@@ -899,7 +920,7 @@ def ite(cond: "BExpr", iftrue, iffalse) -> Expr:
     return _wrap(term.write[0], signed=isinstance(a, SExpr))
 
 
-def recv(e: "EExpr") -> "BExpr":
+def recv(e: EExpr) -> BExpr:
     """Whether the event `e` is received: whether it happens in this step, the difference
     of its next value and its latched one, ``X(e) ^ e``."""
     if not isinstance(e, EExpr):
@@ -907,7 +928,7 @@ def recv(e: "EExpr") -> "BExpr":
     return X(e) ^ e
 
 
-def relu(e: Expr) -> Expr:
+def relu[E: AExpr](e: E) -> E:
     match e:
         case RExpr():
             return e._unary(_rl.ReLU(e.dtype))
@@ -917,7 +938,7 @@ def relu(e: Expr) -> Expr:
             raise TypeError(f"relu() needs a Real or Int operand, got {e.dtype}")
 
 
-def argmax(e: Expr) -> Expr:
+def argmax[E: AExpr](e: E) -> E:
     """The index of a maximal entry, as a [1, 1] matrix of the operand's sort."""
     match e:
         case RExpr():

@@ -37,7 +37,7 @@ def torch_libdir():
     This uses the currently active python (venv aware).
     """
     try:
-        import torch  # type: ignore
+        import torch
     except Exception:
         # If torch isn't available, we just don't emit torch-related flags.
         # You might want to hard-fail instead depending on your project guarantees.

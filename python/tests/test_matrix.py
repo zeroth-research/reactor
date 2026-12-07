@@ -71,7 +71,7 @@ def test_the_broadcast_choice_of_each_theory_reads_a_scalar_condition():
         (rr.bool, Bool([4, 4])),
         (word, Word(8, [4, 4])),
     ]:
-        op = theory.broadcast.Ite([Bool([1, 1]), s, s])
+        op = theory.broadcast.Ite([Bool([1, 1]), s, s])  # ty: ignore[invalid-argument-type]
         assert op.dom == (Bool([1, 1]), s, s) and op.cod == (s,)
         assert type(op).__module__ == f"{theory.__name__}.broadcast"
     assert real.broadcast.Ite([Bool([1, 1]), Real([4, 4]), Real([4, 4])], Real([4, 4])).cod == (Real([4, 4]),)
@@ -83,7 +83,7 @@ def test_the_broadcast_choice_of_each_theory_reads_a_scalar_condition():
         (real, [Bool([1, 1]), Real([2, 2]), T(Real([2, 2]))]),  # of different degrees
     ]:
         with pytest.raises(ValueError, match="condition"):
-            theory.broadcast.Ite(dom)
+            theory.broadcast.Ite(dom)  # ty: ignore[invalid-argument-type]
     with pytest.raises(ValueError):
         rr.bool.broadcast.Ite([Bool([2, 2])] * 3)
     # the choice of whole matrices belongs to each theory, not to the namespace of all
@@ -116,9 +116,9 @@ def test_the_codomain_is_optional_and_checked():
     with pytest.raises(ValueError, match="writes"):
         rr.int.Lt([Int([1, 1])] * 2, Bool([2, 2]))
     with pytest.raises(TypeError):
-        rr.int.Lt([Int([1, 1])] * 2, Int([1, 1]))
+        rr.int.Lt([Int([1, 1])] * 2, Int([1, 1]))  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError):
-        real.Add(cod=x)
+        real.Add(cod=x)  # ty: ignore[missing-argument]
 
 
 def test_domains_of_no_instance_raise():
@@ -160,7 +160,7 @@ def test_the_codomain_of_constants_is_optional_when_their_tensor_determines_it()
     assert rr.bool.Truth(torch.ones(1, 2, dtype=torch.bool)).cod == (Bool([1, 2]),)
     # the tensor of words does not determine their width
     with pytest.raises(TypeError):
-        word.Num(torch.ones(1, 2, dtype=torch.int64))
+        word.Num(torch.ones(1, 2, dtype=torch.int64))  # ty: ignore[missing-argument]
 
 
 def test_skip_reads_and_writes_its_sort():

@@ -46,7 +46,7 @@ def test_var_derefs_to_wire():
 
     # unknown attributes still raise, from the wire's lookup
     with pytest.raises(AttributeError):
-        _ = v.no_such_attribute
+        _ = v.no_such_attribute  # ty: ignore[unresolved-attribute]
 
     # a variable equals its latched wire (both directions), and they are
     # interchangeable dictionary keys; the other views stay distinct
@@ -54,7 +54,7 @@ def test_var_derefs_to_wire():
     assert v == ltc and ltc == v
     assert v is not ltc
     assert hash(v) == hash(ltc)
-    assert {v: "found"}[ltc] == "found"
+    assert {v: "found"}[ltc] == "found"  # ty: ignore[invalid-argument-type]
     assert v != X(v) and v != d(v)
 
     # ordering among variables is by creation

@@ -1,6 +1,16 @@
 from .reactor import *
 import sys as _sys
 
+# The namespaces of the sorts and operations, which the extension enters in
+# `sys.modules`; imported by name too, for type checkers, as a stub does not re-export
+# the modules it imports.
+from . import zero as zero
+from . import real as real
+from . import int as int
+from . import bool as bool
+from . import word as word
+from . import event as event
+
 from .builder import TermBuilder, TheoryError, builder_for
 from .gym import Env
 from .smv import parse_smv

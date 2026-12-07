@@ -10,6 +10,8 @@ gives their sort. ``builder_for`` makes the builder of a numeric sort family.
 """
 
 
+from typing import NoReturn
+
 import torch
 
 from .reactor import Wire, Term, Var, Skip
@@ -18,6 +20,7 @@ from .int import Int
 from .bool import Bool
 from .word import Word
 from .zero import Real0
+from .event import Event
 from . import real as _rl
 from . import int as _ii
 from . import bool as _bl
@@ -48,7 +51,7 @@ def _wire(t) -> Wire:
         raise TypeError(f'_wire() unexpected type(t)={type(t)}')
 
 
-def _dtype(t) -> Real | Int | Bool | Word | Real0:
+def _dtype(t) -> Real | Int | Bool | Word | Event | Real0:
     return _wire(t).dtype
 
 
@@ -91,7 +94,7 @@ class TermBuilder:
         op = op([_dtype(cond), _dtype(a), _dtype(b)])
         return self._apply(op, cond, a, b, output_wire=output_wire)
 
-    def _unsupported(self, method):
+    def _unsupported(self, method) -> NoReturn:
         raise TheoryError(f"{method.__name__} is not supported by {type(self).__name__}")
 
     # --- structural ops ---

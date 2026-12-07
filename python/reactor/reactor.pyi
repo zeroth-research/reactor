@@ -1,7 +1,7 @@
 """Type stubs for the `reactor.reactor` native extension.
 
-They support type checking (mypy) and editor hints only, with no runtime effect, and
-are maintained by hand: PyO3 does not generate stubs (see
+They support type checking (ty, which CI runs) and editor hints only, with no runtime
+effect, and are maintained by hand: PyO3 does not generate stubs (see
 https://pyo3.rs/v0.29.0/python-typing-hints).
 
 The extension holds the structural layer `Wire` / `Var` / `Term` / `Atom` / `Module`;
@@ -21,16 +21,30 @@ built from its codomain (`real.Zero(x)`, `Havoc(x)`), except `zero.Zero()`, whos
 codomain, the singleton sort, carries no information. Its getters `dom` and `cod` give
 the sorts of its domain and codomain as tuples, `(x,)` for one and `()` for none, and
 match the same way:
-`case real.Neg([x]):`. The sorts and operations of
-the namespaces are typed loosely here, as `Sort` and `Op`: a stub file cannot describe
-the nested namespaces of a single extension module. A `Var` bundles the latched, next
-(`X(v)`), and derivative (`d(v)`) wires of a state variable and stands for its latched
-wire wherever a wire is expected.
+`case real.Neg([x]):`. The namespaces are entered in
+`sys.modules` as modules of the package, `reactor.real`, ..., so each has its own stub
+next to this one (`real.pyi`, ...). A `Var` bundles the latched, next (`X(v)`), and
+derivative (`d(v)`) wires of a state variable and stands for its latched wire wherever
+a wire is expected.
+
+The classes are built by PyO3 in `__new__`, so the stubs declare their constructors
+there; only `Module` can be subclassed.
 """
 
 import builtins
-from types import ModuleType
-from typing import Any, Callable, Iterable, Mapping, Sequence, override
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from typing import Any, ClassVar, Self, final, overload, override
+
+# The namespaces of the sorts and operations; `int` and `bool` shadow the builtins here,
+# which this stub names `builtins.int` and `builtins.bool`. They are imported as the
+# submodules they are: `from . import real` would look `real` up in the package first,
+# which star-imports it from here.
+import reactor.bool as bool
+import reactor.event as event
+import reactor.int as int
+import reactor.real as real
+import reactor.word as word
+import reactor.zero as zero
 
 # A `hide` argument selects the variables to make private: a predicate over
 # variables, or any iterable of them (preferably a set); None hides nothing.
@@ -38,23 +52,18 @@ type Hide = Callable[[Var], builtins.bool] | Iterable[Var] | None
 
 # A sort, of one of the namespaces, and an operation, `Havoc`, `Skip` or of one of the
 # namespaces.
-type Sort = Any
+type Sort = real.Real | int.Int | bool.Bool | word.Word | event.Event | zero.Real0
 type Op = Any
 
-# The namespaces of the sorts and operations; `int` and `bool` shadow the builtins here,
-# which this stub names `builtins.int` and `builtins.bool`.
-zero: ModuleType
-real: ModuleType
-int: ModuleType
-bool: ModuleType
-word: ModuleType
-event: ModuleType
 
-
+@final
 class Havoc:
     """The nondeterministic choice of a value of the sort `cod`, reading nothing."""
 
-    def __init__(self, cod: Sort) -> None: ...
+    __hash__: ClassVar[None]
+    __match_args__ = ("cod",)
+
+    def __new__(cls, cod: Sort) -> Self: ...
 
     @property
     def dom(self) -> tuple[()]: ...
@@ -63,10 +72,14 @@ class Havoc:
     def cod(self) -> tuple[Sort]: ...
 
 
+@final
 class Skip:
     """The identity of the sort `dom`, whose codomain `cod`, when given, must be it."""
 
-    def __init__(self, dom: Sort, cod: Sort | None = None) -> None: ...
+    __hash__: ClassVar[None]
+    __match_args__ = ("dom", "cod")
+
+    def __new__(cls, dom: Sort, cod: Sort | None = None) -> Self: ...
 
     @property
     def dom(self) -> tuple[Sort]: ...
@@ -75,8 +88,9 @@ class Skip:
     def cod(self) -> tuple[Sort]: ...
 
 
+@final
 class Wire:
-    def __init__(self, dtype: Sort) -> None: ...
+    def __new__(cls, dtype: Sort) -> Self: ...
 
     @property
     def id(self) -> builtins.int: ...
@@ -102,6 +116,7 @@ class Wire:
     def __repr__(self) -> str: ...
 
 
+@final
 class Var:
     """A state variable: three wires (latched, next, derivative).
 
@@ -110,7 +125,7 @@ class Var:
     and its latched `Wire` are interchangeable e.g. as dictionary keys.
     """
 
-    def __init__(self, dtype: Sort) -> None: ...
+    def __new__(cls, dtype: Sort) -> Self: ...
 
     @property
     def id(self) -> builtins.int: ...
@@ -133,9 +148,6 @@ class Var:
     def __hash__(self) -> builtins.int: ...
 
     @override
-    def __str__(self) -> str: ...
-
-    @override
     def __repr__(self) -> str: ...
 
 
@@ -149,58 +161,115 @@ def d(var: Var) -> Wire:
     ...
 
 
-def T(sort: Sort) -> Sort:
+@overload
+def T(sort: real.Real) -> real.Real:
     """The tangent sort: the sort of the rate of change of the values of `sort`, one
     degree higher for a real, and the singleton `zero.Real0()` for a discrete sort."""
     ...
+@overload
+def T(sort: int.Int | bool.Bool | word.Word | event.Event | zero.Real0) -> zero.Real0: ...
 
 
+@final
 class Term:
     @staticmethod
     def function(
             itype: Op,
-            write: Sequence[Wire | Var],
-            read: Sequence[Wire | Var],
+            write: Iterable[Wire | Var],
+            read: Iterable[Wire | Var],
     ) -> Term: ...
 
     @staticmethod
-    def constant(itype: Op, write: Sequence[Wire | Var]) -> Term: ...
+    def constant(itype: Op, write: Iterable[Wire | Var]) -> Term: ...
 
-    def __init__(
-            self,
+    def __new__(
+            cls,
             itype: Op,
-            write: Sequence[Wire | Var],
-            read: Sequence[Wire | Var] | None = None,
-    ) -> None: ...
+            write: Iterable[Wire | Var],
+            read: Iterable[Wire | Var] | None = None,
+    ) -> Self: ...
 
     @property
-    def write(self) -> Sequence[Wire]: ...
+    def write(self) -> _TermInterface: ...
 
     @property
-    def read(self) -> Sequence[Wire]: ...
+    def read(self) -> _TermInterface: ...
 
     @property
     def itype(self) -> Op: ...
-
-    @override
-    def __str__(self) -> str: ...
 
     @override
     def __repr__(self) -> str: ...
 
 
 # ---------------------------------------------------------------------------
+# Views
+# ---------------------------------------------------------------------------
+
+# The getters of terms, atoms and modules give views of their wires, variables, terms
+# and atoms, of classes the extension does not export (named here as there, with a
+# leading underscore). A view is read by index and length only: it is iterated, and
+# tested for membership, through them, and compares equal to a list of the same items;
+# it has no `index` or `count`, so it is no `Sequence`.
+
+class _View[T]:
+    def __getitem__(self, index: builtins.int, /) -> T: ...
+
+    def __len__(self) -> builtins.int: ...
+
+    def __iter__(self) -> Iterator[T]: ...
+
+    def __contains__(self, item: object, /) -> builtins.bool: ...
+
+
+@final
+class _TermInterface(_View[Wire]):
+    """The wires a term writes or reads."""
+
+
+@final
+class _AtomInterface(_View[Var]):
+    """The variables an atom reads, controls or awaits."""
+
+
+@final
+class _AtomBlockInterface(_View[Wire]):
+    """The wires the terms of a block of an atom write or read."""
+
+
+@final
+class _AtomBlock(_View[Term]):
+    """The terms of a block of an atom: its `init`, `update` or `delay`."""
+
+    def read(self) -> _AtomBlockInterface: ...
+
+    def write(self) -> _AtomBlockInterface: ...
+
+
+@final
+class _ModuleInterface(_View[Var]):
+    """The variables of an interface of a module: `extl`, `intf`, `prvt`, `obs` or
+    `ctrl`."""
+
+
+@final
+class _ModuleAtoms(_View[Atom]):
+    """The atoms of a module."""
+
+
+# ---------------------------------------------------------------------------
 # Atoms
 # ---------------------------------------------------------------------------
 
+@final
 class Atom:
-    def __init__(
-            self,
+    def __new__(
+            cls,
             vars: Iterable[Var],
             init: Iterable[Term] | None = None,
             delay: Iterable[Term] | None = None,
             update: Iterable[Term] | None = None,
-    ) -> None: ...
+    ) -> Self: ...
 
     @staticmethod
     def sequential(
@@ -241,27 +310,24 @@ class Atom:
     def combinatorial(vars: Iterable[Var], assign: Iterable[Term]) -> Atom: ...
 
     @property
-    def read(self) -> Sequence[Var]: ...
+    def read(self) -> _AtomInterface: ...
 
     @property
-    def ctrl(self) -> Sequence[Var]: ...
+    def ctrl(self) -> _AtomInterface: ...
 
     @property
-    def wait(self) -> Sequence[Var]: ...
+    def wait(self) -> _AtomInterface: ...
 
     @property
-    def init(self) -> Sequence[Term]: ...
+    def init(self) -> _AtomBlock: ...
 
     @property
-    def update(self) -> Sequence[Term]: ...
+    def update(self) -> _AtomBlock: ...
 
     @property
-    def delay(self) -> Sequence[Term]: ...
+    def delay(self) -> _AtomBlock: ...
 
     def show(self, names: Mapping[Var, str]) -> str: ...
-
-    @override
-    def __str__(self) -> str: ...
 
     @override
     def __repr__(self) -> str: ...
@@ -272,15 +338,18 @@ class Atom:
 # ---------------------------------------------------------------------------
 
 class Module:
-    def __init__(
-            self,
+    # At runtime it also takes any other keyword argument, and ignores it, for the
+    # subclasses that construct it with their own: they all override `__new__`, so the
+    # stub leaves them out, to catch a misspelled one.
+    def __new__(
+            cls,
             *args: Atom | Module,
             init: Iterable[Term] | None = None,
             delay: Iterable[Term] | None = None,
             update: Iterable[Term] | None = None,
             vars: Iterable[Var] | None = None,
             hide: Hide = None,
-    ) -> None: ...
+    ) -> Self: ...
 
     @staticmethod
     def atomic(
@@ -360,22 +429,22 @@ class Module:
     def __mul__(self, other: Module) -> Module: ...
 
     @property
-    def atoms(self) -> Sequence[Atom]: ...
+    def atoms(self) -> _ModuleAtoms: ...
 
     @property
-    def extl(self) -> Sequence[Var]: ...
+    def extl(self) -> _ModuleInterface: ...
 
     @property
-    def intf(self) -> Sequence[Var]: ...
+    def intf(self) -> _ModuleInterface: ...
 
     @property
-    def prvt(self) -> Sequence[Var]: ...
+    def prvt(self) -> _ModuleInterface: ...
 
     @property
-    def obs(self) -> Sequence[Var]: ...
+    def obs(self) -> _ModuleInterface: ...
 
     @property
-    def ctrl(self) -> Sequence[Var]: ...
+    def ctrl(self) -> _ModuleInterface: ...
 
     def closed(self) -> builtins.bool: ...
 

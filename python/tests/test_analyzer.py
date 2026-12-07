@@ -454,7 +454,7 @@ class _ComplexSig(_MinEnv):
         super().__init__()
         self.x = 0.0
 
-    def reset(self, *args, seed: int = None, **kwargs) -> tuple:
+    def reset(self, *args, seed: int | None = None, **kwargs) -> tuple:
         super().reset(seed=seed)
         self.x = 0.0
         return self.x, 0.0, False, False
