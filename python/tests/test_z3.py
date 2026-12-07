@@ -20,7 +20,7 @@ from reactor import Skip
 from reactor.eval import eval_itype
 from reactor.smt import z3 as smt
 
-R, I, B, W = Real([2, 2]), Int([2, 2]), Bool([2, 2]), Word(8, [2, 2])
+R, I, B, W = Real([2, 2]), Int([2, 2]), Bool([2, 2]), Word(8, [2, 2])  # noqa: E741
 
 signed, unsigned = word.signed, word.unsigned
 
@@ -111,7 +111,10 @@ CASES = [
     (rr.bool.reduce.And(1, B), [BX]),
     (rr.bool.reduce.Or(0, B), [BY]),
     (rr.bool.reduce.Or(1, B), [BY]),
-    (rr.bool.reduce.And(1, Bool([2, 3])), [torch.tensor([[True, True, True], [True, False, True]])]),
+    (
+        rr.bool.reduce.And(1, Bool([2, 3])),
+        [torch.tensor([[True, True, True], [True, False, True]])],
+    ),
     # words: comparisons
     (word.Eq([W, W]), [WX, WY]),
     (word.Ne([W, W]), [WX, WY]),
@@ -171,7 +174,9 @@ def _z3_value(sort, v):
 
 
 def _z3_matrix(sort, t):
-    return np.array([[_z3_value(sort, v) for v in row] for row in t.tolist()], dtype=object)
+    return np.array(
+        [[_z3_value(sort, v) for v in row] for row in t.tolist()], dtype=object
+    )
 
 
 def _python_value(e):
@@ -193,7 +198,10 @@ def _dom(op, args):
     return list(op.dom)
 
 
-IDS = [f"{type(op).__module__.removeprefix('reactor.')}.{type(op).__name__}" for op, _ in CASES]
+IDS = [
+    f"{type(op).__module__.removeprefix('reactor.')}.{type(op).__name__}"
+    for op, _ in CASES
+]
 
 
 @pytest.mark.parametrize("op,args", CASES, ids=IDS)

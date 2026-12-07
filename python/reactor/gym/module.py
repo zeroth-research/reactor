@@ -1,4 +1,6 @@
 import math
+from typing import TypedDict
+
 import torch
 import inspect
 import gymnasium as gym
@@ -262,6 +264,18 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
 # ============================================================================
 
 
+class _Pairs(TypedDict):
+    """The variables of the ports of an environment: the action it reads and the
+    observation it writes, and, of a full environment, its reward and whether its
+    episode ended, terminated or truncated."""
+
+    action: Var
+    observation: Var
+    reward: Var | None
+    terminated: Var | None
+    truncated: Var | None
+
+
 class Env(Module, gym.Wrapper):
     """A gym environment backed by a symbolic Module.
 
@@ -362,6 +376,7 @@ class Env(Module, gym.Wrapper):
 
         # Extract wire pairs from obs
         n_obs = len(self.obs)
+        self._pairs: _Pairs
         if n_obs >= 5:
             self._pairs = {
                 "action": self._wire_names["action"],

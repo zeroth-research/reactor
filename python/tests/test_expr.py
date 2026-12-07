@@ -8,15 +8,19 @@ import torch
 import pytest
 
 import reactor
-from reactor import Wire, T, Var, TheoryError
+from reactor import Wire, T, Var
 import reactor as rr
 from reactor.bool import Bool
+from reactor.event import Event
 from reactor.int import Int
 from reactor.real import Real
 from reactor.word import Word
+from reactor.zero import Real0
 from reactor import real, word
+from reactor import event as _ev
 from reactor.eval import eval_itype
 from reactor.expr import expr, cast, ite, collecting, IExpr, RExpr, BExpr, SExpr, UExpr, X
+from reactor.expr import EExpr, Expr, recv, Havoc, d as expr_d
 
 INT = Int([1, 1])
 REAL = Real([1, 1])
@@ -514,11 +518,6 @@ def test_tag_is_a_label_with_no_logical_meaning():
 
 # --- events ----------------------------------------------------------------------
 
-from reactor.event import Event
-from reactor import event as _ev
-from reactor.expr import EExpr, Expr, recv, Havoc, d as expr_d
-from reactor.zero import Real0
-
 COND = Bool([1, 1])
 
 
@@ -612,9 +611,9 @@ def test_an_event_compares_with_no_other_value():
     # nor is a boolean, which shifts an event (`e ^ c`), or a number a value of it, in
     # either order, rather than Python's own comparison, by identity, a constant
     for build in [
-        lambda: e == True,
-        lambda: e != False,
-        lambda: True == e,
+        lambda: e == True,  # noqa: E712
+        lambda: e != False,  # noqa: E712
+        lambda: True == e,  # noqa: E712
         lambda: e == 1,
         lambda: e != c,
         lambda: c == e,

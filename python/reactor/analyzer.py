@@ -24,6 +24,10 @@ from .bool import Bool
 from .word import Word
 from .builder import TermBuilder, builder_for
 
+# What a name a method reads binds to: a state variable, or, for a parameter, a pair
+# `[read, other]` of wires, of which it reads the first.
+type WireBinding = Var | list[Wire | Var]
+
 
 # ---------------------------------------------------------------------------
 # Compile-time static values (str/None attributes used in comparisons)
@@ -177,22 +181,22 @@ class AbstractState:
             returned=self.returned,
         )
 
-    def write_var(self, name: str, val: AbstractValue, node: ast.AST) -> None:
+    def write_var(self, name: str, val: AbstractValue, node: ast.expr) -> None:
         self.env[name] = val
         self.writes.append(AccessRecord(name, node.lineno, node.col_offset))
 
-    def read_var(self, name: str, node: ast.AST) -> AbstractValue:
+    def read_var(self, name: str, node: ast.expr) -> AbstractValue:
         self.reads.append(AccessRecord(name, node.lineno, node.col_offset))
         return self.env.get(name, AbstractValue.top())
 
     def write_attr(
-            self, obj_name: str, attr: str, val: AbstractValue, node: ast.AST
+            self, obj_name: str, attr: str, val: AbstractValue, node: ast.expr
     ) -> None:
         self.attrs.setdefault(obj_name, {})[attr] = val
         full = f"{obj_name}.{attr}"
         self.writes.append(AccessRecord(full, node.lineno, node.col_offset))
 
-    def read_attr(self, obj_name: str, attr: str, node: ast.AST) -> AbstractValue:
+    def read_attr(self, obj_name: str, attr: str, node: ast.expr) -> AbstractValue:
         full = f"{obj_name}.{attr}"
         self.reads.append(AccessRecord(full, node.lineno, node.col_offset))
         obj_attrs = self.attrs.get(obj_name, {})
@@ -990,7 +994,8 @@ class AbstractInterpreter:
             if not v.is_const():
                 all_const = False
 
-        py_type = {ast.List: list, ast.Tuple: tuple, ast.Set: set}[type(expr)]
+        py_types: dict[type[ast.expr], type] = {ast.List: list, ast.Tuple: tuple, ast.Set: set}
+        py_type = py_types[type(expr)]
         if all_const:
             return AbstractValue.const(py_type(e.value for e in elts)), s
         return AbstractValue.typed(py_type), s
@@ -1374,7 +1379,7 @@ class MethodVisitor(ast.NodeVisitor):
 
     def __init__(
             self,
-            wire_pairs: dict[str, tuple[Wire, Wire]],
+            wire_pairs: dict[str, WireBinding],
             result_wires: list[Wire],
             cls=None,
             layers: dict[str, int] | None = None,
@@ -1395,6 +1400,13 @@ class MethodVisitor(ast.NodeVisitor):
         self.scopes = []
         self.written_wires = set()
         self.builder = builder or builder_for()
+
+    def _state_var(self, name: str) -> Var:
+        """The state variable `name`, of which an assignment writes the next wire."""
+        binding = self.wire_pairs[name]
+        if not isinstance(binding, Var):
+            raise TypeError(f"`{name}` is not a state variable, so it cannot be assigned")
+        return binding
 
     @staticmethod
     def _w(val) -> Wire:
@@ -1480,7 +1492,7 @@ class MethodVisitor(ast.NodeVisitor):
                 # value to the output wire — replacing any earlier Id term, since
                 # this if-branch supersedes whatever was assigned before it.
                 if var in self.wire_pairs and len(self.scopes) == 0:
-                    output_wire = X(self.wire_pairs[var])
+                    output_wire = X(self._state_var(var))
                     if var in self.written_wires:
                         for i in range(len(self.terms) - 1, -1, -1):
                             t = self.terms[i]
@@ -1500,7 +1512,7 @@ class MethodVisitor(ast.NodeVisitor):
                         and var not in parent_scope
                         and var not in self.written_wires
                 ):
-                    output_wire = X(self.wire_pairs[var])
+                    output_wire = X(self._state_var(var))
                     term = self.builder.id_(if_wire, output_wire=output_wire)
                     self.terms.append(term)
                     self.written_wires.add(var)
@@ -1540,12 +1552,12 @@ class MethodVisitor(ast.NodeVisitor):
 
         elif isinstance(target, ast.Attribute) and target.attr in self.wire_pairs:
             wire_name = target.attr
-            target_dtype = X(self.wire_pairs[wire_name]).dtype
+            target_dtype = X(self._state_var(wire_name)).dtype
             result_val = self._convert_expr(node.value, target_dtype=target_dtype)
             self.temp_vars[wire_name] = result_val
 
             if len(self.scopes) == 0:
-                output_wire = X(self.wire_pairs[wire_name])
+                output_wire = X(self._state_var(wire_name))
                 if wire_name in self.written_wires:
                     # Re-assignment: drop the previous Id term for this output wire
                     for i in range(len(self.terms) - 1, -1, -1):
@@ -2134,7 +2146,7 @@ class MethodVisitor(ast.NodeVisitor):
 
 def convert_method(
         method,
-        wires: dict[str, Var],
+        wires: dict[str, WireBinding],
         result: list[Wire],
         cls=None,
         layers: dict[str, int] | None = None,

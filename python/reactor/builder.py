@@ -10,6 +10,8 @@ gives their sort. ``builder_for`` makes the builder of a numeric sort family.
 """
 
 
+from typing import NoReturn
+
 import torch
 
 from .reactor import Wire, Term, Var, Skip
@@ -18,6 +20,7 @@ from .int import Int
 from .bool import Bool
 from .word import Word
 from .zero import Real0
+from .event import Event
 from . import real as _rl
 from . import int as _ii
 from . import bool as _bl
@@ -48,8 +51,16 @@ def _wire(t) -> Wire:
         raise TypeError(f'_wire() unexpected type(t)={type(t)}')
 
 
-def _dtype(t) -> Real | Int | Bool | Word | Real0:
+def _dtype(t) -> Real | Int | Bool | Word | Event | Real0:
     return _wire(t).dtype
+
+
+def _word_dtype(t) -> Word:
+    """The sort of `t`, a word: an operation on the bits of words reads no other."""
+    sort = _dtype(t)
+    if not isinstance(sort, Word):
+        raise TypeError(f"expected a word, got {sort}")
+    return sort
 
 
 def _is_bool(t) -> bool:
@@ -91,7 +102,7 @@ class TermBuilder:
         op = op([_dtype(cond), _dtype(a), _dtype(b)])
         return self._apply(op, cond, a, b, output_wire=output_wire)
 
-    def _unsupported(self, method):
+    def _unsupported(self, method) -> NoReturn:
         raise TheoryError(f"{method.__name__} is not supported by {type(self).__name__}")
 
     # --- structural ops ---
@@ -482,10 +493,10 @@ class WordTermBuilder(TermBuilder):
         return self._compare(_ww.Ne, a, b)
 
     def bit_select(self, a, high: int, low: int) -> Term:
-        return self._apply(_ww.Extract(high, low, _dtype(a)), a)
+        return self._apply(_ww.Extract(high, low, _word_dtype(a)), a)
 
     def extend(self, a, extra: int) -> Term:
-        return self._apply(_wu.Extend(extra, _dtype(a)), a)
+        return self._apply(_wu.Extend(extra, _word_dtype(a)), a)
 
     def _const(self, tensor, cod):
         # the tensor does not tell the width of its words: without a codomain, they take

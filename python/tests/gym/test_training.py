@@ -1,4 +1,3 @@
-import numpy as np
 import torch
 from .environments import SimpleEnv
 from .qnetworks import SimpleQNet
@@ -6,10 +5,9 @@ from .agent import DQNAgent
 from .train import train
 from reactor.gym import Env
 from reactor.torch import Module
-from reactor import Wire, Var, X
+from reactor import Var, X
 from reactor.real import Real
 from reactor import real
-from reactor.eval import eval_itype
 
 
 def test_training():

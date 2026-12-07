@@ -11,6 +11,8 @@ from gymnasium import spaces
 class SimpleEnv(gym.Env):
     """Chain env: state moves left/right; reward 1 at goal (state == 2)."""
 
+    action_space: spaces.Discrete
+
     def __init__(self):
         super().__init__()
         self.action_space = spaces.Discrete(2)
@@ -24,7 +26,7 @@ class SimpleEnv(gym.Env):
         self.state = 0
         return self._get_observation(), {}
 
-    def step(self, q_values):
+    def step(self, q_values):  # ty: ignore[invalid-method-override]
         action = q_values.argmax().item()
         if action == 1:
             self.state = min(self.state + 1, 2)

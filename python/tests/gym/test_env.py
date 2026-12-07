@@ -13,7 +13,6 @@ from reactor.gym import Env
 from reactor.torch import Module
 from reactor import Wire, Var, X
 from reactor.real import Real
-from reactor.int import Int
 
 # SimpleEnv's only private state is `state`; its sort must be declared explicitly.
 STATE = Real([1, 1])
@@ -228,7 +227,7 @@ class _BoxEnv(gym.Env):
         self.x = 0.0
 
     def reset(self, seed=None, options=None):
-        super().reset(seed=seed);
+        super().reset(seed=seed)
         self.x = 0.0
         return self.x, 0.0, False, False
 
@@ -258,9 +257,9 @@ def test_action_driven_false_solo():
 def test_step_ignores_action_when_driven():
     """Different junk actions should produce identical trajectories — the composed
     controller drives, the user-passed action argument is ignored."""
-    a = _make_closed_loop();
+    a = _make_closed_loop()
     a.reset(seed=42)
-    b = _make_closed_loop();
+    b = _make_closed_loop()
     b.reset(seed=42)
     for _ in range(3):
         a.step(torch.tensor([99.0, -99.0]))

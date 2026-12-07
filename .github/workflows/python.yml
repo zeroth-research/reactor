@@ -1,0 +1,63 @@
+name: Python
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  # The same Python as the Rust workflow, so ty checks against the version the tests run on.
+  UV_PYTHON: "3.13"
+
+# Static checks of the `python` crate. They go through the `just` recipes, like the Rust
+# workflow, and need no Rust toolchain: ty reads the native extension's stubs
+# (`python/reactor/reactor.pyi`) in place of the built module. The Python tests need the
+# built extension and run in the Rust workflow (`py-test`).
+jobs:
+  py-ruff:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+      - name: Install just
+        uses: extractions/setup-just@v2
+      - name: Lint with ruff
+        run: just py-ruff
+        env:
+          RUFF_OUTPUT_FORMAT: github
+
+  py-fmt:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+      - name: Install just
+        uses: extractions/setup-just@v2
+      - name: Check formatting with ruff
+        run: just py-fmt
+
+  py-ty:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install just
+        uses: extractions/setup-just@v2
+      # ty resolves the imports of torch, numpy, pytest, ... in the venv. The workspace
+      # itself is not installed: that would build the extension, which ty does not need.
+      - name: Sync python env (dependencies only)
+        run: uv sync --no-install-workspace
+      - name: Type-check with ty
+        run: just py-ty
+        env:
+          TY_OUTPUT_FORMAT: github

@@ -10,7 +10,7 @@ import pytest
 import torch
 
 import reactor
-from reactor import Module, Wire, sugar, Var, T, TheoryError
+from reactor import Module, sugar, Var, T
 from reactor.bool import Bool
 from reactor.int import Int
 from reactor.real import Real
@@ -234,7 +234,7 @@ def test_simple_clock():
 
     x = Var(Real1)
     t = Var(Real1)
-    m = Simple(ctrl=(x,), extl=(t,))
+    Simple(ctrl=(x,), extl=(t,))
 
 
 def test_differential_sugar_module():

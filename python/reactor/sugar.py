@@ -77,7 +77,7 @@ def _as_tuple(r) -> tuple:
     return (r,)
 
 
-def _build_init_block(cls, ctrl, extl) -> list:
+def _build_init_block(cls, ctrl, extl) -> list[_Term] | None:
     fn = getattr(cls, "init", None)
     if fn is None:
         return None
@@ -98,7 +98,7 @@ def _build_init_block(cls, ctrl, extl) -> list:
         return terms
 
 
-def _build_update_block(cls, ctrl, extl) -> list:
+def _build_update_block(cls, ctrl, extl) -> list[_Term] | None:
     fn = getattr(cls, "update", None)
     if fn is None:
         return None
@@ -119,7 +119,7 @@ def _build_update_block(cls, ctrl, extl) -> list:
         return terms
 
 
-def _build_delay_block(cls, ctrl, extl) -> list:
+def _build_delay_block(cls, ctrl, extl) -> list[_Term] | None:
     fn = getattr(cls, "delay", None)
     if fn is None:
         return None

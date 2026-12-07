@@ -1,4 +1,5 @@
-import pytest
+from collections.abc import Sequence
+
 import gymnasium as gym
 from reactor import Module, Wire, Term, Var, X
 from reactor.real import Real
@@ -6,7 +7,9 @@ from reactor import Havoc
 from gymnasium import spaces
 
 
-def convert_method(method, read: dict[str, Wire], write: dict[str, Wire], result: list[Wire]):
+def convert_method(
+        method, read: dict[str, Wire | Var], write: dict[str, Wire], result: Sequence[Wire]
+):
     # The method is opaque: each wire it writes is an arbitrary value (a Havoc);
     # the wires it reads need no term.
     terms = []
@@ -45,7 +48,7 @@ class SimpleEnv(gym.Env, Module):
         # Agent only sees if it's at goal or not (partial observability)
         return 1 if self.state == 2 else 0
 
-    def reset(self):
+    def reset(self):  # ty: ignore[invalid-method-override]
         super().reset(seed=None)
         self.state = 0  # True state (private)
         observation = self._get_observation()
@@ -54,7 +57,7 @@ class SimpleEnv(gym.Env, Module):
         truncated = False
         return observation, reward, terminated, truncated
 
-    def step(self, q_values):
+    def step(self, q_values):  # ty: ignore[invalid-method-override]
         action = q_values.argmax().item()
         # action 0 = move left, action 1 = move right
         if action == 1:  # right

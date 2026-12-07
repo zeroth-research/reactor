@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import warnings
+from typing import TYPE_CHECKING
 import torch
 from collections import Counter
 from dataclasses import dataclass, field
@@ -11,26 +12,41 @@ from pathlib import Path
 from lark import Lark, Transformer, Tree, Token
 
 from ..reactor import Wire, Term, Module, Var, X, Skip
-from ..real import Real
 from ..int import Int
 from ..bool import Bool
 from ..word import Word
-from ..zero import Real0
 from .. import int as _ii
 from .. import bool as _bl
 from .. import word as _ww
 from ..word import signed as _ws
 from ..word import unsigned as _wu
 
+if TYPE_CHECKING:
+    from ..reactor import Sort
+
+# A value the lowerer reads: a wire, or a variable, which stands for its latched wire.
+type _Wire = Wire | Var
+
 __all__ = ["parse_smv"]
 
 
-def _bw(sort) -> int:
-    """Width of a word sort."""
-    match sort:
-        case Word(w):
-            return w
-    raise TypeError(f"not a word sort: {sort}")
+def _word_sort(sort) -> Word:
+    """`sort`, a word sort, as the operations on the bits of words read."""
+    if not isinstance(sort, Word):
+        raise TypeError(f"not a word sort: {sort}")
+    return sort
+
+
+def _sorts[S](cls: type[S], *wires: _Wire) -> list[S]:
+    """The sorts of `wires`, each of the class `cls`, as an operation of its theory reads
+    them: of another, it raises a TypeError, as the operation would."""
+    sorts: list[S] = []
+    for w in wires:
+        sort = w.dtype
+        if not isinstance(sort, cls):
+            raise TypeError(f"expected a sort {cls.__name__}, got {sort}")
+        sorts.append(sort)
+    return sorts
 
 
 def _const_op(value, sort):
@@ -64,13 +80,13 @@ def _get_parser():
 
 def parse_smv(
         text: str,
-        overrides: dict[str, tuple[Wire, Wire]] | None = None,
-) -> tuple[Module, dict[str, tuple[Wire, Wire]]]:
+        overrides: dict[str, Var] | None = None,
+) -> tuple[Module, dict[str, Var]]:
     """Parse an SMV source string and return ``(Module, name_map)``.
 
-    *name_map* maps every variable name to its ``(latched, next)`` wire pair.
-    *overrides* lets the caller supply pre-existing wires for specific
-    variables (used for module composition via shared wires).
+    *name_map* maps every variable name to its ``Var``: its latched wire, and
+    ``X(var)`` its next one. *overrides* lets the caller supply pre-existing
+    variables for specific names (used for module composition via shared wires).
     """
     tree = _get_parser().parse(text)
     decls = _collect_declarations(tree)
@@ -86,7 +102,7 @@ def parse_smv(
 @dataclass(frozen=True)
 class _SMVType:
     """SMV variable type: its sort (a boolean or a word) paired with its signedness."""
-    dtype: Real | Int | Bool | Word | Real0
+    dtype: Sort
     signed: bool
 
 
@@ -368,7 +384,7 @@ class _Lowerer:
 
     def __init__(
             self,
-            name_map: dict[str, tuple[Wire, Wire]],
+            name_map: dict[str, Var],
             defines: dict[str, Tree],
             enum_values: dict[str, int],
             var_types: dict[str, _SMVType],
@@ -385,7 +401,7 @@ class _Lowerer:
 
     # --- public entry -------------------------------------------------------
 
-    def lower(self, tree, target: Wire | None = None, hint: Real | Int | Bool | Word | Real0 | None = None) -> Wire:
+    def lower(self, tree, target: Wire | None = None, hint: Sort | None = None) -> _Wire:
         """Lower *tree* into Term(s), return the wire carrying the result."""
         # Token leaf (from Lark inlining)
         if isinstance(tree, Token):
@@ -438,17 +454,19 @@ class _Lowerer:
         self.terms.append(Term(op, [w], inputs))
         return w
 
-    def _binary_op(self, name: str, left: Wire, right: Wire, target=None) -> Wire:
+    def _binary_op(self, name: str, left: _Wire, right: _Wire, target=None) -> Wire:
         sort = left.dtype
-        dom = [left.dtype, right.dtype]
         match sort:
             case Bool():
+                dom = _sorts(Bool, left, right)
                 if name == "Xnor":  # x <-> y is x = y
                     return self._emit(_bl.Eq(dom), sort, [left, right], target)
                 return self._emit(getattr(_bl, name)(dom), sort, [left, right], target)
             case Int() if name in ("Add", "Sub", "Mul", "Div", "Mod"):
+                dom = _sorts(Int, left, right)
                 return self._emit(getattr(_ii, name)(dom), sort, [left, right], target)
             case Word():
+                dom = _sorts(Word, left, right)
                 signed = self._is_signed(left) or self._is_signed(right)
                 if name == "Div":
                     op = (_ws.Div if signed else _wu.Div)(dom)
@@ -461,7 +479,7 @@ class _Lowerer:
 
     # --- binary ops ---------------------------------------------------------
 
-    def _lower_binop(self, tree: Tree, op_map: dict, target: Wire | None, hint=None) -> Wire:
+    def _lower_binop(self, tree: Tree, op_map: dict, target: Wire | None, hint=None) -> _Wire:
         children = tree.children
         if len(children) == 1:  # an operand alone, with no operator
             return self.lower(children[0], target, hint)
@@ -481,7 +499,7 @@ class _Lowerer:
 
     # --- comparison ops (sign-aware): write booleans ------------------------
 
-    def _compare(self, op_tok: str, left: Wire, right: Wire, target=None) -> Wire:
+    def _compare(self, op_tok: str, left: _Wire, right: _Wire, target=None) -> Wire:
         out = Bool(_SCALAR)
         dom = [left.dtype, right.dtype]
         match left.dtype:
@@ -500,7 +518,7 @@ class _Lowerer:
                 return self._emit(op, out, [left, right], target)
         raise TypeError(f"no comparison on {left.dtype}")
 
-    def _lower_cmp(self, tree: Tree, target: Wire | None, hint=None) -> Wire:
+    def _lower_cmp(self, tree: Tree, target: Wire | None, hint=None) -> _Wire:
         children = tree.children
         if len(children) == 1:  # an operand alone, with no comparison
             return self.lower(children[0], target, hint)
@@ -517,7 +535,7 @@ class _Lowerer:
 
     # --- n-ary (unary / implies / ternary) ----------------------------------
 
-    def _lower_nary(self, tree: Tree, op_name: str, target: Wire | None, hint=None) -> Wire:
+    def _lower_nary(self, tree: Tree, op_name: str, target: Wire | None, hint=None) -> _Wire:
         trees = [c for c in tree.children if not (isinstance(c, Token) and c.type in _OP_TOKENS)]
         if op_name == "Ite":
             cond = self._as_bool(self.lower(trees[0]))
@@ -531,13 +549,13 @@ class _Lowerer:
         match op_name, x.dtype:
             case "Not", _:
                 return self._enforce(self._not(x), target)
-            case "Neg", Word():
-                return self._enforce(self._emit(_ww.Neg(x.dtype), x.dtype, [x]), target)
-            case "Abs", Word():
-                return self._enforce(self._emit(_ws.Abs(x.dtype), x.dtype, [x]), target)
+            case "Neg", (Word() as sort):
+                return self._enforce(self._emit(_ww.Neg(sort), sort, [x]), target)
+            case "Abs", (Word() as sort):
+                return self._enforce(self._emit(_ws.Abs(sort), sort, [x]), target)
         raise TypeError(f"no {op_name} on {x.dtype}")
 
-    def _not(self, x: Wire) -> Wire:
+    def _not(self, x: _Wire) -> Wire:
         match x.dtype:
             case Bool():
                 return self._emit(_bl.Not(x.dtype), x.dtype, [x])
@@ -545,20 +563,19 @@ class _Lowerer:
                 return self._emit(_ww.Not(x.dtype), x.dtype, [x])
         raise TypeError(f"no Not on {x.dtype}")
 
-    def _ite(self, cond: Wire, then_w: Wire, else_w: Wire, target=None) -> Wire:
-        dom = [cond.dtype, then_w.dtype, else_w.dtype]
+    def _ite(self, cond: _Wire, then_w: _Wire, else_w: _Wire, target=None) -> _Wire:
         match then_w.dtype:
             case Bool():
-                op = _bl.Ite(dom)
+                op = _bl.Ite(_sorts(Bool, cond, then_w, else_w))
             case Word():
-                op = _ww.Ite(dom)
+                op = _ww.Ite([*_sorts(Bool, cond), *_sorts(Word, then_w, else_w)])
             case other:
                 raise TypeError(f"no Ite on {other}")
         w = self._emit(op, then_w.dtype, [cond, then_w, else_w], target)
         self._propagate_type(w, then_w, else_w)
         return self._enforce(w, target)
 
-    def _as_bool(self, w: Wire) -> Wire:
+    def _as_bool(self, w: _Wire) -> _Wire:
         """A condition as a boolean: a 1-bit word `x` as `bool(x)`."""
         match w.dtype:
             case Bool():
@@ -567,16 +584,17 @@ class _Lowerer:
                 return self._bool_of_word1(w)
         raise TypeError(f"a condition must be a boolean, got {w.dtype}")
 
-    def _bool_of_word1(self, w: Wire) -> Wire:
+    def _bool_of_word1(self, w: _Wire) -> Wire:
         """`bool(x)` of a word `x`: its lowest bit, `Extract(0, 0, x) = 1`."""
-        s = list(w.dtype.shape)
-        bit = self._emit(_ww.Extract(0, 0, w.dtype), Word(1, s), [w])
+        sort = _word_sort(w.dtype)
+        s = list(sort.shape)
+        bit = self._emit(_ww.Extract(0, 0, sort), Word(1, s), [w])
         one = self._emit(_const_op(1, Word(1, s)), Word(1, s), [])
         return self._emit(_ww.Eq([Word(1, s), Word(1, s)]), Bool(s), [bit, one])
 
     # --- builtin_call -------------------------------------------------------
 
-    def _lower_builtin(self, tree: Tree, target: Wire | None, hint=None) -> Wire:
+    def _lower_builtin(self, tree: Tree, target: Wire | None, hint=None) -> _Wire:
         fn_name = str(tree.children[0])
         exprs = [
             c
@@ -592,15 +610,16 @@ class _Lowerer:
             one = self._emit(_const_op(1, Word(1, _SCALAR)), Word(1, _SCALAR), [])
             zero = self._emit(_const_op(0, Word(1, _SCALAR)), Word(1, _SCALAR), [])
             cond = self._as_bool(arg_w)
-            op = _ww.Ite([cond.dtype, one.dtype, zero.dtype])
+            op = _ww.Ite([*_sorts(Bool, cond), Word(1, _SCALAR), Word(1, _SCALAR)])
             w = self._emit(op, Word(1, _SCALAR), [cond, one, zero])
         elif fn_name in ("signed", "unsigned"):
             w = self._emit(Skip(arg_w.dtype), arg_w.dtype, [arg_w])
             self._wire_types[id(w)] = _SMVType(w.dtype, signed=(fn_name == "signed"))
         elif fn_name == "extend":
             extra = int(str(_peel(exprs[1])))
-            width = _bw(arg_w.dtype)
-            op = (_ws.Extend if self._is_signed(arg_w) else _wu.Extend)(extra, arg_w.dtype)
+            sort = _word_sort(arg_w.dtype)
+            width = sort.width
+            op = (_ws.Extend if self._is_signed(arg_w) else _wu.Extend)(extra, sort)
             w = self._emit(op, Word(width + extra, _SCALAR), [arg_w])
             self._propagate_type(w, arg_w)
         else:
@@ -609,7 +628,7 @@ class _Lowerer:
 
     # --- case..esac ---------------------------------------------------------
 
-    def _lower_case(self, tree: Tree, target: Wire | None, hint=None) -> Wire:
+    def _lower_case(self, tree: Tree, target: Wire | None, hint=None) -> _Wire:
         branches = [
             c for c in tree.children if isinstance(c, Tree) and c.data == "case_branch"
         ]
@@ -629,7 +648,7 @@ class _Lowerer:
 
     # --- next(expr) ---------------------------------------------------------
 
-    def _lower_next(self, tree: Tree, target: Wire | None, hint=None) -> Wire:
+    def _lower_next(self, tree: Tree, target: Wire | None, hint=None) -> _Wire:
         inner = tree.children[0]
         name = _extract_name(_peel(inner))
         if name and name in self.name_map:
@@ -641,7 +660,7 @@ class _Lowerer:
 
     # --- word literal -------------------------------------------------------
 
-    def _lower_word_lit(self, tree: Tree, target: Wire | None, hint=None) -> Wire:
+    def _lower_word_lit(self, tree: Tree, target: Wire | None, hint=None) -> _Wire:
         lit_tok = str(tree.children[0])
         # Parse e.g. "0ud16_0" or "0sd32_300"
         signed = lit_tok[1] == "s"
@@ -658,7 +677,7 @@ class _Lowerer:
 
     # --- paren_expr ---------------------------------------------------------
 
-    def _lower_paren(self, tree: Tree, target: Wire | None, hint=None) -> Wire:
+    def _lower_paren(self, tree: Tree, target: Wire | None, hint=None) -> _Wire:
         inner = self.lower(
             tree.children[0], target if len(tree.children) == 1 else None, hint
         )
@@ -666,7 +685,7 @@ class _Lowerer:
 
     # --- name (ident / define / enum) ---------------------------------------
 
-    def _lower_name(self, name: str, target: Wire | None, hint=None) -> Wire:
+    def _lower_name(self, name: str, target: Wire | None, hint=None) -> _Wire:
         # Check DEFINE
         if name in self.defines:
             if name in self._expanding:
@@ -691,14 +710,14 @@ class _Lowerer:
 
     # --- helpers ------------------------------------------------------------
 
-    def _smv_type(self, wire: Wire) -> _SMVType | None:
+    def _smv_type(self, wire: _Wire) -> _SMVType | None:
         return self._wire_types.get(id(wire))
 
-    def _is_signed(self, wire: Wire) -> bool:
+    def _is_signed(self, wire: _Wire) -> bool:
         t = self._smv_type(wire)
         return t.signed if t is not None else False
 
-    def _propagate_type(self, result: Wire, *inputs: Wire) -> None:
+    def _propagate_type(self, result: _Wire, *inputs: _Wire) -> None:
         """Set result's _SMVType to signed if any input is signed."""
         signed = any(self._is_signed(w) for w in inputs)
         if signed or any(self._smv_type(w) is not None for w in inputs):
@@ -709,14 +728,14 @@ class _Lowerer:
             return target
         return Wire(dtype if dtype is not None else Word(_DEFAULT_INT_BW, _SCALAR))
 
-    def _emit_const(self, value: int, target: Wire | None, hint=None) -> Wire:
+    def _emit_const(self, value: int, target: Wire | None, hint=None) -> _Wire:
         """A number literal, of the sort of the target, or else of the hint, or else an
         integer, as SMV's integer constants are."""
         w = self._fresh(target, hint if hint is not None else Int(_SCALAR))
         self.terms.append(Term(_const_op(value, w.dtype), [w]))
         return self._enforce(w, target)
 
-    def _enforce(self, wire: Wire, target: Wire | None) -> Wire:
+    def _enforce(self, wire: _Wire, target: Wire | None) -> _Wire:
         if target is not None and target != wire:
             self.terms.append(Term(Skip(wire.dtype), [target], [wire]))
             t = self._smv_type(wire)
@@ -726,8 +745,8 @@ class _Lowerer:
         return wire
 
     def _maybe_bit_select(
-            self, tree: Tree, base_w: Wire, idx: int, target: Wire | None
-    ) -> Wire:
+            self, tree: Tree, base_w: _Wire, idx: int, target: Wire | None
+    ) -> _Wire:
         if (
                 len(tree.children) > idx
                 and isinstance(tree.children[idx], Tree)
@@ -735,7 +754,7 @@ class _Lowerer:
         ):
             bs = tree.children[idx]
             high, low = int(str(bs.children[0])), int(str(bs.children[1]))
-            op = _ww.Extract(high, low, base_w.dtype)
+            op = _ww.Extract(high, low, _word_sort(base_w.dtype))
             w = self._fresh(target, Word(high - low + 1, _SCALAR))
             self.terms.append(Term(op, [w], [base_w]))
             return self._enforce(w, target)

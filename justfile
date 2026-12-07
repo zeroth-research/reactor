@@ -42,6 +42,10 @@ export CARGO_TARGET_DIR := TARGET_DIR
 # checkout breaks `inspect.getsource` here. Pytest's rewritten test modules honour it too.
 export PYTHONPYCACHEPREFIX := env("PYTHONPYCACHEPREFIX", TARGET_DIR / "pycache")
 NBSTRIPOUT := "uvx nbstripout@0.9.1 --max-size 16k --drop-empty-cells"
+# Pinned like nbstripout, so that CI and every checkout lint with the same rules
+# (ty is pre-1.0 and its diagnostics change between releases).
+RUFF := "uvx ruff@0.15.13"
+TY := "uvx ty@0.0.37"
 
 # Convert FEATURES into a flag only if set
 
@@ -149,6 +153,34 @@ py-test *args: (py-run "pytest" args)
 # Run a command inside the `python` crate (with rebuilding the Python crate). The command given is executed from *within* the `python` crate, i.e., with paths relative to the root of the crate.
 py-run *args: py-build
     cd python && uv run {{ args }}
+
+# The lint recipes need no build of the Python crate: ruff reads only its sources, and
+# ty takes the native extension from its hand-written stubs (`reactor/reactor.pyi`).
+
+# Lint the Python crate with ruff (used by CI)
+py-ruff:
+    cd python && {{ RUFF }} check
+
+# Apply ruff's safe lint fixes to the Python crate in place
+py-ruff-fix:
+    cd python && {{ RUFF }} check --fix
+
+# Check formatting of the Python crate without modifying files (used by CI)
+py-fmt:
+    cd python && {{ RUFF }} format --diff
+
+# Format the Python crate in place
+py-fmt-fix:
+    cd python && {{ RUFF }} format
+
+# ty resolves third-party imports (torch, numpy, pytest, ...) in the project's venv, which
+# lives in the workspace root, not in `python/`, where ty would look for it: `uv run` points
+# ty at it through VIRTUAL_ENV. `--no-sync` keeps it from building the extension and leaves
+# the venv as it is, so sync it first (CI runs `uv sync --no-install-workspace`).
+
+# Type-check the Python crate with ty (used by CI)
+py-ty:
+    cd python && uv run --no-sync {{ TY }} check
 
 # -------------------------------------------------
 # Notebooks (nb-)
