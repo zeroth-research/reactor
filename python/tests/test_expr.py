@@ -612,9 +612,9 @@ def test_an_event_compares_with_no_other_value():
     # nor is a boolean, which shifts an event (`e ^ c`), or a number a value of it, in
     # either order, rather than Python's own comparison, by identity, a constant
     for build in [
-        lambda: e == True,
-        lambda: e != False,
-        lambda: True == e,
+        lambda: e == True,  # noqa: E712
+        lambda: e != False,  # noqa: E712
+        lambda: True == e,  # noqa: E712
         lambda: e == 1,
         lambda: e != c,
         lambda: c == e,
