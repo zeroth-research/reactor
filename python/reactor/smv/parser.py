@@ -25,12 +25,23 @@ from ..word import unsigned as _wu
 __all__ = ["parse_smv"]
 
 
-def _bw(sort) -> int:
-    """Width of a word sort."""
-    match sort:
-        case Word(w):
-            return w
-    raise TypeError(f"not a word sort: {sort}")
+def _word_sort(sort) -> Word:
+    """`sort`, a word sort, as the operations on the bits of words read."""
+    if not isinstance(sort, Word):
+        raise TypeError(f"not a word sort: {sort}")
+    return sort
+
+
+def _sorts[S](cls: type[S], *wires) -> list[S]:
+    """The sorts of `wires`, each of the class `cls`, as an operation of its theory reads
+    them: of another, it raises a TypeError, as the operation would."""
+    sorts: list[S] = []
+    for w in wires:
+        sort = w.dtype
+        if not isinstance(sort, cls):
+            raise TypeError(f"expected a sort {cls.__name__}, got {sort}")
+        sorts.append(sort)
+    return sorts
 
 
 def _const_op(value, sort):
@@ -531,10 +542,10 @@ class _Lowerer:
         match op_name, x.dtype:
             case "Not", _:
                 return self._enforce(self._not(x), target)
-            case "Neg", Word():
-                return self._enforce(self._emit(_ww.Neg(x.dtype), x.dtype, [x]), target)
-            case "Abs", Word():
-                return self._enforce(self._emit(_ws.Abs(x.dtype), x.dtype, [x]), target)
+            case "Neg", (Word() as sort):
+                return self._enforce(self._emit(_ww.Neg(sort), sort, [x]), target)
+            case "Abs", (Word() as sort):
+                return self._enforce(self._emit(_ws.Abs(sort), sort, [x]), target)
         raise TypeError(f"no {op_name} on {x.dtype}")
 
     def _not(self, x: Wire) -> Wire:
@@ -592,15 +603,16 @@ class _Lowerer:
             one = self._emit(_const_op(1, Word(1, _SCALAR)), Word(1, _SCALAR), [])
             zero = self._emit(_const_op(0, Word(1, _SCALAR)), Word(1, _SCALAR), [])
             cond = self._as_bool(arg_w)
-            op = _ww.Ite([cond.dtype, one.dtype, zero.dtype])
+            op = _ww.Ite([*_sorts(Bool, cond), Word(1, _SCALAR), Word(1, _SCALAR)])
             w = self._emit(op, Word(1, _SCALAR), [cond, one, zero])
         elif fn_name in ("signed", "unsigned"):
             w = self._emit(Skip(arg_w.dtype), arg_w.dtype, [arg_w])
             self._wire_types[id(w)] = _SMVType(w.dtype, signed=(fn_name == "signed"))
         elif fn_name == "extend":
             extra = int(str(_peel(exprs[1])))
-            width = _bw(arg_w.dtype)
-            op = (_ws.Extend if self._is_signed(arg_w) else _wu.Extend)(extra, arg_w.dtype)
+            sort = _word_sort(arg_w.dtype)
+            width = sort.width
+            op = (_ws.Extend if self._is_signed(arg_w) else _wu.Extend)(extra, sort)
             w = self._emit(op, Word(width + extra, _SCALAR), [arg_w])
             self._propagate_type(w, arg_w)
         else:

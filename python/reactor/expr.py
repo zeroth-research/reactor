@@ -198,28 +198,6 @@ class Expr:
         """Optional label for display/debugging only — it has no logical meaning."""
         return self._tag
 
-    # --- coercion (raw literal -> Expr of my sort; never converts an Expr) ---
-    def _coerce(self, o) -> "Expr":
-        """The other operand `o` of an operation of mine: an Expr as is, a raw literal as
-        an Expr of my sort; either way, of my family and signedness, or it raises."""
-        # a coerced literal inherits this expr's signedness (so `5 + xs` and `xs + 5`
-        # agree for a signed word `xs`); it is ignored for other sorts. A scalar literal
-        # is broadcast to my shape, as the operations are pointwise on equal shapes.
-        if not isinstance(o, Expr):
-            if self.shape != [1, 1]:
-                if isinstance(o, torch.Tensor) and o.numel() == 1:
-                    o = o.reshape(())
-                if isinstance(o, (bool, int, float)) or (isinstance(o, torch.Tensor) and o.dim() == 0):
-                    o = torch.as_tensor(o).expand(self.shape).clone()
-            # a literal takes my sort, shape included: of another shape, as the other
-            # factor of `@` may be, it is not coerced but built with `expr()`
-            o = expr(o, sort=self.dtype, signed=isinstance(self, SExpr))
-        if _family(self.dtype) != _family(o.dtype):
-            raise TypeError(f"cannot combine {self.dtype} and {o.dtype} implicitly; use cast()")
-        if isinstance(self, SExpr) != isinstance(o, SExpr):
-            raise TypeError("cannot combine a signed and an unsigned word; make both the same")
-        return o
-
     # --- truth-testing ---
     def __bool__(self):
         raise TypeError(
@@ -257,18 +235,50 @@ class Expr:
 
 
 # ---------------------------------------------------------------------------
-# IExpr / RExpr — arithmetic (Int / Real): the operations of `int` / `real`
+# The matrix exprs: integers, reals, booleans and words, with a shape
 # ---------------------------------------------------------------------------
 
 
-class AExpr(Expr):
-    """The arithmetic shared by integers and reals: the product, by a variable or by a
-    constant, and the operations with the operands reversed."""
+class _MatrixExpr(Expr):
+    """The exprs of the matrix sorts, which have a shape, and to whose sort a raw literal
+    operand is coerced; not those of an event or of `Real0`."""
 
     @property
     def shape(self) -> list:
         """The ``[rows, cols]`` matrix shape of my sort (always 2-D)."""
         return self.dtype.shape
+
+    # --- coercion (raw literal -> Expr of my sort; never converts an Expr) ---
+    def _coerce(self, o) -> "Expr":
+        """The other operand `o` of an operation of mine: an Expr as is, a raw literal as
+        an Expr of my sort; either way, of my family and signedness, or it raises."""
+        # a coerced literal inherits this expr's signedness (so `5 + xs` and `xs + 5`
+        # agree for a signed word `xs`); it is ignored for other sorts. A scalar literal
+        # is broadcast to my shape, as the operations are pointwise on equal shapes.
+        if not isinstance(o, Expr):
+            if self.shape != [1, 1]:
+                if isinstance(o, torch.Tensor) and o.numel() == 1:
+                    o = o.reshape(())
+                if isinstance(o, (bool, int, float)) or (isinstance(o, torch.Tensor) and o.dim() == 0):
+                    o = torch.as_tensor(o).expand(self.shape).clone()
+            # a literal takes my sort, shape included: of another shape, as the other
+            # factor of `@` may be, it is not coerced but built with `expr()`
+            o = expr(o, sort=self.dtype, signed=isinstance(self, SExpr))
+        if _family(self.dtype) != _family(o.dtype):
+            raise TypeError(f"cannot combine {self.dtype} and {o.dtype} implicitly; use cast()")
+        if isinstance(self, SExpr) != isinstance(o, SExpr):
+            raise TypeError("cannot combine a signed and an unsigned word; make both the same")
+        return o
+
+
+# ---------------------------------------------------------------------------
+# IExpr / RExpr — arithmetic (Int / Real): the operations of `int` / `real`
+# ---------------------------------------------------------------------------
+
+
+class AExpr(_MatrixExpr):
+    """The arithmetic shared by integers and reals: the product, by a variable or by a
+    constant, and the operations with the operands reversed."""
 
     def __mul__(self, o):
         self_is_constant = self._value is not None
@@ -445,12 +455,7 @@ class RExpr(AExpr):
 # ---------------------------------------------------------------------------
 
 
-class BExpr(Expr):
-    @property
-    def shape(self) -> list:
-        """The ``[rows, cols]`` matrix shape of my sort (always 2-D)."""
-        return self.dtype.shape
-
+class BExpr(_MatrixExpr):
     def __eq__(self, o):
         o = self._coerce(o)
         return self._binary(_bl.Eq([self.dtype, o.dtype]), o)
@@ -500,14 +505,9 @@ class BExpr(Expr):
 # ---------------------------------------------------------------------------
 
 
-class WExpr(Expr):
+class WExpr(_MatrixExpr):
     """The operations shared by signed and unsigned words: arithmetic modulo 2^width,
     equality and the bitwise operations, which do not depend on the sign."""
-
-    @property
-    def shape(self) -> list:
-        """The ``[rows, cols]`` matrix shape of my sort (always 2-D)."""
-        return self.dtype.shape
 
     @property
     def width(self) -> int:
@@ -734,7 +734,7 @@ def _term_from_torch(value, sort):
         op = _rl.Num(value, cod)
     elif family is Int and integer:
         op = _ii.Num(value, cod)
-    elif family is Word and integer:
+    elif isinstance(cod, Word) and integer:
         op = _ww.Num(value, cod)
     else:
         raise TypeError(f"expr() unsupported literal type {value.dtype} / {sort}")
@@ -886,12 +886,14 @@ def ite(cond: "BExpr", iftrue, iffalse) -> Expr:
             raise TypeError(
                 "ite(): an event is not chosen between: shift it by the condition, e ^ c"
             )
-        case _:
+        case _MatrixExpr():
             raise TypeError(
                 f"ite(): the condition must be of the shape {a.shape} of the branches, "
                 f"choosing pointwise, or a scalar, [1, 1], choosing the whole matrix; "
                 f"got {cond.shape}"
             )
+        case _:
+            raise TypeError(f"ite(): values of {a.dtype} are not chosen between")
     op = choice([cond.dtype, a.dtype, b.dtype])
     _emit(term := Term(op, [Wire(s) for s in op.cod], [cond.wire, a.wire, b.wire]))
     return _wrap(term.write[0], signed=isinstance(a, SExpr))
