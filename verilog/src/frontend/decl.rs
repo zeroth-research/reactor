@@ -1,7 +1,8 @@
 //! Modules, parameters, ports, declarations, instances and initial values.
 
 use super::arrays::resolve;
-use super::{Cx, LARGEST, Result, VARIABLE_TARGET, has_tokens};
+use super::design::ModuleDecl;
+use super::{Cx, LARGEST, Phase, Result, VARIABLE_TARGET, has_tokens};
 use crate::ast::{
     Array, Conn, Const, Decl, Dir, Elem, Elems, Error, Expr, ExprKind, Formal, Index, Init,
     Instance, Item, Lvalue, LvalueKind, Module, Name, Override, Param, Port, Select, SignalId,
@@ -49,6 +50,60 @@ enum ParamTy {
     Signing(bool),
 }
 
+/// A declared port: its direction (`None` for `inout`), name, type and
+/// position, and whether the declaration gives a data type or net type (`input logic a`, `input wire a`), as opposed to
+/// a range or nothing (`output [3:0] q`): only a port without one may be
+/// declared again in the body of a non-ANSI module (`reg [3:0] q;`).
+pub(super) struct PortDecl {
+    pub(super) dir: Option<Dir>,
+    pub(super) name: Name,
+    pub(super) ty: Ty,
+    pub(super) span: Span,
+    pub(super) data_type: bool,
+}
+
+/// The ports of a module with a non-ANSI port list, while its body is read.
+pub(super) struct NonAnsi {
+    /// The names of the port list, with their positions.
+    pub(super) listed: BTreeMap<Name, Span>,
+    /// The ports declared so far.
+    pub(super) ports: BTreeMap<Name, DeclaredPort>,
+}
+
+/// A port declared in the body of a non-ANSI module, and whether a
+/// variable or net declaration has declared it again.
+pub(super) struct DeclaredPort {
+    pub(super) port: PortDecl,
+    pub(super) redeclared: bool,
+}
+
+/// Whether a port type gives a data type or a net type (`logic`, `wire
+/// [3:0]`), not only a signing and range.
+fn has_data_type(t: &sv::NetPortType) -> bool {
+    match t {
+        sv::NetPortType::DataType(t) => {
+            let (net, ty) = &t.nodes;
+            net.is_some() || matches!(ty, sv::DataTypeOrImplicit::DataType(_))
+        }
+        _ => true,
+    }
+}
+
+/// Whether the module item is a declaration (of parameters, signals or
+/// arrays), which the first pass over a module body reads.
+fn is_declaration(item: &sv::NonPortModuleItem) -> bool {
+    let sv::NonPortModuleItem::ModuleOrGenerateItem(item) = item else {
+        return false;
+    };
+    let sv::ModuleOrGenerateItem::ModuleItem(item) = item.as_ref() else {
+        return false;
+    };
+    matches!(
+        &item.nodes.1,
+        sv::ModuleCommonItem::ModuleOrGenerateItemDeclaration(_)
+    )
+}
+
 /// Whether the module item is a `parameter` or `localparam` declaration,
 /// the only items a blackbox may have.
 fn is_parameter_declaration(item: &sv::NonPortModuleItem) -> bool {
@@ -73,9 +128,23 @@ fn is_parameter_declaration(item: &sv::NonPortModuleItem) -> bool {
 }
 
 impl Cx<'_> {
-    pub(super) fn module(&mut self, m: &sv::ModuleDeclarationAnsi) -> Result<Module> {
-        let (header, timeunits, items, _, _) = &m.nodes;
-        let (attrs, _, lifetime, name, imports, params, ports, _) = &header.nodes;
+    pub(super) fn module(&mut self, m: ModuleDecl) -> Result<Module> {
+        match m {
+            ModuleDecl::Ansi(m) => self.module_ansi(m),
+            ModuleDecl::Nonansi(m) => self.module_nonansi(m),
+        }
+    }
+
+    /// The module of the header parts, without ports and items yet.
+    fn begin(
+        &mut self,
+        attrs: &[sv::AttributeInstance],
+        lifetime: &Option<sv::Lifetime>,
+        name: &sv::ModuleIdentifier,
+        imports: &Vec<sv::PackageImportDeclaration>,
+        timeunits: &Option<sv::TimeunitsDeclaration>,
+        params: &Option<sv::ParameterPortList>,
+    ) -> Result<Module> {
         let blackbox = self.module_attributes(attrs)?;
         self.absent(lifetime, "lifetime")?;
         self.absent(imports, "package import")?;
@@ -95,39 +164,173 @@ impl Cx<'_> {
         if let Some(params) = params {
             self.parameter_port_list(params, &mut module)?;
         }
+        Ok(module)
+    }
+
+    /// Checks that a blackbox has no body other than parameter
+    /// declarations (`item`).
+    fn blackbox_body<'a>(
+        &self,
+        m: &Module,
+        item: impl Into<RefNodes<'a>>,
+        parameter: bool,
+    ) -> Result<()> {
+        if m.blackbox && !parameter {
+            return self.err(
+                item,
+                format!(
+                    "the blackbox `{}` has a body: a blackbox declares only its ports and \
+                     parameters",
+                    m.name
+                ),
+            );
+        }
+        Ok(())
+    }
+
+    fn module_ansi(&mut self, m: &sv::ModuleDeclarationAnsi) -> Result<Module> {
+        let (header, timeunits, items, _, _) = &m.nodes;
+        let (attrs, _, lifetime, name, imports, params, ports, _) = &header.nodes;
+        let mut module = self.begin(attrs, lifetime, name, imports, timeunits, params)?;
         if let Some(ports) = ports
             && let Some(list) = &ports.nodes.0.nodes.1
         {
             let mut prev = None;
             for (attrs, port) in list.contents() {
                 self.absent(attrs, "attribute")?;
-                let (dir, decl) = if blackbox {
+                let p = if module.blackbox {
                     self.blackbox_port(port, prev, &module.name)?
                 } else {
                     self.port(port, prev)?
                 };
-                prev = Some((dir, decl.ty));
-                match dir {
-                    Some(dir) => module.ports.push(Port { dir, decl }),
-                    None => module.pins.push(decl),
-                }
+                prev = Some((p.dir, p.ty));
+                self.add_port(&mut module, p)?;
             }
         }
         // with a parameter port list, a `parameter` in the body is local
         let body_overridable = params.is_none();
         for item in items {
-            if blackbox && !is_parameter_declaration(item) {
-                return self.err(
-                    item,
-                    format!(
-                        "the blackbox `{}` has a body: a blackbox declares only its ports and \
-                         parameters",
-                        module.name
-                    ),
-                );
-            }
+            self.blackbox_body(&module, item, is_parameter_declaration(item))?;
             self.module_item(item, &mut module, body_overridable)?;
         }
+        self.state.phase = Phase::Items;
+        for item in items {
+            self.module_item(item, &mut module, body_overridable)?;
+        }
+        self.finish(module)
+    }
+
+    /// A module with a non-ANSI port list: the header names the ports,
+    /// declarations in the body (`input logic [7:0] a;`) give their
+    /// directions and types. A port declared without a data type (`output
+    /// [3:0] q;`, `output q;`) may be declared again as a variable or net
+    /// of the same type (`reg [3:0] q;`, Verilog's style), which may give
+    /// it an initial value. The ports keep the order of the header.
+    fn module_nonansi(&mut self, m: &sv::ModuleDeclarationNonansi) -> Result<Module> {
+        let (header, timeunits, items, _, _) = &m.nodes;
+        let (attrs, _, lifetime, name, imports, params, ports, _) = &header.nodes;
+        let mut module = self.begin(attrs, lifetime, name, imports, timeunits, params)?;
+        let mut order: Vec<(Name, Span)> = Vec::new();
+        let list = ports.nodes.0.nodes.1.contents();
+        // `module m();` has one empty port
+        let empty = matches!(list.as_slice(), [sv::Port::NonNamed(p)] if p.nodes.0.is_none());
+        for p in list.into_iter().filter(|_| !empty) {
+            let id = match p {
+                sv::Port::NonNamed(p) => match &p.nodes.0 {
+                    Some(sv::PortExpression::PortReference(r)) => {
+                        let (id, select) = &r.nodes;
+                        if has_tokens(select) {
+                            return self.not_supported(
+                                p.as_ref(),
+                                "a select in a non-ANSI port list not supported",
+                            );
+                        }
+                        id
+                    }
+                    Some(e) => {
+                        return self
+                            .not_supported(e, "concatenations in a port list not supported");
+                    }
+                    None => return self.not_supported(p.as_ref(), "empty port not supported"),
+                },
+                sv::Port::Named(p) => {
+                    return self.not_supported(
+                        p.as_ref(),
+                        "explicitly named ports (`.a(x)`) in a port list not supported",
+                    );
+                }
+            };
+            let name = self.identifier(&id.nodes.0)?;
+            let span = self.span(id);
+            if let Some((_, prev)) = order.iter().find(|(n, _)| *n == name) {
+                return self.err(id, format!("port `{name}` already listed at {prev}"));
+            }
+            order.push((name, span));
+        }
+        self.state.nonansi = Some(NonAnsi {
+            listed: order.iter().cloned().collect(),
+            ports: BTreeMap::new(),
+        });
+        let body_overridable = params.is_none();
+        for item in items {
+            match item {
+                sv::ModuleItem::PortDeclaration(d) => {
+                    let (d, _) = d.as_ref();
+                    for p in self.port_declaration(d)? {
+                        let nonansi = self.state.nonansi.as_mut().expect("set above");
+                        if !nonansi.listed.contains_key(&p.name) {
+                            return Err(Error::new(
+                                p.span,
+                                format!(
+                                    "`{}` is not in the port list of `{}`",
+                                    p.name, module.name
+                                ),
+                            ));
+                        }
+                        if let Some(prev) = nonansi.ports.get(&p.name) {
+                            return Err(Error::new(
+                                p.span,
+                                format!("port `{}` already declared at {}", p.name, prev.port.span),
+                            ));
+                        }
+                        nonansi.ports.insert(
+                            p.name.clone(),
+                            DeclaredPort {
+                                port: p,
+                                redeclared: false,
+                            },
+                        );
+                    }
+                }
+                sv::ModuleItem::NonPortModuleItem(item) => {
+                    self.blackbox_body(&module, item.as_ref(), is_parameter_declaration(item))?;
+                    self.module_item(item, &mut module, body_overridable)?;
+                }
+            }
+        }
+        // the ports, with their arrays, before the items use them
+        let mut nonansi = self.state.nonansi.take().expect("set above");
+        for (name, span) in order {
+            let Some(declared) = nonansi.ports.remove(&name) else {
+                return Err(Error::new(
+                    span,
+                    format!("port `{name}` has no declaration (`input`, `output` or `inout`)"),
+                ));
+            };
+            self.add_port(&mut module, declared.port)?;
+        }
+        self.state.phase = Phase::Items;
+        for item in items {
+            if let sv::ModuleItem::NonPortModuleItem(item) = item {
+                self.module_item(item, &mut module, body_overridable)?;
+            }
+        }
+        self.finish(module)
+    }
+
+    /// What the items have left to do once they are read: arrays, initial
+    /// values, constants, and the overrides that name no parameter.
+    fn finish(&mut self, mut module: Module) -> Result<Module> {
         module.arrays = std::mem::take(&mut self.state.arrays);
         module.inits = std::mem::take(&mut self.state.inits);
         self.unknown_values(&module)?;
@@ -144,6 +347,16 @@ impl Cx<'_> {
             }
         }
         Ok(module)
+    }
+
+    /// Adds the port `p` to `m`: an `inout` port to the pins.
+    fn add_port(&mut self, m: &mut Module, p: PortDecl) -> Result<()> {
+        let decl = Decl::new(SignalId::signal(p.name), p.ty, p.span);
+        match p.dir {
+            Some(dir) => m.ports.push(Port { dir, decl }),
+            None => m.pins.push(decl),
+        }
+        Ok(())
     }
 
     /// The attributes of a module: only `(* blackbox *)`, without a value.
@@ -168,8 +381,8 @@ impl Cx<'_> {
         p: &sv::AnsiPortDeclaration,
         prev: Option<(Option<Dir>, Ty)>,
         module: &str,
-    ) -> Result<(Option<Dir>, Decl)> {
-        let (dir, decl) = self.port(p, prev)?;
+    ) -> Result<PortDecl> {
+        let decl = self.port(p, prev)?;
         // the first parameter named in the declaration, other than by the
         // port's own name
         let param = Iter::new(p.into()).find_map(|n| match n {
@@ -189,7 +402,7 @@ impl Cx<'_> {
                     decl.name
                 ),
             )),
-            None => Ok((dir, decl)),
+            None => Ok(decl),
         }
     }
 
@@ -384,52 +597,37 @@ impl Cx<'_> {
         &mut self,
         p: &sv::AnsiPortDeclaration,
         prev: Option<(Option<Dir>, Ty)>,
-    ) -> Result<(Option<Dir>, Decl)> {
-        let (dir, ty, id, default) = match p {
+    ) -> Result<PortDecl> {
+        let (dir, ty, id, dims, default) = match p {
             sv::AnsiPortDeclaration::Net(n) => {
                 let (header, id, dims, default) = &n.nodes;
-                self.absent(dims, "unpacked dimension")?;
+                let dims: Vec<&sv::UnpackedDimension> = dims.iter().collect();
                 match header {
-                    None => (None, None, id, default),
+                    None => (None, None, id, dims, default),
                     Some(sv::NetPortHeaderOrInterfacePortHeader::NetPortHeader(h)) => {
                         let (dir, ty) = &h.nodes;
-                        let ty = match ty {
-                            sv::NetPortType::DataType(t) => {
-                                let (net, ty) = &t.nodes;
-                                if let Some(net) = net {
-                                    self.net_type(net)?;
-                                }
-                                self.data_type_or_implicit(ty)?
-                            }
-                            t => return self.unsupported(t),
-                        };
-                        (dir.as_ref(), Some(ty), id, default)
+                        let ty = self.net_port_type(ty)?;
+                        (dir.as_ref(), Some(ty), id, dims, default)
                     }
                     Some(h) => return self.unsupported(h),
                 }
             }
             sv::AnsiPortDeclaration::Variable(v) => {
                 let (header, id, dims, default) = &v.nodes;
-                self.absent(dims, "unpacked dimension")?;
+                let dims = self.unpacked(dims)?;
                 match header {
-                    None => (None, None, id, default),
+                    None => (None, None, id, dims, default),
                     Some(h) => {
                         let (dir, ty) = &h.nodes;
-                        let ty = match &ty.nodes.0 {
-                            sv::VarDataType::DataType(t) => self.data_type(t)?,
-                            sv::VarDataType::Var(v) => self.data_type_or_implicit(&v.nodes.1)?,
-                        };
-                        (dir.as_ref(), Some(ty), id, default)
+                        let ty = self.variable_port_type(ty)?;
+                        (dir.as_ref(), Some(ty), id, dims, default)
                     }
                 }
             }
             p => return self.unsupported(p),
         };
         let dir = match dir {
-            Some(sv::PortDirection::Input(_)) => Some(Dir::Input),
-            Some(sv::PortDirection::Output(_)) => Some(Dir::Output),
-            Some(sv::PortDirection::Inout(_)) => None,
-            Some(d) => return self.unsupported(d),
+            Some(d) => self.direction(d)?,
             None => match prev {
                 Some((dir, _)) => dir,
                 None => return self.err(id, "port without direction"),
@@ -441,39 +639,213 @@ impl Cx<'_> {
             (None, None) => unreachable!("the first port has a header"),
         };
         let name = self.identifier(&id.nodes.0)?;
+        self.no_unpacked(&dims)?;
         if let Some((_, value)) = default {
-            match dir {
-                Some(Dir::Input) => {
-                    return self.not_supported(value, "default values of inputs not supported");
+            self.port_initializer(dir, &name, self.span(id), value)?;
+        }
+        Ok(PortDecl {
+            dir,
+            name,
+            ty,
+            span: self.span(id),
+            data_type: true,
+        })
+    }
+
+    /// The direction of a port (`None` for `inout`).
+    fn direction(&self, d: &sv::PortDirection) -> Result<Option<Dir>> {
+        match d {
+            sv::PortDirection::Input(_) => Ok(Some(Dir::Input)),
+            sv::PortDirection::Output(_) => Ok(Some(Dir::Output)),
+            sv::PortDirection::Inout(_) => Ok(None),
+            d => self.unsupported(d),
+        }
+    }
+
+    /// The type of a net port, `[wire] logic [7:0]` or `[7:0]`.
+    fn net_port_type(&self, t: &sv::NetPortType) -> Result<Ty> {
+        match t {
+            sv::NetPortType::DataType(t) => {
+                let (net, ty) = &t.nodes;
+                if let Some(net) = net {
+                    self.net_type(net)?;
                 }
-                None => {
-                    return self
-                        .not_supported(value, "default values of `inout` ports not supported");
-                }
-                Some(Dir::Output) => {}
+                self.data_type_or_implicit(ty)
             }
-            // a constant expression in the grammar, so evaluated here
-            let span = self.span(id);
-            let text = self.text(value);
-            match unknown_value(&text) {
-                Some(size) => self.state.unknown.push((name.clone(), size, span)),
-                None => {
-                    // an initial value, like one in a declaration
-                    let e = self.const_expression(value)?;
-                    if let Some(x) = constant::signal(&e) {
-                        return self.err(
-                            value,
-                            format!("expected a constant expression, got `{text}`: `{x}` is not a parameter"),
-                        );
-                    }
-                    let value = e;
-                    let id = SignalId::signal(name.clone());
-                    self.state.inits.push(Init::new(id, value, span));
+            t => self.unsupported(t),
+        }
+    }
+
+    /// The type of a variable port, `logic [7:0]` or `var [7:0]`.
+    fn variable_port_type(&self, t: &sv::VariablePortType) -> Result<Ty> {
+        match &t.nodes.0 {
+            sv::VarDataType::DataType(t) => self.data_type(t),
+            sv::VarDataType::Var(v) => self.data_type_or_implicit(&v.nodes.1),
+        }
+    }
+
+    /// Rejects the unpacked dimensions `dims` of a port.
+    fn no_unpacked(&self, dims: &[&sv::UnpackedDimension]) -> Result<()> {
+        match dims.first() {
+            Some(d) => self.not_supported(*d, "unpacked dimension not supported"),
+            None => Ok(()),
+        }
+    }
+
+    /// The unpacked dimensions among `dims` (the others are rejected).
+    pub(super) fn unpacked<'d>(
+        &self,
+        dims: &'d [sv::VariableDimension],
+    ) -> Result<Vec<&'d sv::UnpackedDimension>> {
+        dims.iter()
+            .map(|d| match d {
+                sv::VariableDimension::UnpackedDimension(d) => Ok(d.as_ref()),
+                d => self.not_supported(d, "dynamic, associative and queue arrays not supported"),
+            })
+            .collect()
+    }
+
+    /// The initial value `value` of the port `name` declared at `span`
+    /// (`output logic q = 1'b0`): only outputs have one.
+    fn port_initializer(
+        &mut self,
+        dir: Option<Dir>,
+        name: &Name,
+        span: Span,
+        value: &sv::ConstantExpression,
+    ) -> Result<()> {
+        match dir {
+            Some(Dir::Input) => {
+                return self.not_supported(value, "default values of inputs not supported");
+            }
+            None => {
+                return self.not_supported(value, "default values of `inout` ports not supported");
+            }
+            Some(Dir::Output) => {}
+        }
+        // a constant expression in the grammar, so evaluated here
+        let text = self.text(value);
+        match unknown_value(&text) {
+            Some(size) => self.state.unknown.push((name.clone(), size, span)),
+            None => {
+                // an initial value, like one in a declaration
+                let e = self.const_expression(value)?;
+                if let Some(x) = constant::signal(&e) {
+                    return self.err(
+                        value,
+                        format!(
+                            "expected a constant expression, got `{text}`: `{x}` is not a \
+                             parameter"
+                        ),
+                    );
                 }
+                let id = SignalId::signal(name.clone());
+                self.state.inits.push(Init::new(id, e, span));
             }
         }
-        let decl = Decl::new(SignalId::signal(name), ty, self.span(id));
-        Ok((dir, decl))
+        Ok(())
+    }
+
+    /// A port declaration in the body of a module with a non-ANSI port
+    /// list: `input logic [7:0] a, b;`, `output reg q = 1'b0;`, `inout
+    /// p;`.
+    fn port_declaration(&mut self, d: &sv::PortDeclaration) -> Result<Vec<PortDecl>> {
+        // the type, whether a data type is given, and the names with their
+        // dimensions and initial values
+        type Names<'d> = Vec<(
+            &'d sv::Identifier,
+            Vec<&'d sv::UnpackedDimension>,
+            Option<&'d sv::ConstantExpression>,
+        )>;
+        let (dir, ty, data_type, names): (Option<Dir>, Ty, bool, Names) = match d {
+            sv::PortDeclaration::Input(i) => {
+                let (attrs, d) = &i.nodes;
+                self.absent(attrs, "attribute")?;
+                match d {
+                    sv::InputDeclaration::Net(n) => {
+                        let (_, ty, list) = &n.nodes;
+                        let names = list.nodes.0.contents().into_iter();
+                        let names =
+                            names.map(|(id, dims)| (&id.nodes.0, dims.iter().collect(), None));
+                        (
+                            Some(Dir::Input),
+                            self.net_port_type(ty)?,
+                            has_data_type(ty),
+                            names.collect(),
+                        )
+                    }
+                    sv::InputDeclaration::Variable(v) => {
+                        let (_, ty, list) = &v.nodes;
+                        let mut names = Vec::new();
+                        for (id, dims) in list.nodes.0.contents() {
+                            names.push((&id.nodes.0, self.unpacked(dims)?, None));
+                        }
+                        (Some(Dir::Input), self.variable_port_type(ty)?, true, names)
+                    }
+                }
+            }
+            sv::PortDeclaration::Output(o) => {
+                let (attrs, d) = &o.nodes;
+                self.absent(attrs, "attribute")?;
+                match d {
+                    sv::OutputDeclaration::Net(n) => {
+                        let (_, ty, list) = &n.nodes;
+                        let names = list.nodes.0.contents().into_iter();
+                        let names =
+                            names.map(|(id, dims)| (&id.nodes.0, dims.iter().collect(), None));
+                        (
+                            Some(Dir::Output),
+                            self.net_port_type(ty)?,
+                            has_data_type(ty),
+                            names.collect(),
+                        )
+                    }
+                    sv::OutputDeclaration::Variable(v) => {
+                        let (_, ty, list) = &v.nodes;
+                        let mut names = Vec::new();
+                        for (id, dims, value) in list.nodes.0.contents() {
+                            names.push((
+                                &id.nodes.0,
+                                self.unpacked(dims)?,
+                                value.as_ref().map(|(_, e)| e),
+                            ));
+                        }
+                        (Some(Dir::Output), self.variable_port_type(ty)?, true, names)
+                    }
+                }
+            }
+            sv::PortDeclaration::Inout(i) => {
+                let (attrs, d) = &i.nodes;
+                self.absent(attrs, "attribute")?;
+                let (_, ty, list) = &d.nodes;
+                let names = list.nodes.0.contents().into_iter();
+                let names = names.map(|(id, dims)| (&id.nodes.0, dims.iter().collect(), None));
+                (
+                    None,
+                    self.net_port_type(ty)?,
+                    has_data_type(ty),
+                    names.collect(),
+                )
+            }
+            d => return self.unsupported(d),
+        };
+        let mut out = Vec::new();
+        for (id, dims, value) in names {
+            let name = self.identifier(id)?;
+            let span = self.span(id);
+            self.no_unpacked(&dims)?;
+            if let Some(value) = value {
+                self.port_initializer(dir, &name, span, value)?;
+            }
+            out.push(PortDecl {
+                dir,
+                name,
+                ty,
+                span,
+                data_type,
+            });
+        }
+        Ok(out)
     }
 
     fn net_type(&self, net: &sv::NetType) -> Result<()> {
@@ -566,13 +938,17 @@ impl Cx<'_> {
     }
 
     /// An item of the module body; `overridable` says whether a
-    /// `parameter` there can be set by instances.
+    /// `parameter` there can be set by instances. In the first pass
+    /// ([`Phase::Declarations`]) only declarations are read.
     fn module_item(
         &mut self,
         item: &sv::NonPortModuleItem,
         m: &mut Module,
         overridable: bool,
     ) -> Result<()> {
+        if self.state.phase == Phase::Declarations && !is_declaration(item) {
+            return Ok(());
+        }
         let sv::NonPortModuleItem::ModuleOrGenerateItem(item) = item else {
             if let sv::NonPortModuleItem::GenerateRegion(g) = item {
                 return self.not_supported(g.as_ref(), "generate regions not supported");
@@ -767,6 +1143,14 @@ impl Cx<'_> {
         m: &mut Module,
         overridable: bool,
     ) -> Result<()> {
+        let parameter = matches!(
+            d,
+            sv::PackageOrGenerateItemDeclaration::LocalParameterDeclaration(_)
+                | sv::PackageOrGenerateItemDeclaration::ParameterDeclaration(_)
+        );
+        if parameter && self.state.phase == Phase::Items {
+            return Ok(());
+        }
         match d {
             sv::PackageOrGenerateItemDeclaration::LocalParameterDeclaration(p) => {
                 return match &p.0 {
@@ -855,31 +1239,18 @@ impl Cx<'_> {
     ) -> Result<()> {
         let name = self.identifier(id)?;
         let span = self.span(id);
-        let Some(size) = self.array_size(id, &dims)? else {
-            m.decls
-                .push(Decl::new(SignalId::signal(name.clone()), ty, span));
-            match value {
-                // `wire y = e;` is `assign y = e;`
-                Some(e) if net => {
-                    let lhs = Lvalue {
-                        kind: LvalueKind::Var(name),
-                        span,
-                    };
-                    let rhs = self.expr(e)?;
-                    m.items.push(Item::Assign { lhs, rhs, span });
-                }
-                Some(e) => self.initializer(SignalId::signal(name), span, e)?,
-                None => {}
+        if self.state.phase == Phase::Items {
+            return self.declared_value(m, name, span, value, net);
+        }
+        let array = self.array_size(id, &dims)?;
+        let port = self.redeclared_port(&name, ty, span, array.is_some())?;
+        let Some(size) = array else {
+            if !port {
+                m.decls
+                    .push(Decl::new(SignalId::signal(name.clone()), ty, span));
             }
             return Ok(());
         };
-        if let Some(e) = value {
-            return self.not_supported(
-                e,
-                "initial values of whole arrays not supported (load the array from a file \
-                 with `$readmemb` or `$readmemh`)",
-            );
-        }
         for k in 0..size {
             m.decls
                 .push(Decl::new(SignalId::element(name.clone(), k), ty, span));
@@ -892,6 +1263,87 @@ impl Cx<'_> {
             rom: None,
         });
         Ok(())
+    }
+
+    /// The value `value` of the signal or array `name` declared at `span`,
+    /// in the second pass: `wire y = e;` is `assign y = e;`, a variable's
+    /// value its initial value.
+    fn declared_value(
+        &mut self,
+        m: &mut Module,
+        name: Name,
+        span: Span,
+        value: Option<&sv::Expression>,
+        net: bool,
+    ) -> Result<()> {
+        let Some(e) = value else {
+            return Ok(());
+        };
+        if self.state.arrays.iter().any(|a| a.name == name) {
+            return self.not_supported(
+                e,
+                "initial values of whole arrays not supported (load the array from a file \
+                 with `$readmemb` or `$readmemh`)",
+            );
+        }
+        if net {
+            let lhs = Lvalue {
+                kind: LvalueKind::Var(name),
+                span,
+            };
+            let rhs = self.expr(e)?;
+            m.items.push(Item::Assign { lhs, rhs, span });
+            return Ok(());
+        }
+        self.initializer(SignalId::signal(name), span, e)
+    }
+
+    /// Whether `name`, declared as a variable or net of type `ty` at
+    /// `span` (`array` if with an unpacked dimension), is a port of a
+    /// non-ANSI module declared without a data type (`output [3:0] q;`
+    /// followed by `reg [3:0] q;`), which the declaration completes: the
+    /// types must agree, and a port is declared again at most once.
+    fn redeclared_port(&mut self, name: &Name, ty: Ty, span: Span, array: bool) -> Result<bool> {
+        let Some(nonansi) = self.state.nonansi.as_mut() else {
+            return Ok(false);
+        };
+        let Some(declared) = nonansi.ports.get_mut(name) else {
+            if nonansi.listed.contains_key(name) {
+                return Err(Error::new(
+                    span,
+                    format!(
+                        "port `{name}` is declared here before its direction: declare it \
+                         with `input`, `output` or `inout` first"
+                    ),
+                ));
+            }
+            return Ok(false);
+        };
+        let p = &declared.port;
+        if p.data_type || declared.redeclared {
+            return Err(Error::new(
+                span,
+                format!("`{name}` already declared at {}", p.span),
+            ));
+        }
+        if array {
+            return Err(Error::unsupported(
+                span,
+                format!("port `{name}` declared again with an unpacked dimension: not supported"),
+            ));
+        }
+        if p.ty != ty {
+            return Err(Error::new(
+                span,
+                format!(
+                    "`{name}` is declared as `{ty}` here and as a port of type `{}` at {}: \
+                     declare both with the same type",
+                    p.ty, p.span
+                ),
+            ));
+        }
+        declared.redeclared = true;
+        Ok(true)
     }
 
     /// The target of `assign`: like [`variable_lvalue`](Self::variable_lvalue),

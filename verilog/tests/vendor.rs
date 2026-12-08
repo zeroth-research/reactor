@@ -1,11 +1,12 @@
 //! Designs written for a vendor flow (Quartus, Verilator) rather than for
-//! the standard alone: unconnected inputs, out-of-range element reads. Each is translated with the meaning those
+//! the standard alone: non-ANSI port lists, unconnected inputs,
+//! out-of-range element reads. Each is translated with the meaning those
 //! tools give it, checked against the AST semantics, and against Yosys
 //! where Yosys reads it the same way.
 
 mod common;
 
-use common::{Check, TempDir, accepted_with};
+use common::{Check, TempDir, accepted, accepted_with, rejects};
 use verilog::elab;
 use verilog::frontend;
 use verilog::lower::lower_inst;
@@ -26,6 +27,33 @@ fn warnings(src: &str) -> Vec<String> {
 /// Whether one of `ws` contains `part`.
 fn warned(ws: &[String], part: &str) -> bool {
     ws.iter().any(|w| w.contains(part))
+}
+
+#[test]
+fn nonansi_ports() {
+    // Verilog-style redeclarations, one with an initial value, use before
+    // the declaration
+    let src = "module m(clk, a, q, y);
+  input logic clk;
+  input [3:0] a;
+  output reg [3:0] q;
+  output [3:0] y;
+  reg [3:0] y = 4'd5;
+  assign y2 = a;
+  wire [3:0] y2;
+  always_ff @(posedge clk) begin q <= y2; y <= y + 4'd1; end
+endmodule
+";
+    let t = accepted(src);
+    let printed = t.print();
+    assert!(printed.contains("X(y) := 4'd5"), "{printed}");
+    assert!(warnings(src).is_empty(), "{:?}", warnings(src));
+    rejects(
+        "module m(clk, q);\n  input logic clk;\nendmodule\n",
+        1,
+        "q)",
+        "port `q` has no declaration",
+    );
 }
 
 /// A child for the instances below.

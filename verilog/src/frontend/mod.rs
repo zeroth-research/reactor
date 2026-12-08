@@ -87,6 +87,10 @@ Designs written for Quartus or Verilator use constructs that IEEE 1800
 forbids or leaves to the tool. They are read with the meaning those tools
 give them, each with a warning where it leaves the standard:
 
+- Non-ANSI port lists, `module m(a, q); input a; output reg [3:0] q;`,
+  with Verilog-style redeclarations (`output [3:0] q; reg [3:0] q;`).
+- A signal or array used before its declaration: the body is read in two
+  passes, declarations first.
 - Connections by position, and inputs left unconnected, which read 0
   (an unconnected clock has no edges; see [`elab`](crate::elab)).
 
@@ -192,6 +196,24 @@ struct ModuleBuilder {
     unknown: Vec<(Name, Option<usize>, Span)>,
     /// The arrays loaded from files so far.
     loads: Vec<Load>,
+    /// The ports of a module with a non-ANSI port list, while its body is
+    /// read.
+    nonansi: Option<decl::NonAnsi>,
+    /// Which pass over the module body this is (see [`Phase`]).
+    phase: Phase,
+}
+
+/// The two passes over the body of a module. The first reads the
+/// declarations (parameters, ports of a non-ANSI module, signals and
+/// arrays); the second the items, and the values of declarations
+/// (`wire y = e;`, initial values), in source order. So a signal or array
+/// may be used before it is declared, as Quartus and Verilator accept
+/// (IEEE 1800 asks for a declaration before the use).
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+enum Phase {
+    #[default]
+    Declarations,
+    Items,
 }
 
 /// Whether the node contains any token; optional syntax that is absent or

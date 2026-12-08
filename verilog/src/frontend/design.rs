@@ -5,7 +5,7 @@ use crate::ast::{Error, ErrorKind, Module, Name, Override, Span, Warning};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use sv_parser as sv;
-use sv_parser::{Iter, RefNode, SyntaxTree};
+use sv_parser::{Iter, RefNode, RefNodes, SyntaxTree};
 
 /// Parses `source` and elaborates its top module with the default
 /// parameter values; `path` is used for messages of the preprocessor and
@@ -139,7 +139,7 @@ fn parse_sources(sources: Vec<(String, PathBuf)>) -> Result<Design> {
     let cx = d.cx(&[], 0);
     let mut modules = Vec::new();
     for (k, m) in d.decls().map_err(|e| d.located(e))? {
-        let (attrs, _, _, id, ..) = &m.nodes.0.nodes;
+        let (attrs, id) = m.attrs_and_name();
         let blackbox = cx.module_attributes(attrs).map_err(|e| d.located(e))?;
         let name = cx.identifier(&id.nodes.0).map_err(|e| d.located(e))?;
         if let Some(prev) = seen.insert(name.clone(), cx.span(id)) {
@@ -229,6 +229,39 @@ pub(super) fn at(lines: &[usize], offset: usize) -> Span {
     Span {
         line,
         col: offset - lines[line - 1] + 1,
+    }
+}
+
+/// A module declaration: with its ports declared in the header (ANSI,
+/// `module m(input logic a, …);`) or in the body (non-ANSI, `module m(a,
+/// …); input logic a; …`).
+#[derive(Clone, Copy)]
+pub(super) enum ModuleDecl<'a> {
+    Ansi(&'a sv::ModuleDeclarationAnsi),
+    Nonansi(&'a sv::ModuleDeclarationNonansi),
+}
+
+impl<'a> ModuleDecl<'a> {
+    /// The syntax nodes of the whole declaration.
+    pub(super) fn nodes(self) -> RefNodes<'a> {
+        match self {
+            ModuleDecl::Ansi(m) => m.into(),
+            ModuleDecl::Nonansi(m) => m.into(),
+        }
+    }
+
+    /// The attributes before `module`, and the module's name.
+    pub(super) fn attrs_and_name(self) -> (&'a [sv::AttributeInstance], &'a sv::ModuleIdentifier) {
+        match self {
+            ModuleDecl::Ansi(m) => {
+                let (attrs, _, _, id, ..) = &m.nodes.0.nodes;
+                (attrs, id)
+            }
+            ModuleDecl::Nonansi(m) => {
+                let (attrs, _, _, id, ..) = &m.nodes.0.nodes;
+                (attrs, id)
+            }
+        }
     }
 }
 
@@ -328,16 +361,14 @@ impl Design {
 
     /// The module declarations, in source order, each with its index among
     /// the descriptions.
-    fn decls(&self) -> Result<Vec<(usize, &sv::ModuleDeclarationAnsi)>> {
+    fn decls(&self) -> Result<Vec<(usize, ModuleDecl<'_>)>> {
         let cx = self.cx(&[], 0);
         let mut modules = Vec::new();
         for (k, d) in self.descriptions()?.iter().enumerate() {
             match d {
                 sv::Description::ModuleDeclaration(m) => match m.as_ref() {
-                    sv::ModuleDeclaration::Ansi(m) => modules.push((k, m.as_ref())),
-                    sv::ModuleDeclaration::Nonansi(_) => {
-                        return cx.not_supported(m.as_ref(), "non-ANSI port list not supported");
-                    }
+                    sv::ModuleDeclaration::Ansi(m) => modules.push((k, ModuleDecl::Ansi(m))),
+                    sv::ModuleDeclaration::Nonansi(m) => modules.push((k, ModuleDecl::Nonansi(m))),
                     m => return cx.unsupported(m),
                 },
                 d => return cx.unsupported(d),
@@ -350,12 +381,13 @@ impl Design {
     }
 
     /// The declaration of the module `name`, if there is one.
-    fn find(&self, name: &str) -> Option<&sv::ModuleDeclarationAnsi> {
+    fn find(&self, name: &str) -> Option<ModuleDecl<'_>> {
         let &(_, k, _) = &self.modules[*self.by_name.get(name)?];
         let descriptions = self.descriptions().expect("checked when parsed");
         match &descriptions[k] {
             sv::Description::ModuleDeclaration(m) => match m.as_ref() {
-                sv::ModuleDeclaration::Ansi(m) => Some(m.as_ref()),
+                sv::ModuleDeclaration::Ansi(m) => Some(ModuleDecl::Ansi(m)),
+                sv::ModuleDeclaration::Nonansi(m) => Some(ModuleDecl::Nonansi(m)),
                 _ => unreachable!("checked when parsed"),
             },
             _ => unreachable!("checked when parsed"),
@@ -382,7 +414,7 @@ impl Design {
         let cx = self.cx(&[], 0);
         let mut instantiated = BTreeSet::new();
         for (_, m) in self.decls()? {
-            for n in Iter::new(m.into()) {
+            for n in Iter::new(m.nodes()) {
                 if let RefNode::ModuleInstantiation(i) = n {
                     instantiated.insert(cx.text(&i.nodes.0));
                 }
@@ -420,7 +452,7 @@ impl Design {
         let m = self
             .find(name)
             .ok_or_else(|| Error::unlocated(ErrorKind::User, format!("no module `{name}`")))?;
-        let line = self.cx(&[], 0).span(m).line;
+        let line = self.cx(&[], 0).span(m.nodes()).line;
         self.cx(overrides, line).module(m)
     }
 }
