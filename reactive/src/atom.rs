@@ -200,6 +200,25 @@ where
         !self.wait.is_disjoint(&other.ctrl)
     }
 
+    // fn var(&self, wire: &Wire<S>) -> Option<&Var<S>> {
+    //     self.read
+    //         .var(wire)
+    //         .or_else(|| self.ctrl.var(wire))
+    //         .or_else(|| self.wait.var(wire))
+    // }
+}
+
+//============================================================
+// Public constructors
+//============================================================
+
+impl<I, J, F, S> Atom<I, J, F, S>
+where
+    I: Combinatorial<S>,
+    J: Sequential<S>,
+    F: Differential<S>,
+    S: Clone + Debug + Eq + Differentiable<Tangent = S>,
+{
     /// Constructs an atom **without performing any consistency checks**.
     ///
     /// It takes every component as given: [`Atom::new`] checks the blocks'
@@ -230,27 +249,22 @@ where
         #[cfg(debug_assertions)]
         {
             //================================================================================
-            // Check declared wires
+            // Check declared variables
             //================================================================================
             debug_assert!(ctrl.is_disjoint(&wait));
 
             //================================================================================
-            // Check init block
+            // Check the boundaries of the blocks:
+            //   init   : wait             -> ctrl
+            //   update : read * wait      -> ctrl
+            //   delay  : read * T(wait)   -> T(ctrl)
             //================================================================================
-            // all control X wires are written
-            debug_assert!(ctrl.iter().map(Var::nxt).all(|w| init.write().contains(w)));
-
-            //================================================================================
-            // Check update block
-            //================================================================================
-            let citer = ctrl.iter();
-            debug_assert!(citer.map(Var::nxt).all(|w| update.write().contains(w)));
-
-            //================================================================================
-            // Check delay block
-            //================================================================================
-            // all control d wires are written
-            debug_assert!(ctrl.iter().map(Var::der).all(|w| delay.write().contains(w)));
+            debug_assert_eq!(init.dom(), wait.dtype());
+            debug_assert_eq!(init.cod(), ctrl.dtype());
+            debug_assert_eq!(update.dom(), read.dtype() * wait.dtype());
+            debug_assert_eq!(update.cod(), ctrl.dtype());
+            debug_assert_eq!(delay.dom(), read.dtype() * wait.dtype().map(T));
+            debug_assert_eq!(delay.cod(), ctrl.dtype().map(T));
         }
 
         Self {
@@ -263,25 +277,6 @@ where
         }
     }
 
-    // fn var(&self, wire: &Wire<S>) -> Option<&Var<S>> {
-    //     self.read
-    //         .var(wire)
-    //         .or_else(|| self.ctrl.var(wire))
-    //         .or_else(|| self.wait.var(wire))
-    // }
-}
-
-//============================================================
-// Public constructors
-//============================================================
-
-impl<I, J, F, S> Atom<I, J, F, S>
-where
-    I: Combinatorial<S>,
-    J: Sequential<S>,
-    F: Differential<S>,
-    S: Clone + Debug + Eq + Differentiable<Tangent = S>,
-{
     /// Constructs an atom from **declared** interfaces and blocks.
     ///
     /// The read, awaited, and controlled variables are taken as given, in
@@ -404,13 +399,8 @@ where
         let wait: Interface<S> = wait.into_iter().collect();
         let ctrl: Interface<S> = ctrl.into_iter().collect();
 
-        let read_ltc = read.iter().map(Var::ltc).cloned();
-        let wait_der = wait.iter().map(Var::der).cloned();
-        let ctrl_der = ctrl.iter().map(Var::der).cloned();
-
         // delay : read * T(wait) -> T(ctrl), synthesised
-        let delay_in = read_ltc.chain(wait_der);
-        let delay = Block::zero(delay_in, ctrl_der)?;
+        let delay = Block::zero(read.dtype() * wait.dtype().map(T), ctrl.dtype().map(T))?;
 
         Self::new(read, wait, ctrl, init, update, delay)
     }
@@ -460,14 +450,13 @@ where
             }
         }
 
-        let read_ltc = read.iter().map(Var::ltc).cloned();
-        let wait_nxt = wait.iter().map(Var::nxt).cloned();
-        let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
-        let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
-
-        // update : read * wait -> ctrl, synthesised
-        let update_in = read_ltc.chain(wait_nxt);
-        let update = Block::skip(update_in, ctrl_nxt, ctrl_ltc)?;
+        // update : read * wait -> ctrl, synthesised: each controlled variable
+        // is copied from its latched port in `read`
+        let from = ctrl.iter().map(|c| {
+            let n = read.iter().position(|v| v == c);
+            n.expect("controlled variable is read")
+        });
+        let update = Block::skip(read.dtype() * wait.dtype(), from)?;
 
         Self::new(read, wait, ctrl, init, update, delay)
     }
@@ -545,17 +534,10 @@ where
         let wait: Interface<S> = wait.into_iter().collect();
         let ctrl: Interface<S> = ctrl.into_iter().collect();
 
-        let read_ltc = read.iter().map(Var::ltc).cloned();
-        let wait_nxt = wait.iter().map(Var::nxt).cloned();
-        let wait_der = wait.iter().map(Var::der).cloned();
-        let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
-        let ctrl_der = ctrl.iter().map(Var::der).cloned();
-
         // init : wait -> ctrl, synthesised
-        let init = Block::havoc(wait_nxt, ctrl_nxt)?;
+        let init = Block::havoc(wait.dtype(), ctrl.dtype())?;
         // delay : read * T(wait) -> T(ctrl), synthesised
-        let delay_in = read_ltc.chain(wait_der);
-        let delay = Block::zero(delay_in, ctrl_der)?;
+        let delay = Block::zero(read.dtype() * wait.dtype().map(T), ctrl.dtype().map(T))?;
 
         Self::new(read, wait, ctrl, init, update, delay)
     }
@@ -597,11 +579,8 @@ where
         let wait: Interface<S> = wait.into_iter().collect();
         let ctrl: Interface<S> = ctrl.into_iter().collect();
 
-        let wait_nxt = wait.iter().map(Var::nxt).cloned();
-        let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
-
         // init : wait -> ctrl, synthesised
-        let init = Block::havoc(wait_nxt, ctrl_nxt)?;
+        let init = Block::havoc(wait.dtype(), ctrl.dtype())?;
 
         Self::new(read, wait, ctrl, init, update, delay)
     }
@@ -636,19 +615,15 @@ where
         // the synthesised SKIP reads the controlled latched wires
         let read: Interface<S> = ctrl.clone();
 
-        let read_ltc = read.iter().map(Var::ltc).cloned();
-        let wait_nxt = wait.iter().map(Var::nxt).cloned();
-        let wait_der = wait.iter().map(Var::der).cloned();
-        let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
-        let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
-        let ctrl_der = ctrl.iter().map(Var::der).cloned();
-
-        // update : read * wait -> ctrl, synthesised
-        let update_in = read_ltc.clone().chain(wait_nxt);
-        let update = Block::skip(update_in, ctrl_nxt, ctrl_ltc)?;
+        // update : read * wait -> ctrl, synthesised: each controlled variable
+        // is copied from its latched port in `read`
+        let from = ctrl.iter().map(|c| {
+            let n = read.iter().position(|v| v == c);
+            n.expect("controlled variable is read")
+        });
+        let update = Block::skip(read.dtype() * wait.dtype(), from)?;
         // delay : read * T(wait) -> T(ctrl), synthesised
-        let delay_in = read_ltc.chain(wait_der);
-        let delay = Block::zero(delay_in, ctrl_der)?;
+        let delay = Block::zero(read.dtype() * wait.dtype().map(T), ctrl.dtype().map(T))?;
 
         Self::new(read, wait, ctrl, init, update, delay)
     }
@@ -683,21 +658,17 @@ where
         let read: Interface<S> = ctrl.clone();
         let wait: Interface<S> = Interface::empty();
 
-        let read_ltc = read.iter().map(Var::ltc).cloned();
-        let wait_nxt = wait.iter().map(Var::nxt).cloned();
-        let wait_der = wait.iter().map(Var::der).cloned();
-        let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
-        let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
-        let ctrl_der = ctrl.iter().map(Var::der).cloned();
-
         // init : wait -> ctrl, synthesised
-        let init = Block::havoc(wait_nxt.clone(), ctrl_nxt.clone())?;
-        // update : read * wait -> ctrl, synthesised
-        let update_in = read_ltc.clone().chain(wait_nxt);
-        let update = Block::skip(update_in, ctrl_nxt, ctrl_ltc)?;
+        let init = Block::havoc(wait.dtype(), ctrl.dtype())?;
+        // update : read * wait -> ctrl, synthesised: each controlled variable
+        // is copied from its latched port in `read`
+        let from = ctrl.iter().map(|c| {
+            let n = read.iter().position(|v| v == c);
+            n.expect("controlled variable is read")
+        });
+        let update = Block::skip(read.dtype() * wait.dtype(), from)?;
         // delay : read * T(wait) -> T(ctrl), synthesised
-        let delay_in = read_ltc.chain(wait_der);
-        let delay = Block::zero(delay_in, ctrl_der)?;
+        let delay = Block::zero(read.dtype() * wait.dtype().map(T), ctrl.dtype().map(T))?;
 
         Self::new(read, wait, ctrl, init, update, delay)
     }
@@ -740,16 +711,15 @@ where
             }
         }
 
-        let read_ltc = read.iter().map(Var::ltc).cloned();
-        let wait_nxt = wait.iter().map(Var::nxt).cloned();
-        let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
-        let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
-
         // init : wait -> ctrl, synthesised
-        let init = Block::havoc(wait_nxt.clone(), ctrl_nxt.clone())?;
-        // update : read * wait -> ctrl, synthesised
-        let update_in = read_ltc.chain(wait_nxt);
-        let update = Block::skip(update_in, ctrl_nxt, ctrl_ltc)?;
+        let init = Block::havoc(wait.dtype(), ctrl.dtype())?;
+        // update : read * wait -> ctrl, synthesised: each controlled variable
+        // is copied from its latched port in `read`
+        let from = ctrl.iter().map(|c| {
+            let n = read.iter().position(|v| v == c);
+            n.expect("controlled variable is read")
+        });
+        let update = Block::skip(read.dtype() * wait.dtype(), from)?;
 
         Self::new(read, wait, ctrl, init, update, delay)
     }
@@ -783,14 +753,12 @@ where
     {
         let wait: Interface<S> = wait.into_iter().collect();
         let ctrl: Interface<S> = ctrl.into_iter().collect();
-        let wait_der = wait.iter().map(Var::der).cloned();
-        let ctrl_der = ctrl.iter().map(Var::der).cloned();
 
         // assign : wait -> ctrl, as init and as update (no read variables)
         let init: Block<I, S> = Block::convert(assign.clone());
         let update: Block<J, S> = Block::convert(assign);
         // delay : T(wait) -> T(ctrl), synthesised
-        let delay: Block<F, S> = Block::zero(wait_der, ctrl_der)?;
+        let delay: Block<F, S> = Block::zero(wait.dtype().map(T), ctrl.dtype().map(T))?;
 
         Self::new(Interface::empty(), wait, ctrl, init, update, delay)
     }

@@ -1,66 +1,66 @@
-use base::differentiable::{Differentiable, T};
-use dataflow::diagram::Wire;
-use std::borrow::{Borrow, Cow};
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::fmt;
 use std::fmt::Debug;
 use std::hash::{Hash, Hasher};
-use std::ops::Deref;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
+/// A variable of a reactive module: an identity and a sort.
+///
+/// A variable is identified by its `id`, a process-unique number minted at
+/// creation: equality, hashing, and ordering all go through it, and ordering
+/// doubles as creation order. The sort does not take part in identity.
+///
+/// A variable carries no wires: blocks refer to variables through their
+/// ports, matched to the interfaces of an atom by position and sort.
 #[derive(Clone, Copy, Debug)]
 pub struct Var<S> {
-    ltc: Wire<S>,
-    nxt: Wire<S>,
-    der: Wire<S>,
+    id: usize,
+    dtype: S,
 }
 
-impl<S: Clone + Differentiable<Tangent = S>> Var<S> {
-    pub fn new(dtype: S) -> Self {
-        Self {
-            ltc: Wire::new(dtype.clone()),
-            nxt: Wire::new(dtype.clone()),
-            der: Wire::new(T(dtype)),
-        }
-    }
-}
+static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
 impl<S> Var<S> {
-    pub(crate) fn ltc(&self) -> &Wire<S> {
-        &self.ltc
+    /// Creates a fresh variable of the given sort, with a globally unique id.
+    pub fn new(dtype: S) -> Self {
+        let id = NEXT_ID.fetch_add(1, AtomicOrdering::Relaxed);
+        Self { id, dtype }
     }
 
-    pub(crate) fn nxt(&self) -> &Wire<S> {
-        &self.nxt
+    /// The variable's process-unique identity, assigned at creation;
+    /// variables are equal, hash alike, and order exactly by it.
+    pub fn id(&self) -> usize {
+        self.id
     }
 
-    pub(crate) fn der(&self) -> &Wire<S> {
-        &self.der
+    /// The sort of the variable.
+    pub fn dtype(&self) -> &S {
+        &self.dtype
     }
 }
 
-/// Equality goes through the latched wire — the variable's bearing element,
-/// consistent with its [`Deref`] view: two variables are the same variable
-/// iff they share the same latched wire.
+/// Equality goes through the variable's id.
 impl<S> PartialEq for Var<S> {
     fn eq(&self, other: &Self) -> bool {
-        self.ltc == other.ltc
+        self.id == other.id
     }
 }
 
 impl<S> Eq for Var<S> {}
 
-/// Hashing matches equality: only the latched wire is hashed.
+/// Hashing matches equality: only the id is hashed.
 impl<S> Hash for Var<S> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.ltc.hash(state);
+        self.id.hash(state);
     }
 }
 
-/// Variables are totally ordered by their latched wire — the
-/// bearing element of equality — which globally orders them by creation.
+/// Variables are totally ordered by their id, which globally orders them by
+/// creation.
 impl<S> Ord for Var<S> {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.ltc.cmp(&other.ltc)
+        self.id.cmp(&other.id)
     }
 }
 
@@ -68,74 +68,6 @@ impl<S> PartialOrd for Var<S> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
-}
-
-/// A variable casts into its latched wire: `let a: Wire<_> = *x;`, and
-/// implicitly at any call boundary bounded on `Into<Wire<S>>` (e.g. the term
-/// constructors).
-impl<S> From<Var<S>> for Wire<S> {
-    fn from(var: Var<S>) -> Self {
-        var.ltc
-    }
-}
-
-/// A variable borrows as its latched wire, consistently with `Eq`, `Ord`,
-/// and `Hash`, which all delegate to it: a `Var` stands for its latched wire
-/// wherever a `Borrow<Wire<S>>` is accepted (e.g. keyed lookups, printing).
-impl<S> Borrow<Wire<S>> for Var<S> {
-    fn borrow(&self) -> &Wire<S> {
-        self
-    }
-}
-
-/// A variable dereferences to its latched wire: `&x` coerces to `&Wire<S>`
-/// wherever one is expected, and `Wire`'s methods (`x.id()`, `x.dtype()`)
-/// apply to the variable directly.
-///
-/// `Deref` for a non-pointer type is deliberate here: the latched wire is the
-/// variable's primary view, the way `String` derefs to `str`.
-impl<S> Deref for Var<S> {
-    type Target = Wire<S>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.ltc
-    }
-}
-
-/// The variable's derived (derivative) wire: `let w: Wire<_> = d(x);`.
-///
-/// Bounded on `Borrow`, so it accepts the variable by value (`d(x)`, natural
-/// for `Copy` sorts) or by reference (`d(&x)`); either way only the wire is
-/// cloned and the variable stays usable.
-pub fn d<S: Clone>(var: impl Borrow<Var<S>>) -> Wire<S> {
-    var.borrow().der.clone()
-}
-
-/// The borrowing alternative to [`d`]: a reference to the variable's derived
-/// (derivative) wire, `let w: &Wire<_> = d_ref(&x);`.
-///
-/// Reference in, reference out — no clone
-pub fn d_ref<S>(var: &Var<S>) -> &Wire<S> {
-    &var.der
-}
-
-/// The variable's next wire: `let w: Wire<_> = X(x);`.
-///
-/// Bounded on `Borrow`, so it accepts the variable by value (`X(x)`, natural
-/// for `Copy` sorts) or by reference (`X(&x)`); either way only the wire is
-/// cloned and the variable stays usable.
-#[allow(non_snake_case)]
-pub fn X<S: Clone>(var: impl Borrow<Var<S>>) -> Wire<S> {
-    var.borrow().nxt.clone()
-}
-
-/// The borrowing alternative to [`X`]: a reference to the variable's next
-/// wire, `let w: &Wire<_> = X_ref(&x);`.
-///
-/// Reference in, reference out — no clone
-#[allow(non_snake_case)]
-pub fn X_ref<S>(var: &Var<S>) -> &Wire<S> {
-    &var.nxt
 }
 
 pub struct Display<'a, S> {

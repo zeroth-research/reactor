@@ -181,16 +181,13 @@ where
     F: Differential<S>,
     S: Clone + Debug + Eq,
 {
-    /// Builds a block of one `ZERO` term per write wire, so that theories can
-    /// keep `ZERO` at a fixed arity and each term stays a single-wire node in
-    /// the compute graph. The inputs `read` are taken but not read, as in
-    /// [`Block::new`].
-    pub fn zero<R, W>(read: R, write: W) -> Result<Self, String>
-    where
-        R: IntoIterator<Item = Wire<S>>,
-        W: IntoIterator<Item = Wire<S>>,
-    {
-        let write: Vec<Wire<S>> = write.into_iter().collect();
+    /// Builds a block `dom -> cod` of one `ZERO` term per output, on fresh
+    /// wires: the inputs are taken but not read, as in [`Block::new`], and
+    /// theories can keep `ZERO` at a fixed arity, each term a single-wire
+    /// node in the compute graph.
+    pub fn zero(dom: Mono<S>, cod: Mono<S>) -> Result<Self, String> {
+        let read: Vec<Wire<S>> = dom.into_iter().map(Wire::new).collect();
+        let write: Vec<Wire<S>> = cod.into_iter().map(Wire::new).collect();
         let terms = write
             .iter()
             .map(|w| Term::constant(F::zero(w.dtype()), [w.clone()]));
@@ -203,26 +200,32 @@ where
     J: Sequential<S>,
     S: Clone + Debug + Eq,
 {
-    /// Builds a block of one `SKIP` term per `(write, from)` wire pair, so
-    /// that theories can keep `SKIP` at a fixed arity and each pair is an
-    /// independent edge in the compute graph (no spurious dependency of one
-    /// write on all the other reads). The wires `from` must be among the
-    /// inputs `read`, which may hold more, as in [`Block::new`].
-    pub fn skip<R, W, X>(read: R, write: W, from: X) -> Result<Self, String>
+    /// Builds a block over `dom`, on fresh wires, of one `SKIP` term per
+    /// position in `from`: each copies the input at that position to a new
+    /// output of its sort, in the order of `from`. Inputs no position names
+    /// are taken but not read, as in [`Block::new`]. Theories can keep `SKIP`
+    /// at a fixed arity, and each copy is an independent edge in the compute
+    /// graph (no spurious dependency of one output on all the inputs).
+    ///
+    /// # Returns
+    /// A `Result` containing the block, or an error string if a position is
+    /// out of `dom`.
+    pub fn skip<X>(dom: Mono<S>, from: X) -> Result<Self, String>
     where
-        R: IntoIterator<Item = Wire<S>>,
-        W: IntoIterator<Item = Wire<S>>,
-        X: IntoIterator<Item = Wire<S>>,
+        X: IntoIterator<Item = usize>,
     {
-        let write: Vec<Wire<S>> = write.into_iter().collect();
-        let from: Vec<Wire<S>> = from.into_iter().collect();
-        if write.len() != from.len() {
-            return Err("skip requires as many write as from wires".to_string());
+        let read: Vec<Wire<S>> = dom.into_iter().map(Wire::new).collect();
+        let mut write: Vec<Wire<S>> = Vec::new();
+        let mut terms = Vec::new();
+        for n in from {
+            let Some(r) = read.get(n) else {
+                return Err(format!("Skip from input {:?} of {:?}", n, read.len()));
+            };
+            let w = Wire::new(r.dtype().clone());
+            terms.push(Term::function(J::skip(w.dtype()), [w.clone()], [r.clone()]));
+            write.push(w);
         }
-        let pairs = write.iter().zip(from.iter());
-        let terms =
-            pairs.map(|(w, r)| Term::function(J::skip(w.dtype()), [w.clone()], [r.clone()]));
-        Block::new(read, write.clone(), terms)
+        Block::new(read, write, terms)
     }
 }
 
@@ -231,14 +234,11 @@ where
     I: Combinatorial<S>,
     S: Clone + Debug + Eq,
 {
-    /// Builds a block of one `HAVOC` term per write wire. The inputs `read`
-    /// are taken but not read, as in [`Block::new`].
-    pub fn havoc<R, W>(read: R, write: W) -> Result<Self, String>
-    where
-        R: IntoIterator<Item = Wire<S>>,
-        W: IntoIterator<Item = Wire<S>>,
-    {
-        let write: Vec<Wire<S>> = write.into_iter().collect();
+    /// Builds a block `dom -> cod` of one `HAVOC` term per output, on fresh
+    /// wires: the inputs are taken but not read, as in [`Block::new`].
+    pub fn havoc(dom: Mono<S>, cod: Mono<S>) -> Result<Self, String> {
+        let read: Vec<Wire<S>> = dom.into_iter().map(Wire::new).collect();
+        let write: Vec<Wire<S>> = cod.into_iter().map(Wire::new).collect();
         let terms = write
             .iter()
             .map(|w| Term::constant(I::havoc(w.dtype()), [w.clone()]));

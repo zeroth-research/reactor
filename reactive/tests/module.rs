@@ -5,12 +5,12 @@ mod common;
 
 use base::poly::{Boundary, Poly};
 use common::{
-    Atom, Module, Ops, Sort, Typed, delay_block, example_counter, example_peterson1, example_tiny1,
-    init_block, mk_op, update_block,
+    Atom, Module, Ops, Sort, Typed, X, d, delay_block, example_counter, example_peterson1,
+    example_tiny1, init_block, latched, mk_op, update_block,
 };
 use dataflow::diagram::Term;
 use dataflow::diagram::Wire;
-use reactive::var::{Var, X, d};
+use reactive::var::Var;
 use std::fmt;
 use theory::{Combinatorial, Differential, Sequential};
 
@@ -279,7 +279,7 @@ fn compose_seq_2() {
         term!(mk_op("Or"), [tmps[2]], [tmps[0], tmps[1]]).unwrap(),
         term!(mk_op("Const(0)"), [tmps[3]]).unwrap(),
         term!(mk_op("Const(1)"), [tmps[4]]).unwrap(),
-        term!(mk_op("Add"), [tmps[5]], [*x, tmps[4]]).unwrap(),
+        term!(mk_op("Add"), [tmps[5]], [latched(x), tmps[4]]).unwrap(),
         term!(mk_op("Ite"), [X(x)], [tmps[2], tmps[5], tmps[3]]).unwrap(),
         term!(mk_op("Id"), [X(y)], [y]).unwrap(),
         term!(mk_op("Id"), [X(z)], [z]).unwrap(),
@@ -524,7 +524,7 @@ fn heterogeneous_composition() {
     let z = Var::new(Sort("C"));
 
     let init = Term::constant(SeqOps::havoc(&Sort("A")), [X(x)]).unwrap();
-    let jump = Term::function(SeqOps::skip(&Sort("A")), [X(x)], [x]).unwrap();
+    let jump = Term::function(SeqOps::skip(&Sort("A")), [X(x)], [latched(x)]).unwrap();
     let init = init_block(&[], &[x], [init]).unwrap();
     let jump = update_block(&[x], &[], &[x], [jump]).unwrap();
     let P = reactive::Module::sequential([x], [], [x], init, jump).unwrap();
