@@ -32,7 +32,9 @@ module, but the values given to its parameters have no effect (its port
 widths are constants). Its `inout` ports go to
 [`Instance::pins`](crate::ast::Instance::pins), each connected to a pin of
 the instantiating module or to nothing; only the top module and
-blackboxes have `inout` ports.
+blackboxes have `inout` ports. A module that drives a pin as a tristate
+([`Module::tristates`](crate::ast::Module::tristates)) is never
+instantiated: its pins are the boundary of the design.
 
 The signals of a hierarchy have *paths*: `x` in the top module, `u.x` in
 its instance `u`, `u.v.x` deeper down. Several paths may denote the same
@@ -482,6 +484,14 @@ fn inst(
             return Err(context(Error::unsupported(i.span, msg), prefix));
         }
         let child = inst(d, &i.module, &i.params, &prefix.child(&i.name), stack)?;
+        if let Some((p, at)) = child.module.tristates.first() {
+            let msg = format!(
+                "`{}` drives its `inout` port `{p}` as a tristate (at {at}): only the top \
+                 module may (its pins are the boundary of the design)",
+                i.module
+            );
+            return Err(context(Error::unsupported(i.span, msg), prefix));
+        }
         connect(
             i,
             &child,

@@ -6,7 +6,7 @@ use super::{Cx, LARGEST, Phase, Result, VARIABLE_TARGET, has_tokens};
 use crate::ast::{
     Array, Conn, Const, Decl, Dir, Elem, Elems, Error, Expr, ExprKind, Formal, Index, Init,
     Instance, Item, Lvalue, LvalueKind, Module, Name, Override, Param, Port, Select, SignalId,
-    Span, Stmt, StmtKind, Ty, Written,
+    Span, Stmt, StmtKind, Ty, UnOp, Written,
 };
 use crate::constant::{self, Failure};
 use std::collections::{BTreeMap, BTreeSet};
@@ -163,6 +163,7 @@ impl Cx<'_> {
             pins: Vec::new(),
             blackbox,
             warnings: Vec::new(),
+            tristates: Vec::new(),
         };
         if let Some(params) = params {
             self.parameter_port_list(params, &mut module)?;
@@ -1021,6 +1022,9 @@ impl Cx<'_> {
                     self.absent(delay, "delay")?;
                     for a in list.nodes.0.contents() {
                         let (lhs, _, rhs) = &a.nodes;
+                        if self.tristate(lhs, rhs, m)? {
+                            continue;
+                        }
                         if let Some(target) = self.whole_net_array(lhs)? {
                             // one driver of the whole array, which assigns
                             // every element: a combinational block
@@ -1430,6 +1434,132 @@ impl Cx<'_> {
         }
         declared.redeclared = true;
         Ok(true)
+    }
+
+    /// Reads `assign lhs = rhs;` if it drives an `inout` port `P` of `m`
+    /// as a tristate, `c ? 'z : v` or `c ? v : 'z` (an open-drain or
+    /// bidirectional pin): `P` becomes the input that is the value on the
+    /// wire, and the outputs `P@oe` (`!c`, resp. `c`) and `P@out` (`v`)
+    /// say what the module drives (see [`Module::tristates`]). The wire
+    /// itself, with its other drivers and its pull-up, is the environment:
+    /// `P` may take any value in every round, a sound over-approximation
+    /// that a model of the bus refines (`P@oe → P == P@out` for a sole
+    /// driver).
+    fn tristate(
+        &mut self,
+        lhs: &sv::NetLvalue,
+        rhs: &sv::Expression,
+        m: &mut Module,
+    ) -> Result<bool> {
+        let sv::NetLvalue::Identifier(lv) = lhs else {
+            return Ok(false);
+        };
+        let (id, select) = &lv.nodes;
+        let id = match id {
+            sv::PsOrHierarchicalNetIdentifier::PackageScope(p) if !has_tokens(&p.nodes.0) => {
+                &p.nodes.1.nodes.0
+            }
+            sv::PsOrHierarchicalNetIdentifier::HierarchicalNetIdentifier(h) => {
+                match self.simple_hierarchical(&h.nodes.0) {
+                    Ok(id) => id,
+                    Err(_) => return Ok(false),
+                }
+            }
+            _ => return Ok(false),
+        };
+        let name = self.identifier(id)?;
+        let span = self.span(lhs);
+        if let Some((_, prev)) = m.tristates.iter().find(|(p, _)| *p == name) {
+            return Err(Error::new(
+                span,
+                format!("`{name}` already driven at {prev}"),
+            ));
+        }
+        let Some(k) = m.pins.iter().position(|p| p.name == name) else {
+            return Ok(false);
+        };
+        let sv::Expression::ConditionalExpression(c) = rhs else {
+            return self.not_supported(
+                rhs,
+                format!(
+                    "`{name}` is an `inout` port: it may only be driven as a tristate, \
+                     `assign {name} = c ? 'z : v;`"
+                ),
+            );
+        };
+        if has_tokens(select) {
+            return self.not_supported(
+                select,
+                format!("a tristate drives all of `{name}`: no selects"),
+            );
+        }
+        let (pred, _, attrs, then, _, els) = &c.nodes;
+        self.absent(attrs, "attribute")?;
+        let pred = match pred.nodes.0.contents().as_slice() {
+            [sv::ExpressionOrCondPattern::Expression(p)] => p.as_ref(),
+            _ => return self.not_supported(pred, "`&&&` and patterns not supported"),
+        };
+        let cond = self.expr(pred)?;
+        let (enabled, value) = match (self.is_z(then), self.is_z(els)) {
+            (true, false) => {
+                let span = cond.span;
+                let kind = ExprKind::Unary(UnOp::LogNot, Box::new(cond));
+                (Expr { kind, span }, self.expr(els)?)
+            }
+            (false, true) => (cond, self.expr(then)?),
+            _ => {
+                return self.not_supported(
+                    rhs,
+                    format!(
+                        "`{name}` is an `inout` port: it may only be driven as a tristate, \
+                         with `'z` in exactly one branch (`c ? 'z : v`)"
+                    ),
+                );
+            }
+        };
+        let pin = m.pins.remove(k);
+        let ty = pin.ty;
+        let output = |suffix: &str, ty: Ty, rhs: Expr| {
+            let id = SignalId::signal(format!("{name}@{suffix}"));
+            let lhs = Lvalue {
+                kind: LvalueKind::Var(id.name()),
+                span,
+            };
+            let port = Port {
+                dir: Dir::Output,
+                decl: Decl::new(id, ty, span),
+            };
+            (port, Item::Assign { lhs, rhs, span })
+        };
+        let (oe, oe_assign) = output("oe", Ty::BIT, enabled);
+        let (out, out_assign) = output("out", ty, value);
+        m.ports.push(Port {
+            dir: Dir::Input,
+            decl: pin,
+        });
+        m.ports.extend([oe, out]);
+        m.items.extend([oe_assign, out_assign]);
+        m.tristates.push((name, span));
+        Ok(true)
+    }
+
+    /// Whether `e` is a literal all of whose digits are `z` (`'z`,
+    /// `1'bz`, `8'hzz`, `4'b????`).
+    fn is_z(&self, e: &sv::Expression) -> bool {
+        let t: String = self
+            .text(e)
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        let Some((_, digits)) = t.split_once('\'') else {
+            return false;
+        };
+        let digits = digits.trim_start_matches(['s', 'S']);
+        let digits = match digits.chars().next() {
+            Some('b' | 'B' | 'o' | 'O' | 'h' | 'H' | 'd' | 'D') => &digits[1..],
+            _ => digits,
+        };
+        !digits.is_empty() && digits.chars().all(|c| matches!(c, 'z' | 'Z' | '?' | '_'))
     }
 
     /// The array that the target of an `assign` names as a whole, if it is

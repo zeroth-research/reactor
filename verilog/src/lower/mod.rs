@@ -279,7 +279,9 @@ behaviour of the cell), it is in no clock domain, and it may be an input
 clock (the output of a PLL). Its inputs are read by nothing: what drives
 them stays in the module as ordinary signals. A pin (an `inout` port of the
 top module) is only connected to `inout` ports of blackboxes, so it lies
-outside the design as well and is no variable. A model of a cell, if a
+outside the design as well and is no variable; a pin the design drives as
+a tristate is an input and two outputs instead (see
+[`ast::Module::tristates`]). A model of a cell, if a
 property needs one, is a refinement of this: a module composed with the
 translation that drives the external variables of the blackbox outputs.
 

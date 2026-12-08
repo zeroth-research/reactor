@@ -278,6 +278,12 @@ pub struct Module {
     /// What reading the module noticed: constructs translated as some
     /// tools read them, outside IEEE 1800 or where tools differ.
     pub warnings: Vec<Warning>,
+    /// The `inout` ports driven by a tristate `assign` (`assign P = c ?
+    /// 'z : v;`), with the position of that `assign`: each is no pin but
+    /// the input `P` (the value on the wire, which the environment gives)
+    /// and the outputs `P@oe` (whether the module drives the wire) and
+    /// `P@out` (the value it drives). Only the top module may have them.
+    pub tristates: Vec<(Name, Span)>,
 }
 
 impl Array {

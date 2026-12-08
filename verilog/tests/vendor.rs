@@ -1,7 +1,7 @@
 //! Designs written for a vendor flow (Quartus, Verilator) rather than for
 //! the standard alone: non-ANSI port lists, unconnected
 //! inputs, array ports and whole-array assignments, out-of-range element
-//! reads. Each is translated with the meaning those tools give
+//! reads, open-drain pins. Each is translated with the meaning those tools give
 //! it, checked against the AST semantics, and against Yosys where Yosys
 //! reads it the same way.
 
@@ -154,5 +154,60 @@ endmodule
             "`t[i]` may address beyond the last element of `t` (3), with its index of 3 bits: such a read gives 0"
         ),
         "{ws:?}"
+    );
+}
+
+#[test]
+fn open_drain_pins() {
+    let src = "module top(input logic clk, input logic o, inout logic p, inout logic [1:0] b,
+           output logic y, output logic [1:0] z);
+  assign p = o ? 1'bz : 1'b0;
+  assign b = !o ? z : 'z;
+  assign y = p;
+  assign z = b ^ 2'b01;
+endmodule
+";
+    let t = accepted_with(src, Check::NotYosys("Yosys keeps the `inout` ports"));
+    let printed = t.print();
+    for v in [
+        "p : bv1",
+        "b : bv2",
+        "p@oe : bv1",
+        "p@out : bv1",
+        "b@oe : bv1",
+        "b@out : bv2",
+    ] {
+        assert!(printed.contains(v), "{v}\n{printed}");
+    }
+    assert!(printed.contains("X(p@oe) := NOT X(o)"), "{printed}");
+    let top = |body: &str| {
+        format!("module top(input logic c, inout logic p, output logic y);\n{body}\nendmodule\n")
+    };
+    rejects(
+        &top("  assign p = c ? 1'bz : 1'bz;\n  assign y = c;"),
+        2,
+        "c ?",
+        "with `'z` in exactly one branch",
+    );
+    rejects(
+        &top("  assign p = c ? 1'bz : 1'b0;\n  assign p = c ? 1'b1 : 'z;\n  assign y = c;"),
+        3,
+        "p =",
+        "`p` already driven at 2:10",
+    );
+    // only the top module's pins are the boundary of the design
+    rejects(
+        "module top(input logic c, inout logic p, output logic y);
+  pad u (.c, .p);
+  assign y = c;
+endmodule
+
+module pad(input logic c, inout logic p);
+  assign p = c ? 'z : 1'b0;
+endmodule
+",
+        2,
+        "u (",
+        "`pad` drives its `inout` port `p` as a tristate",
     );
 }

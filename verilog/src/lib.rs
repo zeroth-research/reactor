@@ -55,6 +55,13 @@ signals it leaves free, so the abstraction is never silent; a missing module
 is an error whose message points to stubs. See [`lower`] ("Blackboxes and
 pins") for the translation and [`elab`] for the rules on connections.
 
+A pin of the top module that the design drives as a tristate (`assign P
+= c ? 'z : v;`, an open-drain line such as I²C) is the same boundary: the
+value on the wire is an input `P`, free in every time step (the other
+drivers and the pull-up are the environment), and what the design drives
+are the outputs `P@oe` and `P@out`. A model of the bus refines it, for a
+sole driver by `P@oe → P = P@out`.
+
 ## Tests
 
 `cargo test -p verilog` runs the quick tests (under a minute). The

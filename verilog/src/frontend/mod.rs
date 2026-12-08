@@ -85,7 +85,10 @@ body) but nothing else, and the widths of its ports must not depend on its
 parameters, since the values an instance gives them have no effect. A
 blackbox is never the top module. `inout` ports (*pins*) are accepted on
 any module and kept apart from the other ports ([`ast::Module::pins`]);
-elaboration and typing restrict their use.
+elaboration and typing restrict their use. A pin driven as a tristate,
+`assign P = c ? 'z : v;` (an open-drain or bidirectional I/O), is no pin
+but an input `P`, the value on the wire, and the outputs `P@oe` and
+`P@out` ([`Module::tristates`](crate::ast::Module::tristates)); only the top module may have one.
 
 ## Vendor dialect
 

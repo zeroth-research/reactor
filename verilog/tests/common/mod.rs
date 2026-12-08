@@ -424,12 +424,14 @@ pub fn rm_matches_ast(
             let got = sim.step(&extl).unwrap();
             let mut compared = 0;
             for (var, value) in &got {
+                // the variables of no signal (`q@init`, `clk@pos`, …)
+                // aside
                 let name = t.name(var);
-                if name.contains('@') {
+                let Some(e) = expected.get(name) else {
                     continue;
-                }
+                };
                 assert_eq!(
-                    value, &expected[name],
+                    value, e,
                     "{label}: `{name}` in round {k} from {init:?} with inputs {inputs:?}"
                 );
                 compared += 1;

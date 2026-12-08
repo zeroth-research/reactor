@@ -111,7 +111,12 @@ fn rejected_pins() {
         "p)",
         msg,
     );
-    rejects(&top("  assign p = clk;\n  assign y = a;"), 2, "p =", msg);
+    rejects(
+        &top("  assign p = clk;\n  assign y = a;"),
+        2,
+        "clk;",
+        "`p` is an `inout` port: it may only be driven as a tristate",
+    );
     rejects(
         &top("  logic q;\n  pad x (.pin(p), .d(p), .q(q));\n  assign y = a;"),
         3,
