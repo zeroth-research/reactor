@@ -204,7 +204,7 @@ where
     ///
     /// It takes every component as given: [`Atom::new`] checks the blocks'
     /// boundaries against the interfaces before calling it, and the other
-    /// public constructors build the blocks over the ports of the interfaces.
+    /// public constructors go through [`Atom::new`].
     ///
     /// # Parameters
     /// - `ctrl`: The controlled variables, whose next and derivative wires the blocks write.
@@ -311,7 +311,7 @@ where
     ///
     /// # See Also
     /// - [`Atom::sequential`], [`Atom::hybrid`] and the other public
-    ///   constructors, which build the blocks over these ports from terms.
+    ///   constructors, which synthesise the blocks they are not given.
     pub fn new<R, W, C>(
         read: R,
         wait: W,
@@ -377,51 +377,42 @@ where
     /// # Parameters
     /// - `read`, `wait`, `ctrl`: The read, awaited, and controlled variables,
     ///   as in [`Atom::new`].
-    /// - `init`: The terms defining the initial action of the atom.
-    /// - `update`: The terms defining the discrete state update at each time step.
+    /// - `init`: The block of the initial action, `wait -> ctrl`.
+    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
     ///
     /// # Returns
     /// A `Result` containing the constructed sequential atom if successful,
-    /// or an error string if the terms do not conform to the interfaces.
+    /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Atom::differential`], the continuous dual: only a delay, implicit skip update.
     /// - [`Atom::hybrid`], when both discrete and continuous dynamics are explicit.
     /// - [`Atom::combinatorial`], for time-independent, purely reactive behaviour.
-    pub fn sequential<R, W, C, X, U>(
+    pub fn sequential<R, W, C>(
         read: R,
         wait: W,
         ctrl: C,
-        init: X,
-        update: U,
+        init: Block<I, S>,
+        update: Block<J, S>,
     ) -> Result<Self, String>
     where
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        X: IntoIterator<Item = Term<I, S>>,
-        U: IntoIterator<Item = Term<J, S>>,
     {
         let read: Interface<S> = read.into_iter().collect();
         let wait: Interface<S> = wait.into_iter().collect();
         let ctrl: Interface<S> = ctrl.into_iter().collect();
 
         let read_ltc = read.iter().map(Var::ltc).cloned();
-        let wait_nxt = wait.iter().map(Var::nxt).cloned();
         let wait_der = wait.iter().map(Var::der).cloned();
-        let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
         let ctrl_der = ctrl.iter().map(Var::der).cloned();
 
-        // init : wait -> ctrl
-        let init = Block::new(wait_nxt.clone(), ctrl_nxt.clone(), init.into_iter().map(Ok))?;
-        // update : read * wait -> ctrl
-        let update_in = read_ltc.clone().chain(wait_nxt);
-        let update = Block::new(update_in, ctrl_nxt, update.into_iter().map(Ok))?;
         // delay : read * T(wait) -> T(ctrl), synthesised
         let delay_in = read_ltc.chain(wait_der);
         let delay = Block::zero(delay_in, ctrl_der)?;
 
-        Ok(Self::new_unchecked(ctrl, wait, read, init, update, delay))
+        Self::new(read, wait, ctrl, init, update, delay)
     }
 
     /// Constructs a **differential atom**: behaviour that evolves continuously.
@@ -436,34 +427,32 @@ where
     /// # Parameters
     /// - `read`, `wait`, `ctrl`: The read, awaited, and controlled variables,
     ///   as in [`Atom::new`].
-    /// - `init`: The terms defining the initial action of the atom.
-    /// - `delay`: The terms defining the continuous evolution of the derivatives.
+    /// - `init`: The block of the initial action, `wait -> ctrl`.
+    /// - `delay`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
     ///
     /// # Returns
     /// A `Result` containing the constructed differential atom if successful,
     /// or an error string if a controlled variable is not read, or if the
-    /// terms do not conform to the interfaces.
+    /// blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Atom::sequential`], the discrete dual: only an update, zero delay.
     /// - [`Atom::hybrid`], when both discrete and continuous dynamics are explicit.
-    pub fn differential<R, W, C, X, Z>(
+    pub fn differential<R, W, C>(
         read: R,
         wait: W,
         ctrl: C,
-        init: X,
-        delay: Z,
+        init: Block<I, S>,
+        delay: Block<F, S>,
     ) -> Result<Self, String>
     where
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        X: IntoIterator<Item = Term<I, S>>,
-        Z: IntoIterator<Item = Term<F, S>>,
     {
+        let read: Interface<S> = read.into_iter().collect();
         let wait: Interface<S> = wait.into_iter().collect();
         let ctrl: Interface<S> = ctrl.into_iter().collect();
-        let read: Interface<S> = read.into_iter().collect();
         // the synthesised SKIP reads the controlled latched wires
         for var in ctrl.iter() {
             if !read.contains(var) {
@@ -473,21 +462,14 @@ where
 
         let read_ltc = read.iter().map(Var::ltc).cloned();
         let wait_nxt = wait.iter().map(Var::nxt).cloned();
-        let wait_der = wait.iter().map(Var::der).cloned();
-        let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
-        let ctrl_der = ctrl.iter().map(Var::der).cloned();
         let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
+        let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
 
-        // init : wait -> ctrl
-        let init = Block::new(wait_nxt.clone(), ctrl_nxt.clone(), init.into_iter().map(Ok))?;
         // update : read * wait -> ctrl, synthesised
-        let update_in = read_ltc.clone().chain(wait_nxt);
+        let update_in = read_ltc.chain(wait_nxt);
         let update = Block::skip(update_in, ctrl_nxt, ctrl_ltc)?;
-        // delay : read * T(wait) -> T(ctrl)
-        let delay_in = read_ltc.chain(wait_der);
-        let delay = Block::new(delay_in, ctrl_der, delay.into_iter().map(Ok))?;
 
-        Ok(Self::new_unchecked(ctrl, wait, read, init, update, delay))
+        Self::new(read, wait, ctrl, init, update, delay)
     }
 
     /// Constructs a **hybrid atom**, combining discrete and continuous dynamics.
@@ -502,53 +484,35 @@ where
     /// # Parameters
     /// - `read`, `wait`, `ctrl`: The read, awaited, and controlled variables,
     ///   as in [`Atom::new`].
-    /// - `init`: The terms defining the initial action of the atom.
-    /// - `update`: The terms defining the discrete state update at each time step.
-    /// - `delay`: The terms defining the continuous evolution of the derivatives.
+    /// - `init`: The block of the initial action, `wait -> ctrl`.
+    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
+    /// - `delay`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
     ///
     /// # Returns
     /// A `Result` containing the constructed hybrid atom if successful,
-    /// or an error string if the terms do not conform to the interfaces.
+    /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Atom::sequential`], for purely discrete behaviour (delay is zero).
     /// - [`Atom::differential`], for purely continuous behaviour (update is skip).
-    pub fn hybrid<R, W, C, X, U, Z>(
+    pub fn hybrid<R, W, C>(
         read: R,
         wait: W,
         ctrl: C,
-        init: X,
-        update: U,
-        delay: Z,
+        init: Block<I, S>,
+        update: Block<J, S>,
+        delay: Block<F, S>,
     ) -> Result<Self, String>
     where
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        X: IntoIterator<Item = Term<I, S>>,
-        U: IntoIterator<Item = Term<J, S>>,
-        Z: IntoIterator<Item = Term<F, S>>,
     {
         let read: Interface<S> = read.into_iter().collect();
         let wait: Interface<S> = wait.into_iter().collect();
         let ctrl: Interface<S> = ctrl.into_iter().collect();
 
-        let read_ltc = read.iter().map(Var::ltc).cloned();
-        let wait_nxt = wait.iter().map(Var::nxt).cloned();
-        let wait_der = wait.iter().map(Var::der).cloned();
-        let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
-        let ctrl_der = ctrl.iter().map(Var::der).cloned();
-
-        // init : wait -> ctrl
-        let init = Block::new(wait_nxt.clone(), ctrl_nxt.clone(), init.into_iter().map(Ok))?;
-        // update : read * wait -> ctrl
-        let update_in = read_ltc.clone().chain(wait_nxt);
-        let update = Block::new(update_in, ctrl_nxt, update.into_iter().map(Ok))?;
-        // delay : read * T(wait) -> T(ctrl)
-        let delay_in = read_ltc.chain(wait_der);
-        let delay = Block::new(delay_in, ctrl_der, delay.into_iter().map(Ok))?;
-
-        Ok(Self::new_unchecked(ctrl, wait, read, init, update, delay))
+        Self::new(read, wait, ctrl, init, update, delay)
     }
 
     /// Constructs a **jump atom**: sequential behaviour whose
@@ -562,21 +526,20 @@ where
     /// # Parameters
     /// - `read`, `wait`, `ctrl`: The read, awaited, and controlled variables,
     ///   as in [`Atom::new`].
-    /// - `update`: The terms defining the discrete state update at each time step.
+    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
     ///
     /// # Returns
     /// A `Result` containing the constructed atom if successful,
-    /// or an error string if the terms do not conform to the interfaces.
+    /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Atom::sequential`], when the initial state is constrained explicitly.
     /// - [`Atom::constant`], the dual: only the initial state, no update.
-    pub fn jump<R, W, C, U>(read: R, wait: W, ctrl: C, update: U) -> Result<Self, String>
+    pub fn jump<R, W, C>(read: R, wait: W, ctrl: C, update: Block<J, S>) -> Result<Self, String>
     where
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        U: IntoIterator<Item = Term<J, S>>,
     {
         let read: Interface<S> = read.into_iter().collect();
         let wait: Interface<S> = wait.into_iter().collect();
@@ -589,15 +552,12 @@ where
         let ctrl_der = ctrl.iter().map(Var::der).cloned();
 
         // init : wait -> ctrl, synthesised
-        let init = Block::havoc(wait_nxt.clone(), ctrl_nxt.clone())?;
-        // update : read * wait -> ctrl
-        let update_in = read_ltc.clone().chain(wait_nxt);
-        let update = Block::new(update_in, ctrl_nxt, update.into_iter().map(Ok))?;
+        let init = Block::havoc(wait_nxt, ctrl_nxt)?;
         // delay : read * T(wait) -> T(ctrl), synthesised
         let delay_in = read_ltc.chain(wait_der);
         let delay = Block::zero(delay_in, ctrl_der)?;
 
-        Ok(Self::new_unchecked(ctrl, wait, read, init, update, delay))
+        Self::new(read, wait, ctrl, init, update, delay)
     }
 
     /// Constructs an **uninitialized atom**: discrete and continuous
@@ -610,51 +570,40 @@ where
     /// # Parameters
     /// - `read`, `wait`, `ctrl`: The read, awaited, and controlled variables,
     ///   as in [`Atom::new`].
-    /// - `update`: The terms defining the discrete state update at each time step.
-    /// - `delay`: The terms defining the continuous evolution of the derivatives.
+    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
+    /// - `delay`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
     ///
     /// # Returns
     /// A `Result` containing the constructed atom if successful,
-    /// or an error string if the terms do not conform to the interfaces.
+    /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Atom::hybrid`], when the initial state is constrained explicitly.
     /// - [`Atom::jump`] and [`Atom::flow`], the purely discrete and purely
     ///   continuous special cases.
-    pub fn uninitialized<R, W, C, U, Z>(
+    pub fn uninitialized<R, W, C>(
         read: R,
         wait: W,
         ctrl: C,
-        update: U,
-        delay: Z,
+        update: Block<J, S>,
+        delay: Block<F, S>,
     ) -> Result<Self, String>
     where
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        U: IntoIterator<Item = Term<J, S>>,
-        Z: IntoIterator<Item = Term<F, S>>,
     {
         let read: Interface<S> = read.into_iter().collect();
         let wait: Interface<S> = wait.into_iter().collect();
         let ctrl: Interface<S> = ctrl.into_iter().collect();
 
-        let read_ltc = read.iter().map(Var::ltc).cloned();
         let wait_nxt = wait.iter().map(Var::nxt).cloned();
-        let wait_der = wait.iter().map(Var::der).cloned();
         let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
-        let ctrl_der = ctrl.iter().map(Var::der).cloned();
 
         // init : wait -> ctrl, synthesised
-        let init = Block::havoc(wait_nxt.clone(), ctrl_nxt.clone())?;
-        // update : read * wait -> ctrl
-        let update_in = read_ltc.clone().chain(wait_nxt);
-        let update = Block::new(update_in, ctrl_nxt, update.into_iter().map(Ok))?;
-        // delay : read * T(wait) -> T(ctrl)
-        let delay_in = read_ltc.chain(wait_der);
-        let delay = Block::new(delay_in, ctrl_der, delay.into_iter().map(Ok))?;
+        let init = Block::havoc(wait_nxt, ctrl_nxt)?;
 
-        Ok(Self::new_unchecked(ctrl, wait, read, init, update, delay))
+        Self::new(read, wait, ctrl, init, update, delay)
     }
 
     /// Constructs a **constant atom**: variables that are set once at
@@ -668,20 +617,19 @@ where
     ///
     /// # Parameters
     /// - `wait`, `ctrl`: The awaited and controlled variables, as in [`Atom::new`].
-    /// - `init`: The terms defining the (only) assignment of the variables.
+    /// - `init`: The block of the (only) assignment of the variables, `wait -> ctrl`.
     ///
     /// # Returns
     /// A `Result` containing the constructed atom if successful,
-    /// or an error string if the terms do not conform to the interfaces.
+    /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Atom::jump`], the dual: only an update, arbitrary initial state.
     /// - [`Atom::sequential`], when the variables also evolve over time.
-    pub fn constant<W, C, X>(wait: W, ctrl: C, init: X) -> Result<Self, String>
+    pub fn constant<W, C>(wait: W, ctrl: C, init: Block<I, S>) -> Result<Self, String>
     where
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        X: IntoIterator<Item = Term<I, S>>,
     {
         let wait: Interface<S> = wait.into_iter().collect();
         let ctrl: Interface<S> = ctrl.into_iter().collect();
@@ -691,12 +639,10 @@ where
         let read_ltc = read.iter().map(Var::ltc).cloned();
         let wait_nxt = wait.iter().map(Var::nxt).cloned();
         let wait_der = wait.iter().map(Var::der).cloned();
+        let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
         let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
         let ctrl_der = ctrl.iter().map(Var::der).cloned();
-        let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
 
-        // init : wait -> ctrl
-        let init = Block::new(wait_nxt.clone(), ctrl_nxt.clone(), init.into_iter().map(Ok))?;
         // update : read * wait -> ctrl, synthesised
         let update_in = read_ltc.clone().chain(wait_nxt);
         let update = Block::skip(update_in, ctrl_nxt, ctrl_ltc)?;
@@ -704,7 +650,7 @@ where
         let delay_in = read_ltc.chain(wait_der);
         let delay = Block::zero(delay_in, ctrl_der)?;
 
-        Ok(Self::new_unchecked(ctrl, wait, read, init, update, delay))
+        Self::new(read, wait, ctrl, init, update, delay)
     }
 
     /// Constructs a **hold atom**: variables that hold an arbitrary but
@@ -740,9 +686,9 @@ where
         let read_ltc = read.iter().map(Var::ltc).cloned();
         let wait_nxt = wait.iter().map(Var::nxt).cloned();
         let wait_der = wait.iter().map(Var::der).cloned();
+        let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
         let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
         let ctrl_der = ctrl.iter().map(Var::der).cloned();
-        let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
 
         // init : wait -> ctrl, synthesised
         let init = Block::havoc(wait_nxt.clone(), ctrl_nxt.clone())?;
@@ -753,7 +699,7 @@ where
         let delay_in = read_ltc.chain(wait_der);
         let delay = Block::zero(delay_in, ctrl_der)?;
 
-        Ok(Self::new_unchecked(ctrl, wait, read, init, update, delay))
+        Self::new(read, wait, ctrl, init, update, delay)
     }
 
     /// Constructs a **flow atom**: purely continuous behaviour with an
@@ -768,26 +714,25 @@ where
     /// # Parameters
     /// - `read`, `wait`, `ctrl`: The read, awaited, and controlled variables,
     ///   as in [`Atom::new`].
-    /// - `delay`: The terms defining the continuous evolution of the derivatives.
+    /// - `delay`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
     ///
     /// # Returns
     /// A `Result` containing the constructed flow atom if successful,
     /// or an error string if a controlled variable is not read, or if the
-    /// terms do not conform to the interfaces.
+    /// blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Atom::differential`], when the initial state is constrained explicitly.
     /// - [`Atom::hybrid`], when discrete dynamics are involved as well.
-    pub fn flow<R, W, C, Z>(read: R, wait: W, ctrl: C, delay: Z) -> Result<Self, String>
+    pub fn flow<R, W, C>(read: R, wait: W, ctrl: C, delay: Block<F, S>) -> Result<Self, String>
     where
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        Z: IntoIterator<Item = Term<F, S>>,
     {
+        let read: Interface<S> = read.into_iter().collect();
         let wait: Interface<S> = wait.into_iter().collect();
         let ctrl: Interface<S> = ctrl.into_iter().collect();
-        let read: Interface<S> = read.into_iter().collect();
         // the synthesised SKIP reads the controlled latched wires
         for var in ctrl.iter() {
             if !read.contains(var) {
@@ -797,21 +742,16 @@ where
 
         let read_ltc = read.iter().map(Var::ltc).cloned();
         let wait_nxt = wait.iter().map(Var::nxt).cloned();
-        let wait_der = wait.iter().map(Var::der).cloned();
-        let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
-        let ctrl_der = ctrl.iter().map(Var::der).cloned();
         let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
+        let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
 
         // init : wait -> ctrl, synthesised
         let init = Block::havoc(wait_nxt.clone(), ctrl_nxt.clone())?;
         // update : read * wait -> ctrl, synthesised
-        let update_in = read_ltc.clone().chain(wait_nxt);
+        let update_in = read_ltc.chain(wait_nxt);
         let update = Block::skip(update_in, ctrl_nxt, ctrl_ltc)?;
-        // delay : read * T(wait) -> T(ctrl)
-        let delay_in = read_ltc.chain(wait_der);
-        let delay = Block::new(delay_in, ctrl_der, delay.into_iter().map(Ok))?;
 
-        Ok(Self::new_unchecked(ctrl, wait, read, init, update, delay))
+        Self::new(read, wait, ctrl, init, update, delay)
     }
 
     /// Constructs a **combinatorial atom**: purely reactive behaviour without
@@ -825,43 +765,34 @@ where
     ///
     /// # Parameters
     /// - `wait`, `ctrl`: The awaited and controlled variables, as in [`Atom::new`].
-    /// - `assign`: The terms defining the combinatorial relationships between next wires.
+    /// - `assign`: The block of the assignments, `wait -> ctrl`, serving as both
+    ///   init and update.
     ///
     /// # Returns
     /// A `Result` containing the constructed combinatorial atom if successful,
-    /// or an error string if the terms do not conform to the interfaces.
+    /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Atom::sequential`], the stateful dual with explicit time evolution.
     /// - [`Module::combinatorial`], for combinatorial modules.
-    pub fn combinatorial<T, W, C, A>(wait: W, ctrl: C, assign: A) -> Result<Self, String>
+    pub fn combinatorial<T, W, C>(wait: W, ctrl: C, assign: Block<T, S>) -> Result<Self, String>
     where
         T: Into<I> + Into<J> + Clone,
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        A: IntoIterator<Item = Term<T, S>>,
     {
         let wait: Interface<S> = wait.into_iter().collect();
         let ctrl: Interface<S> = ctrl.into_iter().collect();
-        let wait_nxt = wait.iter().map(|v| v.nxt().clone());
-        let wait_der = wait.iter().map(|v| v.der().clone());
-        let ctrl_nxt = ctrl.iter().map(|v| v.nxt().clone());
-        let ctrl_der = ctrl.iter().map(|v| v.der().clone());
+        let wait_der = wait.iter().map(Var::der).cloned();
+        let ctrl_der = ctrl.iter().map(Var::der).cloned();
 
         // assign : wait -> ctrl, as init and as update (no read variables)
-        let assign: Block<T, S> = Block::new(wait_nxt, ctrl_nxt, assign.into_iter().map(Ok))?;
         let init: Block<I, S> = Block::convert(assign.clone());
         let update: Block<J, S> = Block::convert(assign);
+        // delay : T(wait) -> T(ctrl), synthesised
         let delay: Block<F, S> = Block::zero(wait_der, ctrl_der)?;
 
-        Ok(Self::new_unchecked(
-            ctrl,
-            wait,
-            Interface::empty(),
-            init,
-            update,
-            delay,
-        ))
+        Self::new(Interface::empty(), wait, ctrl, init, update, delay)
     }
 }
 
@@ -1026,31 +957,29 @@ where
     /// # Parameters
     /// - `read`, `wait`, `ctrl`: The read, awaited, and controlled variables
     ///   of the module's atom, as in [`Atom::sequential`].
-    /// - `init`: The set of terms defining the module's initial state.
-    /// - `update`: The set of terms defining the module's state update at each time step.
+    /// - `init`: The block of the initial action, `wait -> ctrl`.
+    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
     ///
     /// # Returns
     /// A `Result` containing the constructed sequential module if successful,
-    /// or an error string if the terms do not conform to the interfaces.
+    /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Module::differential`] and [`Module::hybrid`], when continuous
     ///   dynamics are involved.
     /// - [`Module::combinatorial`], for stateless, time-independent modules.
     /// - [`Atom::sequential`], for creating individual sequential atoms.
-    pub fn sequential<R, W, C, X, U>(
+    pub fn sequential<R, W, C>(
         read: R,
         wait: W,
         ctrl: C,
-        init: X,
-        update: U,
+        init: Block<I, S>,
+        update: Block<J, S>,
     ) -> Result<Self, String>
     where
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        X: IntoIterator<Item = Term<I, S>>,
-        U: IntoIterator<Item = Term<J, S>>,
     {
         let atom = Atom::sequential(read, wait, ctrl, init, update)?;
         Self::observable(std::iter::once(atom))
@@ -1067,30 +996,28 @@ where
     /// # Parameters
     /// - `read`, `wait`, `ctrl`: The read, awaited, and controlled variables
     ///   of the module's atom, as in [`Atom::differential`].
-    /// - `init`: The set of terms defining the module's initial state.
-    /// - `delay`: The set of terms defining the continuous evolution of the derivatives.
+    /// - `init`: The block of the initial action, `wait -> ctrl`.
+    /// - `delay`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
     ///
     /// # Returns
     /// A `Result` containing the constructed differential module if successful,
-    /// or an error string if the terms do not conform to the interfaces.
+    /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Module::sequential`], the discrete dual: only an update, no continuous dynamics.
     /// - [`Module::hybrid`], when both discrete and continuous dynamics are explicit.
     /// - [`Atom::differential`], for creating individual differential atoms.
-    pub fn differential<R, W, C, X, Z>(
+    pub fn differential<R, W, C>(
         read: R,
         wait: W,
         ctrl: C,
-        init: X,
-        delay: Z,
+        init: Block<I, S>,
+        delay: Block<F, S>,
     ) -> Result<Self, String>
     where
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        X: IntoIterator<Item = Term<I, S>>,
-        Z: IntoIterator<Item = Term<F, S>>,
     {
         let atom = Atom::differential(read, wait, ctrl, init, delay)?;
         Self::observable(std::iter::once(atom))
@@ -1107,33 +1034,30 @@ where
     /// # Parameters
     /// - `read`, `wait`, `ctrl`: The read, awaited, and controlled variables
     ///   of the module's atom, as in [`Atom::hybrid`].
-    /// - `init`: The set of terms defining the module's initial state.
-    /// - `update`: The set of terms defining the discrete state update.
-    /// - `delay`: The set of terms defining the continuous evolution of the derivatives.
+    /// - `init`: The block of the initial action, `wait -> ctrl`.
+    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
+    /// - `delay`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
     ///
     /// # Returns
     /// A `Result` containing the constructed hybrid module if successful,
-    /// or an error string if the terms do not conform to the interfaces.
+    /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Module::sequential`] and [`Module::differential`], the purely
     ///   discrete and purely continuous special cases.
     /// - [`Atom::hybrid`], for creating individual hybrid atoms.
-    pub fn hybrid<R, W, C, X, U, Z>(
+    pub fn hybrid<R, W, C>(
         read: R,
         wait: W,
         ctrl: C,
-        init: X,
-        update: U,
-        delay: Z,
+        init: Block<I, S>,
+        update: Block<J, S>,
+        delay: Block<F, S>,
     ) -> Result<Self, String>
     where
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        X: IntoIterator<Item = Term<I, S>>,
-        U: IntoIterator<Item = Term<J, S>>,
-        Z: IntoIterator<Item = Term<F, S>>,
     {
         let atom = Atom::hybrid(read, wait, ctrl, init, update, delay)?;
         Self::observable(std::iter::once(atom))
@@ -1150,21 +1074,20 @@ where
     /// # Parameters
     /// - `read`, `wait`, `ctrl`: The read, awaited, and controlled variables
     ///   of the module's atom, as in [`Atom::jump`].
-    /// - `update`: The set of terms defining the module's state update at each time step.
+    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
     ///
     /// # Returns
     /// A `Result` containing the constructed module if successful,
-    /// or an error string if the terms do not conform to the interfaces.
+    /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Module::sequential`], when the initial state is constrained explicitly.
     /// - [`Module::constant`], the dual: only the initial state, no update.
-    pub fn jump<R, W, C, U>(read: R, wait: W, ctrl: C, update: U) -> Result<Self, String>
+    pub fn jump<R, W, C>(read: R, wait: W, ctrl: C, update: Block<J, S>) -> Result<Self, String>
     where
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        U: IntoIterator<Item = Term<J, S>>,
     {
         let atom = Atom::jump(read, wait, ctrl, update)?;
         Self::observable(std::iter::once(atom))
@@ -1181,30 +1104,28 @@ where
     /// # Parameters
     /// - `read`, `wait`, `ctrl`: The read, awaited, and controlled variables
     ///   of the module's atom, as in [`Atom::uninitialized`].
-    /// - `update`: The set of terms defining the discrete state update.
-    /// - `delay`: The set of terms defining the continuous evolution of the derivatives.
+    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
+    /// - `delay`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
     ///
     /// # Returns
     /// A `Result` containing the constructed module if successful,
-    /// or an error string if the terms do not conform to the interfaces.
+    /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Module::hybrid`], when the initial state is constrained explicitly.
     /// - [`Module::jump`] and [`Module::flow`], the purely discrete and
     ///   purely continuous special cases.
-    pub fn uninitialized<R, W, C, U, Z>(
+    pub fn uninitialized<R, W, C>(
         read: R,
         wait: W,
         ctrl: C,
-        update: U,
-        delay: Z,
+        update: Block<J, S>,
+        delay: Block<F, S>,
     ) -> Result<Self, String>
     where
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        U: IntoIterator<Item = Term<J, S>>,
-        Z: IntoIterator<Item = Term<F, S>>,
     {
         let atom = Atom::uninitialized(read, wait, ctrl, update, delay)?;
         Self::observable(std::iter::once(atom))
@@ -1249,21 +1170,20 @@ where
     /// # Parameters
     /// - `read`, `wait`, `ctrl`: The read, awaited, and controlled variables
     ///   of the module's atom, as in [`Atom::flow`].
-    /// - `delay`: The set of terms defining the continuous evolution of the derivatives.
+    /// - `delay`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
     ///
     /// # Returns
     /// A `Result` containing the constructed flow module if successful,
-    /// or an error string if the terms do not conform to the interfaces.
+    /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Module::differential`], when the initial state is constrained explicitly.
     /// - [`Atom::flow`], for creating individual flow atoms.
-    pub fn flow<R, W, C, Z>(read: R, wait: W, ctrl: C, delay: Z) -> Result<Self, String>
+    pub fn flow<R, W, C>(read: R, wait: W, ctrl: C, delay: Block<F, S>) -> Result<Self, String>
     where
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        Z: IntoIterator<Item = Term<F, S>>,
     {
         let atom = Atom::flow(read, wait, ctrl, delay)?;
         Self::observable(std::iter::once(atom))
@@ -1280,20 +1200,19 @@ where
     /// # Parameters
     /// - `wait`, `ctrl`: The awaited and controlled variables of the module's
     ///   atom, as in [`Atom::constant`].
-    /// - `init`: The set of terms defining the (only) assignment of the variables.
+    /// - `init`: The block of the (only) assignment of the variables, `wait -> ctrl`.
     ///
     /// # Returns
     /// A `Result` containing the constructed module if successful,
-    /// or an error string if the terms do not conform to the interfaces.
+    /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Module::jump`], the dual: only an update, arbitrary initial state.
     /// - [`Atom::constant`], for creating individual constant atoms.
-    pub fn constant<W, C, X>(wait: W, ctrl: C, init: X) -> Result<Self, String>
+    pub fn constant<W, C>(wait: W, ctrl: C, init: Block<I, S>) -> Result<Self, String>
     where
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        X: IntoIterator<Item = Term<I, S>>,
     {
         let atom = Atom::constant(wait, ctrl, init)?;
         Self::observable(std::iter::once(atom))
@@ -1310,22 +1229,21 @@ where
     /// # Parameters
     /// - `wait`, `ctrl`: The awaited and controlled variables of the module's
     ///   atom, as in [`Atom::combinatorial`].
-    /// - `assign`: The set of combinatorial assignment terms defining how the
-    ///   output is computed from the input.
+    /// - `assign`: The block of the assignments, `wait -> ctrl`, serving as both
+    ///   init and update.
     ///
     /// # Returns
     /// A `Result` containing the constructed combinatorial module if successful,
-    /// or an error string if the terms do not conform to the interfaces.
+    /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Module::sequential`], the stateful dual with explicit time evolution.
     /// - [`Atom::combinatorial`], for creating individual combinatorial atoms.
-    pub fn combinatorial<T, W, C, A>(wait: W, ctrl: C, assign: A) -> Result<Self, String>
+    pub fn combinatorial<T, W, C>(wait: W, ctrl: C, assign: Block<T, S>) -> Result<Self, String>
     where
         T: Into<I> + Into<J> + Clone,
         W: IntoIterator<Item = Var<S>>,
         C: IntoIterator<Item = Var<S>>,
-        A: IntoIterator<Item = Term<T, S>>,
     {
         let atom = Atom::combinatorial(wait, ctrl, assign)?;
         Self::observable(std::iter::once(atom))
