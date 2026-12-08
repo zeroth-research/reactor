@@ -2,12 +2,14 @@
 //! uninterpreted `Ops` theory and the example modules built over it.
 #![allow(dead_code)]
 
-use base::differentiable::Differentiable;
+use base::differentiable::{Differentiable, T};
 use base::mono::Mono;
 use base::poly::{Boundary, Poly};
 use dataflow::diagram::Wire;
 use dataflow::diagram::{Block, Term};
-use reactive::var::{Var, X, d};
+use reactive::var::Var;
+use std::borrow::Borrow;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::fmt::{Display, Formatter};
@@ -95,8 +97,66 @@ impl Typed for Ops {
     }
 }
 
-fn wires<D: Into<Wire<Sort>>>(wires: impl IntoIterator<Item = D>) -> Vec<Wire<Sort>> {
-    wires.into_iter().map(Into::into).collect()
+thread_local! {
+    /// The wires of the variables of the tests, by variable id: latched,
+    /// next, and derivative, minted on first use. Variables carry no wires;
+    /// the tests give them some to write their terms with.
+    static WIRES: RefCell<HashMap<usize, [Wire<Sort>; 3]>> = RefCell::new(HashMap::new());
+}
+
+/// The latched, next, and derivative wires of the variable.
+fn wires_of(var: &Var<Sort>) -> [Wire<Sort>; 3] {
+    WIRES.with(|wires| {
+        let mut wires = wires.borrow_mut();
+        let dtype = *var.dtype();
+        *wires
+            .entry(var.id())
+            .or_insert_with(|| [Wire::new(dtype), Wire::new(dtype), Wire::new(T(dtype))])
+    })
+}
+
+/// The latched wire of the variable.
+pub fn latched(var: impl Borrow<Var<Sort>>) -> Wire<Sort> {
+    wires_of(var.borrow())[0]
+}
+
+/// The next wire of the variable.
+#[allow(non_snake_case)]
+pub fn X(var: impl Borrow<Var<Sort>>) -> Wire<Sort> {
+    wires_of(var.borrow())[1]
+}
+
+/// The derivative wire of the variable.
+pub fn d(var: impl Borrow<Var<Sort>>) -> Wire<Sort> {
+    wires_of(var.borrow())[2]
+}
+
+/// What a term position takes: a wire, or a variable standing for its
+/// latched wire.
+pub trait IntoWire {
+    fn into_wire(self) -> Wire<Sort>;
+}
+
+impl IntoWire for Wire<Sort> {
+    fn into_wire(self) -> Wire<Sort> {
+        self
+    }
+}
+
+impl IntoWire for Var<Sort> {
+    fn into_wire(self) -> Wire<Sort> {
+        latched(self)
+    }
+}
+
+impl IntoWire for &Var<Sort> {
+    fn into_wire(self) -> Wire<Sort> {
+        latched(self)
+    }
+}
+
+fn wires<D: IntoWire>(wires: impl IntoIterator<Item = D>) -> Vec<Wire<Sort>> {
+    wires.into_iter().map(IntoWire::into_wire).collect()
 }
 
 fn sorts(wires: &[Wire<Sort>]) -> Vec<Sort> {
@@ -111,8 +171,8 @@ pub fn function<T, D, U>(
 ) -> Result<Term<T, Sort>, String>
 where
     T: Typed + Boundary<Gen = Sort>,
-    D: Into<Wire<Sort>>,
-    U: Into<Wire<Sort>>,
+    D: IntoWire,
+    U: IntoWire,
 {
     let (write, read) = (wires(write), wires(read));
     Term::function(itype.typed(sorts(&read), sorts(&write)), write, read)
@@ -122,7 +182,7 @@ where
 pub fn constant<T, D>(itype: T, write: impl IntoIterator<Item = D>) -> Result<Term<T, Sort>, String>
 where
     T: Typed + Boundary<Gen = Sort>,
-    D: Into<Wire<Sort>>,
+    D: IntoWire,
 {
     let write = wires(write);
     Term::constant(itype.typed(vec![], sorts(&write)), write)
@@ -148,7 +208,7 @@ pub fn update_block<T>(
     ctrl: &[Var<Sort>],
     terms: impl IntoIterator<Item = Term<T, Sort>>,
 ) -> Result<Block<T, Sort>, String> {
-    let read = read.iter().map(|v| **v).chain(wait.iter().map(X));
+    let read = read.iter().map(latched).chain(wait.iter().map(X));
     Block::new(read, ctrl.iter().map(X), terms.into_iter().map(Ok))
 }
 
@@ -161,7 +221,7 @@ pub fn delay_block<T>(
     ctrl: &[Var<Sort>],
     terms: impl IntoIterator<Item = Term<T, Sort>>,
 ) -> Result<Block<T, Sort>, String> {
-    let read = read.iter().map(|v| **v).chain(wait.iter().map(d));
+    let read = read.iter().map(latched).chain(wait.iter().map(d));
     Block::new(read, ctrl.iter().map(d), terms.into_iter().map(Ok))
 }
 
@@ -221,7 +281,7 @@ pub fn example_counter() -> Result<(Module, HashMap<Var<Sort>, String>), String>
     let tmp7 = Wire::new(Sort("real"));
     let tmp8 = Wire::new(Sort("real"));
     update.push(term!(mk_op("ONE"), [tmp7])?);
-    update.push(term!(mk_op("ADD"), [tmp8], [*x, tmp7])?);
+    update.push(term!(mk_op("ADD"), [tmp8], [latched(x), tmp7])?);
 
     update.push(term!(mk_op("ITE"), [X(x)], [tmp6, tmp8, tmp1])?);
     update.push(term!(mk_op("ID"), [X(y)], [y0])?);
@@ -257,18 +317,18 @@ pub fn example_peterson1() -> Result<Module, String> {
     let out_cs = Wire::new(stype);
     let cond1 = Wire::new(Sort("bool"));
     update.push(term!(mk_op("CONST(outCS)"), [out_cs]).unwrap());
-    update.push(term!(mk_op("EQ"), [cond1], [out_cs, *pc1]).unwrap());
+    update.push(term!(mk_op("EQ"), [cond1], [out_cs, latched(pc1)]).unwrap());
 
     let req_cs = Wire::new(stype);
     let cond2 = Wire::new(Sort("bool"));
     update.push(term!(mk_op("CONST(reqCS)"), [req_cs]).unwrap());
     let tmp11 = Wire::new(Sort("bool"));
-    update.push(term!(mk_op("EQ"), [tmp11], [req_cs, *pc1]).unwrap());
+    update.push(term!(mk_op("EQ"), [tmp11], [req_cs, latched(pc1)]).unwrap());
 
     let tmp12 = Wire::new(Sort("bool"));
     let tmp13 = Wire::new(Sort("bool"));
     let tmp14 = Wire::new(Sort("bool"));
-    update.push(term!(mk_op("EQ"), [tmp12], [out_cs, *pc2]).unwrap());
+    update.push(term!(mk_op("EQ"), [tmp12], [out_cs, latched(pc2)]).unwrap());
     update.push(term!(mk_op("NEQ"), [tmp13], [x1, x2]).unwrap());
     update.push(term!(mk_op("OR"), [tmp14], [tmp12, tmp13]).unwrap());
     update.push(term!(mk_op("AND"), [cond2], [tmp14, tmp11]).unwrap());
@@ -276,7 +336,7 @@ pub fn example_peterson1() -> Result<Module, String> {
     let in_cs = Wire::new(stype);
     let cond3 = Wire::new(Sort("bool"));
     update.push(term!(mk_op("CONST(inCS)"), [in_cs]).unwrap());
-    update.push(term!(mk_op("EQ"), [cond3], [in_cs, *pc1]).unwrap());
+    update.push(term!(mk_op("EQ"), [cond3], [in_cs, latched(pc1)]).unwrap());
 
     let const_true = Wire::new(Sort("bool"));
     update.push(term!(mk_op("CONST(true)"), [const_true]).unwrap());
@@ -286,7 +346,18 @@ pub fn example_peterson1() -> Result<Module, String> {
             mk_op("CASE"),
             [X(pc1), X(x1)],
             [
-                cond1, req_cs, *x2, cond2, in_cs, *x1, cond3, out_cs, *x1, const_true, *pc1, *x1,
+                cond1,
+                req_cs,
+                latched(x2),
+                cond2,
+                in_cs,
+                latched(x1),
+                cond3,
+                out_cs,
+                latched(x1),
+                const_true,
+                latched(pc1),
+                latched(x1),
             ]
         )
         .unwrap(),
@@ -312,14 +383,14 @@ pub fn example_tiny1(
         term!(
             mk_op("AWAIT"),
             [X(interface), X(private)],
-            [X(external), *private, temp],
+            [X(external), latched(private), temp],
         )
         .unwrap()
     } else {
         term!(
             mk_op("SEQ"),
             [X(interface), X(private)],
-            [*external, *private, temp],
+            [latched(external), latched(private), temp],
         )
         .unwrap()
     };
