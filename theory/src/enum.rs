@@ -138,13 +138,6 @@ impl Enum {
         pyo3::types::PyTuple::empty(py)
     }
 
-    /// The tangent sort `T(self)`: the sort of the rate of change of its
-    /// values.
-    #[pyo3(name = "tangent")]
-    fn py_tangent(&self) -> Real0 {
-        Real0
-    }
-
     /// Its members, in the order of their declaration.
     fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyIterator>> {
         self.members()
@@ -159,7 +152,7 @@ impl Enum {
     }
 
     /// Its member named `name`, by indexing: `e["idle"]`, which reaches the
-    /// members of any name, those named as an attribute too, as `tangent`.
+    /// members of any name, those named as an attribute too, as `__len__`.
     fn __getitem__(&self, name: &str) -> PyResult<Member> {
         self.get(name).ok_or_else(|| {
             pyo3::exceptions::PyKeyError::new_err(format!(
@@ -170,7 +163,7 @@ impl Enum {
 
     /// Its member named `name`, as the attribute of that name. Python asks
     /// for it only when the class has no attribute of that name, so that a
-    /// member named as one, `tangent`, is not reached.
+    /// member named as one, `__len__`, is not reached.
     fn __getattr__(&self, name: &str) -> PyResult<Member> {
         self.get(name).ok_or_else(|| {
             pyo3::exceptions::PyAttributeError::new_err(format!(

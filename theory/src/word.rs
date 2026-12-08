@@ -115,14 +115,6 @@ impl Word {
     fn __match_args__() -> (&'static str, &'static str) {
         ("width", "shape")
     }
-
-    /// The tangent sort `T(self)`: the sort of the rate of change of its
-    /// values.
-    #[cfg(feature = "pyo3")]
-    #[pyo3(name = "tangent")]
-    fn tangent(&self) -> Real0 {
-        Differentiable::tangent(self)
-    }
 }
 
 impl fmt::Display for Word {
