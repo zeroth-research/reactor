@@ -190,9 +190,8 @@ pub fn example_counter() -> Result<(Module, HashMap<Var<Sort>, String>), String>
     update.push(term!(mk_op("ID"), [X(y)], [y0])?);
     update.push(term!(mk_op("ID"), [X(z)], [z0])?);
 
-    let obs = [x, y, z, y0, z0];
-
-    let module = Module::sequential(&obs, init, update)?;
+    // init awaits the inputs y0 and z0
+    let module = Module::sequential([x, y, z, y0, z0], [y0, z0], [x, y, z], init, update)?;
     // every module variable needs a name: the display indexes them all
     let varnames = [(x, "x"), (y, "y"), (z, "z"), (y0, "y0"), (z0, "z0")]
         .into_iter()
@@ -253,8 +252,7 @@ pub fn example_peterson1() -> Result<Module, String> {
         .unwrap(),
     );
 
-    let obs = [pc1, x1, pc2, x2];
-    Module::sequential(&obs, init, update)
+    Module::sequential([pc2, x2, pc1, x1], [], [pc1, x1], init, update)
 }
 
 pub fn example_tiny1(
@@ -285,10 +283,13 @@ pub fn example_tiny1(
 
     let init = term!(mk_op("INIT"), [X(interface), X(private)]).unwrap();
 
-    let vars = [external, interface, private];
-    let _obs = [external, interface];
     let prvt = [private];
+    let ctrl = [interface, private];
 
-    let atom = Atom::sequential(&vars, [init], [cons, update])?;
+    let atom = if wait {
+        Atom::sequential([private], [external], ctrl, [init], [cons, update])?
+    } else {
+        Atom::sequential([external, private], [], ctrl, [init], [cons, update])?
+    };
     Module::partially_observable([atom], |v| prvt.contains(v))
 }

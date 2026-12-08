@@ -37,13 +37,16 @@ fn module_write_all_ctrl() {
 
     let update: Vec<Term<Ops, Sort>> = [term!(mk_op("ID"), [X(x)], [x]).unwrap()].to_vec();
 
-    let obs = &[x, y, x0];
+    // x and y are controlled and read latched; init awaits x0
+    let module = |init: Vec<Term<Ops, Sort>>, update: Vec<Term<Ops, Sort>>| {
+        Module::sequential([x, y], [x0], [x, y], init, update)
+    };
 
-    let m = Module::sequential(obs, vec![], update.clone());
+    let m = module(vec![], update.clone());
     assert!(m.is_err());
 
     let init: Vec<Term<Ops, Sort>> = [term!(mk_op("ID"), [X(x0)], [X(x)]).unwrap()].to_vec();
-    let m = Module::sequential(obs, init, update.clone());
+    let m = module(init, update.clone());
     assert!(m.is_err());
 
     let init: Vec<Term<Ops, Sort>> = [
@@ -52,7 +55,7 @@ fn module_write_all_ctrl() {
     ]
     .to_vec();
 
-    let m = Module::sequential(obs, init.clone(), update);
+    let m = module(init.clone(), update);
     assert!(m.is_err());
 
     let update: Vec<Term<Ops, Sort>> = [
@@ -61,7 +64,7 @@ fn module_write_all_ctrl() {
     ]
     .to_vec();
 
-    let m = Module::sequential(obs, init, update);
+    let m = module(init, update);
     assert!(m.is_ok());
 }
 
@@ -75,7 +78,8 @@ fn atom_with_invalid_read() {
     let init = term!(mk_op("i"), [X(y), X(z)], [p, X(x)]).unwrap();
     let update = term!(mk_op("u"), [X(y), X(z)], [p, X(x), *y, *z]).unwrap();
 
-    let a = Atom::sequential(&[x, y, z], [init], [update]);
+    // the wire `p` is no input of either block
+    let a = Atom::sequential([y, z], [x], [y, z], [init], [update]);
     println!("{:?}", a);
     assert!(a.is_err());
     // the failure carries over: an invalid atom cannot be promoted to a module
@@ -91,7 +95,7 @@ fn atom_with_invalid_read() {
 /// ```
 ///
 /// where `t` is an *input*: the module does not control it, so it is
-/// inferred external and the module is open. The clocks `x` and `y` drift at
+/// external and the module is open. The clocks `x` and `y` drift at
 /// rates 2 and 1 relative to `t`, expressed by delay terms that *await* the
 /// input's derivative `d(t)`: `d(x) = d(t) + d(t)` and `d(y) = Id(d(t))`.
 /// Since the rates are relative to the input clock rather than constant in
@@ -120,11 +124,9 @@ fn differential_drifting_clocks() {
         term!(mk_op("HAVOC"), [X(y)]).unwrap(),
     ];
 
-    // The atom writes only d(x) and d(y), so `t` is inferred external.
-    let obs = &[x, y, t];
-
-    let module =
-        Module::differential(obs, init, delay).expect("differential module should be well-formed");
+    // The atom controls x and y and awaits t: the delay reads `d(t)`.
+    let module = Module::differential([x, y], [t], [x, y], init, delay)
+        .expect("differential module should be well-formed");
 
     // An open module: the input clock is external.
     assert!(module.is_open());
@@ -157,6 +159,22 @@ fn differential_drifting_clocks() {
     assert_eq!(module.obs().len(), 3);
 }
 
+/// The synthesised SKIP update of differential and flow atoms reads the
+/// controlled variables, so they must be read: an unread one is rejected.
+#[test]
+fn skip_requires_ctrl_read() {
+    let x = Var::new(Sort("real"));
+
+    let init = || [term!(mk_op("CONST(0)"), [X(x)]).unwrap()];
+    let delay = || [term!(mk_op("ONE"), [d(x)]).unwrap()];
+
+    assert!(Atom::differential([], [], [x], init(), delay()).is_err());
+    assert!(Atom::differential([x], [], [x], init(), delay()).is_ok());
+
+    assert!(Atom::flow([], [], [x], delay()).is_err());
+    assert!(Atom::flow([x], [], [x], delay()).is_ok());
+}
+
 /// A jump module: only the update is given, the initial state is
 /// havoced and the delay is zero, both synthesised by the constructor.
 #[test]
@@ -164,9 +182,9 @@ fn uninitialized_module_ok() {
     let x = Var::new(Sort("real"));
     let y = Var::new(Sort("real"));
 
-    // x' = y: x is controlled, y is inferred external.
+    // x' = y: x is controlled, y is external.
     let update = [term!(mk_op("ID"), [X(x)], [y]).unwrap()];
-    let m = Module::jump(&[x, y], update).unwrap();
+    let m = Module::jump([y, x], [], [x], update).unwrap();
 
     assert!(m.is_open());
     assert_eq!(m.atoms().len(), 1);
@@ -188,7 +206,7 @@ fn uninitialized_module_rejects_latched_write() {
 
     // writes the latched wire `x` instead of the next wire `X(x)`
     let update = [term!(mk_op("ID"), [*x], [y]).unwrap()];
-    assert!(Module::jump(&[x, y], update).is_err());
+    assert!(Module::jump([y, x], [], [x], update).is_err());
 }
 
 /// A constant module: only the init is given, the variable is held by a
@@ -198,7 +216,7 @@ fn constant_module_ok() {
     let x = Var::new(Sort("real"));
 
     let init = [term!(mk_op("CONST(0)"), [X(x)]).unwrap()];
-    let m = Module::constant(&[x], init).unwrap();
+    let m = Module::constant([], [x], init).unwrap();
 
     assert!(m.is_closed());
     assert_eq!(m.atoms().len(), 1);
@@ -219,7 +237,7 @@ fn constant_module_rejects_latched_write() {
 
     // writes the latched wire `x` instead of the next wire `X(x)`
     let init = [term!(mk_op("CONST(0)"), [*x]).unwrap()];
-    assert!(Module::constant(&[x], init).is_err());
+    assert!(Module::constant([], [x], init).is_err());
 }
 
 /// A hybrid module encoding a simple timed automaton: a switch with one
@@ -262,7 +280,7 @@ fn simple_timed_automaton() {
         term!(mk_op("ZERO"), [d(loc)]).unwrap(),
     ];
 
-    let m = Module::hybrid(&[x, loc], init, update, delay).unwrap();
+    let m = Module::hybrid([x, loc], [], [x, loc], init, update, delay).unwrap();
 
     // A closed module controlling both the clock and the location.
     assert!(m.is_closed());
@@ -301,7 +319,7 @@ fn hybrid_rejects_missing_flow() {
     // flow: dx = 1, but no dloc = 0
     let delay = [term!(mk_op("ONE"), [d(x)]).unwrap()];
 
-    let m = Module::hybrid(&[x, loc], init, update, delay);
+    let m = Module::hybrid([x, loc], [], [x, loc], init, update, delay);
     assert!(m.is_err());
 }
 
@@ -312,10 +330,10 @@ fn coupled_atoms_can_construct_module() {
     let z = Var::new(Sort("real"));
 
     let u1 = term!(mk_op("u1"), [X(y)], [x]).unwrap();
-    let a1 = Atom::jump(&[x, y], [u1]).unwrap();
+    let a1 = Atom::jump([x], [], [y], [u1]).unwrap();
 
     let u2 = term!(mk_op("u2"), [X(z)], [y]).unwrap();
-    let a2 = Atom::jump(&[y, z], [u2]).unwrap();
+    let a2 = Atom::jump([y], [], [z], [u2]).unwrap();
 
     let m = Module::observable([a1, a2]);
     assert!(m.is_ok());
@@ -383,8 +401,8 @@ fn block(
 
 /// `new` takes the interfaces as declared, in declaration order: `r`
 /// steps by the read input `b` and the awaited input `t`. The blocks'
-/// ports line up with the declaration: init `t → r`, update `b ++ t → r`,
-/// delay `b ++ T(t) → T(r)`.
+/// ports line up with the declaration: init `t → r`, update `b * t → r`,
+/// delay `b * T(t) → T(r)`.
 #[test]
 fn new_keeps_declared_interfaces() {
     let b = Var::new(Sort("bool"));
