@@ -946,7 +946,7 @@ impl Stmt {
 
     /// Adds the signals assigned in the statement to `out`, each once, in
     /// the order of their first assignment.
-    fn targets<'s>(&'s self, out: &mut Vec<&'s Name>) {
+    pub(crate) fn targets<'s>(&'s self, out: &mut Vec<&'s Name>) {
         match &self.kind {
             StmtKind::NonBlocking { lhs, .. }
             | StmtKind::Blocking { lhs, .. }

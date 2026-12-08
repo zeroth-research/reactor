@@ -407,8 +407,11 @@ fn compose<'i>(
     for (u, child) in &inst.children {
         let i = m.instances().find(|i| i.name == *u).expect("an instance");
         if child.module.blackbox {
-            let warning = blackbox_warning(i, child, prefix, out.naming);
-            out.blackboxes.push(elab::context(warning, prefix));
+            // the built-in `$any<w>` has the frontend's warning instead
+            if !child.module.name.starts_with('$') {
+                let warning = blackbox_warning(i, child, prefix, out.naming);
+                out.blackboxes.push(elab::context(warning, prefix));
+            }
             continue;
         }
         let path = prefix.child(u);

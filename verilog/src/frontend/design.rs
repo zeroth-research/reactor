@@ -401,12 +401,13 @@ impl Design {
 
     /// Whether the file declares the module `name`.
     pub fn has(&self, name: &str) -> bool {
-        self.by_name.contains_key(name)
+        self.by_name.contains_key(name) || super::decl::any_width(name).is_some()
     }
 
     /// Whether the module `name` is marked `(* blackbox *)`.
     pub fn is_blackbox(&self, name: &str) -> bool {
         (self.by_name.get(name)).is_some_and(|&i| self.modules[i].2)
+            || super::decl::any_width(name).is_some()
     }
 
     /// The top module: the one no module instantiates (blackboxes aside).
@@ -449,6 +450,9 @@ impl Design {
     /// (the others take their defaults). The instances in it are not
     /// elaborated (see [`elab`](crate::elab)).
     pub fn module(&self, name: &str, overrides: &[Override]) -> Result<Module> {
+        if let Some(w) = super::decl::any_width(name) {
+            return Ok(super::decl::any_module(w));
+        }
         let m = self
             .find(name)
             .ok_or_else(|| Error::unlocated(ErrorKind::User, format!("no module `{name}`")))?;

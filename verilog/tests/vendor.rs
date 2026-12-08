@@ -1,7 +1,7 @@
 //! Designs written for a vendor flow (Quartus, Verilator) rather than for
 //! the standard alone: non-ANSI port lists, unconnected
 //! inputs, array ports and whole-array assignments, out-of-range element
-//! reads, open-drain pins. Each is translated with the meaning those tools give
+//! reads, open-drain pins, `case`s over every member of an enum. Each is translated with the meaning those tools give
 //! it, checked against the AST semantics, and against Yosys where Yosys
 //! reads it the same way.
 
@@ -209,5 +209,49 @@ endmodule
         2,
         "u (",
         "`pad` drives its `inout` port `p` as a tristate",
+    );
+}
+
+#[test]
+fn enum_cases() {
+    // every member listed, no `default`: the other values of `s` give
+    // `y` any value
+    let src = "module m(input logic clk, input logic [1:0] a, output logic y, z);
+  enum logic [1:0] {A, B, C} s;
+  always_ff @(posedge clk) s <= a == 2'd0 ? A : a == 2'd1 ? B : C;
+  always_comb begin
+    case (s)
+      A: y = 1'b0;
+      B, C: y = 1'b1;
+    endcase
+    case (s)
+      A: z = 1'b1;
+      default: z = 1'b0;
+    endcase
+  end
+endmodule
+";
+    let t = accepted_with(src, Check::NotYosys("Yosys makes `y` a latch"));
+    let printed = t.print();
+    assert!(printed.contains("y@any : bv1"), "{printed}");
+    let ws = warnings(src);
+    assert!(
+        warned(
+            &ws,
+            "for the 1 other values of `s` (its power-on value may be one) `y` takes any value"
+        ),
+        "{ws:?}"
+    );
+    // a member missing: still a latch
+    rejects(
+        "module m(input logic clk, output logic y);
+  enum logic [1:0] {A, B, C} s;
+  always_ff @(posedge clk) s <= B;
+  always_comb case (s) A: y = 1'b0; B: y = 1'b1; endcase
+endmodule
+",
+        4,
+        "case",
+        "a latch",
     );
 }

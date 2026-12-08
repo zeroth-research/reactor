@@ -4,11 +4,14 @@ use super::arrays::{element_at, resolve};
 use super::design::ModuleDecl;
 use super::{Cx, LARGEST, Phase, Result, VARIABLE_TARGET, has_tokens};
 use crate::ast::{
-    Array, Conn, Const, Decl, Dir, Elem, Elems, Error, Expr, ExprKind, Formal, Index, Init,
+    Array, Cast, Conn, Const, Decl, Dir, Elem, Elems, Error, Expr, ExprKind, Formal, Index, Init,
     Instance, Item, Lvalue, LvalueKind, Module, Name, Override, Param, Port, Select, SignalId,
-    Span, Stmt, StmtKind, Ty, UnOp, Written,
+    Span, Stmt, StmtKind, Ty, UnOp, Warning, Written,
 };
 use crate::constant::{self, Failure};
+use crate::value::BitVec;
+use num_bigint::{BigInt, BigUint};
+use num_traits::{One, Zero};
 use std::collections::{BTreeMap, BTreeSet};
 use sv_parser as sv;
 use sv_parser::{Iter, RefNode, RefNodes};
@@ -339,6 +342,7 @@ impl Cx<'_> {
         module.inits = std::mem::take(&mut self.state.inits);
         self.unknown_values(&module)?;
         resolve(&mut module, std::mem::take(&mut self.state.loads))?;
+        complete_enum_cases(&mut module, &self.state.enums);
         constants(&mut module);
         for o in self.overrides {
             if !self.state.used.contains(&o.name) {
@@ -1277,7 +1281,23 @@ impl Cx<'_> {
                     let (konst, _, lifetime, ty, list, _) = &v.nodes;
                     self.absent(konst, "`const`")?;
                     self.absent(lifetime, "lifetime")?;
-                    let ty = self.data_type_or_implicit(ty)?;
+                    let (ty, members) = match ty {
+                        sv::DataTypeOrImplicit::DataType(t)
+                            if let sv::DataType::Enum(e) = t.as_ref() =>
+                        {
+                            let (ty, members) = self.enum_type(e, m)?;
+                            (ty, Some(members))
+                        }
+                        ty => (self.data_type_or_implicit(ty)?, None),
+                    };
+                    if let Some(members) = &members {
+                        for a in list.nodes.0.contents() {
+                            if let sv::VariableDeclAssignment::Variable(a) = a {
+                                let name = self.identifier(&a.nodes.0.nodes.0)?;
+                                self.state.enums.insert(name, members.clone());
+                            }
+                        }
+                    }
                     for a in list.nodes.0.contents() {
                         match a {
                             sv::VariableDeclAssignment::Variable(a) => {
@@ -1351,6 +1371,123 @@ impl Cx<'_> {
             rom: None,
         });
         Ok(())
+    }
+
+    /// The type of an anonymous enum (`enum logic [2:0] {IDLE, RUN = 3,
+    /// DONE}`), its base type, with the values of its members. In the
+    /// first pass each member is declared as a local parameter of the base
+    /// type: the first is 0 unless given, each further one the previous
+    /// plus 1 unless given; values must fit the base type and differ. The
+    /// base type is `int` if none is given.
+    fn enum_type(&mut self, e: &sv::DataTypeEnum, m: &mut Module) -> Result<(Ty, Vec<BitVec>)> {
+        let (_, base, members, dims) = &e.nodes;
+        if let Some(d) = dims.first() {
+            return self.not_supported(d, "packed dimensions after an enum not supported");
+        }
+        let ty = match base {
+            None => Ty::INT,
+            Some(sv::EnumBaseType::Atom(a)) => match &a.nodes {
+                (sv::IntegerAtomType::Int(_), signing) => Ty {
+                    signed: !matches!(signing, Some(sv::Signing::Unsigned(_))),
+                    ..Ty::INT
+                },
+                _ => {
+                    return self.not_supported(
+                        a.as_ref(),
+                        format!("enum base type `{}` not supported", self.text(a.as_ref())),
+                    );
+                }
+            },
+            Some(sv::EnumBaseType::Vector(v)) => {
+                let (_, signing, dim) = &v.nodes;
+                let dims: Vec<sv::PackedDimension> = dim.iter().cloned().collect();
+                self.vector(signing, &dims)?
+            }
+            Some(b) => {
+                return self.not_supported(b, "enum base types named by a type not supported");
+            }
+        };
+        let fits = |v: &BigInt| {
+            let (lo, hi) = if ty.signed {
+                let half = BigInt::one() << (ty.width - 1);
+                (-half.clone(), half - 1)
+            } else {
+                (BigInt::zero(), (BigInt::one() << ty.width) - 1)
+            };
+            lo <= *v && *v <= hi
+        };
+        let mut values: Vec<BitVec> = Vec::new();
+        let mut next = Some(BigInt::zero());
+        for d in members.nodes.1.contents() {
+            let (id, range, value) = &d.nodes;
+            if let Some(r) = range {
+                return self.not_supported(r, "enum member ranges (`A[3]`) not supported");
+            }
+            let name = self.identifier(&id.nodes.0)?;
+            let v = match value {
+                Some((_, e)) => {
+                    let x = self.const_expression(e)?;
+                    match constant::int(&x) {
+                        Ok(v) => BigInt::from(v),
+                        Err(Failure::NotConstant(why)) => {
+                            return self.err(
+                                e,
+                                format!("expected a constant, got `{}`: {why}", self.text(e)),
+                            );
+                        }
+                        Err(Failure::Error(e)) => return Err(e),
+                    }
+                }
+                None => match &next {
+                    Some(v) => v.clone(),
+                    None => {
+                        return self.err(
+                            id,
+                            format!("`{name}` would follow the largest value of the enum's type"),
+                        );
+                    }
+                },
+            };
+            if !fits(&v) {
+                return self.err(
+                    id,
+                    format!("the value {v} of `{name}` does not fit the enum's type `{ty}`"),
+                );
+            }
+            let value = BitVec::from_signed(ty.width, v.clone());
+            if let Some(k) = values.iter().position(|w| *w == value) {
+                return self.err(
+                    id,
+                    format!(
+                        "`{name}` has the value {v}, like the member number {} before",
+                        k + 1
+                    ),
+                );
+            }
+            let n = v + 1;
+            next = fits(&n).then_some(n);
+            values.push(value.clone());
+            if self.state.phase == Phase::Declarations {
+                if let Some(prev) = m.params.iter().find(|p| p.name == name) {
+                    return self.err(id, format!("`{name}` already declared at {}", prev.span));
+                }
+                self.state.params.insert(
+                    name.clone(),
+                    Const {
+                        ty,
+                        value: value.clone(),
+                    },
+                );
+                m.params.push(Param {
+                    name,
+                    ty,
+                    value,
+                    overridable: false,
+                    span: self.span(id),
+                });
+            }
+        }
+        Ok((ty, values))
     }
 
     /// The value `value` of the signal or array `name` declared at `span`,
@@ -1861,5 +1998,213 @@ pub(crate) fn constants(m: &mut Module) {
             rhs: i.value,
             span: i.span,
         });
+    }
+}
+
+/// The name of the built-in blackbox with one output `y` of `width` bits
+/// that [`complete_enum_cases`] instantiates; no module of a design has a
+/// name starting with `$`.
+pub(crate) fn any_name(width: usize) -> Name {
+    format!("$any{width}")
+}
+
+/// The width of the built-in blackbox `name` (see [`any_name`]), if it is
+/// one.
+pub(crate) fn any_width(name: &str) -> Option<usize> {
+    let w = name.strip_prefix("$any")?;
+    if w.starts_with('0') {
+        return None;
+    }
+    w.parse().ok().filter(|w| *w > 0)
+}
+
+/// The built-in blackbox `$any<width>` (see [`any_name`]): its output `y`
+/// takes any value in every round.
+pub(crate) fn any_module(width: usize) -> Module {
+    let decl = Decl::new(SignalId::signal("y"), Ty::unsigned(width), Span::default());
+    Module {
+        name: any_name(width),
+        params: Vec::new(),
+        ports: vec![Port {
+            dir: Dir::Output,
+            decl,
+        }],
+        decls: Vec::new(),
+        arrays: Vec::new(),
+        items: Vec::new(),
+        inits: Vec::new(),
+        pins: Vec::new(),
+        blackbox: true,
+        warnings: Vec::new(),
+        tristates: Vec::new(),
+    }
+}
+
+/// Completes the `case`s of the combinational blocks of `m` that list
+/// every member of the enum type of their selector, a signal of `enums`,
+/// and have no `default`: the selector may still hold any other value of
+/// its base type (its power-on value is any value, see
+/// [`lower`](crate::lower)), and then, by IEEE 1800, no item runs and the
+/// signals the `case` assigns keep their old values, a latch. Synthesis
+/// tools that recognise the state machine treat those values as
+/// unreachable instead. Both are refined by the `default` added here, in
+/// which every signal the `case` assigns takes any value in every round:
+/// the value of `y@any`, the output of an instance `any@y` of the built-in
+/// blackbox `$any<w>` (see [`any_module`]), free like every blackbox
+/// output. A `case` in an `always_ff` block needs no `default`: the
+/// registers keep their values, as the standard says.
+fn complete_enum_cases(m: &mut Module, enums: &BTreeMap<Name, Vec<BitVec>>) {
+    let mut free: Vec<(Name, Span)> = Vec::new();
+    let mut warnings = Vec::new();
+    let types: BTreeMap<Name, Ty> = (m.ports.iter().map(|p| &p.decl))
+        .chain(&m.decls)
+        .map(|d| (d.name.clone(), d.ty))
+        .collect();
+    for item in &mut m.items {
+        if let Item::AlwaysComb { body, .. } = item {
+            complete_in(body, enums, &types, &mut free, &mut warnings);
+        }
+    }
+    for (y, span) in free {
+        let ty = types[&y];
+        let any = format!("{y}@any");
+        if m.decls.iter().any(|d| d.name == any) {
+            continue;
+        }
+        m.decls.push(Decl::new(
+            SignalId::signal(any.clone()),
+            Ty::unsigned(ty.width),
+            span,
+        ));
+        m.items.push(Item::Instance(Instance {
+            module: any_name(ty.width),
+            name: format!("any@{y}"),
+            params: Vec::new(),
+            conns: vec![Conn {
+                port: "y".to_string(),
+                position: None,
+                actual: Some(Expr {
+                    kind: ExprKind::Var(any),
+                    span,
+                }),
+                span,
+                formal: None,
+            }],
+            pins: Vec::new(),
+            span,
+        }));
+    }
+    m.warnings.extend(warnings);
+}
+
+/// Completes the `case`s in `s` (see [`complete_enum_cases`]), adding the
+/// signals given a free value, with the position of the first `case`, to
+/// `free`.
+fn complete_in(
+    s: &mut Stmt,
+    enums: &BTreeMap<Name, Vec<BitVec>>,
+    types: &BTreeMap<Name, Ty>,
+    free: &mut Vec<(Name, Span)>,
+    warnings: &mut Vec<Warning>,
+) {
+    let span = s.span;
+    match &mut s.kind {
+        StmtKind::Block(stmts) => {
+            for s in stmts {
+                complete_in(s, enums, types, free, warnings);
+            }
+        }
+        StmtKind::If(_, a, b) => {
+            complete_in(a, enums, types, free, warnings);
+            complete_in(b, enums, types, free, warnings);
+        }
+        StmtKind::Case {
+            sel,
+            items,
+            default,
+            ..
+        } => {
+            for i in items.iter_mut() {
+                complete_in(&mut i.body, enums, types, free, warnings);
+            }
+            if let Some(d) = default {
+                complete_in(d, enums, types, free, warnings);
+                return;
+            }
+            let ExprKind::Var(x) = &sel.kind else { return };
+            let Some(members) = enums.get(x) else { return };
+            let labels: BTreeSet<_> = (items.iter())
+                .flat_map(|i| &i.labels)
+                .filter_map(|l| constant::value(l).ok())
+                .map(|c| c.value.unsigned().clone())
+                .collect();
+            if !members.iter().all(|v| labels.contains(v.unsigned())) {
+                return;
+            }
+            let Some(width) = types.get(x).map(|t| t.width) else {
+                return;
+            };
+            let mut targets = Vec::new();
+            for i in items.iter() {
+                i.body.targets(&mut targets);
+            }
+            let targets: Vec<Name> = (targets.into_iter())
+                .filter(|y| types.contains_key(*y))
+                .cloned()
+                .collect();
+            if targets.is_empty() {
+                return;
+            }
+            let distinct: BTreeSet<_> = members.iter().map(|v| v.unsigned()).collect();
+            let others = (BigUint::one() << width) - BigUint::from(distinct.len());
+            if others.is_zero() {
+                return;
+            }
+            let stmts = (targets.iter())
+                .map(|y| {
+                    let lhs = Lvalue {
+                        kind: LvalueKind::Var(y.clone()),
+                        span,
+                    };
+                    let rhs = Expr {
+                        kind: ExprKind::Var(format!("{y}@any")),
+                        span,
+                    };
+                    let rhs = match types[y] {
+                        Ty { signed: true, .. } => Expr {
+                            kind: ExprKind::Cast(Cast::Signed, Box::new(rhs)),
+                            span,
+                        },
+                        _ => rhs,
+                    };
+                    Stmt {
+                        kind: StmtKind::Blocking { lhs, rhs },
+                        span,
+                    }
+                })
+                .collect();
+            *default = Some(Box::new(Stmt {
+                kind: StmtKind::Block(stmts),
+                span,
+            }));
+            let names: Vec<String> = targets.iter().map(|y| format!("`{y}`")).collect();
+            warnings.push(Warning::new(
+                span,
+                format!(
+                    "this `case` lists every member of the enum type of `{x}` and has no \
+                     `default`: for the {others} other values of `{x}` (its power-on value may \
+                     be one) {} {} any value in every round (IEEE 1800 keeps the old value, a \
+                     latch; synthesis may treat them as unreachable)",
+                    names.join(", "),
+                    if names.len() == 1 { "takes" } else { "take" },
+                ),
+            ));
+            for y in targets {
+                if !free.iter().any(|(f, _)| *f == y) {
+                    free.push((y, span));
+                }
+            }
+        }
+        StmtKind::NonBlocking { .. } | StmtKind::Blocking { .. } | StmtKind::Unknown { .. } => {}
     }
 }

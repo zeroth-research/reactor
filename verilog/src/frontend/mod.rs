@@ -102,6 +102,12 @@ give them, each with a warning where it leaves the standard:
   passes, declarations first.
 - Connections by position, and inputs left unconnected, which read 0
   (an unconnected clock has no edges; see [`elab`](crate::elab)).
+- A `case` in a combinational block over a signal of an enum type, listing
+  every member and without `default`: for the selector's other values
+  (its power-on value may be one) the signals the `case` assigns take any
+  value in every round, the output of a built-in blackbox `$any<w>`. The
+  standard keeps their old values (a latch); synthesis tools that extract
+  the state machine treat those values as unreachable. Both refine this.
 
 A design may consist of several files ([`parse_design_files`]): they are
 read as one text in the order given, so a macro defined in one file is
@@ -210,6 +216,9 @@ struct ModuleBuilder {
     nonansi: Option<decl::NonAnsi>,
     /// Which pass over the module body this is (see [`Phase`]).
     phase: Phase,
+    /// The signals declared with an enum type, with the values of its
+    /// members.
+    enums: BTreeMap<Name, Vec<crate::value::BitVec>>,
 }
 
 /// The two passes over the body of a module. The first reads the
