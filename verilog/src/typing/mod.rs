@@ -47,9 +47,10 @@ tools that resolve that x to 0 ([`select`], which sizing calls with the
 type of the index, and [`may_leave`]).
 
 The elements of an unpacked array are signals of their own (`m[3]`); an
-element read with a variable index, `m[i]`, is accepted only if every value
-of the index is an address of the array ([`element`]), like a select. An
-array has one driver as a whole, like a vector.
+element read with a variable index, `m[i]`, reads 0 for a value of the
+index that is no address of the array ([`element`], [`may_leave_array`]),
+as a select reads 0 outside its signal. An array has one driver as a
+whole, like a vector.
 
 Assignment targets are signals, selects of signals, elements of arrays
 with a variable index, and concatenations of targets ([`pieces`]). An `assign` drives whole signals, so its selects are
@@ -121,10 +122,11 @@ pub use definite::Unwritten;
 pub use domains::domains;
 pub use fragment::{
     ElemIndex, Piece, Variable, binary, cond, context_free, element, explicit, explicit_source,
-    expr, may_leave, pieces, select, unary,
+    expr, may_leave, may_leave_array, pieces, select, unary,
 };
 pub(crate) use fragment::{
-    cast, concat, divisor, elem_type, leave_warning, pieces_in, repl, target_element, target_index,
+    cast, concat, divisor, elem_type, element_leave_warning, leave_warning, pieces_in, repl,
+    target_element, target_index,
 };
 
 type Result<T> = std::result::Result<T, Error>;

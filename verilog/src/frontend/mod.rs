@@ -24,7 +24,9 @@ name.
 An unpacked array `logic [7:0] m [0:N-1]` (or `[N-1:0]`, `[N]`; one
 dimension, addresses from 0, not as a port) becomes one signal per element,
 `m[0]`, …, `m[N-1]` (see [`ast::Array`]). An element with a constant index
-is that signal; one with a variable index is an [`ast::Elem`]. An array is
+is that signal; one with a variable index is an [`ast::Elem`], which reads
+0 for an index beyond the last element (as a select reads 0 outside its
+signal). An array is
 loaded from a file by `initial $readmemb("f", m);` or `$readmemh`, with `f`
 relative to the directory of the source file and read here. A loaded array
 that is never written is a ROM, whose elements are constants rather than

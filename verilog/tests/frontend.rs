@@ -1722,13 +1722,6 @@ fn rejected_arrays() {
             "`t` already declared at 2:15",
         ),
         (
-            "  logic [7:0] t [4];\n  always_ff @(posedge clk) t[j] <= a;\n  assign y = t[i];"
-                .into(),
-            4,
-            "t[i]",
-            "`t[i]` may address beyond the last element of `t` (3): the index has 3 bits",
-        ),
-        (
             "  logic [7:0] t [4];\n  always_ff @(posedge clk) t[j] <= a;\n  assign y = t[s];"
                 .into(),
             4,

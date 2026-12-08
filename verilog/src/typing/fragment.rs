@@ -200,33 +200,41 @@ pub(crate) fn elem_type(env: &Env, e: &Elem) -> Ty {
 }
 
 /// Checks the type `index` of the variable index of the element `e` that
-/// is read: unsigned, and every value of it is an address (`m[i]` with a
-/// 3-bit `i` needs at least 8 elements). A constant index has been checked
-/// by the frontend.
+/// is read: unsigned. A value of the index that is no address of the array
+/// reads 0, like the bits a select reads outside its signal (see
+/// [`may_leave_array`]). A constant index has been checked by the frontend.
 pub fn element(e: &Elem, index: Option<Ty>, span: Span) -> Result<()> {
     let Some(i) = index else {
         return Ok(());
     };
-    let name = e.name();
-    unsigned_index(&name, i, span)?;
-    let fits = u32::try_from(i.width)
+    unsigned_index(&e.name(), i, span)
+}
+
+/// Whether a read of the element `e` with a variable index of type `i` may
+/// address beyond the last element: then it reads 0, the standard's value
+/// for a 2-state element (x for a 4-state one, which synthesis tools may
+/// resolve otherwise).
+pub fn may_leave_array(e: &Elem, i: Ty) -> bool {
+    !u32::try_from(i.width)
         .ok()
         .and_then(|w| 1usize.checked_shl(w))
-        .is_some_and(|n| n <= e.size());
-    if fits {
-        Ok(())
-    } else {
-        Err(Error::new(
-            span,
-            format!(
-                "`{name}` may address beyond the last element of `{}` ({}): the index has \
-                 {} bits, so every one of its values must be an address (narrow the index)",
-                e.array,
-                e.size() - 1,
-                i.width
-            ),
-        ))
-    }
+        .is_some_and(|n| n <= e.size())
+}
+
+/// The warning for a read of the element `e` that [`may_leave_array`].
+pub(crate) fn element_leave_warning(e: &Elem, i: Ty, span: Span) -> Warning {
+    Warning::new(
+        span,
+        format!(
+            "`{}` may address beyond the last element of `{}` ({}), with its index of {} \
+             bits: such a read gives 0 here; for a 4-state array it is x in the standard, \
+             which another synthesis tool may resolve differently",
+            e.name(),
+            e.array,
+            e.size() - 1,
+            i.width
+        ),
+    )
 }
 
 /// Checks the type `index` of the variable index of an element `e` in an

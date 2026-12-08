@@ -817,18 +817,24 @@ impl<'m> Interp<'m> {
                 acc
             }
             ExprKind::Elem(el) => {
-                // typing guarantees the index is an address
+                // an index that is no address reads 0
                 let k = match &el.index {
-                    Index::Const(k) => *k,
+                    Index::Const(k) => Some(*k),
                     Index::Expr(i) => {
                         let i = self.own(c, i, scope, values, active)?;
-                        i.unsigned().to_usize().expect("an address")
+                        i.unsigned().to_usize().filter(|k| *k < el.size())
                     }
                 };
-                let v = match &el.elems {
-                    Elems::Signals(ys) => sig(&ys[k], values, active)?,
-                    Elems::Consts(_, vs) => vs[k].clone(),
-                    Elems::Unresolved => unreachable!("the frontend resolves every element"),
+                let v = match (k, &el.elems) {
+                    (None, Elems::Signals(ys)) => {
+                        BitVec::zero(sig(&ys[0], values, active)?.width())
+                    }
+                    (None, Elems::Consts(_, vs)) => BitVec::zero(vs[0].width()),
+                    (Some(k), Elems::Signals(ys)) => sig(&ys[k], values, active)?,
+                    (Some(k), Elems::Consts(_, vs)) => vs[k].clone(),
+                    (_, Elems::Unresolved) => {
+                        unreachable!("the frontend resolves every element")
+                    }
                 };
                 match &el.sel {
                     None => v,

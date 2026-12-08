@@ -749,14 +749,42 @@ impl<'a> Builder<'a> {
             Index::Expr(i) => {
                 let (wi, ti) = self.expr(i)?;
                 typing::element(el, Some(ti), span)?;
+                let size = el.size();
+                // the bits of the index that address the elements; an
+                // index with more bits is an address only below `size`
+                let n = (usize::BITS - (size - 1).leading_zeros()) as usize;
+                let (wa, bits) = if ti.width > n {
+                    self.out_of_range
+                        .push(typing::element_leave_warning(el, ti, span));
+                    (
+                        if n == 0 {
+                            wi
+                        } else {
+                            self.bits(wi, n - 1, 0, span)?
+                        },
+                        n,
+                    )
+                } else {
+                    if typing::may_leave_array(el, ti) {
+                        self.out_of_range
+                            .push(typing::element_leave_warning(el, ti, span));
+                    }
+                    (wi, ti.width)
+                };
                 // pairs of neighbours picked by bit 0, pairs of
-                // these by bit 1, …
+                // these by bit 1, …; addresses beyond the last element
+                // read 0
                 let mut level = Vec::new();
-                for k in 0..1usize << ti.width {
-                    level.push(self.element(&el.elems, k, span)?);
+                for k in 0..1usize << bits {
+                    level.push(if k < size {
+                        self.element(&el.elems, k, span)?
+                    } else {
+                        let zero = SvOp::Lit(BitVec::zero(t.width));
+                        self.emit(zero, &[], Sort(t.width), span)?
+                    });
                 }
-                for b in 0..ti.width {
-                    let bit = self.bits(wi, b, b, span)?;
+                for b in 0..bits {
+                    let bit = self.bits(wa, b, b, span)?;
                     let mut next = Vec::new();
                     for pair in level.chunks(2) {
                         let reads = [bit, pair[1], pair[0]];
@@ -764,7 +792,18 @@ impl<'a> Builder<'a> {
                     }
                     level = next;
                 }
-                level[0]
+                if ti.width > n {
+                    // `i < size`, else 0
+                    let limit = SvOp::Lit(BitVec::wrap(ti.width, size as u64));
+                    let limit = self.emit(limit, &[], Sort(ti.width), span)?;
+                    let inside = self.emit(SvOp::ULt, &[wi, limit], Sort(1), span)?;
+                    let zero = SvOp::Lit(BitVec::zero(t.width));
+                    let zero = self.emit(zero, &[], Sort(t.width), span)?;
+                    let reads = [inside, level[0], zero];
+                    self.emit(SvOp::Ite, &reads, Sort(t.width), span)?
+                } else {
+                    level[0]
+                }
             }
         };
         match &el.sel {
