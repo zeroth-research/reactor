@@ -5,12 +5,12 @@ mod common;
 
 use base::mono::Mono;
 use common::{
-    Atom, Module, Ops, Sort, delay_block, example_counter, example_peterson1, init_block, mk_op,
-    update_block,
+    Atom, Module, Ops, Sort, X, d, delay_block, example_counter, example_peterson1, init_block,
+    latched, mk_op, update_block,
 };
 use dataflow::diagram::Wire;
 use dataflow::diagram::{Block, Term};
-use reactive::var::{Var, X, d};
+use reactive::var::Var;
 
 #[test]
 fn can_instantiate_and_print_sequential_module() {
@@ -82,7 +82,7 @@ fn atom_with_invalid_read() {
     let p = Wire::new(Sort("P"));
 
     let init = term!(mk_op("i"), [X(y), X(z)], [p, X(x)]).unwrap();
-    let update = term!(mk_op("u"), [X(y), X(z)], [p, X(x), *y, *z]).unwrap();
+    let update = term!(mk_op("u"), [X(y), X(z)], [p, X(x), latched(y), latched(z)]).unwrap();
 
     // the wire `p` is no input of either block
     let (read, wait, ctrl) = ([y, z], [x], [y, z]);
@@ -221,7 +221,7 @@ fn uninitialized_module_rejects_latched_write() {
     let y = Var::new(Sort("real"));
 
     // writes the latched wire `x` instead of the next wire `X(x)`
-    let update = [term!(mk_op("ID"), [*x], [y]).unwrap()];
+    let update = [term!(mk_op("ID"), [x], [y]).unwrap()];
     let m = update_block(&[y, x], &[], &[x], update)
         .and_then(|update| Module::jump([y, x], [], [x], update));
     assert!(m.is_err());
@@ -255,7 +255,7 @@ fn constant_module_rejects_latched_write() {
     let x = Var::new(Sort("real"));
 
     // writes the latched wire `x` instead of the next wire `X(x)`
-    let init = [term!(mk_op("CONST(0)"), [*x]).unwrap()];
+    let init = [term!(mk_op("CONST(0)"), [x]).unwrap()];
     let m = init_block(&[], &[x], init).and_then(|init| Module::constant([], [x], init));
     assert!(m.is_err());
 }
@@ -290,8 +290,8 @@ fn simple_timed_automaton() {
     let guard = Wire::new(Sort("bool"));
     let update = [
         term!(mk_op("GEQ(1)"), [guard], [x]).unwrap(),
-        term!(mk_op("TOGGLE_IF"), [X(loc)], [guard, *loc]).unwrap(),
-        term!(mk_op("RESET_IF"), [X(x)], [guard, *x]).unwrap(),
+        term!(mk_op("TOGGLE_IF"), [X(loc)], [guard, latched(loc)]).unwrap(),
+        term!(mk_op("RESET_IF"), [X(x)], [guard, latched(x)]).unwrap(),
     ];
 
     // flow: dx = 1, dloc = 0
@@ -336,8 +336,8 @@ fn hybrid_rejects_missing_flow() {
     let guard = Wire::new(Sort("bool"));
     let update = [
         term!(mk_op("GEQ(1)"), [guard], [x]).unwrap(),
-        term!(mk_op("TOGGLE_IF"), [X(loc)], [guard, *loc]).unwrap(),
-        term!(mk_op("RESET_IF"), [X(x)], [guard, *x]).unwrap(),
+        term!(mk_op("TOGGLE_IF"), [X(loc)], [guard, latched(loc)]).unwrap(),
+        term!(mk_op("RESET_IF"), [X(x)], [guard, latched(x)]).unwrap(),
     ];
 
     // flow: dx = 1, but no dloc = 0
@@ -445,14 +445,14 @@ fn new_keeps_declared_interfaces() {
         vec![term!(mk_op("INIT"), [X(r)], [X(t)]).unwrap()],
     );
     let update = block(
-        vec![*b, X(t)],
+        vec![latched(b), X(t)],
         vec![X(r)],
-        vec![term!(mk_op("STEP"), [X(r)], [*b, X(t)]).unwrap()],
+        vec![term!(mk_op("STEP"), [X(r)], [latched(b), X(t)]).unwrap()],
     );
     let delay = block(
-        vec![*b, d(t)],
+        vec![latched(b), d(t)],
         vec![d(r)],
-        vec![term!(mk_op("FLOW"), [d(r)], [*b, d(t)]).unwrap()],
+        vec![term!(mk_op("FLOW"), [d(r)], [latched(b), d(t)]).unwrap()],
     );
 
     let atom = Atom::new([b], [t], [r], init, update, delay).unwrap();
@@ -476,12 +476,12 @@ fn new_checks_declaration_order() {
             vec![term!(mk_op("INIT"), [X(r)]).unwrap()],
         )
     };
-    let step = || term!(mk_op("STEP"), [X(r)], [*b, *r]).unwrap();
-    let flow = || term!(mk_op("FLOW"), [d(r)], [*b, *r]).unwrap();
+    let step = || term!(mk_op("STEP"), [X(r)], [b, r]).unwrap();
+    let flow = || term!(mk_op("FLOW"), [d(r)], [b, r]).unwrap();
 
     // the blocks take `r` then `b`, against the creation order
-    let update = || block(vec![*r, *b], vec![X(r)], vec![step()]);
-    let delay = || block(vec![*r, *b], vec![d(r)], vec![flow()]);
+    let update = || block(vec![latched(r), latched(b)], vec![X(r)], vec![step()]);
+    let delay = || block(vec![latched(r), latched(b)], vec![d(r)], vec![flow()]);
 
     assert!(Atom::new([r, b], [], [r], init(), update(), delay()).is_ok());
     assert!(Atom::new([b, r], [], [r], init(), update(), delay()).is_err());
@@ -496,12 +496,12 @@ fn new_rejects_domain_mismatch() {
     let r = Var::new(Sort("real"));
 
     let init_term = || term!(mk_op("INIT"), [X(r)], [X(t)]).unwrap();
-    let step = || term!(mk_op("STEP"), [X(r)], [*b, X(t)]).unwrap();
-    let flow = || term!(mk_op("FLOW"), [d(r)], [*b, d(t)]).unwrap();
+    let step = || term!(mk_op("STEP"), [X(r)], [latched(b), X(t)]).unwrap();
+    let flow = || term!(mk_op("FLOW"), [d(r)], [latched(b), d(t)]).unwrap();
 
     let init = || block(vec![X(t)], vec![X(r)], vec![init_term()]);
-    let update = || block(vec![*b, X(t)], vec![X(r)], vec![step()]);
-    let delay = || block(vec![*b, d(t)], vec![d(r)], vec![flow()]);
+    let update = || block(vec![latched(b), X(t)], vec![X(r)], vec![step()]);
+    let delay = || block(vec![latched(b), d(t)], vec![d(r)], vec![flow()]);
 
     // init does not take the awaited `t`
     let konst = term!(mk_op("INIT"), [X(r)]).unwrap();
@@ -517,7 +517,7 @@ fn new_rejects_domain_mismatch() {
     assert!(Atom::new([b], [t], [r], init(), bad, delay()).is_err());
 
     // delay takes an undeclared input
-    let bad = block(vec![*b, d(t), *r], vec![d(r)], vec![flow()]);
+    let bad = block(vec![latched(b), d(t), latched(r)], vec![d(r)], vec![flow()]);
     assert!(Atom::new([b], [t], [r], init(), update(), bad).is_err());
 
     // all declared: accepted
@@ -579,16 +579,16 @@ fn new_rejects_awaited_and_controlled() {
     };
     let update = || {
         block(
-            vec![*x],
+            vec![latched(x)],
             vec![X(x)],
-            vec![term!(mk_op("STEP"), [X(x)], [*x]).unwrap()],
+            vec![term!(mk_op("STEP"), [X(x)], [x]).unwrap()],
         )
     };
     let delay = || {
         block(
-            vec![*x],
+            vec![latched(x)],
             vec![d(x)],
-            vec![term!(mk_op("FLOW"), [d(x)], [*x]).unwrap()],
+            vec![term!(mk_op("FLOW"), [d(x)], [x]).unwrap()],
         )
     };
 
