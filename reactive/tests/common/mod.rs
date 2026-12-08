@@ -5,9 +5,9 @@
 use base::differentiable::Differentiable;
 use base::mono::Mono;
 use base::poly::{Boundary, Poly};
-use dataflow::diagram::Term;
 use dataflow::diagram::Wire;
-use reactive::var::{Var, X};
+use dataflow::diagram::{Block, Term};
+use reactive::var::{Var, X, d};
 use std::collections::HashMap;
 use std::fmt;
 use std::fmt::{Display, Formatter};
@@ -128,6 +128,43 @@ where
     Term::constant(itype.typed(vec![], sorts(&write)), write)
 }
 
+/// The block of `terms` over the ports of an init (or of an assignment),
+/// `wait -> ctrl`: the next wires of `wait` to those of `ctrl`.
+pub fn init_block<T>(
+    wait: &[Var<Sort>],
+    ctrl: &[Var<Sort>],
+    terms: impl IntoIterator<Item = Term<T, Sort>>,
+) -> Result<Block<T, Sort>, String> {
+    let read = wait.iter().map(X);
+    Block::new(read, ctrl.iter().map(X), terms.into_iter().map(Ok))
+}
+
+/// The block of `terms` over the ports of an update, `read * wait -> ctrl`:
+/// the latched wires of `read` and the next wires of `wait` to the next
+/// wires of `ctrl`.
+pub fn update_block<T>(
+    read: &[Var<Sort>],
+    wait: &[Var<Sort>],
+    ctrl: &[Var<Sort>],
+    terms: impl IntoIterator<Item = Term<T, Sort>>,
+) -> Result<Block<T, Sort>, String> {
+    let read = read.iter().map(|v| **v).chain(wait.iter().map(X));
+    Block::new(read, ctrl.iter().map(X), terms.into_iter().map(Ok))
+}
+
+/// The block of `terms` over the ports of a delay, `read * T(wait) ->
+/// T(ctrl)`: the latched wires of `read` and the derivative wires of `wait`
+/// to the derivative wires of `ctrl`.
+pub fn delay_block<T>(
+    read: &[Var<Sort>],
+    wait: &[Var<Sort>],
+    ctrl: &[Var<Sort>],
+    terms: impl IntoIterator<Item = Term<T, Sort>>,
+) -> Result<Block<T, Sort>, String> {
+    let read = read.iter().map(|v| **v).chain(wait.iter().map(d));
+    Block::new(read, ctrl.iter().map(d), terms.into_iter().map(Ok))
+}
+
 pub type Module = reactive::Module<Ops, Ops, Ops, Sort>;
 pub type Atom = reactive::Atom<Ops, Ops, Ops, Sort>;
 
@@ -191,7 +228,10 @@ pub fn example_counter() -> Result<(Module, HashMap<Var<Sort>, String>), String>
     update.push(term!(mk_op("ID"), [X(z)], [z0])?);
 
     // init awaits the inputs y0 and z0
-    let module = Module::sequential([x, y, z, y0, z0], [y0, z0], [x, y, z], init, update)?;
+    let (read, wait, ctrl) = ([x, y, z, y0, z0], [y0, z0], [x, y, z]);
+    let init = init_block(&wait, &ctrl, init)?;
+    let update = update_block(&read, &wait, &ctrl, update)?;
+    let module = Module::sequential(read, wait, ctrl, init, update)?;
     // every module variable needs a name: the display indexes them all
     let varnames = [(x, "x"), (y, "y"), (z, "z"), (y0, "y0"), (z0, "z0")]
         .into_iter()
@@ -252,7 +292,10 @@ pub fn example_peterson1() -> Result<Module, String> {
         .unwrap(),
     );
 
-    Module::sequential([pc2, x2, pc1, x1], [], [pc1, x1], init, update)
+    let (read, ctrl) = ([pc2, x2, pc1, x1], [pc1, x1]);
+    let init = init_block(&[], &ctrl, init)?;
+    let update = update_block(&read, &[], &ctrl, update)?;
+    Module::sequential(read, [], ctrl, init, update)
 }
 
 pub fn example_tiny1(
@@ -286,10 +329,13 @@ pub fn example_tiny1(
     let prvt = [private];
     let ctrl = [interface, private];
 
-    let atom = if wait {
-        Atom::sequential([private], [external], ctrl, [init], [cons, update])?
+    let (read, wait) = if wait {
+        (vec![private], vec![external])
     } else {
-        Atom::sequential([external, private], [], ctrl, [init], [cons, update])?
+        (vec![external, private], vec![])
     };
+    let init = init_block(&wait, &ctrl, [init])?;
+    let update = update_block(&read, &wait, &ctrl, [cons, update])?;
+    let atom = Atom::sequential(read, wait, ctrl, init, update)?;
     Module::partially_observable([atom], |v| prvt.contains(v))
 }
