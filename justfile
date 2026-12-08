@@ -139,7 +139,7 @@ rs-fmt-fix:
 # installed libraries linked by the absolute paths of the build directory, so they are
 # relinked here through `@rpath` and `@loader_path`.
 
-# Install the Python dependencies, all groups, without the `zrth` package itself
+# Install the Python dependencies, all groups, without the `reactor` package itself
 py-sync:
     #!/usr/bin/env bash
     set -euo pipefail
