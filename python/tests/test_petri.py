@@ -1,6 +1,7 @@
 """Stochastic Petri nets through `reactor.petri`: arcs carry the firing and the enabling,
 transitions and places are modules composed like any other, their blocks are the
-hand-written ones, and places net their arcs."""
+hand-written ones, the birth-death net equals the hand-written example, and places net
+their arcs."""
 
 import pytest
 
@@ -8,10 +9,12 @@ from reactor import Module as compose
 from reactor import Var
 from reactor.bool import Bool
 from reactor.event import Event
+from reactor.examples import birth_death as bd
 from reactor.int import Int
 from reactor.petri import TIME, Arc, Place, Transition, fused, place_fusion
 from reactor.real import Real
-from reactor.sugar import Havoc, Module, Zero, d, expr, ite, recv
+from reactor.simulate import Simulation, simulate
+from reactor.sugar import Havoc, Module, X, Zero, d, expr, ite, recv
 
 
 def birth_death(lam=2.0, mu=1.0, t=TIME):
@@ -26,11 +29,23 @@ def _ops(block):
     return sorted(type(t.itype).__name__ for t in block)
 
 
-def test_birth_death_is_an_open_net_over_time():
+def _fired(trace, i, arc):
+    return trace.states[i][arc.fired] != trace.before[i][arc.fired]
+
+
+def test_birth_death_is_the_example_net():
+    """The example's net, with the enabling of the death as an explicit Bool: the birth
+    transition op for op, and the same seeded run."""
     net, queue, birth, death, bth, dth = birth_death()
+    for block in ("init", "update", "delay"):
+        assert _ops(getattr(birth.atoms[0], block)) == _ops(getattr(bd.birth.atoms[0], block))
     assert net.open() and set(net.extl) == {TIME}
     assert set(net.prvt) == {birth.clock, death.clock}
     assert set(net.intf) == {bth.fired, dth.fired, dth.enabled, queue.count}
+
+    ours = simulate(net, horizon=50.0, seed=3)
+    theirs = simulate(bd.system, t=bd.t, horizon=50.0, seed=3)
+    assert ours.times == theirs.times and ours.series(queue.count) == theirs.series(bd.n)
 
 
 def test_arcs_carry_the_firing_and_the_enabling():
@@ -43,6 +58,42 @@ def test_arcs_carry_the_firing_and_the_enabling():
         Arc("teleport")
     with pytest.raises(TypeError, match="multiplicity"):
         Arc("consumption", multiplicity=0)
+
+
+def test_multiplicity_moves_that_many_tokens_atomically():
+    # pairs come in, triples go out while there are at least three
+    two, three = Arc("production", 2), Arc("consumption", 3)
+    maker, taker = Transition(rate=1.0, outputs=[two]), Transition(rate=1.0, inputs=[three])
+    p = Place(initial=1, inputs=[two], outputs=[three])
+    trace = simulate(compose(maker, taker, p), horizon=100.0, seed=6)
+    n = trace.series(p.count)
+    assert all(v >= 0 for v in n) and n[0] == 1 and not trace.states[0][three.enabled]
+    for i in range(1, len(trace)):
+        expected = n[i - 1] + 2 * _fired(trace, i, two)
+        if _fired(trace, i, three):
+            assert trace.before[i][three.enabled] and n[i - 1] >= 3
+            expected -= 3
+        assert n[i] == expected and trace.states[i][three.enabled] == (n[i] >= 3)
+
+
+def test_an_enabling_arc_needs_the_tokens_and_leaves_them():
+    key, done = Arc("enabling"), Arc("production")
+    work = Transition(rate=2.0, inputs=[key], outputs=[done])
+    keys, finished = Place(initial=1, outputs=[key]), Place(inputs=[done])
+    trace = simulate(compose(work, keys, finished), horizon=20.0, seed=1)
+    assert all(v == 1 for v in trace.series(keys.count))
+    assert trace.series(finished.count)[-1] > 10
+    assert set(keys.extl) == set()  # nothing moves its tokens: it reads no firing
+
+
+def test_an_inhibitor_arc_enables_while_there_are_fewer_tokens():
+    stop, fill = Arc("inhibitor", 2), Arc("production")
+    filler = Transition(rate=5.0, inputs=[stop], outputs=[fill])
+    tank = Place(initial=0, inputs=[fill], outputs=[stop])
+    trace = simulate(compose(filler, tank), horizon=20.0, seed=1)
+    n = trace.series(tank.count)
+    assert n[-1] == 2 and max(n) == 2 and n.count(2) > 5  # fills to two and stops there
+    assert all(s[stop.enabled] == (s[tank.count] < 2) for s in trace.states)
 
 
 def test_a_transition_and_a_place_are_modules():
@@ -61,19 +112,22 @@ def test_a_transition_and_a_place_are_modules():
 
 
 def test_a_transition_is_the_hand_written_module():
-    """A transition written out: an arbitrary value arms the clock, the clock runs down
-    against the time, and the events shift by the firing."""
+    """A transition written out: an arbitrary value scaled by the mean delay arms the
+    clock, the clock runs down against the time, and the events shift by the firing."""
     a = Arc("consumption")
     tr = Transition(rate=1.5, inputs=[a])
 
+    def armed():
+        return expr(Havoc, sort=Real([1, 1])) * (1 / 1.5)
+
     class Hand(Module):
         def init(self, t, en):
-            return expr(Havoc, sort=Real([1, 1])), Havoc
+            return armed(), Havoc
 
         def update(self, clk, ev, t, en):
             expired = clk <= 0
             fires = expired & en
-            return ite(expired, expr(Havoc, sort=Real([1, 1])), clk), ev ^ fires
+            return ite(expired, armed(), clk), ev ^ fires
 
         def delay(self, clk, ev, t, en):
             return -1 * d(t), Zero()
@@ -108,7 +162,8 @@ def test_a_place_controls_a_given_count():
     pl = Place(initial=2, inputs=[a], count=n)
     assert pl.count is n and set(pl.ctrl) == {n}
     net = compose(Transition(rate=1.0, outputs=[a]), pl)
-    assert n in set(net.intf)
+    trace = simulate(net, horizon=5.0, seed=1)
+    assert trace.series(n)[0] == 2 and trace.series(n)[-1] > 2
 
 
 def test_the_time_reference_defaults_to_TIME():
@@ -117,14 +172,16 @@ def test_the_time_reference_defaults_to_TIME():
     other = Var(Real([1, 1]))
     net2, *_ = birth_death(t=other)
     assert list(net2.extl) == [other]
+    assert simulate(net2, horizon=5.0, seed=1).times == simulate(net, horizon=5.0, seed=1).times
 
 
-def test_an_enabling_arc_reads_no_firing():
-    key, done = Arc("enabling"), Arc("production")
-    work = Transition(rate=2.0, inputs=[key], outputs=[done])
-    keys, finished = Place(initial=1, outputs=[key]), Place(inputs=[done])
-    assert set(keys.extl) == set()
-    assert set(work.extl) == {TIME, key.enabled} and set(finished.extl) == {done.fired}
+def test_enabled_follows_the_count_in_the_same_round():
+    net, queue, birth, death, bth, dth = birth_death()
+    trace = simulate(net, horizon=30.0, seed=4)
+    for s in trace.states:
+        assert s[dth.enabled] == (s[queue.count] != 0)
+    deaths = [i for i in range(1, len(trace)) if _fired(trace, i, dth)]
+    assert deaths and all(trace.before[i][dth.enabled] for i in deaths)
 
 
 def test_a_place_nets_several_arcs():
@@ -134,23 +191,76 @@ def test_a_place_nets_several_arcs():
     p = Place(inputs=ins, outputs=[out])
     net = compose(a, b, c, p)
     assert set(net.prvt) == {a.clock, b.clock, c.clock}
-    assert set(p.extl) == {ins[0].fired, ins[1].fired, out.fired}
-    assert set(net.intf) == {*p.extl, out.enabled, p.count}
+    trace = simulate(net, horizon=200.0, seed=5)
+    n = trace.series(p.count)
+    assert all(v >= 0 for v in n)
+    for i in range(1, len(trace)):
+        expected = n[i - 1] + _fired(trace, i, ins[0]) + _fired(trace, i, ins[1])
+        expected -= 1 if _fired(trace, i, out) and expected > 0 else 0
+        assert n[i] == expected
 
 
-def test_a_join_reads_every_input():
+def test_a_join_fires_only_when_every_input_is_enabled():
     part, machine, done = Arc("consumption"), Arc("consumption"), Arc("production")
     work = Transition(rate=1.0, inputs=[part, machine], outputs=[done])
     assert set(work.extl) == {TIME, part.enabled, machine.enabled}
-    assert set(work.ctrl) == {work.clock, part.fired, machine.fired, done.fired}
+    parts = Place(initial=3, outputs=[part])
+    machines = Place(initial=1, outputs=[machine])
+    finished = Place(inputs=[done])
+    trace = simulate(compose(work, parts, machines, finished), horizon=50.0, seed=2)
+    # the machine is consumed by the first firing, then every expiry is a lost attempt
+    assert trace.series(finished.count)[-1] == 1
+    assert trace.series(parts.count)[-1] == 2 and trace.series(machines.count)[-1] == 0
+    assert len(trace) > 3
+    assert all(s[work.clock] > 0 for s in trace.states)  # re-armed at every expiry
+
+
+def test_a_place_composes_with_any_module():
+    # a place awaiting a hand-written transition's event through an arc
+    class Tick(Module):
+        def init(self, t):
+            return 1.0, Havoc
+
+        def update(self, clk, ev, t):
+            fires = clk <= 0
+            return ite(fires, 1.0, clk), ev ^ fires
+
+        def delay(self, clk, ev, t):
+            return -1 * d(t), Zero()
+
+    arc = Arc("production")
+    clk = Var(Real([1, 1]))
+    tick = Tick(ctrl=(clk, arc.fired), extl=(TIME,))
+    p = Place(inputs=[arc])
+    trace = simulate(compose(tick, p), horizon=3.5)
+    assert trace.series(p.count) == [0, 1, 2, 3, 3]
 
 
 def test_an_enabling_arc_with_no_place_is_a_control():
+    # the arc's `enabled` is written by whoever drives it: here the steps, then a module
     go, done = Arc("enabling"), Arc("production")
     serve = Transition(rate=1.0, inputs=[go], outputs=[done])
     served = Place(inputs=[done])
-    net = compose(serve, served)
-    assert set(net.extl) == {TIME, go.enabled}
+    sim = Simulation(compose(serve, served))
+    assert sim.inputs == [go.enabled]
+    for k in range(8):
+        sim.step({go.enabled: k < 4})
+    counts = sim.trace.series(served.count)
+    assert counts[4] == 4 and counts[-1] == 4  # fires while allowed, then never again
+
+    class Controller(Module):  # allow a firing only while fewer than two were served
+        def init(self, n):
+            return True
+
+        def update(self, go, n):
+            return X(n) < 2  # awaiting the place: the decision follows the count of the round
+
+    go2, done2 = Arc("enabling"), Arc("production")
+    serve2 = Transition(rate=1.0, inputs=[go2], outputs=[done2])
+    served2 = Place(inputs=[done2])
+    control = Controller(ctrl=(go2.enabled,), extl=(served2.count,))
+    trace = simulate(compose(control, serve2, served2), horizon=20.0, seed=1)
+    assert trace.series(served2.count)[-1] == 2 and len(trace) > 5
 
 
 def test_scale_waits_for_the_cast():
@@ -187,9 +297,11 @@ def test_fused_places_rebuild_the_planned_net():
     assert B2.count is B_ab.count and B2.name == "B" and B2.initial == 1
     assert B2.inputs == B_ab.inputs and B2.outputs == B_bc.outputs
     rebuilt = compose(TAB, A2, B2, TBC, C2)
-    assert len(rebuilt.atoms) == len(planned.atoms)
-    for block in ("init", "update"):
-        assert _ops(getattr(B2.atoms[0], block)) == _ops(getattr(B.atoms[0], block))
+    one, two = simulate(planned, horizon=15.0, seed=1), simulate(rebuilt, horizon=15.0, seed=1)
+    assert one.times == two.times
+    for p, q in zip((A, B, C), (A2, B2, C2)):
+        assert one.series(p.count) == two.series(q.count)
+    assert two.series(B2.count)[-1] == 0 and two.series(C2.count)[-1] == 4
 
 
 def test_place_fusion_glues_two_closed_nets():
@@ -198,7 +310,10 @@ def test_place_fusion_glues_two_closed_nets():
     glued = place_fusion(netAB, netBC, pairs=[(B_ab, B_bc)])
     assert set(glued.prvt) == {TAB.clock, TBC.clock} and list(glued.extl) == [TIME]
     assert B_bc.count not in set(glued.ctrl) and B_ab.count in set(glued.ctrl)
-    assert len(glued.atoms) == len(planned.atoms)
+    one, two = simulate(planned, horizon=15.0, seed=1), simulate(glued, horizon=15.0, seed=1)
+    assert one.times == two.times
+    for p, q in zip((A, B, C), (A2, B_ab, C2)):
+        assert one.series(p.count) == two.series(q.count)
 
 
 def test_place_fusion_checks_its_pairs():

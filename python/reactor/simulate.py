@@ -1,24 +1,28 @@
-"""Simulate a hybrid SPN module: exact flows, a round per step, a scheduler.
+"""Simulate a hybrid module: exact flows, a round per step, a scheduler.
 
 A run is a sequence of steps. A step flows for a while, then takes a round: every atom's
-`next` block runs once on the same latched state, and an atom whose next has no value (an
-`ite` branch that is `None`) stutters. How long the step flows is decided in two parts:
+`update` block runs once on the same latched state. How long the step flows is decided
+in two parts:
 
-- the **oracle** asks each atom until when it may flow: the first instant at which its
-  `flow` has no value (`ite(cond, rate, None)` past `cond`: the invariant). Clocks are
-  affine in time, so that instant is
-  where a clock predicate flips, and the oracle finds it exactly. A step may last at most
-  until the earliest of them, `hi`: time cannot pass an invariant;
+- the **oracle** asks until when nothing happens: the first instant at which a round
+  would change some variable. Clocks, the real variables, are affine in time, so the
+  guards on them flip at instants the oracle finds exactly, and it probes the round at
+  each of them and in between. A step may last at most until the earliest round that
+  changes something, `hi`;
 - the **scheduler** picks how long the step lasts, in `(0, hi]`: `last()` flows to `hi`,
   `first(gap)` and `uniform(gap)` take shorter steps, whose rounds mostly stutter.
 
-The oracle never reads the guards: a transition that must fire at an instant says so with
-an invariant (`ite(clk >= 0, rate, None)` stops time exactly where `clk == 0` fires). A guard
-that holds strictly before `hi` and no longer at `hi` would be passed over by every
-scheduler, so it raises `GuardSkipped` instead. A flow whose rate cannot be reduced to a
-number between rounds raises `FlowNotSolvable` rather than being integrated approximately.
+A guard that holds just past an instant but not at it (`clk < 0` on a clock running
+down) has no first instant to take the round at, so it raises `GuardSkipped`: write it so
+that it holds where it starts (`clk <= 0`). A rate that cannot be reduced to a number
+between rounds raises `FlowNotSolvable` rather than being integrated approximately.
 
-    from zrth.simulate import simulate, first
+The values are Python scalars: a `float` for a real, an `int` for an integer, a `bool`
+for a boolean and for an event, which flips when it happens. An arbitrary real value,
+`Havoc`, is drawn from the unit exponential distribution: a clock armed with it, scaled
+by a mean delay, is an exponential clock; the other arbitrary values are zeros.
+
+    from reactor.simulate import simulate, first
     trace = simulate(module, t=t, horizon=100.0, seed=1)                # a round per expiry
     trace = simulate(module, t=t, horizon=100.0, scheduler=first(0.1))  # a round every 0.1
     trace.series(n)                                                     # one variable, round by round
@@ -28,8 +32,25 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from .zrth import SPN, Combinatorial, Differential, Sequential, X, d
-from .sort import Bool, Clock, Enum, Event, Nat, Real
+import torch
+
+from .reactor import Havoc, Skip, X, d
+from .real import Real
+from .int import Int
+from .bool import Bool
+from .event import Event
+from . import real as _rl
+from .real import broadcast as _rb
+from . import int as _ii
+from .int import broadcast as _ib
+from . import bool as _bl
+from .bool import broadcast as _bb
+from . import event as _ev
+from . import zero as _zz
+from .eval import eval_itype
+
+ROUNDS_PER_INSTANT = 1000
+"""How many rounds may happen at one instant before the run is declared stuck."""
 
 
 class FlowNotSolvable(Exception):
@@ -37,26 +58,15 @@ class FlowNotSolvable(Exception):
 
 
 class GuardSkipped(Exception):
-    """A `next` guard that holds before the flows stop and no longer where they do: no
-    scheduler can land on it. Say when the round must happen with an invariant."""
+    """An `update` guard that holds just past an instant and not at it: no scheduler can
+    land on it. Write the guard so that it holds where it starts."""
 
 
 class NoFlow(Exception):
-    """The run cannot go on: the flow has no value in the current state (an `ite` branch
-    that is `None` marks a state one cannot be in), or time cannot pass and the round
-    changes nothing. `trace` holds the run up to there."""
+    """The run cannot go on: time does not pass, the rounds at one instant change the
+    state over and over. `trace` holds the run up to there."""
 
     trace = None
-
-
-class _NoValue:
-    def __repr__(self):
-        return "NOVALUE"
-
-
-NOVALUE = _NoValue()
-"""The value of an `ite` branch that is `None` (the theory's `IfThen` off its guard): a
-`next` with it stutters, a `flow` with it forbids the passage of time."""
 
 
 class _TimeDependent:
@@ -102,84 +112,88 @@ class Trace:
 
 
 # ---------------------------------------------------------------------------
-# The numeric interpreter: one SPN op on Python scalars
+# The numeric interpreter: one op on Python scalars, the torch evaluator otherwise
 # ---------------------------------------------------------------------------
 
+_SCALAR_ITE = (_rl.Ite, _ii.Ite, _bl.Ite, _rb.Ite, _ib.Ite, _bb.Ite)
 
-def _eval(op, r, rng):
-    """`int` for a Nat, `bool` for a Bool/Event, `float` for a clock or a rate."""
+
+def _item(tensor):
+    """A Python scalar for a tensor of one entry, the tensor otherwise."""
+    return tensor.item() if tensor.numel() == 1 else tensor
+
+
+def _tensor(value, sort):
+    if isinstance(value, torch.Tensor):
+        return value
+    match sort:
+        case Real():
+            return torch.tensor([[float(value)]])
+        case Int():
+            return torch.tensor([[int(value)]], dtype=torch.int64)
+        case _:
+            return torch.tensor([[bool(value)]])
+
+
+def _eval(term, r, rng):
+    """`float` for a real, `int` for an integer, `bool` for a boolean or an event; `rng`
+    draws the arbitrary real values, and `None` forbids them."""
+    op = term.op
     match op:
-        case SPN.Ite():
-            if r[0] is NOVALUE:
-                return NOVALUE
-            return r[1] if r[0] else r[2]
-        case SPN.IfThen():
-            if r[0] is NOVALUE:
-                return NOVALUE
-            return r[1] if r[0] else NOVALUE
-    if any(v is NOVALUE for v in r):
-        return NOVALUE
-    match op:
-        # the generators the constructors fill a missing block with
-        case Sequential.SKIP():
+        case Skip():
             return r[0]
-        case Differential.ZERO():
-            return 0
-        case Combinatorial.HAVOC():
-            raise NotImplementedError("HAVOC has no simulation semantics")
-        case SPN.Nat(v):
-            return v
-        case SPN.Bool(b):
-            return b
-        case SPN.Clock(x):
-            return x
-        case SPN.And():
-            return r[0] and r[1]
-        case SPN.Or():
-            return r[0] or r[1]
-        case SPN.Not():
-            return not r[0]
-        case SPN.IsZero():
-            return r[0] == 0
-        case SPN.ClkIsZero():
-            return r[0] == 0.0
-        case SPN.ClkGe(b):
-            return r[0] >= b
-        case SPN.NatGe():
-            return r[0] >= r[1]
-        case SPN.Inc():
-            return r[0] + 1
-        case SPN.Dec():
-            return r[0] - 1  # speculative: an `Ite` may discard it; the latch checks the sign
-        case SPN.Id():
-            return r[0]
-        case SPN.Exp(rate):
+        case Havoc([Real(shape)]) if shape == [1, 1]:
             if rng is None:
                 raise FlowNotSolvable("a fresh sample inside a flow")
-            return rng.expovariate(rate)
-        case SPN.ClkRate(k):
-            return k
-        case SPN.ClkZero():
+            return rng.expovariate(1.0)
+        case _zz.Zero() | _rl.Zero():
             return 0.0
-        case SPN.ClkMul(k):
-            return k * r[0]
-        case SPN.ClkScale():
+        case _rl.Num(t):
+            return float(_item(t)) if t.numel() == 1 else t
+        case _ii.Num(t) | _bl.Truth(t):
+            return _item(t)
+    if any(isinstance(v, torch.Tensor) for v in r):
+        return _fallback(term, r)
+    match op:
+        case _rl.Scale(t) | _ii.Scale(t) if t.numel() == 1:
+            return _item(t) * r[0]
+        case _ if isinstance(op, _SCALAR_ITE):
+            return r[1] if r[0] else r[2]
+        case _rl.Add() | _ii.Add():
+            return r[0] + r[1]
+        case _rl.Sub() | _ii.Sub():
+            return r[0] - r[1]
+        case _rl.Mul() | _ii.Mul():
             return r[0] * r[1]
-        case SPN.ClkScaleReal():
-            if r[1] < 0:
-                raise FlowNotSolvable(f"a rate is scaled by a non-negative factor, got {r[1]}")
-            return r[0] * r[1]
-        case SPN.Real(x):
-            return x
-        case SPN.Enum(i):
-            return i
-        case SPN.EnumIs(i):
-            return r[0] == i
-        case SPN.Zero():
-            return 0
-        case SPN.Nondet(_):
-            raise NotImplementedError("Nondet has no simulation semantics")
-    raise FlowNotSolvable(f"cannot evaluate {op}")
+        case _rl.Neg() | _ii.Neg():
+            return -r[0]
+        case _rl.Eq() | _ii.Eq() | _bl.Eq():
+            return r[0] == r[1]
+        case _rl.Ne() | _ii.Ne() | _bl.Ne():
+            return r[0] != r[1]
+        case _rl.Lt() | _ii.Lt():
+            return r[0] < r[1]
+        case _rl.Le() | _ii.Le():
+            return r[0] <= r[1]
+        case _rl.Gt() | _ii.Gt():
+            return r[0] > r[1]
+        case _rl.Ge() | _ii.Ge():
+            return r[0] >= r[1]
+        case _bl.And():
+            return r[0] and r[1]
+        case _bl.Or():
+            return r[0] or r[1]
+        case _bl.Not():
+            return not r[0]
+        case _bl.Xor() | _ev.Xor():
+            return r[0] != r[1]
+    return _fallback(term, r)
+
+
+def _fallback(term, r):
+    read = [_tensor(v, s) for v, s in zip(r, term.sorts)]
+    [out] = eval_itype(term.op, read, term.cod)
+    return _item(out)
 
 
 # ---------------------------------------------------------------------------
@@ -193,13 +207,18 @@ def _same(a, b) -> bool:
     return a is b or (type(a) is type(b) and a == b)
 
 
-def _clock(v, op) -> _Aff:
+def _aff(v):
+    """`v` as an affine value: a number is a constant one; `None` for anything else."""
     if isinstance(v, _Aff):
         return v
-    raise FlowNotSolvable(
-        f"{op} compares a clock value the oracle cannot track: one chosen by a "
-        "time-dependent condition, or freshly sampled"
-    )
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return _Aff(float(v), 0.0)
+    return None
+
+
+def _number(v):
+    """A constant affine value as a number, anything else as is."""
+    return v.c if isinstance(v, _Aff) and v.k == 0.0 else v
 
 
 def _breakpoint(breakpoints, delta, pins):
@@ -208,62 +227,73 @@ def _breakpoint(breakpoints, delta, pins):
     breakpoints.setdefault(abs(delta), []).extend(pins)
 
 
-def _affine(op, r, in_flow, breakpoints):
+def _compare(a, b, breakpoints):
+    """Where `a - b` crosses zero, recorded as a breakpoint; `None` when it never does,
+    the comparison then being constant in time."""
+    k, c = a.k - b.k, a.c - b.c
+    if k == 0.0:
+        return None
+    pins = []
+    if a.var is not None and b.k == 0.0:
+        pins.append((a.var, b.c))
+    if b.var is not None and a.k == 0.0:
+        pins.append((b.var, a.c))
+    _breakpoint(breakpoints, -c / k, pins)
+    return TDEP
+
+
+def _affine(term, r, in_flow, breakpoints):
     """Like `_eval`, over `_Aff` clock values and `TDEP` truth values. Records into
     `breakpoints` (delta -> what to pin exactly at that instant) where every clock
     predicate flips. A rate that switches on such a predicate cannot be solved: it raises."""
+    op = term.op
     match op:
-        case SPN.Ite():
+        case _ if isinstance(op, _SCALAR_ITE):
             g = r[0]
-            if g is NOVALUE:
-                return NOVALUE
             if g is TDEP:
                 if in_flow:
                     raise FlowNotSolvable(
                         "a rate switches on a clock condition inside a flow; "
-                        "past a condition on a clock the flow must be None"
+                        "the flow of a clock cannot depend on where it is"
                     )
                 return r[1] if _same(r[1], r[2]) else TDEP
             return r[1] if g else r[2]
-        case SPN.IfThen():
-            g = r[0]
-            if g is NOVALUE:
-                return NOVALUE
-            if g is TDEP:
-                return r[1]
-            return r[1] if g else NOVALUE
-    if any(v is NOVALUE for v in r):
-        return NOVALUE
-    match op:
-        case SPN.Clock(x):
-            return _Aff(x, 0.0)
-        case SPN.Exp(_):
+        case Havoc([Real(shape)]) if shape == [1, 1]:
             return TDEP
-        case SPN.ClkIsZero():
-            a = _clock(r[0], op)
-            if a.k == 0.0:
-                return a.c == 0.0
-            _breakpoint(breakpoints, -a.c / a.k, [(a.var, 0.0)] if a.var is not None else [])
-            return TDEP
-        case SPN.ClkGe(b):
-            a = _clock(r[0], op)
-            if a.k == 0.0:
-                return a.c >= b
-            _breakpoint(breakpoints, (b - a.c) / a.k, [(a.var, b)] if a.var is not None else [])
-            return TDEP
-        case SPN.IsZero():
-            return TDEP if r[0] is TDEP else r[0] == 0
-        case SPN.NatGe():
-            return TDEP if TDEP in r else r[0] >= r[1]
-        case SPN.And():
+        case _rl.Eq() | _rl.Ne() | _rl.Lt() | _rl.Le() | _rl.Gt() | _rl.Ge():
+            a, b = _aff(r[0]), _aff(r[1])
+            if a is not None and b is not None and (a.k or b.k):
+                return _compare(a, b, breakpoints) or _eval(term, [a.c, b.c], None)
+        case _rl.Add() | _rl.Sub():
+            a, b = _aff(r[0]), _aff(r[1])
+            if a is not None and b is not None and (a.k or b.k):
+                s = 1.0 if isinstance(op, _rl.Add) else -1.0
+                return _Aff(a.c + s * b.c, a.k + s * b.k)
+        case _rl.Neg():
+            a = _aff(r[0])
+            if a is not None and a.k:
+                return _Aff(-a.c, -a.k)
+        case _rl.Scale(t) if t.numel() == 1:
+            a = _aff(r[0])
+            if a is not None and a.k:
+                return _Aff(_item(t) * a.c, _item(t) * a.k)
+        case _rl.Mul():
+            a, b = _aff(r[0]), _aff(r[1])
+            if a is not None and b is not None and (a.k or b.k):
+                if a.k and b.k:
+                    return TDEP
+                (x, y) = (a, b) if b.k == 0.0 else (b, a)
+                return _Aff(y.c * x.c, y.c * x.k)
+        case _bl.And():
             if r[0] is False or r[1] is False:
                 return False
-        case SPN.Or():
+        case _bl.Or():
             if r[0] is True or r[1] is True:
                 return True
-    if any(v is TDEP for v in r):
+    r = [_number(v) for v in r]
+    if any(v is TDEP or isinstance(v, _Aff) for v in r):
         return TDEP
-    return _eval(op, r, None)
+    return _eval(term, r, None)
 
 
 # ---------------------------------------------------------------------------
@@ -272,9 +302,18 @@ def _affine(op, r, in_flow, breakpoints):
 
 
 @dataclass(frozen=True)
+class _Term:
+    write: object
+    read: tuple
+    op: object
+    sorts: tuple
+    cod: object
+
+
+@dataclass(frozen=True)
 class _Atom:
-    """An atom's blocks as tuples `(wire written, wires read, op)`, read from the
-    extension once, and its controlled variables with their next and tangent wires."""
+    """An atom's blocks, read from the extension once, and its controlled variables with
+    their next and tangent wires."""
 
     init: tuple
     update: tuple
@@ -284,7 +323,16 @@ class _Atom:
 
 def _compile(module) -> list:
     def terms(block):
-        return tuple((term.write[0], tuple(term.read), term.itype) for term in block)
+        return tuple(
+            _Term(
+                term.write[0],
+                tuple(term.read),
+                term.itype,
+                tuple(w.dtype for w in term.read),
+                term.write[0].dtype,
+            )
+            for term in block
+        )
 
     return [
         _Atom(
@@ -298,26 +346,20 @@ def _compile(module) -> list:
 
 
 def _walk(terms, state, fn):
-    for w, reads, op in terms:
-        state[w] = fn(op, [state[r] for r in reads])
+    for term in terms:
+        state[term.write] = fn(term, [state[r] for r in term.read])
 
 
 def _round(atoms, state, fn):
-    """Every atom's `next` once, in await order; an atom whose next has no value
-    stutters, and the atoms awaiting it read the latched value."""
+    """Every atom's `update` once, in await order."""
     for atom in atoms:
         _walk(atom.update, state, fn)
-        for v, nxt, _ in atom.ctrl:
-            if state[nxt] is NOVALUE:
-                state[nxt] = state[v]
 
 
 def _latch(state, ctrl) -> bool:
     changed = False
     for v in ctrl:
         nxt = state[X(v)]
-        if isinstance(v.dtype, Nat) and nxt < 0:
-            raise ValueError(f"a place went negative: Dec on an empty place ({v})")
         if v not in state or nxt != state[v]:
             changed = True
         state[v] = nxt
@@ -338,10 +380,6 @@ def _advanced(state, clocks, rates, t, delta, pins):
     return s
 
 
-def _snapshot(state, variables):
-    return {v: state[v] for v in variables}
-
-
 # ---------------------------------------------------------------------------
 # The oracle
 # ---------------------------------------------------------------------------
@@ -350,12 +388,10 @@ def _snapshot(state, variables):
 def _rates(atoms, state, clocks) -> dict:
     s = dict(state)
     for atom in atoms:
-        _walk(atom.delay, s, lambda op, r: _eval(op, r, None))
+        _walk(atom.delay, s, lambda term, r: _eval(term, r, None))
     rates = {}
     for v in clocks:
         k = s[d(v)]
-        if k is NOVALUE:
-            raise NoFlow(f"the flow of {v} has no value in this state: it cannot be here")
         if isinstance(k, bool) or not isinstance(k, (int, float)):
             raise FlowNotSolvable(f"the rate of {v} is not a number: {k!r}")
         rates[v] = float(k)
@@ -371,38 +407,26 @@ def _breakpoints(atoms, state, clocks, rates, t) -> dict:
         s[X(t)] = s[t]
     breakpoints = {}
     for atom in atoms:
-        _walk(atom.delay, s, lambda op, r: _affine(op, r, True, breakpoints))
+        _walk(atom.delay, s, lambda term, r: _affine(term, r, True, breakpoints))
     for atom in atoms:
-        _walk(atom.update, s, lambda op, r: _affine(op, r, False, breakpoints))
-        for v, nxt, _ in atom.ctrl:
-            if s[nxt] is NOVALUE:
-                s[nxt] = s[v]
+        _walk(atom.update, s, lambda term, r: _affine(term, r, False, breakpoints))
     return breakpoints
 
 
-@dataclass(frozen=True)
-class _Probe:
-    delta: float
-    at_breakpoint: bool
-    flowing: tuple  # per atom: does its flow still have a value here?
-    changing: tuple  # per atom: would a round here change its state?
-
-
-def _probe(atoms, state, clocks, rates, t, delta, pins, at_breakpoint) -> _Probe:
+def _changing(atoms, state, clocks, rates, t, delta, pins) -> list:
+    """The atoms whose round at `delta` would change their state."""
     s = _advanced(state, clocks, rates, t, delta, pins)
-    for atom in atoms:
-        _walk(atom.delay, s, lambda op, r: _eval(op, r, None))
-    flowing = tuple(all(s[tan] is not NOVALUE for _, _, tan in atom.ctrl) for atom in atoms)
     scratch = random.Random(0)
-    _round(atoms, s, lambda op, r: _eval(op, r, scratch))
-    changing = tuple(any(s[nxt] != s[v] for v, nxt, _ in atom.ctrl) for atom in atoms)
-    return _Probe(delta, at_breakpoint, flowing, changing)
+    _round(atoms, s, lambda term, r: _eval(term, r, scratch))
+    return [i for i, atom in enumerate(atoms) if any(s[nxt] != s[v] for v, nxt, _ in atom.ctrl)]
 
 
-def _probes(atoms, state, clocks, rates, t, pins) -> list:
-    """At 0, at every breakpoint, and in between, until a flow stops: the predicates are
-    constant on each open interval, so one point per interval tells everything about it,
-    and nothing past the first stop matters."""
+def _oracle(atoms, state, clocks, t):
+    """`(hi, rates, pins)`: how long nothing happens, the rates the clocks run at until
+    then, and what a breakpoint pins exactly. The predicates are constant on each open
+    interval between breakpoints, so one probe per interval tells everything about it."""
+    rates = _rates(atoms, state, clocks)
+    pins = _breakpoints(atoms, state, clocks, rates, t)
     deltas = [0.0]
     for b in sorted(pins):
         if b > deltas[-1]:
@@ -412,39 +436,17 @@ def _probes(atoms, state, clocks, rates, t, pins) -> list:
         points.append(((prev + b) / 2, False))
         points.append((b, True))
     points.append((deltas[-1] + 1.0, False))
-    probes = []
-    for dl, bp in points:
-        probes.append(_probe(atoms, state, clocks, rates, t, dl, pins, bp))
-        if not all(probes[-1].flowing):
-            break
-    return probes
-
-
-def _stops_at(probes, i) -> float:
-    """The last instant atom `i` may still flow: the breakpoint before the first probe
-    where its flow has no value."""
-    for j, p in enumerate(probes):
-        if not p.flowing[i]:
-            return p.delta if p.at_breakpoint else probes[j - 1].delta
-    return math.inf
-
-
-def _oracle(atoms, state, clocks, t):
-    """`(hi, rates, pins)`: how long the flows may go on, the rates the clocks run at
-    until then, and what a breakpoint pins exactly."""
-    rates = _rates(atoms, state, clocks)
-    pins = _breakpoints(atoms, state, clocks, rates, t)
-    probes = _probes(atoms, state, clocks, rates, t, pins)
-    atoms = range(len(atoms))
-    hi = min((_stops_at(probes, i) for i in atoms), default=math.inf)
-    at_hi = probes[-1] if hi == math.inf else next(p for p in probes if p.delta == hi)
-    for i in atoms:
-        if not at_hi.changing[i] and any(p.changing[i] for p in probes if p.delta < hi):
-            raise GuardSkipped(
-                f"atom {i} would fire before the flows stop (at {hi}) but not there: "
-                "no scheduler lands on that instant; give it an invariant"
-            )
-    return hi, rates, pins
+    for (delta, at_breakpoint), (prev, _) in zip(points, [(None, None)] + points):
+        changing = _changing(atoms, state, clocks, rates, t, delta, pins)
+        if not changing:
+            continue
+        if at_breakpoint:
+            return delta, rates, pins
+        raise GuardSkipped(
+            f"atom {changing[0]} changes just past {prev} but not at it: no instant to take "
+            "the round at; write the guard so that it holds where it starts"
+        )
+    return math.inf, rates, pins
 
 
 # ---------------------------------------------------------------------------
@@ -453,70 +455,71 @@ def _oracle(atoms, state, clocks, t):
 
 
 def last():
-    """Flow as long as the invariants allow: a round exactly where they stop."""
+    """Flow as long as nothing happens: a round exactly where something does."""
     return lambda hi, rng: hi
 
 
 def first(gap):
-    """A round every `gap`, and where the invariants stop."""
+    """A round every `gap`, and where something happens."""
     if not gap > 0:
         raise ValueError("the gap must be positive")
     return lambda hi, rng: min(gap, hi)
 
 
 def uniform(gap):
-    """A round at a uniformly random instant at least `gap` away, and where the invariants
-    stop."""
+    """A round at a uniformly random instant at least `gap` away, and where something
+    happens."""
     if not gap > 0:
         raise ValueError("the gap must be positive")
     return lambda hi, rng: hi if gap >= hi else rng.uniform(gap, hi)
 
 
 def _driven(sort) -> bool:
-    return sort in (Bool([1, 1]), Event(), Nat(), Real([1, 1])) or isinstance(sort, Enum)
+    return sort in (Bool([1, 1]), Int([1, 1]), Real([1, 1])) or isinstance(sort, Event)
 
 
 class Simulation:
     """A run of `module`, one step at a time.
 
     `t` is the module's time reference, an external that reads the current time and runs
-    at rate 1; left out, it is the module's one Clock external. Any other external must be a
-    Bool, an Event, a Nat, a Real or an Enum: a *driven input*, whose value every `step`
-    receives and holds
-    from then through the round the step ends with. `seed` feeds the exponential clocks and
-    the `uniform` scheduler. `scheduler` is `last()` (the default), `first(gap)`,
-    `uniform(gap)`, or a function `(hi, rng) -> delta` choosing how long the step flows,
-    `0 < delta <= hi`, where `hi` is how long the invariants allow (already clipped).
-    `policy(time, state) -> {var: value}` supplies the driven inputs of every step that
-    is not given them, from the state the step starts in.
+    at rate 1; left out, it is the module's one external real. Any other external must be
+    a scalar Bool, Int or Real, or an Event: a *driven input*, whose value every `step`
+    receives and holds from then through the round the step ends with. `seed` feeds the
+    arbitrary values and the `uniform` scheduler. `scheduler` is `last()` (the default),
+    `first(gap)`, `uniform(gap)`, or a function `(hi, rng) -> delta` choosing how long the
+    step flows, `0 < delta <= hi`, where `hi` is how long nothing happens (already
+    clipped). `policy(time, state) -> {var: value}` supplies the driven inputs of every
+    step that is not given them, from the state the step starts in.
 
         sim = Simulation(net, seed=1)
         while sim.now < 100.0:
             time, seen, after = sim.step({go.enabled: after[queue.count] > 2}, until=100.0)
         sim.trace                                   # or, with a policy, sim.run(100.0).trace
 
-    A step raises `NoFlow` when the run cannot go on, with the trace so far attached: the
-    flow has no value in the current state, or time cannot pass and the round changes
-    nothing. When no clock runs and nothing stops time the run is quiescent: a step flows
-    straight to `until`, and `until` is then required.
+    A step raises `NoFlow` when the run cannot go on, with the trace so far attached: more
+    than `ROUNDS_PER_INSTANT` rounds change the state at the same instant. When no clock
+    runs and nothing will ever happen the run is quiescent: a step flows straight to
+    `until`, and `until` is then required.
     """
 
     def __init__(self, module, *, t=None, seed=0, scheduler=None, policy=None, inputs=None):
         extl = list(module.extl)
         if t is None:
-            clocks = [v for v in extl if v.dtype == Clock()]
-            if len(clocks) == 1:
-                [t] = clocks
-        if t is not None and t.dtype != Clock():
-            raise TypeError(f"the time reference must be a Clock, got {t.dtype}")
+            reals = [v for v in extl if v.dtype == Real([1, 1])]
+            if len(reals) == 1:
+                [t] = reals
+            elif reals:
+                raise TypeError(f"several external reals, {reals}: say which is the time reference")
+        if t is not None and t.dtype != Real([1, 1]):
+            raise TypeError(f"the time reference must be a Real([1, 1]), got {t.dtype}")
         if t is not None and t not in extl:
             raise TypeError("the time reference is not an external of the module")
         self.inputs = [v for v in extl if v != t]
         for v in self.inputs:
             if not _driven(v.dtype):
                 raise TypeError(
-                    f"an external other than the time reference is a driven input, a Bool, an "
-                    f"Event, a Nat, a Real or an Enum, got {v.dtype} ({v})"
+                    f"an external other than the time reference is a driven input, a scalar "
+                    f"Bool, Int or Real, or an Event, got {v.dtype} ({v})"
                 )
         self.module, self.t = module, t
         self.pick = last() if scheduler is None else scheduler
@@ -524,8 +527,9 @@ class Simulation:
         self.rng = random.Random(seed)
         self.ctrl = list(module.ctrl)
         self.atoms = _compile(module)
-        self.clocks = [v for v in self.ctrl if isinstance(v.dtype, Clock)]
+        self.clocks = [v for v in self.ctrl if v.dtype == Real([1, 1])]
         self.quiescent = False
+        self._instant = 0
 
         state = {}
         if t is not None:
@@ -534,7 +538,7 @@ class Simulation:
         self._drive(state, inputs or {}, "init")
         for atom in self.atoms:
             try:
-                _walk(atom.init, state, lambda op, r: _eval(op, r, self.rng))
+                _walk(atom.init, state, lambda term, r: _eval(term, r, self.rng))
             except KeyError as e:
                 raise TypeError(
                     f"init reads the driven input {e.args[0]}: pass its value as `inputs`"
@@ -567,11 +571,7 @@ class Simulation:
             if inputs is None and self.policy is not None:
                 inputs = self.policy(self.now, self._snapshot())
             self._drive(self.state, inputs or {}, f"step at {self.now}")
-        try:
-            hi, rates, pins = _oracle(self.atoms, self.state, self.clocks, self.t)
-        except NoFlow as e:
-            e.trace = self.trace
-            raise
+        hi, rates, pins = _oracle(self.atoms, self.state, self.clocks, self.t)
         left = until - self.now
         if hi == math.inf and all(k == 0.0 for k in rates.values()):
             if left == math.inf:
@@ -590,10 +590,11 @@ class Simulation:
         if self.quiescent:
             after = seen
         else:
-            _round(self.atoms, self.state, lambda op, r: _eval(op, r, self.rng))
+            _round(self.atoms, self.state, lambda term, r: _eval(term, r, self.rng))
             changed = _latch(self.state, self.ctrl)
-            if hi == 0.0 and not changed:
-                e = NoFlow(f"stuck at {self.now}: time cannot pass and the round changes nothing")
+            self._instant = self._instant + 1 if delta == 0.0 and changed else 0
+            if self._instant > ROUNDS_PER_INSTANT:
+                e = NoFlow(f"stuck at {self.now}: the rounds there change the state over and over")
                 e.trace = self.trace
                 raise e
             after = self._snapshot()
