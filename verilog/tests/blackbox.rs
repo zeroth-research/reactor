@@ -96,6 +96,9 @@ fn accepted_blackboxes() {
     // an unused pin, a blackbox without connected outputs
     let src = top("  pad x (.pin(), .d(clk), .q());\n  assign y = a;");
     accepted(&src);
+    // an unconnected input of a blackbox, which nothing reads
+    let src = top("  logic [7:0] w;\n  gen g (.i(), .o(), .w(w));\n  assign y = w[3:0];");
+    accepted(&src);
 }
 
 #[test]
@@ -213,12 +216,6 @@ fn rejected_blackboxes() {
         4,
         "w = 8",
         "`w` already driven",
-    );
-    rejects(
-        &top("  logic [7:0] w;\n  gen g (.i(), .o(), .w(w));\n  assign y = w[3:0];"),
-        3,
-        "g (",
-        "input `i` of `g` is not connected",
     );
     rejects(
         &top("  logic q;\n  pad #(.WIDTH(4)) x (.pin(p), .d(clk), .q(q));\n  assign y = a;"),

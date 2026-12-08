@@ -275,6 +275,9 @@ pub struct Module {
     /// design: every output may take any value in every time step, as an
     /// input of the top module does, and nothing reads its inputs.
     pub blackbox: bool,
+    /// What reading the module noticed: constructs translated as some
+    /// tools read them, outside IEEE 1800 or where tools differ.
+    pub warnings: Vec<Warning>,
 }
 
 impl Module {
@@ -484,10 +487,14 @@ pub struct Override {
 }
 
 /// `.port(actual)`, `.port` (short for `.port(port)`) or `.port()`
-/// (unconnected).
+/// (unconnected); or `actual` at a position (empty: unconnected).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Conn {
+    /// The port; for a positional connection empty until
+    /// [`elab`](crate::elab) fills it in from `position`.
     pub port: Name,
+    /// The position of a connection by position (`m u (a, b);`), from 0.
+    pub position: Option<usize>,
     pub actual: Option<Expr>,
     pub span: Span,
     /// The port of the instantiated module; filled in by
@@ -1278,6 +1285,15 @@ impl fmt::Display for BinOp {
             AShr => ">>>",
             Pow => "**",
         })
+    }
+}
+
+impl Expr {
+    /// Whether the expression reads no signal: a constant.
+    pub fn is_constant(&self) -> bool {
+        let mut reads = Vec::new();
+        self.reads(&mut reads);
+        reads.is_empty()
     }
 }
 

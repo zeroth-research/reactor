@@ -281,7 +281,7 @@ fn warnings_and_errors() {
     assert!(!stdout.is_empty());
     assert_eq!(
         stderr,
-        "examples/arith.sv: warning: input `clk` is never read and is left out\n"
+        "examples/arith.sv:6:29: warning: input `clk` is never read and is left out\n"
     );
     let (code, _, stderr) = v2rm(&["examples/oorread.sv"]);
     assert_eq!(code, 0);

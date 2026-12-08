@@ -9,8 +9,17 @@ share signals. Recursive instantiation is rejected.
 
 Elaboration also fills in the [`Formal`] of every connection, so that the
 instantiating module can be checked on its own: a connection must name a
-port, at most once, and every input must be
-connected. Outputs may be left unconnected (`.y()` or not mentioned).
+port, at most once. A connection by position (`m u (a, b);`) connects the
+ports in the order of the module's header. Outputs may be left
+unconnected (`.y()`, empty, or not mentioned). An input left unconnected
+reads 0 in every time step: in the standard it floats (z, read as x), and
+synthesis tools tie it to a constant, Quartus and Verilator to 0, so the
+translation follows them and warns ([`Module::warnings`]). A clock port
+left unconnected is then a clock without edges: the registers it clocks
+keep their power-on values (see [`typing::domains`]).
+
+[`Module::warnings`]: crate::ast::Module::warnings
+[`typing::domains`]: crate::typing::domains
 
 A blackbox (a module marked `(* blackbox *)`, see
 [`Module::blackbox`](crate::ast::Module::blackbox)) is elaborated like any
@@ -34,9 +43,11 @@ have no paths: the signals connected to its outputs are free values.
 */
 
 use crate::ast::{
-    Dir, Error, ErrorKind, ExprKind, Formal, Instance, Item, Message, Module, Name, Override, Span,
+    Conn, Dir, Error, ErrorKind, Expr, ExprKind, Formal, Instance, Item, Message, Module, Name,
+    Override, Span, Warning,
 };
 use crate::frontend::{self, Design};
+use crate::value::BitVec;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, Error>;
@@ -199,22 +210,66 @@ fn connect_pins(
     Ok(())
 }
 
+/// Names the ports of the connections by position of `i`, an instance of
+/// `child` (see [`header_ports`]).
+fn positional(i: &mut Instance, child: &Inst) -> Result<()> {
+    if !i.conns.iter().any(|c| c.position.is_some()) {
+        return Ok(());
+    }
+    let m = &child.module;
+    if let Some(p) = m.pins.first() {
+        return Err(Error::unsupported(
+            i.span,
+            format!(
+                "`{}` has an `inout` port `{}`: connect its ports by name",
+                i.module, p.name
+            ),
+        ));
+    }
+    let ports = &m.ports;
+    for c in &mut i.conns {
+        let Some(k) = c.position else { continue };
+        let Some(p) = ports.get(k) else {
+            return Err(Error::new(
+                c.span,
+                format!(
+                    "`{}` has {} ports, this is connection {}",
+                    i.module,
+                    ports.len(),
+                    k + 1
+                ),
+            ));
+        };
+        c.port = p.decl.name.clone();
+    }
+    Ok(())
+}
+
 /// Connects the instance `i` of `child`, in a module with the signals
-/// `widths` and the pins `pins` (`inout` ports) named `module_name`: fills
-/// in the formal of each connection and moves the connections of pins to
-/// [`Instance::pins`].
+/// `widths` and the pins `pins` (`inout` ports) named `module_name`: fills in the formal of each connection, moves the
+/// connections of pins to [`Instance::pins`], and connects every input left
+/// unconnected to 0, with a warning in `warnings`.
 fn connect(
     i: &mut Instance,
     child: &Inst,
     widths: &BTreeMap<Name, usize>,
     pins: &BTreeMap<Name, usize>,
     module_name: &str,
+    warnings: &mut Vec<Warning>,
 ) -> Result<()> {
     let err = |span: Span, msg: String| Err(Error::new(span, msg));
+    positional(i, child)?;
     let ports = &child.module.ports;
     let clocks = child.module.clocks();
     let mut seen = BTreeSet::new();
     connect_pins(i, child, pins, module_name, &mut seen)?;
+    let formal = |p: &crate::ast::Port, shared: bool| Formal {
+        dir: p.dir,
+        ty: p.decl.ty,
+        clock: clocks.contains(&p.decl.name),
+        shared,
+        blackbox: child.module.blackbox,
+    };
     for c in &mut i.conns {
         let width = |x: &Name| widths.get(x).copied();
         let Some(p) = ports.iter().find(|p| p.decl.name == c.port) else {
@@ -227,25 +282,45 @@ fn connect(
             Some(ExprKind::Var(x)) => width(x) == Some(p.decl.ty.width),
             _ => false,
         };
-        c.formal = Some(Formal {
-            dir: p.dir,
-            ty: p.decl.ty,
-            clock: clocks.contains(&p.decl.name),
-            shared,
-            blackbox: child.module.blackbox,
-        });
+        c.formal = Some(formal(p, shared));
     }
     for p in ports.iter().filter(|p| p.dir == Dir::Input) {
         let connected = i
             .conns
             .iter()
             .any(|c| c.port == p.decl.name && c.actual.is_some());
-        if !connected {
-            return err(
-                i.span,
-                format!("input `{}` of `{}` is not connected", p.decl.name, i.name),
-            );
+        if connected || child.module.blackbox {
+            continue;
         }
+        let zero = Expr {
+            kind: ExprKind::Lit {
+                ty: p.decl.ty,
+                value: BitVec::zero(p.decl.ty.width),
+            },
+            span: i.span,
+        };
+        let clock = if clocks.contains(&p.decl.name) {
+            ", so it has no edges and the registers it clocks keep their power-on values"
+        } else {
+            ""
+        };
+        warnings.push(Warning::new(
+            i.span,
+            format!(
+                "input `{}` of `{}` is not connected: it reads 0 here{clock} (in the \
+                 standard it floats, which synthesis tools resolve: Quartus and Verilator tie \
+                 it to 0)",
+                p.decl.name, i.name
+            ),
+        ));
+        i.conns.retain(|c| c.port != p.decl.name);
+        i.conns.push(Conn {
+            port: p.decl.name.clone(),
+            position: None,
+            actual: Some(zero),
+            span: i.span,
+            formal: Some(formal(p, false)),
+        });
     }
     Ok(())
 }
@@ -269,6 +344,7 @@ fn inst(
         .map(|d| (d.name.clone(), d.ty.width))
         .collect();
     let module_name = module.name.clone();
+    let mut warnings = Vec::new();
     let mut children = Vec::new();
     for item in &mut module.items {
         let Item::Instance(i) = item else {
@@ -291,9 +367,11 @@ fn inst(
             return Err(context(Error::unsupported(i.span, msg), prefix));
         }
         let child = inst(d, &i.module, &i.params, &prefix.child(&i.name), stack)?;
-        connect(i, &child, &widths, &pins, &module_name).map_err(|e| context(e, prefix))?;
+        connect(i, &child, &widths, &pins, &module_name, &mut warnings)
+            .map_err(|e| context(e, prefix))?;
         children.push((i.name.clone(), child));
     }
+    module.warnings.extend(warnings);
     // with the ports known, the signals connected to instances too
     frontend::constants(&mut module);
     stack.pop();
@@ -380,6 +458,18 @@ impl Inst {
                     }
                 }
             }
+        }
+        out
+    }
+
+    /// The warnings of every module of the hierarchy ([`Module::warnings`]),
+    /// with the instance path, in order (a module's before its instances').
+    ///
+    /// [`Module::warnings`]: crate::ast::Module::warnings
+    pub fn warnings(&self) -> Vec<Warning> {
+        let mut out = Vec::new();
+        for (path, i) in self.iter() {
+            out.extend(i.module.warnings.iter().map(|w| context(w.clone(), &path)));
         }
         out
     }

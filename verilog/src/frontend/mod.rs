@@ -81,6 +81,15 @@ blackbox is never the top module. `inout` ports (*pins*) are accepted on
 any module and kept apart from the other ports ([`ast::Module::pins`]);
 elaboration and typing restrict their use.
 
+## Vendor dialect
+
+Designs written for Quartus or Verilator use constructs that IEEE 1800
+forbids or leaves to the tool. They are read with the meaning those tools
+give them, each with a warning where it leaves the standard:
+
+- Connections by position, and inputs left unconnected, which read 0
+  (an unconnected clock has no edges; see [`elab`](crate::elab)).
+
 A design may consist of several files ([`parse_design_files`]): they are
 read as one text in the order given, so a macro defined in one file is
 defined in the following ones (as Yosys and iverilog do). Positions count

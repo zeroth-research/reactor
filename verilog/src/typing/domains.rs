@@ -96,6 +96,10 @@ pub fn domains(inst: &Inst) -> Result<BTreeSet<Name>> {
     for (k, item) in h.blocks() {
         if let Item::AlwaysFf { clock, .. } = item {
             let r = &roots[&h.canon(k, clock)];
+            // the registers of a constant clock never change: no domain
+            if h.is_constant_root(r) {
+                continue;
+            }
             for q in item.targets() {
                 dom.insert(h.canon(k, q), BTreeSet::from([r.clone()]));
             }
@@ -105,7 +109,10 @@ pub fn domains(inst: &Inst) -> Result<BTreeSet<Name>> {
     crossings(&h, &roots, &dom)?;
     reset_edge_reads(&h, &roots, &dom, &comb)?;
     blocking_races(&h, &comb)?;
-    Ok(roots.into_values().collect())
+    Ok(roots
+        .into_values()
+        .filter(|r| !h.is_constant_root(r))
+        .collect())
 }
 
 /// A hierarchy as [`domains`] sees it.
@@ -172,6 +179,12 @@ impl<'i> Hierarchy<'i> {
         h
     }
 
+    /// Whether the root `r` of a clock is a constant (a clock without
+    /// edges), as opposed to an input clock: then something drives it.
+    fn is_constant_root(&self, r: &Name) -> bool {
+        self.drivers.contains_key(r)
+    }
+
     /// The name of the signal `x` of instance `k`.
     fn canon(&self, k: usize, x: &str) -> Name {
         self.naming[&self.insts[k].1.signal(x)].clone()
@@ -209,6 +222,21 @@ impl<'i> Hierarchy<'i> {
                         .of_kind(ErrorKind::Internal)),
                 };
             };
+            // a clock tied to a constant (an input of an instance connected
+            // to one, or left unconnected) never has an edge: it is a root
+            // of its own, whose registers keep their power-on values
+            let constant = match source {
+                Source::Item(Item::Assign { lhs, rhs, .. })
+                    if matches!(lhs.kind, LvalueKind::Var(_)) =>
+                {
+                    rhs.is_constant()
+                }
+                Source::Conn(e, _) => e.is_constant(),
+                _ => false,
+            };
+            if constant && !reset {
+                return Ok(x);
+            }
             // the next signal on the chain, a name in instance `d`
             let next = match source {
                 Source::Item(Item::AlwaysFf { .. }) if reset => return Ok(x),
@@ -361,6 +389,10 @@ fn crossings(
         };
         let c = h.canon(k, clock);
         let r = &roots[&c];
+        // a block on a constant clock never samples what it reads
+        if h.is_constant_root(r) {
+            continue;
+        }
         for (x, span) in item.reads() {
             let Some(other) = dom
                 .get(&h.canon(k, x))

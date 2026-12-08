@@ -318,9 +318,24 @@ fn run(o: Options) -> ExitCode {
     match result {
         Ok((inst, t, overrides)) => {
             for name in &t.unread_inputs {
-                eprintln!("{path}: warning: input `{name}` is never read and is left out");
+                let port = inst.module.ports.iter().find(|p| p.decl.name == *name);
+                match port {
+                    Some(p) => eprintln!(
+                        "{}",
+                        located_warning(Warning::new(
+                            p.decl.span,
+                            format!("input `{name}` is never read and is left out")
+                        ))
+                    ),
+                    None => {
+                        eprintln!("{path}: warning: input `{name}` is never read and is left out")
+                    }
+                }
             }
-            for w in t.blackboxes.iter().chain(&t.out_of_range) {
+            for w in (inst.warnings().iter())
+                .chain(&t.blackboxes)
+                .chain(&t.out_of_range)
+            {
                 eprintln!("{}", located_warning(w.clone()));
             }
             for u in &t.unwritten {

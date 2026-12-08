@@ -58,6 +58,11 @@ fn accepted_instances() {
     ));
     let printed = t.print();
     assert!(printed.contains("X(u.a) := NOT X(a)"), "{printed}");
+    // connections by position, in the order of the ports
+    let t = accepted(&format!("{}{CHILD}", top("  child u (clk, ~a, q, y);")));
+    let printed = t.print();
+    assert!(printed.contains("X(u.a) := NOT X(a)"), "{printed}");
+    assert_eq!(t.registers, ["u.q"]);
 }
 
 /// Derived clocks across instances: passed down to a clock port, made in
@@ -125,19 +130,9 @@ fn rejected_instances() {
             "port `a` connected twice",
         ),
         (
-            "  child u (.clk, .q, .y);",
-            "u (",
-            "input `a` of `u` is not connected",
-        ),
-        (
-            "  child u (.clk, .a(), .q, .y);",
-            "u (",
-            "input `a` of `u` is not connected",
-        ),
-        (
-            "  child u (clk, a, q, y);",
-            "clk, a",
-            "positional port connections",
+            "  child u (clk, a, q, y, a);",
+            "a);",
+            "`child` has 4 ports, this is connection 5",
         ),
         ("  child u (.*);", ".*", "`.*` not supported"),
         (
@@ -216,11 +211,11 @@ fn rejected_instances() {
     rejects(
         "module top(input logic clk, input logic [3:0] a, output logic [3:0] q, y);
   logic g;
-  one o (.y(g));
+  one o (.x(clk), .y(g));
   child u (.clk(g), .a, .q, .y);
 endmodule
-module one(output logic y);
-  assign y = 1'b1;
+module one(input logic x, output logic y);
+  assign y = ~x;
 endmodule
 ",
         4,

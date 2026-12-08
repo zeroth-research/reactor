@@ -1,7 +1,7 @@
 //! Designs written for a vendor flow (Quartus, Verilator) rather than for
-//! the standard alone: out-of-range element reads. Each is translated with
-//! the meaning those tools give it, checked against the AST semantics, and
-//! against Yosys where Yosys reads it the same way.
+//! the standard alone: unconnected inputs, out-of-range element reads. Each is translated with the meaning those
+//! tools give it, checked against the AST semantics, and against Yosys
+//! where Yosys reads it the same way.
 
 mod common;
 
@@ -10,14 +10,15 @@ use verilog::elab;
 use verilog::frontend;
 use verilog::lower::lower_inst;
 
-/// The warnings of translating `src`.
+/// The warnings of elaborating `src` (from the modules and the instances)
+/// and of translating it.
 fn warnings(src: &str) -> Vec<String> {
     let dir = TempDir::new("vendor");
     let path = dir.write("test.sv", src);
     let d = frontend::parse_design(src, &path).unwrap_or_else(|e| panic!("{src}\n{e}"));
     let inst = elab::elaborate(&d, &d.top().unwrap(), &[]).unwrap_or_else(|e| panic!("{e}"));
     let t = lower_inst(&inst).unwrap_or_else(|e| panic!("{e}"));
-    (t.out_of_range.iter())
+    (inst.warnings().iter().chain(&t.out_of_range))
         .map(|w| format!("{}: {}", w.span, w.msg))
         .collect()
 }
@@ -25,6 +26,44 @@ fn warnings(src: &str) -> Vec<String> {
 /// Whether one of `ws` contains `part`.
 fn warned(ws: &[String], part: &str) -> bool {
     ws.iter().any(|w| w.contains(part))
+}
+
+/// A child for the instances below.
+const CHILD: &str = "
+module child (input logic clk, input logic [3:0] a, output logic [3:0] q);
+  always_ff @(posedge clk) q <= a;
+endmodule
+";
+
+#[test]
+fn unconnected_inputs() {
+    // an unconnected input reads 0; an unconnected clock has no edges, so
+    // the registers it clocks keep their power-on values
+    let src = format!(
+        "module top(input logic clk, input logic [3:0] a, output logic [3:0] q, r);
+  child u (.clk, .q);
+  child v (.a, .q(r));
+endmodule
+{CHILD}"
+    );
+    let t = accepted_with(
+        &src,
+        Check::NotYosys("Yosys leaves an unconnected input undriven"),
+    );
+    let printed = t.print();
+    assert!(printed.contains("v.q@init"), "{printed}");
+    let ws = warnings(&src);
+    assert!(
+        warned(&ws, "input `a` of `u` is not connected: it reads 0"),
+        "{ws:?}"
+    );
+    assert!(
+        warned(
+            &ws,
+            "input `clk` of `v` is not connected: it reads 0 here, so it has no edges"
+        ),
+        "{ws:?}"
+    );
 }
 
 #[test]

@@ -90,6 +90,7 @@ impl Cx<'_> {
             inits: Vec::new(),
             pins: Vec::new(),
             blackbox,
+            warnings: Vec::new(),
         };
         if let Some(params) = params {
             self.parameter_port_list(params, &mut module)?;
@@ -691,12 +692,25 @@ impl Cx<'_> {
             match &conns.nodes.1 {
                 None => {}
                 Some(sv::ListOfPortConnections::Ordered(o)) => {
-                    let empty = o.nodes.0.contents().iter().all(|c| !has_tokens(*c));
-                    if !empty {
-                        return self.not_supported(
-                            o.as_ref(),
-                            "positional port connections not supported, write `.port(signal)`",
-                        );
+                    let list = o.nodes.0.contents();
+                    // `u ()` has one empty connection, and no ports
+                    let empty = list.iter().all(|c| !has_tokens(*c));
+                    for (k, c) in list.into_iter().enumerate().filter(|_| !empty) {
+                        let (attrs, e) = &c.nodes;
+                        self.absent(attrs, "attribute")?;
+                        let span = self.span(c);
+                        let actual = match e {
+                            Some(e) => Some(self.expr(e)?),
+                            None => None,
+                        };
+                        let span = actual.as_ref().map_or(span, |e: &Expr| e.span);
+                        out.push(Conn {
+                            port: String::new(),
+                            position: Some(k),
+                            actual,
+                            span,
+                            formal: None,
+                        });
                     }
                 }
                 Some(sv::ListOfPortConnections::Named(n)) => {
@@ -727,6 +741,7 @@ impl Cx<'_> {
                         };
                         out.push(Conn {
                             port: name,
+                            position: None,
                             actual,
                             span,
                             formal: None,

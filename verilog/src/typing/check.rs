@@ -187,6 +187,8 @@ fn connections<'m>(
         match (&c.actual, f.dir) {
             (Some(e), Dir::Input) if f.clock => match &e.kind {
                 ExprKind::Var(x) => clocks.push((x, e.span)),
+                // a constant clock, which never has an edge (see `domains`)
+                _ if e.is_constant() => {}
                 _ => {
                     return Err(Error::new(
                         e.span,
