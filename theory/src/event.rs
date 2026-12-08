@@ -79,14 +79,6 @@ impl Event {
     fn __match_args__(py: Python<'_>) -> Bound<'_, pyo3::types::PyTuple> {
         pyo3::types::PyTuple::empty(py)
     }
-
-    /// The tangent sort `T(self)`: the sort of the rate of change of its
-    /// values.
-    #[cfg(feature = "pyo3")]
-    #[pyo3(name = "tangent")]
-    fn tangent(&self) -> Real0 {
-        Differentiable::tangent(self)
-    }
 }
 
 /// Writes it by its identity, as wires are: `Event#3`.

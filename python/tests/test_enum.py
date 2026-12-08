@@ -46,7 +46,7 @@ def test_each_enumeration_is_its_own_sort():
 
 def test_the_sort_is_discrete():
     e = Enum("on", "off")
-    assert T(e) == Real0() and e.tangent() == Real0()
+    assert T(e) == Real0()
 
 
 def test_the_sort_is_in_the_namespace_of_its_theory():
@@ -72,8 +72,8 @@ def test_an_enumeration_gives_its_members_as_its_attributes():
     g = Enum("two words", "")
     assert getattr(g, "two words").name == "two words" and getattr(g, "").name == ""
     # but for the names of the attributes of every enumeration, which stay theirs
-    h = Enum("tangent")
-    assert h.tangent() == Real0() and Member("tangent", h).name == "tangent"
+    h = Enum("__len__")
+    assert h.__len__() == 1 and Member("__len__", h).name == "__len__"
     # the members are not set
     with pytest.raises(AttributeError):
         e.idle = e.busy
@@ -88,8 +88,8 @@ def test_an_enumeration_gives_its_members_by_their_names_as_its_items():
     with pytest.raises(TypeError):
         e[0]
     # of any name, those of the attributes of every enumeration too
-    g = Enum("two words", "", "tangent")
-    assert [g[n].name for n in ["two words", "", "tangent"]] == ["two words", "", "tangent"]
+    g = Enum("two words", "", "__len__")
+    assert [g[n].name for n in ["two words", "", "__len__"]] == ["two words", "", "__len__"]
 
 
 def test_a_member_reads_nothing_and_writes_its_enumeration():
