@@ -36,10 +36,6 @@ impl<S> Var<S> {
     pub(crate) fn der(&self) -> &Wire<S> {
         &self.der
     }
-
-    pub(crate) fn wires(&self) -> [&Wire<S>; 3] {
-        [&self.ltc, &self.nxt, &self.der]
-    }
 }
 
 /// Equality goes through the latched wire — the variable's bearing element,
