@@ -85,6 +85,19 @@ def test_atoms_are_shared_by_identity_and_formulas_combine():
     assert monitor.text == "(G(!(p0))) | (((!(p0)) U (X(p0))) & (F(p0)))"
 
 
+def test_an_atom_on_the_left_of_a_formula_combines():
+    def left(n):
+        return ~(n >= 3) | F(n == 0)
+
+    def right(n):
+        return F(n == 0) | ~(n >= 3)
+
+    net, queue = birth_death()
+    assert Automaton(left, extl=(queue.count,)).text == "(!(p0)) | (F(p1))"
+    assert Automaton(right, extl=(queue.count,)).text == "(F(p0)) | (!(p1))"
+    assert Automaton(lambda n: (n >= 3) & F(n == 0), extl=(queue.count,)).text
+
+
 def test_one_formula_watches_two_queues():
     net_a, a = birth_death()
     net_b, b = birth_death()

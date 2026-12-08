@@ -459,20 +459,25 @@ class BExpr(Expr):
         o = self._coerce(o)
         return self._binary(_bl.Ne([self.dtype, o.dtype]), o)
 
-    def __and__(self, o):
+    def _connective(self, op, o):
+        """A connective with `o`, deferred to `o`'s own when `o` is no boolean value: a
+        formula over booleans combines with one on its left."""
+        if not isinstance(o, (Expr, bool, int, float, list, torch.Tensor)):
+            return NotImplemented
         o = self._coerce(o)
-        return self._binary(_bl.And([self.dtype, o.dtype]), o)
+        return self._binary(op([self.dtype, o.dtype]), o)
+
+    def __and__(self, o):
+        return self._connective(_bl.And, o)
 
     def __or__(self, o):
-        o = self._coerce(o)
-        return self._binary(_bl.Or([self.dtype, o.dtype]), o)
+        return self._connective(_bl.Or, o)
 
     def __xor__(self, o):
         # an event, shifted by me
         if isinstance(o, EExpr):
             return self._binary(_ev.Xor([self.dtype, o.dtype]), o)
-        o = self._coerce(o)
-        return self._binary(_bl.Xor([self.dtype, o.dtype]), o)
+        return self._connective(_bl.Xor, o)
 
     def __invert__(self):
         return self._unary(_bl.Not(self.dtype))
