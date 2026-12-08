@@ -100,6 +100,10 @@ give them, each with a warning where it leaves the standard:
   with Verilog-style redeclarations (`output [3:0] q; reg [3:0] q;`).
 - A signal or array used before its declaration: the body is read in two
   passes, declarations first.
+- Unnamed instances `m (…);` are named `m_1`, `m_2`, … (see the private
+  `repair`, which also works around a parser bug on `output logic q =
+  c;` in a non-ANSI body). Positions in errors and warnings are those of
+  the text as written.
 - Connections by position, and inputs left unconnected, which read 0
   (an unconnected clock has no edges; see [`elab`](crate::elab)).
 - Several `assign`s that drive the bits of one signal, or the elements of
@@ -160,6 +164,7 @@ mod arrays;
 mod decl;
 mod design;
 mod expr;
+mod repair;
 mod stmt;
 
 pub(crate) use decl::constants;
@@ -186,6 +191,9 @@ const VARIABLE_TARGET: &str = "a continuous assignment needs a constant select: 
 struct Cx<'t> {
     tree: &'t SyntaxTree,
     lines: &'t [usize],
+    /// The insertions that repaired the text (see [`repair`]): positions
+    /// are given in the text as written, before them.
+    insertions: &'t [repair::Insertion],
     /// The parameter values given by the instance.
     overrides: &'t [Override],
     /// The directory of the source file.
@@ -276,7 +284,8 @@ impl Cx<'_> {
     fn span<'a>(&self, node: impl Into<RefNodes<'a>>) -> Span {
         Iter::new(node.into())
             .find_map(|n| match n {
-                RefNode::Locate(l) => self.tree.get_origin(l).map(|(_, off)| at(self.lines, off)),
+                RefNode::Locate(l) => (self.tree.get_origin(l))
+                    .map(|(_, off)| repair::unshift(self.insertions, at(self.lines, off))),
                 _ => None,
             })
             .unwrap_or_default()

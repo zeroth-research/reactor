@@ -332,7 +332,10 @@ fn run(o: Options) -> ExitCode {
                     }
                 }
             }
-            for w in (inst.warnings().iter())
+            let repairs = design.as_ref().map(|d| d.warnings()).unwrap_or_default();
+            for w in repairs
+                .iter()
+                .chain(&inst.warnings())
                 .chain(&t.blackboxes)
                 .chain(&t.out_of_range)
             {

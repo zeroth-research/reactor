@@ -1,5 +1,5 @@
 //! Designs written for a vendor flow (Quartus, Verilator) rather than for
-//! the standard alone: non-ANSI port lists, unconnected
+//! the standard alone: non-ANSI port lists, unnamed instances, unconnected
 //! inputs, array ports and whole-array assignments, out-of-range element
 //! reads, open-drain pins, `case`s over every member of an enum, signals
 //! driven bit by bit. Each is translated with the meaning those tools give
@@ -14,16 +14,19 @@ use verilog::frontend;
 use verilog::lower::lower_inst;
 
 /// The warnings of elaborating `src` (from the modules and the instances)
-/// and of translating it.
+/// and of reading it (the repairs of its text).
 fn warnings(src: &str) -> Vec<String> {
     let dir = TempDir::new("vendor");
     let path = dir.write("test.sv", src);
     let d = frontend::parse_design(src, &path).unwrap_or_else(|e| panic!("{src}\n{e}"));
     let inst = elab::elaborate(&d, &d.top().unwrap(), &[]).unwrap_or_else(|e| panic!("{e}"));
     let t = lower_inst(&inst).unwrap_or_else(|e| panic!("{e}"));
-    (inst.warnings().iter().chain(&t.out_of_range))
-        .map(|w| format!("{}: {}", w.span, w.msg))
-        .collect()
+    (d.warnings()
+        .iter()
+        .chain(&inst.warnings())
+        .chain(&t.out_of_range))
+    .map(|w| format!("{}: {}", w.span, w.msg))
+    .collect()
 }
 
 /// Whether one of `ws` contains `part`.
@@ -33,14 +36,14 @@ fn warned(ws: &[String], part: &str) -> bool {
 
 #[test]
 fn nonansi_ports() {
-    // Verilog-style redeclarations, one with an initial value, use before
-    // the declaration
+    // Verilog-style redeclarations, an `output` with an initial value
+    // (which `sv-parser` reads only with `var` inserted), use before the
+    // declaration
     let src = "module m(clk, a, q, y);
   input logic clk;
   input [3:0] a;
   output reg [3:0] q;
-  output [3:0] y;
-  reg [3:0] y = 4'd5;
+  output logic [3:0] y = 4'd5;
   assign y2 = a;
   wire [3:0] y2;
   always_ff @(posedge clk) begin q <= y2; y <= y + 4'd1; end
@@ -56,6 +59,13 @@ endmodule
         "q)",
         "port `q` has no declaration",
     );
+    // positions after a repaired line are those of the text as written
+    rejects(
+        "module m(clk, q);\n  input logic clk;\n  output logic [3:0] q = 4'd0; wire w = zz;\nendmodule\n",
+        3,
+        "zz",
+        "`zz` is not declared",
+    );
 }
 
 /// A child for the instances below.
@@ -64,6 +74,49 @@ module child (input logic clk, input logic [3:0] a, output logic [3:0] q);
   always_ff @(posedge clk) q <= a;
 endmodule
 ";
+
+#[test]
+fn unnamed_instances() {
+    let src = format!(
+        "module top(input logic clk, input logic [3:0] a, output logic [3:0] q, r);
+  child (.clk, .a, .q);
+  child (clk, a + 4'd1, r);
+endmodule
+{CHILD}"
+    );
+    let t = accepted_with(&src, Check::NotYosys("Yosys requires instance names"));
+    assert!(t.print().contains("child_2.q"), "{}", t.print());
+    let ws = warnings(&src);
+    assert!(
+        warned(&ws, "2:3: this instance of `child` has no name") && warned(&ws, "`child_1`"),
+        "{ws:?}"
+    );
+    // an error after the inserted name, on the same line, is at its place
+    // in the text as written
+    rejects(
+        &format!(
+            "module top(input logic clk, input logic [3:0] a, output logic [3:0] q);
+  child (.clk, .a(zz), .q);
+endmodule
+{CHILD}"
+        ),
+        2,
+        "zz",
+        "`zz` is not declared",
+    );
+    // a name the text uses is skipped
+    let src = format!(
+        "module top(input logic clk, input logic [3:0] a, output logic [3:0] q, r);
+  logic [3:0] child_1;
+  assign child_1 = a;
+  child (.clk, .a(child_1), .q);
+  assign r = a;
+endmodule
+{CHILD}"
+    );
+    accepted_with(&src, Check::NotYosys("Yosys requires instance names"));
+    assert!(warned(&warnings(&src), "`child_2`"), "{:?}", warnings(&src));
+}
 
 #[test]
 fn unconnected_inputs() {

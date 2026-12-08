@@ -1,5 +1,6 @@
 //! Source files, the parsed design and positions in it.
 
+use super::repair;
 use super::{Cx, ModuleBuilder, Result};
 use crate::ast::{Error, ErrorKind, Module, Name, Override, Span, Warning};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -115,25 +116,58 @@ fn parse_sources(sources: Vec<(String, PathBuf)>) -> Result<Design> {
     let first = first.clone();
     let defines = predefined();
     let includes: [PathBuf; 0] = [];
-    let (text, files) = join_sources(sources);
-    let mut lines = vec![0];
-    lines.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+    let (mut text, files) = join_sources(sources);
     let several = files.len() > 1;
-    let located = |e: Error| -> Error { if several { locate_in(&files, e) } else { e } };
-    let (tree, _) = sv::parse_sv_str(&text, &first, &defines, &includes, false, false).map_err(
-        |e| match e {
-            sv::Error::Parse(Some((_, offset))) => {
-                located(Error::new(at(&lines, offset), "syntax error"))
+    let mut insertions: Vec<repair::Insertion> = Vec::new();
+    let mut repaired = Vec::new();
+    let mut named = BTreeMap::new();
+    let line_starts = |text: &str| {
+        let mut lines = vec![0];
+        lines.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        lines
+    };
+    let tree = loop {
+        let lines = line_starts(&text);
+        match sv::parse_sv_str(&text, &first, &defines, &includes, false, false) {
+            Ok((tree, _)) => match unnamed_positional(&tree, &text, &mut named) {
+                Some(r)
+                    if !insertions
+                        .iter()
+                        .any(|i: &repair::Insertion| i.at == at(&lines, r.offset)) =>
+                {
+                    repair::apply(&mut text, r, &lines, &mut insertions, &mut repaired);
+                }
+                _ => break tree,
+            },
+            Err(sv::Error::Parse(Some((_, offset)))) => {
+                // at most one repair per position, so this ends
+                if let Some(r) = repair::repair(&text, offset, &mut named)
+                    && !insertions
+                        .iter()
+                        .any(|i: &repair::Insertion| i.at == at(&lines, r.offset))
+                {
+                    repair::apply(&mut text, r, &lines, &mut insertions, &mut repaired);
+                    continue;
+                }
+                let span = repair::unshift(&insertions, at(&lines, offset));
+                let e = Error::new(span, "syntax error");
+                return Err(if several { locate_in(&files, e) } else { e });
             }
-            e => Error::unlocated(ErrorKind::User, e.to_string()),
-        },
-    )?;
+            Err(e) => return Err(Error::unlocated(ErrorKind::User, e.to_string())),
+        }
+    };
+    let lines = line_starts(&text);
+    let warnings = (repaired.into_iter())
+        .map(|(span, msg)| Warning::new(repair::unshift(&insertions, span), msg))
+        .collect();
     let mut d = Design {
         tree,
         lines,
         files,
         modules: Vec::new(),
         by_name: HashMap::new(),
+        insertions,
+        warnings,
     };
     let mut seen: BTreeMap<Name, Span> = BTreeMap::new();
     let cx = d.cx(&[], 0);
@@ -222,6 +256,33 @@ fn mentions_in(files: &[SourceFile], file: &Path, msg: &str) -> String {
     out
 }
 
+/// The naming of the first unnamed instance of a module of `text` with
+/// connections by position, which parses as an instance of a user-defined
+/// primitive (see [`repair`]).
+fn unnamed_positional(
+    tree: &SyntaxTree,
+    text: &str,
+    named: &mut BTreeMap<String, usize>,
+) -> Option<repair::Repair> {
+    tree.into_iter().find_map(|n| {
+        let RefNode::UdpInstantiation(u) = n else {
+            return None;
+        };
+        let (id, _, _, list, _) = &u.nodes;
+        if list.contents().iter().any(|i| i.nodes.0.is_some()) {
+            return None;
+        }
+        let l = Iter::new(id.into()).find_map(|n| match n {
+            RefNode::Locate(l) => Some(*l),
+            _ => None,
+        })?;
+        let (_, offset) = tree.get_origin(&l)?;
+        let word = &text[offset..offset + l.len];
+        repair::declares_module(text, word)
+            .then(|| repair::name_instance(text, word, offset, offset + l.len, named))
+    })
+}
+
 /// The position of a byte offset, with `lines` the offsets at which lines
 /// start.
 pub(super) fn at(lines: &[usize], offset: usize) -> Span {
@@ -280,6 +341,12 @@ pub struct Design {
     modules: Vec<(Name, usize, bool)>,
     /// The index of each module in `modules`, by name.
     by_name: HashMap<Name, usize>,
+    /// The insertions that repaired the text so that it parses (see
+    /// [`repair`]): offsets in the tree are in the repaired text, the
+    /// positions read from it ([`Span`]) in the text as written.
+    insertions: Vec<repair::Insertion>,
+    /// The warnings of the repairs, at positions of the text as written.
+    warnings: Vec<Warning>,
 }
 
 /// A source file of a [`Design`].
@@ -326,6 +393,24 @@ impl Design {
         }
     }
 
+    /// The warnings about the text as written (unnamed instances, see
+    /// the module docs, "Vendor dialect"), located.
+    pub fn warnings(&self) -> Vec<Warning> {
+        let w = self.warnings.iter().cloned();
+        w.map(|w| match self.files.len() {
+            1 => w,
+            _ => {
+                let e = locate_in(&self.files, Error::new(w.span, w.msg));
+                Warning {
+                    span: e.span.unwrap_or_default(),
+                    msg: e.msg,
+                    file: e.file,
+                }
+            }
+        })
+        .collect()
+    }
+
     /// The paths of the files, in order.
     pub fn paths(&self) -> Vec<&Path> {
         self.files.iter().map(|f| f.path.as_path()).collect()
@@ -338,6 +423,7 @@ impl Design {
         Cx {
             tree: &self.tree,
             lines: &self.lines,
+            insertions: &self.insertions,
             overrides,
             dir: &self.files[k].dir,
             state: ModuleBuilder::default(),
