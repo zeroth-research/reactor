@@ -1882,13 +1882,13 @@ fn rejected_arrays() {
     for (body, line, needle, msg) in &cases {
         rejects(Some(HEADER_ARRAY), body, *line, needle, msg);
     }
-    // arrays as ports
-    rejects(
-        Some("module m(input logic [7:0] a [2], output logic [7:0] y);"),
-        "  assign y = a[0];",
-        1,
-        "[2]",
-        "unpacked dimension not supported",
+    // arrays as ports: only of modules with a body
+    common::rejects(
+        "module top(input logic [7:0] a, output logic [7:0] y);\n  assign y = a;\n  bb u ();\nendmodule\n\n\
+         (* blackbox *)\nmodule bb(input logic [7:0] d [2]);\nendmodule\n",
+        7,
+        "d [2]",
+        "",
     );
 }
 
@@ -2078,8 +2078,8 @@ fn rejected_initial_values() {
         (
             "  logic [7:0] t [4] = '{8'd0, 8'd1, 8'd2, 8'd3};\n  assign y = t[j];".into(),
             2,
-            "'{",
-            "initial values of whole arrays not supported",
+            "8'd0",
+            "nothing writes the array `t`, so its elements are constants",
         ),
         (
             "  logic [7:0] t [4];\n  initial t[j] = 8'd0;\n  always_ff @(posedge clk) t[j] <= a;\n  \

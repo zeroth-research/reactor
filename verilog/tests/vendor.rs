@@ -1,8 +1,9 @@
 //! Designs written for a vendor flow (Quartus, Verilator) rather than for
-//! the standard alone: non-ANSI port lists, unconnected inputs,
-//! out-of-range element reads. Each is translated with the meaning those
-//! tools give it, checked against the AST semantics, and against Yosys
-//! where Yosys reads it the same way.
+//! the standard alone: non-ANSI port lists, unconnected
+//! inputs, array ports and whole-array assignments, out-of-range element
+//! reads. Each is translated with the meaning those tools give
+//! it, checked against the AST semantics, and against Yosys where Yosys
+//! reads it the same way.
 
 mod common;
 
@@ -91,6 +92,43 @@ endmodule
             "input `clk` of `v` is not connected: it reads 0 here, so it has no edges"
         ),
         "{ws:?}"
+    );
+}
+
+#[test]
+fn array_ports_and_whole_arrays() {
+    // array ports, connected by position, whole-array and slice
+    // assignments, assignment patterns
+    let src = "module top(input logic clk, input logic [3:0] a, output logic [3:0] y);
+  logic [3:0] m [0:2];
+  logic [3:0] d [0:1];
+  logic [3:0] o [0:1];
+  sel u (clk, d, o);
+  assign d = m[1:2];
+  always_ff @(posedge clk) m <= '{a, m[0], m[1]};
+  assign y = o[0] ^ o[1];
+endmodule
+
+module sel(input logic clk, input logic [3:0] d [0:1], output logic [3:0] o [0:1]);
+  logic [3:0] r [0:1] = '{default: 4'd3};
+  always_ff @(posedge clk) r <= d;
+  assign o = r;
+endmodule
+";
+    let t = accepted_with(src, Check::NotYosys("Yosys has no unpacked array ports"));
+    let printed = t.print();
+    assert!(printed.contains("X(u.r[1]) := 4'd3"), "{printed}");
+    // the shapes must agree
+    rejects(
+        "module top(input logic clk, input logic [3:0] a, output logic [3:0] y);
+  logic [3:0] m [0:2];
+  assign m = '{a, a};
+  assign y = m[0];
+endmodule
+",
+        3,
+        "'{",
+        "",
     );
 }
 

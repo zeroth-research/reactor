@@ -18,6 +18,11 @@ translation follows them and warns ([`Module::warnings`]). A clock port
 left unconnected is then a clock without edges: the registers it clocks
 keep their power-on values (see [`typing::domains`]).
 
+A port with an unpacked dimension (an array port, whose elements are ports
+of their own, see [`crate::frontend`]) is connected to the bare name of an
+array of the instantiating module with as many elements of the same width,
+element by element from the left, as IEEE 1800 connects unpacked arrays.
+
 [`Module::warnings`]: crate::ast::Module::warnings
 [`typing::domains`]: crate::typing::domains
 
@@ -43,8 +48,8 @@ have no paths: the signals connected to its outputs are free values.
 */
 
 use crate::ast::{
-    Conn, Dir, Error, ErrorKind, Expr, ExprKind, Formal, Instance, Item, Message, Module, Name,
-    Override, Span, Warning,
+    Array, Conn, Dir, Error, ErrorKind, Expr, ExprKind, Formal, Instance, Item, Message, Module,
+    Name, Override, SignalId, Span, Warning,
 };
 use crate::frontend::{self, Design};
 use crate::value::BitVec;
@@ -210,6 +215,19 @@ fn connect_pins(
     Ok(())
 }
 
+/// The ports of `m` as its header lists them: the elements of an array
+/// port make one port, named by the array.
+fn header_ports(m: &Module) -> Vec<&Name> {
+    let mut out: Vec<&Name> = Vec::new();
+    for p in &m.ports {
+        let base = &p.decl.id.base;
+        if p.decl.id.index.is_none() || out.last() != Some(&base) {
+            out.push(base);
+        }
+    }
+    out
+}
+
 /// Names the ports of the connections by position of `i`, an instance of
 /// `child` (see [`header_ports`]).
 fn positional(i: &mut Instance, child: &Inst) -> Result<()> {
@@ -226,7 +244,7 @@ fn positional(i: &mut Instance, child: &Inst) -> Result<()> {
             ),
         ));
     }
-    let ports = &m.ports;
+    let ports = header_ports(m);
     for c in &mut i.conns {
         let Some(k) = c.position else { continue };
         let Some(p) = ports.get(k) else {
@@ -240,19 +258,112 @@ fn positional(i: &mut Instance, child: &Inst) -> Result<()> {
                 ),
             ));
         };
-        c.port = p.decl.name.clone();
+        c.port = (*p).clone();
     }
     Ok(())
 }
 
+/// Replaces the connection of every array port of `child` in `i` by one
+/// connection per element: the actual is the name of an array among
+/// `arrays` (of the instantiating module) of the same shape, connected from
+/// the left. A connection of the name of an array to any other port is
+/// rejected.
+fn array_ports(i: &mut Instance, child: &Inst, arrays: &BTreeMap<Name, Array>) -> Result<()> {
+    let child_arrays: BTreeMap<&Name, &Array> = (child.module.arrays.iter())
+        .filter(|a| {
+            child
+                .module
+                .ports
+                .iter()
+                .any(|p| p.decl.id.base == a.name && p.decl.is_element())
+        })
+        .map(|a| (&a.name, a))
+        .collect();
+    let mut out = Vec::new();
+    for c in std::mem::take(&mut i.conns) {
+        let actual = match c.actual.as_ref().map(|e| &e.kind) {
+            Some(ExprKind::Var(x)) => arrays.get(x),
+            _ => None,
+        };
+        let Some(formal) = child_arrays.get(&c.port) else {
+            if let Some(a) = actual {
+                return Err(Error::new(
+                    c.span,
+                    format!(
+                        "`{}` is an array: it can only be connected to an array port, and \
+                         `{}` of `{}` is none",
+                        a.name, c.port, i.module
+                    ),
+                ));
+            }
+            out.push(c);
+            continue;
+        };
+        let shape = |a: &Array| format!("{} elements of {} bits", a.size, a.ty.width);
+        match (actual, &c.actual) {
+            (_, None) => {
+                for k in 0..formal.size {
+                    out.push(Conn {
+                        port: SignalId::element(formal.name.clone(), k).name(),
+                        actual: None,
+                        ..c.clone()
+                    });
+                }
+            }
+            (Some(a), Some(e)) if a.size == formal.size && a.ty.width == formal.ty.width => {
+                for k in 0..formal.size {
+                    let x = SignalId::element(a.name.clone(), a.address(k)).name();
+                    out.push(Conn {
+                        port: SignalId::element(formal.name.clone(), formal.address(k)).name(),
+                        actual: Some(Expr {
+                            kind: ExprKind::Var(x),
+                            span: e.span,
+                        }),
+                        ..c.clone()
+                    });
+                }
+            }
+            (Some(a), Some(e)) => {
+                return Err(Error::new(
+                    e.span,
+                    format!(
+                        "port `{}` of `{}` has {}, `{}` {}",
+                        c.port,
+                        i.name,
+                        shape(formal),
+                        a.name,
+                        shape(a)
+                    ),
+                ));
+            }
+            (None, Some(e)) => {
+                return Err(Error::unsupported(
+                    e.span,
+                    format!(
+                        "port `{}` of `{}` is an array of {}: connect it to the name of an \
+                         array of the same shape",
+                        c.port,
+                        i.name,
+                        shape(formal)
+                    ),
+                ));
+            }
+        }
+    }
+    i.conns = out;
+    Ok(())
+}
+
 /// Connects the instance `i` of `child`, in a module with the signals
-/// `widths` and the pins `pins` (`inout` ports) named `module_name`: fills in the formal of each connection, moves the
+/// `widths`, the arrays `arrays` and the pins `pins` (`inout` ports) named
+/// `module_name`: fills in the formal of each connection, moves the
 /// connections of pins to [`Instance::pins`], and connects every input left
 /// unconnected to 0, with a warning in `warnings`.
 fn connect(
     i: &mut Instance,
     child: &Inst,
     widths: &BTreeMap<Name, usize>,
+    arrays: &BTreeMap<Name, Array>,
     pins: &BTreeMap<Name, usize>,
     module_name: &str,
     warnings: &mut Vec<Warning>,
@@ -263,6 +374,7 @@ fn connect(
     let clocks = child.module.clocks();
     let mut seen = BTreeSet::new();
     connect_pins(i, child, pins, module_name, &mut seen)?;
+    array_ports(i, child, arrays)?;
     let formal = |p: &crate::ast::Port, shared: bool| Formal {
         dir: p.dir,
         ty: p.decl.ty,
@@ -344,6 +456,9 @@ fn inst(
         .map(|d| (d.name.clone(), d.ty.width))
         .collect();
     let module_name = module.name.clone();
+    let arrays: BTreeMap<Name, Array> = (module.arrays.iter())
+        .map(|a| (a.name.clone(), a.clone()))
+        .collect();
     let mut warnings = Vec::new();
     let mut children = Vec::new();
     for item in &mut module.items {
@@ -367,8 +482,16 @@ fn inst(
             return Err(context(Error::unsupported(i.span, msg), prefix));
         }
         let child = inst(d, &i.module, &i.params, &prefix.child(&i.name), stack)?;
-        connect(i, &child, &widths, &pins, &module_name, &mut warnings)
-            .map_err(|e| context(e, prefix))?;
+        connect(
+            i,
+            &child,
+            &widths,
+            &arrays,
+            &pins,
+            &module_name,
+            &mut warnings,
+        )
+        .map_err(|e| context(e, prefix))?;
         children.push((i.name.clone(), child));
     }
     module.warnings.extend(warnings);

@@ -164,17 +164,16 @@ pub fn env(m: &Module) -> Result<Env> {
         };
         (&d.name, d.span, Some(sig))
     });
-    let elements = m
-        .ports
-        .iter()
-        .map(|p| &p.decl)
-        .chain(&m.decls)
-        .filter(|d| d.is_element())
-        .map(|d| {
+    // the elements of an array port are ports (see `frontend`)
+    let elements = (m.ports.iter())
+        .map(|p| (&p.decl, Some(p.dir)))
+        .chain(m.decls.iter().map(|d| (d, None)))
+        .filter(|(d, _)| d.is_element())
+        .map(|(d, dir)| {
             let sig = Sig {
                 id: d.id.clone(),
                 ty: d.ty,
-                dir: None,
+                dir,
                 span: d.span,
             };
             (d.name.clone(), sig)

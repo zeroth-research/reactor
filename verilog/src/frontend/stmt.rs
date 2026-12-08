@@ -1,10 +1,11 @@
 //! Procedural blocks, event controls and statements.
 
+use super::arrays::element_at;
 use super::decl::unknown_value;
-use super::{Cx, Result};
+use super::{Cx, Result, has_tokens};
 use crate::ast::{
-    CaseItem, Edge, Error, Expr, ExprKind, Item, Lvalue, LvalueKind, Name, Reset, Span, Stmt,
-    StmtKind, UnOp, Written,
+    Array, CaseItem, Edge, Error, Expr, ExprKind, Item, Lvalue, LvalueKind, Name, Reset, Span,
+    Stmt, StmtKind, UnOp, Written,
 };
 use sv_parser as sv;
 
@@ -294,6 +295,9 @@ impl Cx<'_> {
             sv::StatementItem::NonblockingAssignment(a) => {
                 let (lhs, _, delay, rhs) = &a.0.nodes;
                 self.absent(delay, "intra-assignment delay")?;
+                if let Some(target) = self.whole_variable_array(lhs)? {
+                    return self.array_assignment(&target, lhs, rhs, false);
+                }
                 let lhs = self.variable_lvalue(lhs)?;
                 let span = lhs.span;
                 let kind = match unknown_value(&self.text(rhs)) {
@@ -315,6 +319,9 @@ impl Cx<'_> {
                     if self.text(op) != "=" {
                         return self
                             .not_supported(op, format!("`{}` not supported", self.text(op)));
+                    }
+                    if let Some(target) = self.whole_variable_array(lhs)? {
+                        return self.array_assignment(&target, lhs, rhs, true);
                     }
                     let lhs = self.variable_lvalue(lhs)?;
                     let span = lhs.span;
@@ -469,6 +476,54 @@ impl Cx<'_> {
             [sv::ExpressionOrCondPattern::Expression(e)] => self.expr(e),
             _ => self.not_supported(p, "`&&&` and patterns not supported"),
         }
+    }
+
+    /// The array that the target of `=` or `<=` names as a whole, if it is
+    /// the bare name of an array.
+    fn whole_variable_array(&self, lv: &sv::VariableLvalue) -> Result<Option<Array>> {
+        let sv::VariableLvalue::Identifier(lv) = lv else {
+            return Ok(None);
+        };
+        let (scope, id, select) = &lv.nodes;
+        if has_tokens(scope) {
+            return Ok(None);
+        }
+        let id = self.identifier(self.simple_hierarchical(&id.nodes.0)?)?;
+        Ok(self.whole_array_target(&id, has_tokens(select)))
+    }
+
+    /// The assignment of a whole array `target` (written `lhs`) from the
+    /// whole-array value `rhs` (see `array_value`), `blocking` or not: one
+    /// assignment per element, in a block. Every value is read before any
+    /// element is written, as for the whole array, since the source is
+    /// another array or a pattern.
+    fn array_assignment(
+        &self,
+        target: &Array,
+        lhs: &sv::VariableLvalue,
+        rhs: &sv::Expression,
+        blocking: bool,
+    ) -> Result<Stmt> {
+        let span = self.span(lhs);
+        let values = self.array_value(target, rhs)?;
+        let stmts = values
+            .into_iter()
+            .enumerate()
+            .map(|(k, rhs)| {
+                let kind = LvalueKind::Elem(Box::new(element_at(&target.name, k)));
+                let lhs = Lvalue { kind, span };
+                let kind = if blocking {
+                    StmtKind::Blocking { lhs, rhs }
+                } else {
+                    StmtKind::NonBlocking { lhs, rhs }
+                };
+                Stmt { kind, span }
+            })
+            .collect();
+        Ok(Stmt {
+            kind: StmtKind::Block(stmts),
+            span,
+        })
     }
 
     /// The target of `=` or `<=`: a signal, a select of a signal, or a

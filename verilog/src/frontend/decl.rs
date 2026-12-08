@@ -1,12 +1,12 @@
 //! Modules, parameters, ports, declarations, instances and initial values.
 
-use super::arrays::resolve;
+use super::arrays::{element_at, resolve};
 use super::design::ModuleDecl;
 use super::{Cx, LARGEST, Phase, Result, VARIABLE_TARGET, has_tokens};
 use crate::ast::{
     Array, Conn, Const, Decl, Dir, Elem, Elems, Error, Expr, ExprKind, Formal, Index, Init,
     Instance, Item, Lvalue, LvalueKind, Module, Name, Override, Param, Port, Select, SignalId,
-    Span, Ty,
+    Span, Stmt, StmtKind, Ty, Written,
 };
 use crate::constant::{self, Failure};
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,7 +51,9 @@ enum ParamTy {
 }
 
 /// A declared port: its direction (`None` for `inout`), name, type and
-/// position, and whether the declaration gives a data type or net type (`input logic a`, `input wire a`), as opposed to
+/// position, the size of its unpacked dimension and whether that is
+/// descending (`a [3:0]`) if it has one, and whether the declaration gives
+/// a data type or net type (`input logic a`, `input wire a`), as opposed to
 /// a range or nothing (`output [3:0] q`): only a port without one may be
 /// declared again in the body of a non-ANSI module (`reg [3:0] q;`).
 pub(super) struct PortDecl {
@@ -59,6 +61,7 @@ pub(super) struct PortDecl {
     pub(super) name: Name,
     pub(super) ty: Ty,
     pub(super) span: Span,
+    pub(super) array: Option<(usize, bool)>,
     pub(super) data_type: bool,
 }
 
@@ -349,13 +352,49 @@ impl Cx<'_> {
         Ok(module)
     }
 
-    /// Adds the port `p` to `m`: an `inout` port to the pins.
+    /// Adds the port `p` to `m`: an `inout` port to the pins, a port with
+    /// an unpacked dimension as one port per element (`a[0]`, `a[1]`, …,
+    /// in the order of their addresses) and an array, like the elements of
+    /// an array declared in the body.
     fn add_port(&mut self, m: &mut Module, p: PortDecl) -> Result<()> {
-        let decl = Decl::new(SignalId::signal(p.name), p.ty, p.span);
-        match p.dir {
-            Some(dir) => m.ports.push(Port { dir, decl }),
-            None => m.pins.push(decl),
+        let Some((size, descending)) = p.array else {
+            let decl = Decl::new(SignalId::signal(p.name), p.ty, p.span);
+            match p.dir {
+                Some(dir) => m.ports.push(Port { dir, decl }),
+                None => m.pins.push(decl),
+            }
+            return Ok(());
+        };
+        let Some(dir) = p.dir else {
+            return Err(Error::unsupported(
+                p.span,
+                format!(
+                    "`inout` port `{}` with an unpacked dimension not supported",
+                    p.name
+                ),
+            ));
+        };
+        if m.blackbox {
+            return Err(Error::unsupported(
+                p.span,
+                format!(
+                    "port `{}` of the blackbox `{}` has an unpacked dimension: not supported",
+                    p.name, m.name
+                ),
+            ));
         }
+        for k in 0..size {
+            let decl = Decl::new(SignalId::element(p.name.clone(), k), p.ty, p.span);
+            m.ports.push(Port { dir, decl });
+        }
+        self.state.arrays.push(Array {
+            name: p.name,
+            ty: p.ty,
+            size,
+            descending,
+            span: p.span,
+            rom: None,
+        });
         Ok(())
     }
 
@@ -639,15 +678,16 @@ impl Cx<'_> {
             (None, None) => unreachable!("the first port has a header"),
         };
         let name = self.identifier(&id.nodes.0)?;
-        self.no_unpacked(&dims)?;
+        let array = self.array_size(&id.nodes.0, &dims)?;
         if let Some((_, value)) = default {
-            self.port_initializer(dir, &name, self.span(id), value)?;
+            self.port_initializer(dir, &name, self.span(id), array, value)?;
         }
         Ok(PortDecl {
             dir,
             name,
             ty,
             span: self.span(id),
+            array,
             data_type: true,
         })
     }
@@ -684,14 +724,6 @@ impl Cx<'_> {
         }
     }
 
-    /// Rejects the unpacked dimensions `dims` of a port.
-    fn no_unpacked(&self, dims: &[&sv::UnpackedDimension]) -> Result<()> {
-        match dims.first() {
-            Some(d) => self.not_supported(*d, "unpacked dimension not supported"),
-            None => Ok(()),
-        }
-    }
-
     /// The unpacked dimensions among `dims` (the others are rejected).
     pub(super) fn unpacked<'d>(
         &self,
@@ -706,12 +738,14 @@ impl Cx<'_> {
     }
 
     /// The initial value `value` of the port `name` declared at `span`
-    /// (`output logic q = 1'b0`): only outputs have one.
+    /// (`output logic q = 1'b0`), an array if `array` gives its size: only
+    /// outputs have one.
     fn port_initializer(
         &mut self,
         dir: Option<Dir>,
         name: &Name,
         span: Span,
+        array: Option<(usize, bool)>,
         value: &sv::ConstantExpression,
     ) -> Result<()> {
         match dir {
@@ -722,6 +756,9 @@ impl Cx<'_> {
                 return self.not_supported(value, "default values of `inout` ports not supported");
             }
             Some(Dir::Output) => {}
+        }
+        if array.is_some() {
+            return self.not_supported(value, "initial values of array ports not supported");
         }
         // a constant expression in the grammar, so evaluated here
         let text = self.text(value);
@@ -748,7 +785,7 @@ impl Cx<'_> {
 
     /// A port declaration in the body of a module with a non-ANSI port
     /// list: `input logic [7:0] a, b;`, `output reg q = 1'b0;`, `inout
-    /// p;`.
+    /// p;`, each name possibly with an unpacked dimension.
     fn port_declaration(&mut self, d: &sv::PortDeclaration) -> Result<Vec<PortDecl>> {
         // the type, whether a data type is given, and the names with their
         // dimensions and initial values
@@ -833,15 +870,16 @@ impl Cx<'_> {
         for (id, dims, value) in names {
             let name = self.identifier(id)?;
             let span = self.span(id);
-            self.no_unpacked(&dims)?;
+            let array = self.array_size(id, &dims)?;
             if let Some(value) = value {
-                self.port_initializer(dir, &name, span, value)?;
+                self.port_initializer(dir, &name, span, array, value)?;
             }
             out.push(PortDecl {
                 dir,
                 name,
                 ty,
                 span,
+                array,
                 data_type,
             });
         }
@@ -983,6 +1021,33 @@ impl Cx<'_> {
                     self.absent(delay, "delay")?;
                     for a in list.nodes.0.contents() {
                         let (lhs, _, rhs) = &a.nodes;
+                        if let Some(target) = self.whole_net_array(lhs)? {
+                            // one driver of the whole array, which assigns
+                            // every element: a combinational block
+                            let span = self.span(lhs);
+                            let values = self.array_value(&target, rhs)?.into_iter();
+                            let stmts = values
+                                .enumerate()
+                                .map(|(k, rhs)| {
+                                    let kind =
+                                        LvalueKind::Elem(Box::new(element_at(&target.name, k)));
+                                    let lhs = Lvalue { kind, span };
+                                    Stmt {
+                                        kind: StmtKind::Blocking { lhs, rhs },
+                                        span,
+                                    }
+                                })
+                                .collect();
+                            m.items.push(Item::AlwaysComb {
+                                body: Stmt {
+                                    kind: StmtKind::Block(stmts),
+                                    span,
+                                },
+                                span,
+                                written: Written::Keyword,
+                            });
+                            continue;
+                        }
                         let lhs = self.net_lvalue(lhs)?;
                         let rhs = self.expr(rhs)?;
                         let span = lhs.span;
@@ -1076,7 +1141,7 @@ impl Cx<'_> {
                         self.absent(attrs, "attribute")?;
                         let span = self.span(c);
                         let actual = match e {
-                            Some(e) => Some(self.expr(e)?),
+                            Some(e) => Some(self.actual(e)?),
                             None => None,
                         };
                         let span = actual.as_ref().map_or(span, |e: &Expr| e.span);
@@ -1112,7 +1177,7 @@ impl Cx<'_> {
                             }),
                             Some(p) => match &p.nodes.1 {
                                 None => None,
-                                Some(e) => Some(self.expr(e)?),
+                                Some(e) => Some(self.actual(e)?),
                             },
                         };
                         out.push(Conn {
@@ -1135,6 +1200,24 @@ impl Cx<'_> {
             }));
         }
         Ok(())
+    }
+
+    /// The expression connected to a port: any expression, or the bare
+    /// name of an array (for an array port).
+    fn actual(&self, e: &sv::Expression) -> Result<Expr> {
+        if let Some((a, addresses)) = self.array_operand(e)? {
+            if addresses.len() != a.size || (0..a.size).any(|k| addresses[k] != a.address(k)) {
+                return self.not_supported(
+                    e,
+                    "a slice connected to a port not supported: connect the whole array",
+                );
+            }
+            return Ok(Expr {
+                kind: ExprKind::Var(a.name),
+                span: self.span(e),
+            });
+        }
+        self.expr(e)
     }
 
     pub(super) fn declaration(
@@ -1244,7 +1327,7 @@ impl Cx<'_> {
         }
         let array = self.array_size(id, &dims)?;
         let port = self.redeclared_port(&name, ty, span, array.is_some())?;
-        let Some(size) = array else {
+        let Some((size, descending)) = array else {
             if !port {
                 m.decls
                     .push(Decl::new(SignalId::signal(name.clone()), ty, span));
@@ -1259,6 +1342,7 @@ impl Cx<'_> {
             name,
             ty,
             size,
+            descending,
             span,
             rom: None,
         });
@@ -1279,12 +1363,14 @@ impl Cx<'_> {
         let Some(e) = value else {
             return Ok(());
         };
-        if self.state.arrays.iter().any(|a| a.name == name) {
-            return self.not_supported(
-                e,
-                "initial values of whole arrays not supported (load the array from a file \
-                 with `$readmemb` or `$readmemh`)",
-            );
+        if let Some(a) = self.state.arrays.iter().find(|a| a.name == name).cloned() {
+            if net {
+                return self.not_supported(
+                    e,
+                    "a net array with a value not supported (declare it, then assign it)",
+                );
+            }
+            return self.array_initializer(&a, e);
         }
         if net {
             let lhs = Lvalue {
@@ -1326,7 +1412,7 @@ impl Cx<'_> {
                 format!("`{name}` already declared at {}", p.span),
             ));
         }
-        if array {
+        if array || p.array.is_some() {
             return Err(Error::unsupported(
                 span,
                 format!("port `{name}` declared again with an unpacked dimension: not supported"),
@@ -1344,6 +1430,38 @@ impl Cx<'_> {
         }
         declared.redeclared = true;
         Ok(true)
+    }
+
+    /// The array that the target of an `assign` names as a whole, if it is
+    /// the bare name of an array.
+    fn whole_net_array(&self, lv: &sv::NetLvalue) -> Result<Option<Array>> {
+        let sv::NetLvalue::Identifier(lv) = lv else {
+            return Ok(None);
+        };
+        let (id, select) = &lv.nodes;
+        let id = match id {
+            sv::PsOrHierarchicalNetIdentifier::PackageScope(p) => {
+                let (scope, id) = &p.nodes;
+                if has_tokens(scope) {
+                    return Ok(None);
+                }
+                &id.nodes.0
+            }
+            sv::PsOrHierarchicalNetIdentifier::HierarchicalNetIdentifier(h) => {
+                self.simple_hierarchical(&h.nodes.0)?
+            }
+        };
+        let id = self.identifier(id)?;
+        Ok(self.whole_array_target(&id, has_tokens(select)))
+    }
+
+    /// The array `x` if it is one and assigned without a select
+    /// (`selected` is false).
+    pub(super) fn whole_array_target(&self, x: &str, selected: bool) -> Option<Array> {
+        if selected {
+            return None;
+        }
+        self.state.arrays.iter().find(|a| a.name == x).cloned()
     }
 
     /// The target of `assign`: like [`variable_lvalue`](Self::variable_lvalue),

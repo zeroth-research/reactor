@@ -1,7 +1,7 @@
 //! Arrays: element selects, `$readmemb`/`$readmemh`, and resolving element accesses once all
 //! declarations are known.
 
-use super::{Cx, Result, system_call};
+use super::{Cx, Result, has_tokens, system_call};
 use crate::ast::{
     Array, Elem, Elems, Error, Expr, ExprKind, Index, Init, Item, Lvalue, LvalueKind, Module, Name,
     Rom, Select, SignalId, Span, Stmt, StmtKind,
@@ -417,13 +417,13 @@ impl Cx<'_> {
     }
 
     /// The number of elements of a declaration with unpacked dimensions
-    /// `dims` (`None` if there are none): one dimension `[0:N-1]`,
-    /// `[N-1:0]` or `[N]`.
+    /// `dims` (`None` if there are none), and whether the range is
+    /// descending: one dimension `[0:N-1]`, `[N-1:0]` or `[N]`.
     pub(super) fn array_size(
         &self,
         id: &sv::Identifier,
         dims: &[&sv::UnpackedDimension],
-    ) -> Result<Option<usize>> {
+    ) -> Result<Option<(usize, bool)>> {
         let d = match dims {
             [] => return Ok(None),
             [d] => *d,
@@ -432,7 +432,7 @@ impl Cx<'_> {
                     .not_supported(*d, "arrays with several unpacked dimensions not supported");
             }
         };
-        let size = match d {
+        let (size, descending) = match d {
             sv::UnpackedDimension::Range(r) => {
                 let (a, _, b) = &r.nodes.0.nodes.1.nodes;
                 let (a, b) = (self.const_int(a)?, self.const_int(b)?);
@@ -445,14 +445,14 @@ impl Cx<'_> {
                         ),
                     );
                 }
-                a.max(b) + 1
+                (a.max(b) + 1, a > b)
             }
-            sv::UnpackedDimension::Expression(e) => self.const_int(&e.nodes.0.nodes.1)?,
+            sv::UnpackedDimension::Expression(e) => (self.const_int(&e.nodes.0.nodes.1)?, false),
         };
         if size == 0 {
             return self.err(id, "an array needs at least one element");
         }
-        Ok(Some(size))
+        Ok(Some((size, descending)))
     }
 }
 
@@ -528,6 +528,268 @@ impl Cx<'_> {
             values,
             span,
         });
+        Ok(())
+    }
+}
+
+/// The element at the constant address `k` of the array `m` (resolved with the other elements, see [`resolve`]).
+pub(super) fn element_at(m: &str, k: usize) -> Elem {
+    Elem {
+        array: m.to_string(),
+        index: Index::Const(k),
+        sel: None,
+        elems: Elems::Unresolved,
+    }
+}
+
+impl Cx<'_> {
+    /// The array named by `e` if `e` is the bare name of an array, or a
+    /// slice of one (`m[1:4]`), with the addresses it denotes from the
+    /// left.
+    pub(super) fn array_operand(&self, e: &sv::Expression) -> Result<Option<(Array, Vec<usize>)>> {
+        let sv::Expression::Primary(p) = e else {
+            return Ok(None);
+        };
+        let sv::Primary::Hierarchical(h) = p.as_ref() else {
+            return Ok(None);
+        };
+        let (scope, id, select) = &h.nodes;
+        if has_tokens(scope) {
+            return Ok(None);
+        }
+        let Ok(id) = self.simple_hierarchical(id) else {
+            return Ok(None);
+        };
+        let name = self.identifier(id)?;
+        let Some(a) = self.state.arrays.iter().find(|a| a.name == name) else {
+            return Ok(None);
+        };
+        let (member, bits, part) = &select.nodes;
+        self.absent(member, "member select")?;
+        if !bits.nodes.0.is_empty() {
+            return Ok(None);
+        }
+        let positions: Vec<usize> = (0..a.size).map(|k| a.address(k)).collect();
+        let Some(part) = part else {
+            return Ok(Some((a.clone(), positions)));
+        };
+        let sv::PartSelectRange::ConstantRange(r) = &part.nodes.1 else {
+            return self.not_supported(
+                &part.nodes.1,
+                "only constant slices of arrays (`m[1:4]`) are supported",
+            );
+        };
+        let (left, _, right) = &r.nodes;
+        let (left, right) = (self.const_int(left)?, self.const_int(right)?);
+        let span = self.span(e);
+        if left.max(right) >= a.size {
+            return Err(Error::new(
+                span,
+                format!(
+                    "`{}` out of range: `{name}` has addresses 0 to {}",
+                    self.text(e),
+                    a.size - 1
+                ),
+            ));
+        }
+        if left != right && (left > right) != a.descending {
+            return Err(Error::new(
+                span,
+                format!(
+                    "the slice `{}` runs the other way than the range of `{name}`: write \
+                     `[{right}:{left}]`",
+                    self.text(e)
+                ),
+            ));
+        }
+        let addresses = if left <= right {
+            (left..=right).collect()
+        } else {
+            (right..=left).rev().collect()
+        };
+        Ok(Some((a.clone(), addresses)))
+    }
+
+    /// The value of each element of the array `a`, by address, that the
+    /// whole-array expression `e` gives: an assignment pattern (`'{default:
+    /// v}`, `'{v0, v1, …}` from the left, `'{0: v, default: w}` by address,
+    /// `'{n{v, w}}`), or another array or slice of the same number of
+    /// elements of the same width, element by element from the left (IEEE
+    /// 1800-2017 §7.6, §10.9). Every value is assigned to its element, so
+    /// it is sized like an assignment to it.
+    pub(super) fn array_value(&self, a: &Array, e: &sv::Expression) -> Result<Vec<Expr>> {
+        let span = self.span(e);
+        if let Some((b, addresses)) = self.array_operand(e)? {
+            if addresses.len() != a.size || b.ty.width != a.ty.width {
+                return Err(Error::new(
+                    span,
+                    format!(
+                        "`{}` has {} elements of {} bits, `{}` {} elements of {} bits: an \
+                         array is assigned from one of the same shape",
+                        self.text(e),
+                        addresses.len(),
+                        b.ty.width,
+                        a.name,
+                        a.size,
+                        a.ty.width
+                    ),
+                ));
+            }
+            if b.name == a.name {
+                return self.not_supported(e, "an array assigned from itself not supported");
+            }
+            let mut out = vec![None; a.size];
+            for (k, address) in addresses.into_iter().enumerate() {
+                let kind = ExprKind::Elem(Box::new(element_at(&b.name, address)));
+                out[a.address(k)] = Some(Expr { kind, span });
+            }
+            return Ok(out.into_iter().map(|e| e.expect("every address")).collect());
+        }
+        let pattern = match e {
+            sv::Expression::Primary(p) => match p.as_ref() {
+                sv::Primary::AssignmentPatternExpression(ape) => {
+                    let (ty, pattern) = &ape.nodes;
+                    self.absent(ty, "type of an assignment pattern")?;
+                    pattern
+                }
+                _ => return self.not_supported(e, self.whole_array(&a.name)),
+            },
+            _ => return self.not_supported(e, self.whole_array(&a.name)),
+        };
+        let mut out: Vec<Option<Expr>> = vec![None; a.size];
+        let mut default: Option<Expr> = None;
+        let mut keyed = |key: Option<usize>, value: Expr, at: &dyn Fn() -> Span| -> Result<()> {
+            match key {
+                None if default.is_some() => Err(Error::new(at(), "second `default`")),
+                None => {
+                    default = Some(value);
+                    Ok(())
+                }
+                Some(k) if k >= a.size => Err(Error::new(
+                    at(),
+                    format!("`{}` has addresses 0 to {}, not {k}", a.name, a.size - 1),
+                )),
+                Some(k) if out[k].is_some() => {
+                    Err(Error::new(at(), format!("address {k} given twice")))
+                }
+                Some(k) => {
+                    out[k] = Some(value);
+                    Ok(())
+                }
+            }
+        };
+        let positional = |values: Vec<Expr>| -> Result<Vec<Expr>> {
+            if values.len() != a.size {
+                return Err(Error::new(
+                    span,
+                    format!(
+                        "the pattern has {} values, `{}` {} elements",
+                        values.len(),
+                        a.name,
+                        a.size
+                    ),
+                ));
+            }
+            let mut out = vec![None; a.size];
+            for (k, v) in values.into_iter().enumerate() {
+                out[a.address(k)] = Some(v);
+            }
+            Ok(out.into_iter().map(|v| v.expect("every address")).collect())
+        };
+        match pattern {
+            sv::AssignmentPattern::List(l) => {
+                let values = l.nodes.0.nodes.1.contents();
+                let values = values.into_iter().map(|v| self.expr(v));
+                return positional(values.collect::<Result<_>>()?);
+            }
+            sv::AssignmentPattern::Repeat(r) => {
+                let (n, values) = &r.nodes.0.nodes.1;
+                let n = self.const_int(n)?;
+                let values = values.nodes.1.contents();
+                let values: Vec<Expr> = values
+                    .into_iter()
+                    .map(|v| self.expr(v))
+                    .collect::<Result<_>>()?;
+                let all = (0..n).flat_map(|_| values.iter().cloned()).collect();
+                return positional(all);
+            }
+            sv::AssignmentPattern::Structure(s) => {
+                for (key, _, value) in s.nodes.0.nodes.1.contents() {
+                    let at = || self.span(key);
+                    let value = self.expr(value)?;
+                    match key {
+                        sv::StructurePatternKey::AssignmentPatternKey(k)
+                            if matches!(k.as_ref(), sv::AssignmentPatternKey::Default(_)) =>
+                        {
+                            keyed(None, value, &at)?
+                        }
+                        k => {
+                            return self.not_supported(
+                                k,
+                                "only `default` and addresses are supported as keys of a \
+                                 pattern for an array",
+                            );
+                        }
+                    }
+                }
+            }
+            sv::AssignmentPattern::Array(p) => {
+                for (key, _, value) in p.nodes.0.nodes.1.contents() {
+                    let at = || self.span(key);
+                    let value = self.expr(value)?;
+                    match key {
+                        sv::ArrayPatternKey::ConstantExpression(k) => {
+                            keyed(Some(self.const_int(k)?), value, &at)?
+                        }
+                        sv::ArrayPatternKey::AssignmentPatternKey(k) => match k.as_ref() {
+                            sv::AssignmentPatternKey::Default(_) => keyed(None, value, &at)?,
+                            k => {
+                                return self.not_supported(
+                                    k,
+                                    "type keys of assignment patterns not supported",
+                                );
+                            }
+                        },
+                    }
+                }
+            }
+        }
+        let mut values = Vec::new();
+        for (k, v) in out.into_iter().enumerate() {
+            match v.or_else(|| default.clone()) {
+                Some(v) => values.push(v),
+                None => {
+                    return Err(Error::new(
+                        span,
+                        format!(
+                            "the pattern gives no value for `{}` (add `default: …`)",
+                            SignalId::element(a.name.clone(), k)
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(values)
+    }
+
+    /// The initial values that the whole-array value `e` gives the
+    /// elements of `a` (`logic [7:0] m [0:3] = '{default: 8'd0};`).
+    pub(super) fn array_initializer(&mut self, a: &Array, e: &sv::Expression) -> Result<()> {
+        let values = self.array_value(a, e)?;
+        for (k, value) in values.into_iter().enumerate() {
+            if let Some(x) = crate::constant::signal(&value) {
+                return self.err(
+                    e,
+                    format!(
+                        "the initial value of `{}` must be a constant, it reads `{x}`",
+                        a.name
+                    ),
+                );
+            }
+            let id = SignalId::element(a.name.clone(), k);
+            let span = value.span;
+            self.state.inits.push(Init::new(id, value, span));
+        }
         Ok(())
     }
 }

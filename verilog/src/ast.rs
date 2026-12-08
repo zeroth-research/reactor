@@ -280,6 +280,18 @@ pub struct Module {
     pub warnings: Vec<Warning>,
 }
 
+impl Array {
+    /// The address of the element at `position` from the left (0 is the
+    /// leftmost).
+    pub fn address(&self, position: usize) -> usize {
+        if self.descending {
+            self.size - 1 - position
+        } else {
+            position
+        }
+    }
+}
+
 impl Module {
     /// The clocks: the signals whose edges clock an `always_ff` block, and
     /// those connected to the clock ports of instances.
@@ -430,6 +442,11 @@ pub struct Array {
     pub name: Name,
     pub ty: Ty,
     pub size: usize,
+    /// Whether the range is written from the highest address down
+    /// (`[N-1:0]`): the leftmost element is then `m[N-1]`. Assignments of
+    /// whole arrays and connections of array ports pair elements by
+    /// position from the left (IEEE 1800-2017 §7.6), not by address.
+    pub descending: bool,
     pub span: Span,
     /// The contents, if an `initial $readmemb`/`$readmemh` loads it; such
     /// an array is never written, so its elements are constants and no
@@ -495,6 +512,8 @@ pub struct Conn {
     pub port: Name,
     /// The position of a connection by position (`m u (a, b);`), from 0.
     pub position: Option<usize>,
+    /// The expression connected; the bare name of an array for an array
+    /// port, until [`elab`](crate::elab) connects it element by element.
     pub actual: Option<Expr>,
     pub span: Span,
     /// The port of the instantiated module; filled in by

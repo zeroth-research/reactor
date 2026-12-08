@@ -22,11 +22,17 @@ values and connections; [`elab`](crate::elab) elaborates the modules they
 name.
 
 An unpacked array `logic [7:0] m [0:N-1]` (or `[N-1:0]`, `[N]`; one
-dimension, addresses from 0, not as a port) becomes one signal per element,
-`m[0]`, …, `m[N-1]` (see [`ast::Array`]). An element with a constant index
-is that signal; one with a variable index is an [`ast::Elem`], which reads
-0 for an index beyond the last element (as a select reads 0 outside its
-signal). An array is
+dimension, addresses from 0) becomes one signal per element, `m[0]`, …,
+`m[N-1]` (see [`ast::Array`]); an array port becomes one port per element
+(not on a blackbox). An element with a constant index is that signal; one
+with a variable index is an [`ast::Elem`], which reads 0 for an index
+beyond the last element (as a select reads 0 outside its signal). A whole
+array, or a constant slice `m[1:2]`, may be assigned from another array or
+slice of the same shape or from an assignment pattern (`'{a, b}`,
+`'{N{a}}`, `'{default: a}`, `'{0: a, default: b}`), and given an initial
+value by a pattern: the assignment is one per element, pairing elements
+by position from the left (IEEE 1800 §7.6); a continuous one is one
+combinational block, so the array keeps its one driver. An array is
 loaded from a file by `initial $readmemb("f", m);` or `$readmemh`, with `f`
 relative to the directory of the source file and read here. A loaded array
 that is never written is a ROM, whose elements are constants rather than
