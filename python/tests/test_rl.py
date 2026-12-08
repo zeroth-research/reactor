@@ -4,9 +4,9 @@ import pytest
 import torch
 import torch.nn as nn
 
-from zrth import Module as compose
-from zrth.petri import Arc, Place, Transition
-from zrth.rl import reinforce, returns_to_go, rollout
+from reactor import Module as compose
+from reactor.petri import Arc, Place, Transition
+from reactor.rl import reinforce, returns_to_go, rollout
 
 
 def gated_counter():
