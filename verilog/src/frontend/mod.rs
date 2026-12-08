@@ -102,6 +102,9 @@ give them, each with a warning where it leaves the standard:
   passes, declarations first.
 - Connections by position, and inputs left unconnected, which read 0
   (an unconnected clock has no edges; see [`elab`](crate::elab)).
+- Several `assign`s that drive the bits of one signal, or the elements of
+  one array, each once (`assign leds[0] = a; assign leds[1] = b;`): one
+  driver, a combinational block.
 - A `case` in a combinational block over a signal of an enum type, listing
   every member and without `default`: for the selector's other values
   (its power-on value may be one) the signals the `case` assigns take any

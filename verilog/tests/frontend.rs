@@ -1329,7 +1329,7 @@ fn rejected_targets() {
             "select `y[i +: 0]` of width 0",
         ),
         (
-            "  assign y[3:0] = a[3:0];\n  assign y[7:4] = a[7:4];\n  assign q = a;",
+            "  assign y[3:0] = a[3:0];\n  assign y[6:4] = a[6:4];\n  assign q = a;",
             2,
             "y[",
             "this `assign` leaves `y[7:4]` undriven",

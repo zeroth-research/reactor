@@ -1,7 +1,8 @@
 //! Designs written for a vendor flow (Quartus, Verilator) rather than for
 //! the standard alone: non-ANSI port lists, unconnected
 //! inputs, array ports and whole-array assignments, out-of-range element
-//! reads, open-drain pins, `case`s over every member of an enum. Each is translated with the meaning those tools give
+//! reads, open-drain pins, `case`s over every member of an enum, signals
+//! driven bit by bit. Each is translated with the meaning those tools give
 //! it, checked against the AST semantics, and against Yosys where Yosys
 //! reads it the same way.
 
@@ -254,4 +255,19 @@ endmodule
         "case",
         "a latch",
     );
+}
+
+#[test]
+fn merged_assigns() {
+    // bit by bit, element by element: one driver each
+    let src = "module m(input logic [2:0] a, output logic [2:0] y, output logic [2:0] z);
+  logic [2:0] e [0:1];
+  assign y[0] = ~a[0];
+  assign y[2:1] = a[2:1];
+  assign e[0] = a;
+  assign e[1] = ~a;
+  assign z = e[0] ^ e[1] ^ y;
+endmodule
+";
+    accepted(src);
 }

@@ -344,6 +344,7 @@ impl Cx<'_> {
         resolve(&mut module, std::mem::take(&mut self.state.loads))?;
         complete_enum_cases(&mut module, &self.state.enums);
         constants(&mut module);
+        merge_bit_assigns(&mut module);
         for o in self.overrides {
             if !self.state.used.contains(&o.name) {
                 let msg = if module.params.iter().any(|p| p.name == o.name) {
@@ -1999,6 +2000,103 @@ pub(crate) fn constants(m: &mut Module) {
             span: i.span,
         });
     }
+}
+
+/// The position of an `assign` among the items and the bits `(hi, lo)` it
+/// drives (the addresses, for elements of an array).
+type Part = (usize, (usize, usize));
+
+/// Merges the `assign`s that drive parts of one signal (`assign y[0] = a;
+/// assign y[1] = b;`), or the elements of one array (`assign m[0] = a;
+/// assign m[1] = b;`), into one driver, a combinational block of the same
+/// assignments, at the position of the first: when their constant selects
+/// cover the signal exactly, each bit once (each element once). A signal
+/// and an array have one driver, so otherwise they stay apart, for the
+/// checks to report.
+fn merge_bit_assigns(m: &mut Module) {
+    let decl = |y: &str| {
+        (m.ports.iter().map(|p| &p.decl))
+            .chain(&m.decls)
+            .find(|d| d.name == y)
+    };
+    // the number of bits of a signal, of elements of an array
+    let width = |y: &str| match m.arrays.iter().find(|a| a.name == y) {
+        Some(a) => Some(a.size),
+        None => decl(y).map(|d| d.ty.width),
+    };
+    // the parts of each signal or array, by the positions of their
+    // `assign`s
+    let mut parts: BTreeMap<Name, Vec<Part>> = BTreeMap::new();
+    for (k, item) in m.items.iter().enumerate() {
+        let Item::Assign { lhs, .. } = item else {
+            continue;
+        };
+        let part = match &lhs.kind {
+            LvalueKind::Select(y, sel) => match sel.constant() {
+                Some(Some(bits)) if decl(y).is_some_and(|d| !d.is_element()) => {
+                    Some((y.clone(), bits))
+                }
+                _ => None,
+            },
+            LvalueKind::Var(y) => decl(y).and_then(|d| {
+                let a = d.id.index?;
+                Some((d.id.base.clone(), (a, a)))
+            }),
+            LvalueKind::Elem(e) => match (&e.index, &e.sel) {
+                (Index::Const(a), None) => Some((e.array.clone(), (*a, *a))),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((y, bits)) = part {
+            parts.entry(y).or_default().push((k, bits));
+        }
+    }
+    let mut merged: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (y, ps) in parts {
+        let Some(w) = width(&y) else { continue };
+        let mut covered = vec![0u32; w];
+        for (_, (hi, lo)) in &ps {
+            for b in *lo..=*hi {
+                if let Some(c) = covered.get_mut(b) {
+                    *c += 1;
+                }
+            }
+        }
+        let exact = ps.iter().all(|(_, (hi, _))| *hi < w) && covered.iter().all(|c| *c == 1);
+        if ps.len() > 1 && exact {
+            let ks: Vec<usize> = ps.iter().map(|(k, _)| *k).collect();
+            merged.insert(ks[0], ks);
+        }
+    }
+    if merged.is_empty() {
+        return;
+    }
+    let mut items: Vec<Option<Item>> = std::mem::take(&mut m.items).into_iter().map(Some).collect();
+    for (first, ks) in merged {
+        let mut stmts = Vec::new();
+        let mut at = None;
+        for k in ks {
+            let Some(Item::Assign { lhs, rhs, span }) = items[k].take() else {
+                unreachable!("an `assign`")
+            };
+            at.get_or_insert(span);
+            stmts.push(Stmt {
+                kind: StmtKind::Blocking { lhs, rhs },
+                span,
+            });
+        }
+        let span = at.expect("two parts");
+        items[first] = Some(Item::AlwaysComb {
+            body: Stmt {
+                kind: StmtKind::Block(stmts),
+                span,
+            },
+            span,
+            written: Written::Keyword,
+        });
+    }
+    m.items = items.into_iter().flatten().collect();
 }
 
 /// The name of the built-in blackbox with one output `y` of `width` bits
