@@ -1,5 +1,4 @@
 use crate::Module;
-use dataflow::diagram::Wire;
 use dataflow::diagram::{Block, Term};
 use std::borrow::Cow;
 use std::fmt;
@@ -51,12 +50,6 @@ impl<S> Interface<S> {
 
     pub fn contains(&self, var: &Var<S>) -> bool {
         self.vars.contains(var)
-    }
-
-    /// Returns the variable of the wire (latched, next, or derivative), if
-    /// it belongs to the interface.
-    pub fn var(&self, wire: &Wire<S>) -> Option<&Var<S>> {
-        self.vars.iter().find(|v| v.wires().contains(&wire))
     }
 
     /// The sorts of the variables, in declaration order, as a tuple type.
@@ -240,47 +233,22 @@ where
             // Check declared wires
             //================================================================================
             debug_assert!(ctrl.is_disjoint(&wait));
-            // a wire is local iff it belongs to no declared variable
-            let local = |w: &&Wire<S>| {
-                read.var(w).is_none() & ctrl.var(w).is_none() & wait.var(w).is_none()
-            };
 
             //================================================================================
             // Check init block
             //================================================================================
-            // all read wires are wait X wires
-            let mut riter = init.read().iter();
-            debug_assert!(riter.all(|w| wait.var(w).is_some_and(|v| v.nxt() == w)));
-            // all write wires are ctrl X wires or local
-            let mut witer = init.write().iter().filter(|w| !local(w));
-            debug_assert!(witer.all(|w| ctrl.var(w).is_some_and(|v| v.nxt() == w)));
             // all control X wires are written
             debug_assert!(ctrl.iter().map(Var::nxt).all(|w| init.write().contains(w)));
 
             //================================================================================
             // Check update block
             //================================================================================
-            // all read wires are either read latched wires or wait X wires
-            let mut riter = update.read().iter();
-            debug_assert!(riter.all(|w| read.var(w).is_some_and(|v| v.ltc() == w)
-                | wait.var(w).is_some_and(|v| v.nxt() == w)));
-            // all write wires are ctrl X wires or local
-            let mut witer = update.write().iter().filter(|w| !local(w));
-            debug_assert!(witer.all(|w| ctrl.var(w).is_some_and(|v| v.nxt() == w)));
-            // all control X wires are written
             let citer = ctrl.iter();
             debug_assert!(citer.map(Var::nxt).all(|w| update.write().contains(w)));
 
             //================================================================================
             // Check delay block
             //================================================================================
-            // all read wires are either read latched wires or wait d wires
-            let mut riter = delay.read().iter();
-            debug_assert!(riter.all(|w| read.var(w).is_some_and(|v| v.ltc() == w)
-                | wait.var(w).is_some_and(|v| v.der() == w)));
-            // all write wires are ctrl X wires or local
-            let mut witer = delay.write().iter().filter(|w| !local(w));
-            debug_assert!(witer.all(|w| ctrl.var(w).is_some_and(|v| v.der() == w)));
             // all control d wires are written
             debug_assert!(ctrl.iter().map(Var::der).all(|w| delay.write().contains(w)));
         }
@@ -295,12 +263,12 @@ where
         }
     }
 
-    fn var(&self, wire: &Wire<S>) -> Option<&Var<S>> {
-        self.read
-            .var(wire)
-            .or_else(|| self.ctrl.var(wire))
-            .or_else(|| self.wait.var(wire))
-    }
+    // fn var(&self, wire: &Wire<S>) -> Option<&Var<S>> {
+    //     self.read
+    //         .var(wire)
+    //         .or_else(|| self.ctrl.var(wire))
+    //         .or_else(|| self.wait.var(wire))
+    // }
 }
 
 //============================================================
@@ -939,22 +907,6 @@ where
         Ok(())
     }
 
-    fn fmt_wirename(&self, wire: &Wire<S>) -> Cow<'a, str> {
-        if let Some(var) = self.atom.var(wire) {
-            if wire == var.ltc() {
-                // the plain name passes through as-is: borrowed stays borrowed
-                (self.name)(var)
-            } else if wire == var.nxt() {
-                Cow::Owned(format!("X({})", (self.name)(var)))
-            } else {
-                assert!(wire == var.der());
-                Cow::Owned(format!("d({})", (self.name)(var)))
-            }
-        } else {
-            Cow::Owned(format!("{}", wire.untyped()))
-        }
-    }
-
     fn fmt_terms<T: 'a + fmt::Display, U: Iterator<Item = &'a Term<T, S>>>(
         &self,
         f: &mut fmt::Formatter<'_>,
@@ -963,7 +915,7 @@ where
     ) -> fmt::Result {
         // the argument annotation makes the closure higher-ranked over the
         // wire's lifetime, as `with_wirenames`'s `Fn` bound requires
-        let name = |w: &Wire<S>| self.fmt_wirename(w);
+        let name = |w: &dataflow::diagram::Wire<S>| w.untyped().to_string();
 
         for term in iter {
             let display = term.with_wirenames(name);

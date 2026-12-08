@@ -1,7 +1,6 @@
 use crate::atom::Atom;
 use crate::topological_order;
 use crate::var::Var;
-use dataflow::diagram::Wire;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
@@ -15,14 +14,14 @@ use theory::{Combinatorial, Differential, Sequential};
 #[derive(Clone)]
 pub struct Interface<S> {
     vars: Vec<Var<S>>,
-    wires: Vec<(Wire<S>, Var<S>)>,
+    //wires: Vec<(Wire<S>, Var<S>)>,
 }
 
 impl<S> Interface<S> {
     pub fn empty() -> Self {
         Self {
             vars: Vec::new(),
-            wires: Vec::new(),
+            //wires: Vec::new(),
         }
     }
 
@@ -49,10 +48,10 @@ impl<S> Interface<S> {
         self.vars.iter()
     }
 
-    pub fn var(&self, wire: &Wire<S>) -> Option<&Var<S>> {
-        let res = self.wires.binary_search_by_key(&wire, |(w, _)| w);
-        res.map(|idx| &self.wires[idx].1).ok()
-    }
+    // pub fn var(&self, wire: &Wire<S>) -> Option<&Var<S>> {
+    //     let res = self.wires.binary_search_by_key(&wire, |(w, _)| w);
+    //     res.map(|idx| &self.wires[idx].1).ok()
+    // }
 
     pub fn nth(&self, index: usize) -> Option<&Var<S>> {
         self.vars.get(index)
@@ -81,11 +80,11 @@ impl<S: Debug + Clone> Interface<S> {
         let mut vars = Vec::with_capacity(iter.len());
         vars.extend(iter);
 
-        let mut wires: Vec<(Wire<S>, Var<S>)> = Vec::with_capacity(3 * vars.len());
-        wires.extend(vars.iter().map(|v: &Var<S>| (v.ltc().clone(), v.clone())));
-        wires.extend(vars.iter().map(|v: &Var<S>| (v.nxt().clone(), v.clone())));
-        wires.extend(vars.iter().map(|v: &Var<S>| (v.der().clone(), v.clone())));
-        wires.sort_unstable();
+        // let mut wires: Vec<(Wire<S>, Var<S>)> = Vec::with_capacity(3 * vars.len());
+        // wires.extend(vars.iter().map(|v: &Var<S>| (v.ltc().clone(), v.clone())));
+        // wires.extend(vars.iter().map(|v: &Var<S>| (v.nxt().clone(), v.clone())));
+        // wires.extend(vars.iter().map(|v: &Var<S>| (v.der().clone(), v.clone())));
+        // wires.sort_unstable();
 
         // variables must be unique and sorted
         debug_assert!(
@@ -94,7 +93,7 @@ impl<S: Debug + Clone> Interface<S> {
             vars
         );
 
-        Self { vars, wires }
+        Self { vars }
     }
 }
 
@@ -598,10 +597,8 @@ where
                     return Err(format!("Coupling private variable {:?}", var));
                 }
 
-                for wire in var.wires() {
-                    debug_assert!(!prvt_pre_hiding.contains(&wire.id()));
-                    prvt_pre_hiding.insert(wire.id());
-                }
+                debug_assert!(!prvt_pre_hiding.contains(&var.id()));
+                prvt_pre_hiding.insert(var.id());
 
                 prvt.insert(var);
             }
