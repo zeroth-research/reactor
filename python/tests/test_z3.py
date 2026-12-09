@@ -15,6 +15,7 @@ from reactor.int import Int
 from reactor.bool import Bool
 from reactor.word import Word
 from reactor.enum import Enum
+from reactor.zero import Real0
 from reactor import real, word
 import reactor as rr
 from reactor import Skip
@@ -233,13 +234,29 @@ def test_z3_agrees_with_eval(op, args):
     assert list(got.flat) == pytest.approx(expected.flatten().tolist())
 
 
+def test_the_sort_of_the_entries_of_a_value():
+    assert smt.sort(Real([2, 3])) == z3.RealSort()
+    assert smt.sort(Int([1, 1])) == z3.IntSort()
+    assert smt.sort(Bool([1, 4])) == z3.BoolSort()
+    assert smt.sort(Word(8, [2, 2])) == z3.BitVecSort(8)
+    # an enumeration, the same sort each time, of its members
+    assert smt.sort(E) == smt.sort(E) == smt.eval(E.idle, [])[0][0, 0].sort()
+    with pytest.raises(NotImplementedError, match="no Z3 sort"):
+        smt.sort(Real0())
+
+
+def test_havoc_has_no_z3_encoding():
+    for sort in [Real([1, 1]), Int([2, 1]), Bool([1, 1]), E]:
+        with pytest.raises(NotImplementedError, match="no Z3 encoding"):
+            smt.eval(rr.Havoc(sort), [])
+
+
 def test_a_value_of_an_enumeration_is_one_of_its_members():
     # an arbitrary value is some member, and no other value
-    x = smt.eval(rr.Havoc(E), [])[0]
-    assert x.shape == (1, 1)
+    x = z3.Const("x", smt.sort(E))
     members = [smt.eval(m, [])[0][0, 0] for m in E]
     solver = z3.Solver()
-    solver.add([x[0, 0] != m for m in members])
+    solver.add([x != m for m in members])
     assert solver.check() == z3.unsat
     # the members of two enumerations of the same names are of two sorts
     f = Enum("idle", "busy", "done")
