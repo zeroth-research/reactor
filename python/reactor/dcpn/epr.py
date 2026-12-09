@@ -680,13 +680,11 @@ class TransitionRelation:
     """The transition relation of a net, as its disjuncts.
 
     Attributes:
-        firings: One firing per transition, keyed by a unique name derived
-            from the transition's class (see ``_unique_names``), in the
-            order of ``net.transitions``.
+        firings: Firings keyed by their transition.
         tick: The tick (resident update).
     """
 
-    firings: dict[str, Firing]
+    firings: "dict[Transition, Firing]"
     tick: z3.BoolRef
 
     @property
@@ -698,7 +696,7 @@ class TransitionRelation:
 def transition_relation(net, sig: _Signature) -> TransitionRelation:
     """Return the transition relation of ``net`` over the vocabularies of ``sig``."""
     firings = {
-        name: _firing(sig, net.places, transition, name)
+        transition: _firing(sig, net.places, transition, name)
         for name, transition in zip(_unique_names(net.transitions), net.transitions)
     }
     return TransitionRelation(firings=firings, tick=_tick(sig, net))

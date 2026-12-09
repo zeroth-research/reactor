@@ -412,7 +412,7 @@ def test_firing_consumes_and_produces():
     net = _net(Work, Finished, transitions=(Complete,))
     sig = _Signature.from_net(net)
     pre, post = sig.pre, sig.post
-    firing = transition_relation(net, sig).firings["Complete"]
+    firing = transition_relation(net, sig).firings[Complete]
     assert firing.transition is Complete
     b, = firing.inputs
     u, = firing.outputs
@@ -437,7 +437,7 @@ def test_firing_leaves_other_tokens_unchanged():
     net = _net(Work, Finished, transitions=(Complete,))
     sig = _Signature.from_net(net)
     pre, post = sig.pre, sig.post
-    firing = transition_relation(net, sig).firings["Complete"]
+    firing = transition_relation(net, sig).firings[Complete]
     b, = firing.inputs
     u, = firing.outputs
     t = z3.Const("t", pre.token_sort)
@@ -456,7 +456,7 @@ def test_firing_produces_colours():
     net = _net(Work, transitions=(Fork,))
     sig = _Signature.from_net(net)
     pre, post = sig.pre, sig.post
-    firing = transition_relation(net, sig).firings["Fork"]
+    firing = transition_relation(net, sig).firings[Fork]
     b, = firing.inputs
     u0, u1 = firing.outputs
     progress = pre.color_functions[Work].progress
@@ -555,12 +555,12 @@ def test_transition_relation_names_and_formula():
     sig = _Signature.from_net(net)
     relation = transition_relation(net, sig)
 
-    assert list(relation.firings) == ["Complete#1", "Complete#2", "Fork"]
-    assert relation.firings["Complete#1"].transition is first
-    assert relation.firings["Complete#2"].transition is second
-    # the firings have their own Skolem constants
-    assert relation.firings["Complete#1"].inputs[0].decl().name() == "Complete#1.in0"
-    assert relation.firings["Complete#2"].inputs[0].decl().name() == "Complete#2.in0"
+    # one firing per transition, keyed by the transition, in order
+    assert list(relation.firings) == [first, second, Fork]
+    assert all(firing.transition is transition for transition, firing in relation.firings.items())
+    # the Skolem constants are named after unique transition names
+    assert relation.firings[first].inputs[0].decl().name() == "Complete#1.in0"
+    assert relation.firings[second].inputs[0].decl().name() == "Complete#2.in0"
     # the relation is the disjunction of the tick and the firings
     assert relation.formula.eq(z3.Or(
         relation.tick, *(firing.formula for firing in relation.firings.values()),
