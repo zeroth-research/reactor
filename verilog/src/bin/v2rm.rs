@@ -1,11 +1,12 @@
-//! `v2rm [--top NAME] [-G NAME=VALUE]… [--ignore-initializers] [--instances | --sized | --smt | --smt-init | --yosys [-t:MS] [--no-iverilog]] FILE.sv…`:
+//! `v2rm [--top NAME] [-G NAME=VALUE]… [--ignore-initializers] [--out-of-range wrap|zero] [--instances | --sized | --smt | --smt-init | --yosys [-t:MS] [--no-iverilog]] FILE.sv…`:
 //! translates the top module of a SystemVerilog design (with its
 //! instances) and prints the reactive module. A design of several files is
 //! read as if the files were one, in the order given (a file of blackbox
 //! stubs, say); errors name the file they are in. Warnings (on standard
 //! error) name the inputs nothing reads, every instance of a blackbox with
 //! the signals it leaves free (see the crate docs, "The boundary of a
-//! design"), reads that may select bits outside a signal, and bits of
+//! design"), reads that may select bits outside a signal or array, writes
+//! to an element whose index wraps (see `--out-of-range`), and bits of
 //! registers that no assignment writes (they keep their power-on value). `-G` sets a parameter of the top module
 //! to a literal (`8`, `-3`, `4'hf`), taken as the parameter's declaration
 //! takes a value. `--instances` first prints the module of every
@@ -19,6 +20,14 @@
 //! (`logic q = c;`, `initial q = c;`, files loaded into written arrays), so
 //! that they start with any value, as on hardware that does not keep
 //! initial values (ASICs); constants and ROMs keep their values.
+//!
+//! `--out-of-range wrap|zero` chooses what an element of an unpacked
+//! array is when its variable index is no address of the array (see
+//! `OutOfRange` in the `ast` module of the library): with `wrap`, the
+//! default, the low address bits of the index pick the element, in reads
+//! and in writes, as in Verilator, Yosys and synthesized hardware; with
+//! `zero`, all bits of the index form the address. Either way an address
+//! beyond the last element reads 0 and writes nothing.
 //!
 //! `--yosys` compares the translation with Yosys's instead (see the
 //! `miter` module of the library): for every variable on which the two
@@ -63,7 +72,7 @@
 //! of its own, then the usage). `-h`/`--help` prints the usage.
 
 use std::process::ExitCode;
-use verilog::ast::{Error, ErrorKind, Override, Warning};
+use verilog::ast::{Error, ErrorKind, OutOfRange, Override, Warning};
 use verilog::elab::Inst;
 use verilog::lower::Translation;
 use verilog::miter::{self, Verdict};
@@ -71,7 +80,7 @@ use verilog::smt::{self, Phase};
 use verilog::{constant, elab, frontend, iverilog, lower, sizing, yosys, z3};
 
 const USAGE: &str = "usage: v2rm [--top NAME] [-G NAME=VALUE]... [--ignore-initializers] \
-                     [--instances | --sized | --smt | --smt-init | --yosys [-t:MS] [--no-iverilog]] \
+                     [--out-of-range wrap|zero] [--instances | --sized | --smt | --smt-init | --yosys [-t:MS] [--no-iverilog]] \
                      FILE.sv...";
 
 /// Exit status: the translation was printed, or every query of `--yosys`
@@ -114,6 +123,7 @@ struct Options {
     paths: Vec<String>,
     mode: Mode,
     ignore: bool,
+    out_of_range: Option<OutOfRange>,
     timeout: Option<std::time::Duration>,
     /// Whether `--yosys` asks iverilog for a second opinion on each
     /// difference (not with `--no-iverilog`).
@@ -130,6 +140,7 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Option<Options>, Ve
     let mut paths = Vec::new();
     let mut mode = Mode::Print;
     let mut ignore = false;
+    let mut out_of_range = None;
     let mut timeout = None;
     let mut time_flag = None;
     let mut iverilog = true;
@@ -165,6 +176,12 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Option<Options>, Ve
                 None => problems.push("`--top` needs the name of a module".into()),
             },
             "--ignore-initializers" => ignore = true,
+            "--out-of-range" => match value(&mut args).as_deref() {
+                _ if out_of_range.is_some() => problems.push("`--out-of-range` given twice".into()),
+                Some("wrap") => out_of_range = Some(OutOfRange::Wrap),
+                Some("zero") => out_of_range = Some(OutOfRange::Zero),
+                _ => problems.push("`--out-of-range` needs `wrap` or `zero`".into()),
+            },
             "--no-iverilog" => iverilog = false,
             "-G" => match value(&mut args) {
                 Some(p) => params.push(p),
@@ -207,6 +224,7 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Option<Options>, Ve
             paths,
             mode,
             ignore,
+            out_of_range,
             timeout,
             iverilog,
         }))
@@ -270,6 +288,7 @@ fn run(o: Options) -> ExitCode {
         paths,
         mode,
         ignore,
+        out_of_range,
         timeout,
         iverilog,
     } = o;
@@ -286,6 +305,9 @@ fn run(o: Options) -> ExitCode {
         let mut inst = elab::elaborate(d, &top, &overrides)?;
         if ignore {
             inst.ignore_initializers();
+        }
+        if let Some(mode) = out_of_range {
+            inst.set_out_of_range(mode);
         }
         let t = if mode == Mode::Instances {
             lower::lower_with_instances(&inst)?

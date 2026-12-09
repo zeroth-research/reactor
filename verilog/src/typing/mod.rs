@@ -47,10 +47,12 @@ tools that resolve that x to 0 ([`select`], which sizing calls with the
 type of the index, and [`may_leave`]).
 
 The elements of an unpacked array are signals of their own (`m[3]`); an
-element read with a variable index, `m[i]`, reads 0 for a value of the
-index that is no address of the array ([`element`], [`may_leave_array`]),
-as a select reads 0 outside its signal. An array has one driver as a
-whole, like a vector.
+element read with a variable index, `m[i]`, with a value of the index that
+is no address of the array is what the module's
+[`OutOfRange`](crate::ast::OutOfRange) says: by default the element at the
+low address bits of the index, and 0 where these are no address either
+([`element`], [`may_leave_array`]). An array has one driver as a whole,
+like a vector.
 
 Assignment targets are signals, selects of signals, elements of arrays
 with a variable index, and concatenations of targets ([`pieces`]). An `assign` drives whole signals, so its selects are
@@ -59,8 +61,9 @@ any index value is fine: the bits of the select outside the signal are not
 written, as the standard says, so `a[i] <= d` with `i` beyond the top bit
 of `a` changes nothing. Since the bits it writes are not known statically,
 such a select must be the only piece of its signal in a concatenation. The
-same holds for an element with a variable index: an index that is no
-address writes nothing.
+same holds for an element with a variable index, which writes the
+element its index picks under the module's
+[`OutOfRange`](crate::ast::OutOfRange), and nothing if it picks none.
 
 Parameters have been substituted by the frontend: a parameter is a
 constant of its type, an unsized decimal literal an `int`.
@@ -125,8 +128,8 @@ pub use fragment::{
     expr, may_leave, may_leave_array, pieces, select, unary,
 };
 pub(crate) use fragment::{
-    cast, concat, divisor, elem_type, element_leave_warning, leave_warning, pieces_in, repl,
-    target_element, target_index,
+    cast, concat, divisor, elem_type, element_leave_warning, element_wrap_warning, leave_warning,
+    pieces_in, repl, target_element, target_index,
 };
 
 type Result<T> = std::result::Result<T, Error>;

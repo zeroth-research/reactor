@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use num_bigint::BigUint;
-use verilog::ast::{Edge, Error, Item, Ty};
+use verilog::ast::{Edge, Error, Item, OutOfRange, Ty};
 use verilog::ast_interp::{Interp, Values};
 use verilog::elab::{self, Inst};
 use verilog::lower::{Translation, init_name, lower_inst};
@@ -484,9 +484,16 @@ pub fn accepted(src: &str) -> Translation {
 
 /// [`accepted`], with the checks `check`.
 pub fn accepted_with(src: &str, check: Check) -> Translation {
+    accepted_in(src, check, OutOfRange::default())
+}
+
+/// [`accepted_with`], with the elements of arrays at indices that are no
+/// address as `mode` says.
+pub fn accepted_in(src: &str, check: Check, mode: OutOfRange) -> Translation {
     let dir = TempDir::new("accepted");
     let path = dir.write("test.sv", src);
-    let inst = elab::load(src, &path).unwrap_or_else(|e| panic!("{src}\n{e}"));
+    let mut inst = elab::load(src, &path).unwrap_or_else(|e| panic!("{src}\n{e}"));
+    inst.set_out_of_range(mode);
     let t = lower_inst(&inst).unwrap_or_else(|e| panic!("{src}\n{e}"));
     let label = format!("accepted design\n{src}\n");
     let mut rand = Rand(seed(0x9e37_79b9_7f4a_7c15, src));

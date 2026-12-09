@@ -4,8 +4,8 @@ use super::builder::Builder;
 use super::order::{Pending, await_order, dependencies, reset_of};
 use super::{Part, Result, UnwrittenBits, init_name, internal, literal, title};
 use crate::ast::{
-    self, Dir, Edge, Error, ErrorKind, Expr, Instance, Item, Lvalue, LvalueKind, Name, Reset, Span,
-    Warning,
+    self, Dir, Edge, Error, ErrorKind, Expr, Instance, Item, Lvalue, LvalueKind, Name, OutOfRange,
+    Reset, Span, Warning,
 };
 use crate::elab::{self, Inst, Path};
 use crate::typing::{self, Checked};
@@ -35,7 +35,8 @@ pub(super) struct Out<'n, 'i> {
     /// Whether the module of every instance is kept in `instances`.
     pub(super) parts: bool,
     pub(super) instances: Vec<Part>,
-    /// The reads that may select bits outside their signal, as warnings.
+    /// The reads that may select bits outside their signal or array, and
+    /// the writes to elements that wrap, as warnings.
     pub(super) out_of_range: Vec<Warning>,
     /// The instances of blackboxes, as warnings.
     pub(super) blackboxes: Vec<Warning>,
@@ -104,6 +105,7 @@ pub(super) fn lower_rec<'i>(
         vars: &vars,
         inits: &inits,
         prefix,
+        out_of_range: m.out_of_range,
     };
     let mut atoms = Vec::new();
     // the number of edge tests named so far, per name
@@ -266,13 +268,15 @@ struct Atoms<'a> {
     /// The initial values of registers (the others have `q@init`).
     inits: &'a BTreeMap<&'a Name, &'a Expr>,
     prefix: &'a Path,
+    /// What an element is whose index is no address of its array.
+    out_of_range: OutOfRange,
 }
 
 impl<'a> Atoms<'a> {
     /// The atom of an `assign` or an `always_comb` block.
     fn comb(&self, item: &Item, out: &mut Out) -> Result<Atom> {
         let span = item.span();
-        let mut b = Builder::new(self.env, self.vars, false);
+        let mut b = Builder::new(self.env, self.vars, false, self.out_of_range);
         b.start(&item.targets(), |_| None);
         match item {
             Item::Assign { lhs, rhs, .. } => {
@@ -305,7 +309,7 @@ impl<'a> Atoms<'a> {
         let span = item.span();
         let regs = item.targets();
         let reset = reset_of(item);
-        let mut b = Builder::new(self.env, self.vars, true);
+        let mut b = Builder::new(self.env, self.vars, true, self.out_of_range);
         let e = b.edge(clock, *edge, span)?;
         let base = format!("{clock}@{}", if *edge == Edge::Pos { "pos" } else { "neg" });
         let k = edges.entry(base.clone()).or_insert(0);
@@ -339,7 +343,7 @@ impl<'a> Atoms<'a> {
         span: Span,
     ) -> Result<Builder<'a>> {
         let vars = self.vars;
-        let mut init = Builder::new(self.env, vars, true);
+        let mut init = Builder::new(self.env, vars, true, self.out_of_range);
         let active = reset.map(|(r, _)| init.reset_level(r));
         for q in regs {
             let var = vars[*q];

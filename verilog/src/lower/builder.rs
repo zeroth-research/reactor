@@ -3,8 +3,8 @@
 use super::segments::{Seg, Value, as_wire, coalesce, cuts, split, whole};
 use super::{Result, internal};
 use crate::ast::{
-    BinOp, Edge, Elem, Elems, Error, Expr, ExprKind, Index, Lvalue, LvalueKind, Name, Reset,
-    Select, Span, Stmt, StmtKind, Ty, UnOp, Warning,
+    BinOp, Edge, Elem, Elems, Error, Expr, ExprKind, Index, Lvalue, LvalueKind, Name, OutOfRange,
+    Reset, Select, Span, Stmt, StmtKind, Ty, UnOp, Warning,
 };
 use crate::typing;
 use crate::value::BitVec;
@@ -62,12 +62,20 @@ pub(super) struct Builder<'a> {
     /// wire they became.
     renamed: HashMap<Wire, Wire>,
     /// The reads with a variable index that may select bits outside their
-    /// signal (those bits read 0), as warnings.
+    /// signal (those bits read 0) or array, and the writes to elements
+    /// that wrap, as warnings.
     pub(super) out_of_range: Vec<Warning>,
+    /// What an element is whose index is no address of its array.
+    out_of_range_mode: OutOfRange,
 }
 
 impl<'a> Builder<'a> {
-    pub(super) fn new(env: &'a typing::Env, vars: &'a BTreeMap<Name, Var>, latched: bool) -> Self {
+    pub(super) fn new(
+        env: &'a typing::Env,
+        vars: &'a BTreeMap<Name, Var>,
+        latched: bool,
+        out_of_range_mode: OutOfRange,
+    ) -> Self {
         Self {
             env,
             vars,
@@ -82,6 +90,7 @@ impl<'a> Builder<'a> {
             versions: BTreeMap::new(),
             renamed: HashMap::new(),
             out_of_range: Vec::new(),
+            out_of_range_mode,
         }
     }
 
@@ -182,7 +191,7 @@ impl<'a> Builder<'a> {
                 None => None,
             };
             let elem = match p.elem {
-                Some(e) => Some((self.expr(e.index)?.0, e.elems)),
+                Some(e) => Some((self.expr(e.index)?.0, e.elem, e.elems)),
                 None => None,
             };
             indices.push((inner, elem));
@@ -190,12 +199,33 @@ impl<'a> Builder<'a> {
         let mut top = w.dtype().width();
         for (p, (inner, elem)) in pieces.iter().zip(indices) {
             top -= p.width();
-            let Some((i, elems)) = elem else {
+            let Some((i, elem, elems)) = elem else {
                 self.write_piece(&p.name, p, inner, w, top, span)?;
                 continue;
             };
             // every element the index can pick: its value after the
-            // assignment if the index is its address, else its old value
+            // assignment if the index picks it, else its old value; under
+            // `Wrap` the address bits of a wider index pick
+            let n = elem.address_bits();
+            let i = if self.out_of_range_mode == OutOfRange::Wrap && i.dtype().width() > n {
+                self.out_of_range.push(typing::element_wrap_warning(
+                    elem,
+                    Ty::unsigned(i.dtype().width()),
+                    span,
+                ));
+                if n == 0 {
+                    None
+                } else {
+                    Some(self.bits(i, n - 1, 0, span)?)
+                }
+            } else {
+                Some(i)
+            };
+            let Some(i) = i else {
+                // the only element, whatever the index
+                self.write_piece(&elems[0], p, inner, w, top, span)?;
+                continue;
+            };
             let iw = i.dtype().width();
             for (k, y) in elems.iter().enumerate() {
                 if iw < usize::BITS as usize && k >> iw != 0 {
@@ -750,12 +780,16 @@ impl<'a> Builder<'a> {
                 let (wi, ti) = self.expr(i)?;
                 typing::element(el, Some(ti), span)?;
                 let size = el.size();
+                let mode = self.out_of_range_mode;
+                if typing::may_leave_array(el, ti) {
+                    self.out_of_range
+                        .push(typing::element_leave_warning(el, ti, mode, span));
+                }
                 // the bits of the index that address the elements; an
                 // index with more bits is an address only below `size`
-                let n = (usize::BITS - (size - 1).leading_zeros()) as usize;
+                // under `Zero`, and is cut to these bits under `Wrap`
+                let n = el.address_bits();
                 let (wa, bits) = if ti.width > n {
-                    self.out_of_range
-                        .push(typing::element_leave_warning(el, ti, span));
                     (
                         if n == 0 {
                             wi
@@ -765,10 +799,6 @@ impl<'a> Builder<'a> {
                         n,
                     )
                 } else {
-                    if typing::may_leave_array(el, ti) {
-                        self.out_of_range
-                            .push(typing::element_leave_warning(el, ti, span));
-                    }
                     (wi, ti.width)
                 };
                 // pairs of neighbours picked by bit 0, pairs of
@@ -792,7 +822,7 @@ impl<'a> Builder<'a> {
                     }
                     level = next;
                 }
-                if ti.width > n {
+                if ti.width > n && mode == OutOfRange::Zero {
                     // `i < size`, else 0
                     let limit = SvOp::Lit(BitVec::wrap(ti.width, size as u64));
                     let limit = self.emit(limit, &[], Sort(ti.width), span)?;

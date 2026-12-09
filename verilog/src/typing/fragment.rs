@@ -4,7 +4,7 @@
 use super::{Checked, Env, Result, lookup};
 use crate::ast::{
     BinOp, Cast, Dir, Elem, Elems, Error, Expr, ExprKind, Item, Lvalue, LvalueKind, Module, Name,
-    Select, Span, Stmt, StmtKind, Ty, UnOp, Warning,
+    OutOfRange, Select, Span, Stmt, StmtKind, Ty, UnOp, Warning,
 };
 
 /// Checks that a module, after [`sizing`](crate::sizing), is in the
@@ -107,6 +107,8 @@ pub struct Piece<'l> {
 /// and the element signals by address.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ElemIndex<'l> {
+    /// The element as written.
+    pub elem: &'l Elem,
     pub index: &'l Expr,
     pub elems: &'l [Name],
 }
@@ -183,7 +185,11 @@ pub(crate) fn pieces_in<'l>(env: &Env, l: &'l Lvalue) -> Vec<Piece<'l>> {
                 hi,
                 lo,
                 variable,
-                elem: Some(ElemIndex { index, elems }),
+                elem: Some(ElemIndex {
+                    elem: e,
+                    index,
+                    elems,
+                }),
             }]
         }
         LvalueKind::Concat(ls) => ls.iter().flat_map(|l| pieces_in(env, l)).collect(),
@@ -200,8 +206,8 @@ pub(crate) fn elem_type(env: &Env, e: &Elem) -> Ty {
 }
 
 /// Checks the type `index` of the variable index of the element `e` that
-/// is read: unsigned. A value of the index that is no address of the array
-/// reads 0, like the bits a select reads outside its signal (see
+/// is read: unsigned. A value of the index that picks no element reads 0,
+/// like the bits a select reads outside its signal (see
 /// [`may_leave_array`]). A constant index has been checked by the frontend.
 pub fn element(e: &Elem, index: Option<Ty>, span: Span) -> Result<()> {
     let Some(i) = index else {
@@ -210,10 +216,9 @@ pub fn element(e: &Elem, index: Option<Ty>, span: Span) -> Result<()> {
     unsigned_index(&e.name(), i, span)
 }
 
-/// Whether a read of the element `e` with a variable index of type `i` may
-/// address beyond the last element: then it reads 0, the standard's value
-/// for a 2-state element (x for a 4-state one, which synthesis tools may
-/// resolve otherwise).
+/// Whether the variable index of the element `e`, of type `i`, may take a
+/// value that is no address of the array: then the element is what the
+/// module's [`OutOfRange`] says.
 pub fn may_leave_array(e: &Elem, i: Ty) -> bool {
     !u32::try_from(i.width)
         .ok()
@@ -221,18 +226,54 @@ pub fn may_leave_array(e: &Elem, i: Ty) -> bool {
         .is_some_and(|n| n <= e.size())
 }
 
-/// The warning for a read of the element `e` that [`may_leave_array`].
-pub(crate) fn element_leave_warning(e: &Elem, i: Ty, span: Span) -> Warning {
+/// The warning for a read of the element `e` that [`may_leave_array`],
+/// with an index of type `i`, under `mode`.
+pub(crate) fn element_leave_warning(e: &Elem, i: Ty, mode: OutOfRange, span: Span) -> Warning {
+    let n = e.address_bits();
+    let what = match mode {
+        OutOfRange::Wrap if i.width > n => {
+            let beyond = if e.size() < 1 << n {
+                ", and 0 where these bits are no address (as Verilator does; Yosys reads x)"
+            } else {
+                ""
+            };
+            format!(
+                "such a read takes the element at the low {n} bits of the index here, as \
+                 Verilator, Yosys and synthesized hardware do{beyond}"
+            )
+        }
+        OutOfRange::Wrap => "such a read gives 0 here, as Verilator does (Yosys reads x)".into(),
+        OutOfRange::Zero => "such a read gives 0 here".into(),
+    };
     Warning::new(
         span,
         format!(
             "`{}` may address beyond the last element of `{}` ({}), with its index of {} \
-             bits: such a read gives 0 here; for a 4-state array it is x in the standard, \
-             which another synthesis tool may resolve differently",
+             bits: {what}; the standard reads x for a 4-state array",
             e.name(),
             e.array,
             e.size() - 1,
             i.width
+        ),
+    )
+}
+
+/// The warning for an assignment to the element `e` with an index of type
+/// `i` that has more bits than the addresses of the array, under
+/// [`OutOfRange::Wrap`] (under [`OutOfRange::Zero`] such an assignment
+/// writes nothing where the index is no address, as the standard says).
+pub(crate) fn element_wrap_warning(e: &Elem, i: Ty, span: Span) -> Warning {
+    Warning::new(
+        span,
+        format!(
+            "`{}` may address beyond the last element of `{}` ({}), with its index of {} \
+             bits: an assignment to it writes the element at the low {} bits of the index \
+             here, as Verilator, Yosys and synthesized hardware do; the standard writes nothing",
+            e.name(),
+            e.array,
+            e.size() - 1,
+            i.width,
+            e.address_bits()
         ),
     )
 }

@@ -1,17 +1,20 @@
 //! Designs written for a vendor flow (Quartus, Verilator) rather than for
 //! the standard alone: non-ANSI port lists, unnamed instances, unconnected
 //! inputs, array ports and whole-array assignments, out-of-range element
-//! reads, open-drain pins, `case`s over every member of an enum, signals
+//! reads and writes, open-drain pins, `case`s over every member of an enum, signals
 //! driven bit by bit. Each is translated with the meaning those tools give
 //! it, checked against the AST semantics, and against Yosys where Yosys
 //! reads it the same way.
 
 mod common;
 
-use common::{Check, TempDir, accepted, accepted_with, rejects};
-use verilog::elab;
-use verilog::frontend;
+use common::{Check, TempDir, accepted, accepted_in, accepted_with, rejects, values};
+use std::collections::BTreeMap;
+use verilog::ast::OutOfRange;
+use verilog::ast_interp::{Interp, Values};
 use verilog::lower::lower_inst;
+use verilog::rm_sim::{Sim, Valuation};
+use verilog::{BitVec, elab, frontend, typing};
 
 /// The warnings of elaborating `src` (from the modules and the instances)
 /// and of reading it (the repairs of its text).
@@ -186,9 +189,124 @@ endmodule
     );
 }
 
+/// Arrays of 8, 5, 4 and 3 elements with 5-bit indices: reads `r8 = t8[i]`,
+/// `r5 = t5[i]` of constant elements (`t8[k]` is `8'h10 + k`, `t5[k]` is
+/// `8'h20 + k`), and writes `w4[i] = d`, `w3[i] = d` over elements that are
+/// 0 otherwise.
+const ELEMENTS: &str = "module m(input logic [4:0] i, input logic [7:0] d,
+         output logic [7:0] r8, r5, output logic [31:0] o4, output logic [23:0] o3);
+  logic [7:0] t8 [8];
+  logic [7:0] t5 [5];
+  logic [7:0] w4 [4];
+  logic [7:0] w3 [3];
+  always_comb begin
+    t8[0] = 8'h10; t8[1] = 8'h11; t8[2] = 8'h12; t8[3] = 8'h13;
+    t8[4] = 8'h14; t8[5] = 8'h15; t8[6] = 8'h16; t8[7] = 8'h17;
+  end
+  always_comb begin
+    t5[0] = 8'h20; t5[1] = 8'h21; t5[2] = 8'h22; t5[3] = 8'h23; t5[4] = 8'h24;
+  end
+  always_comb begin
+    w4[0] = 8'd0; w4[1] = 8'd0; w4[2] = 8'd0; w4[3] = 8'd0;
+    w4[i] = d;
+  end
+  always_comb begin
+    w3[0] = 8'd0; w3[1] = 8'd0; w3[2] = 8'd0;
+    w3[i] = d;
+  end
+  assign r8 = t8[i];
+  assign r5 = t5[i];
+  assign o4 = {w4[3], w4[2], w4[1], w4[0]};
+  assign o3 = {w3[2], w3[1], w3[0]};
+endmodule
+";
+
+/// Inputs of [`ELEMENTS`] and its outputs under [`OutOfRange::Wrap`] and
+/// [`OutOfRange::Zero`], in hex. The wrapped ones are Verilator's (5.054):
+/// the low address bits of `i` pick the element, and an address beyond the
+/// last element still reads 0 and writes nothing.
+const ELEMENT_VECTORS: &[(&str, &str, &str)] = &[
+    // in range everywhere
+    (
+        "i=2 d=aa",
+        "r8=12 r5=22 o4=00aa0000 o3=aa0000",
+        "r8=12 r5=22 o4=00aa0000 o3=aa0000",
+    ),
+    // 9 is 1 in 3 bits (t8, t5) and in 2 bits (w4, w3)
+    (
+        "i=9 d=bb",
+        "r8=11 r5=21 o4=0000bb00 o3=00bb00",
+        "r8=00 r5=00 o4=00000000 o3=000000",
+    ),
+    // 13 is 5 in 3 bits: an element of t8, none of t5; 1 in 2 bits
+    (
+        "i=d d=cc",
+        "r8=15 r5=00 o4=0000cc00 o3=00cc00",
+        "r8=00 r5=00 o4=00000000 o3=000000",
+    ),
+    // 7 has 3 bits: an element of t8 but not of t5; 3 in 2 bits: an
+    // element of w4 but not of w3
+    (
+        "i=7 d=dd",
+        "r8=17 r5=00 o4=dd000000 o3=000000",
+        "r8=17 r5=00 o4=00000000 o3=000000",
+    ),
+    (
+        "i=1f d=ee",
+        "r8=17 r5=00 o4=ee000000 o3=000000",
+        "r8=00 r5=00 o4=00000000 o3=000000",
+    ),
+];
+
+/// The outputs of [`ELEMENTS`] under `mode` for the inputs `inputs`, from
+/// the AST semantics and from the translated module, which must agree.
+fn element_outputs(mode: OutOfRange, inputs: &str) -> BTreeMap<String, BitVec> {
+    let mut inst = elab::load(ELEMENTS, "elements.sv").unwrap();
+    inst.set_out_of_range(mode);
+    let t = lower_inst(&inst).unwrap();
+    let checked = typing::checked(&inst).unwrap();
+    let env = checked.env();
+    let inputs = values(inputs, |x| env[x].ty.width);
+    let ast = Interp::new(&inst, &Values::new())
+        .unwrap()
+        .step(&inputs)
+        .unwrap();
+    let extl: Valuation = inputs.iter().map(|(n, v)| (t.var(n), v.clone())).collect();
+    let rm: BTreeMap<String, BitVec> = Sim::new(&t.module)
+        .step(&extl)
+        .unwrap()
+        .into_iter()
+        .map(|(var, v)| (t.name(&var).to_string(), v))
+        .collect();
+    for (y, v) in &ast {
+        assert_eq!(rm.get(y), Some(v), "`{y}` under {mode:?} with {inputs:?}");
+    }
+    rm
+}
+
 #[test]
-fn out_of_range_element_reads() {
-    // addresses 4 to 7 of the index are no elements: they read 0
+fn out_of_range_elements() {
+    let widths = |x: &str| {
+        if x.starts_with('o') {
+            8 * (x.as_bytes()[1] - b'0') as usize
+        } else {
+            8
+        }
+    };
+    for (inputs, wrapped, zero) in ELEMENT_VECTORS {
+        for (mode, expected) in [(OutOfRange::Wrap, wrapped), (OutOfRange::Zero, zero)] {
+            let got = element_outputs(mode, inputs);
+            for (y, v) in values(expected, widths) {
+                assert_eq!(got[&y], v, "`{y}` under {mode:?} with {inputs}");
+            }
+        }
+    }
+}
+
+#[test]
+fn out_of_range_against_yosys() {
+    // addresses 4 to 7 of a 3-bit index pick elements 0 to 3 (by default)
+    // or none; a 32-bit one, its low 2 bits
     let src = "module m(input logic clk, input logic [7:0] a, input logic [2:0] i, \
                input logic [1:0] j, output logic [7:0] y, z);
   logic [7:0] t [4];
@@ -197,18 +315,72 @@ fn out_of_range_element_reads() {
   assign z = t[32'(i) - 1];
 endmodule
 ";
-    accepted_with(
+    // Yosys reads so too
+    accepted(src);
+    accepted_in(
         src,
-        Check::NotYosys("Yosys reads x beyond the last element"),
+        Check::NotYosys("Yosys reads the low address bits of the index"),
+        OutOfRange::Zero,
     );
     let ws = warnings(src);
     assert!(
         warned(
             &ws,
-            "`t[i]` may address beyond the last element of `t` (3), with its index of 3 bits: such a read gives 0"
+            "`t[i]` may address beyond the last element of `t` (3), with its index of 3 bits: \
+             such a read takes the element at the low 2 bits of the index here, as Verilator, \
+             Yosys and synthesized hardware do; the standard reads x for a 4-state array"
         ),
         "{ws:?}"
     );
+    // a write at a 4-bit index into the same array
+    let src = "module m(input logic clk, input logic [7:0] a, input logic [3:0] k, \
+               output logic [7:0] y);
+  logic [7:0] t [4];
+  always_ff @(posedge clk) t[k] <= a;
+  assign y = t[2'd1];
+endmodule
+";
+    accepted_with(
+        src,
+        Check::NotYosys(
+            "Yosys's synthesis (`prep`) wraps too, narrowing the address of the write in \
+             `wreduce`, but the script of the comparison compares all bits of the address",
+        ),
+    );
+    accepted_in(src, Check::All, OutOfRange::Zero);
+    let ws = warnings(src);
+    assert!(
+        warned(
+            &ws,
+            "`t[k]` may address beyond the last element of `t` (3), with its index of 4 bits: an \
+             assignment to it writes the element at the low 2 bits of the index here"
+        ),
+        "{ws:?}"
+    );
+    // an array of 5: the 3 address bits of an index may still be no address
+    let src =
+        "module m(input logic [7:0] a, b, c, d, e, input logic [2:0] i, input logic [3:0] k, \
+               output logic [7:0] y, z);
+  logic [7:0] t [5];
+  assign t = '{a, b, c, d, e};
+  assign y = t[i];
+  assign z = t[k];
+endmodule
+";
+    accepted_with(
+        src,
+        Check::NotYosys("Yosys reads x beyond the last element"),
+    );
+    let ws = warnings(src);
+    for w in [
+        "`t[i]` may address beyond the last element of `t` (4), with its index of 3 bits: such a \
+         read gives 0 here, as Verilator does (Yosys reads x)",
+        "`t[k]` may address beyond the last element of `t` (4), with its index of 4 bits: such a \
+         read takes the element at the low 3 bits of the index here, as Verilator, Yosys and \
+         synthesized hardware do, and 0 where these bits are no address",
+    ] {
+        assert!(warned(&ws, w), "{ws:?}");
+    }
 }
 
 #[test]

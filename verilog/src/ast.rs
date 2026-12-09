@@ -284,6 +284,51 @@ pub struct Module {
     /// and the outputs `P@oe` (whether the module drives the wire) and
     /// `P@out` (the value it drives). Only the top module may have them.
     pub tristates: Vec<(Name, Span)>,
+    /// What an element read or written with an index beyond the addresses
+    /// of its array is; [`OutOfRange::Wrap`] unless changed by
+    /// [`Inst::set_out_of_range`](crate::elab::Inst::set_out_of_range).
+    pub out_of_range: OutOfRange,
+}
+
+/// What `m[i]`, an element of an array of `N` elements with a variable
+/// index, is when the value of `i` is no address of the array, `N` or more.
+/// The standard reads x (0 for a 2-state array) and writes nothing; tools
+/// differ. Under both choices, an address that is still beyond the last
+/// element reads 0 and writes nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum OutOfRange {
+    /// Only the low ⌈log2 N⌉ bits of `i` (its address bits,
+    /// [`Elem::address_bits`]) pick the element, both in reads and in
+    /// writes: with 8 elements, `m[9]` is `m[1]`. Verilator and Yosys read
+    /// and write so, and so does the address decoder of synthesized
+    /// hardware, which looks at those bits only. An address beyond the last
+    /// element remains only when `N` is no power of two (`m[13]` of 10
+    /// elements is the address 5); Verilator reads it as 0, Yosys as x.
+    #[default]
+    Wrap,
+    /// All bits of `i` form the address, so every value of `i` that is no
+    /// address reads 0 and writes nothing: the standard, with its x
+    /// resolved to 0 as for a select outside its signal.
+    Zero,
+}
+
+impl OutOfRange {
+    /// The address that the value `i` of an index picks in an array of
+    /// `size` elements, if any.
+    pub fn address(self, i: &num_bigint::BigUint, size: usize) -> Option<usize> {
+        use num_traits::ToPrimitive;
+        let k = match self {
+            OutOfRange::Wrap => i % (num_bigint::BigUint::from(1u8) << address_bits(size)),
+            OutOfRange::Zero => i.clone(),
+        };
+        k.to_usize().filter(|k| *k < size)
+    }
+}
+
+/// The number of bits that address `size` elements, ⌈log2 size⌉ (0 for
+/// one element).
+pub fn address_bits(size: usize) -> usize {
+    (usize::BITS - size.saturating_sub(1).leading_zeros()) as usize
 }
 
 impl Array {
@@ -1090,6 +1135,12 @@ impl Elem {
             Elems::Consts(_, vs) => vs.len(),
             Elems::Unresolved => 0,
         }
+    }
+
+    /// The number of bits that address the elements, ⌈log2 N⌉ for `N`
+    /// elements (see [`OutOfRange::Wrap`]).
+    pub fn address_bits(&self) -> usize {
+        address_bits(self.size())
     }
 
     /// The element signals (none for a ROM).

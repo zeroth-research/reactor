@@ -25,8 +25,9 @@ An unpacked array `logic [7:0] m [0:N-1]` (or `[N-1:0]`, `[N]`; one
 dimension, addresses from 0) becomes one signal per element, `m[0]`, …,
 `m[N-1]` (see [`ast::Array`]); an array port becomes one port per element
 (not on a blackbox). An element with a constant index is that signal; one
-with a variable index is an [`ast::Elem`], which reads 0 for an index
-beyond the last element (as a select reads 0 outside its signal). A whole
+with a variable index is an [`ast::Elem`]; what it is at an index that is
+no address of the array, the module's [`ast::OutOfRange`](crate::ast::OutOfRange) says (by
+default the element at the low address bits of the index). A whole
 array, or a constant slice `m[1:2]`, may be assigned from another array or
 slice of the same shape or from an assignment pattern (`'{a, b}`,
 `'{N{a}}`, `'{default: a}`, `'{0: a, default: b}`), and given an initial

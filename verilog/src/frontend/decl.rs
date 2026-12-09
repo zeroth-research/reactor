@@ -5,8 +5,8 @@ use super::design::ModuleDecl;
 use super::{Cx, LARGEST, Phase, Result, VARIABLE_TARGET, has_tokens};
 use crate::ast::{
     Array, Cast, Conn, Const, Decl, Dir, Elem, Elems, Error, Expr, ExprKind, Formal, Index, Init,
-    Instance, Item, Lvalue, LvalueKind, Module, Name, Override, Param, Port, Select, SignalId,
-    Span, Stmt, StmtKind, Ty, UnOp, Warning, Written,
+    Instance, Item, Lvalue, LvalueKind, Module, Name, OutOfRange, Override, Param, Port, Select,
+    SignalId, Span, Stmt, StmtKind, Ty, UnOp, Warning, Written,
 };
 use crate::constant::{self, Failure};
 use crate::value::BitVec;
@@ -167,6 +167,7 @@ impl Cx<'_> {
             blackbox,
             warnings: Vec::new(),
             tristates: Vec::new(),
+            out_of_range: OutOfRange::default(),
         };
         if let Some(params) = params {
             self.parameter_port_list(params, &mut module)?;
@@ -2135,6 +2136,7 @@ pub(crate) fn any_module(width: usize) -> Module {
         blackbox: true,
         warnings: Vec::new(),
         tristates: Vec::new(),
+        out_of_range: OutOfRange::default(),
     }
 }
 

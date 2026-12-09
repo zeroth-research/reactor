@@ -29,8 +29,8 @@ which has no `>`, `>=` and no logical operators:
 | `x[h:l]`, `x[c]`, `x[c +: w]`, … (constant) | `Extract`, nothing for all bits |
 | `x[i]`, `x[i +: w]` (variable) | `Extract{w-1, 0}(LShr(x, i))`: bits beyond the top read 0 |
 | `x[i -: w]` (variable, `w > 1`) | the same on `{x, (w-1)'0}`: bits below bit 0 read 0 too |
-| `m[i]` (element of an array, variable index) | a tree of `Ite`s on the bits of `i`, from bit 0, over the elements `m[0]`, `m[1]`, … |
-| target `m[i] = e` (element, variable index) | for each element `m[k]`: `m[k] := Ite(Eq(i, k), new, m[k])`, with `new` the element after the assignment |
+| `m[i]` (element of an array, variable index) | a tree of `Ite`s on the bits of `i`, from bit 0, over the elements `m[0]`, `m[1]`, … and 0 for addresses beyond the last; under [`OutOfRange::Wrap`](crate::ast::OutOfRange::Wrap) on the low ⌈log2 N⌉ bits of `i` only, under `Zero` with `Ite(ULt(i, N), tree, 0)` when `i` has more bits |
+| target `m[i] = e` (element, variable index) | for each element `m[k]`: `m[k] := Ite(Eq(i, k), new, m[k])`, with `new` the element after the assignment; under `Wrap` with the low ⌈log2 N⌉ bits of `i` for `i` |
 | target `x[i] = e`, `x[i +: w] = e` (variable) | `x := Or(And(x, Not(Shl(ones, i))), Shl(ZExt(e), i))`, `ones` = `w` one bits |
 | target `x[i -: w] = e` (variable) | the same on `{x, (w-1)'0}`, then `Extract` of the top bits |
 | `N'(e)` | `SExt`/`ZExt` (as `e`'s signedness says) when widening, `Extract` when narrowing |
@@ -205,8 +205,9 @@ The elements of an array are signals like any other, so an array with
 `N` elements is `N` variables `m[0]`, … (none for a ROM, whose elements are
 constants). An element read with a variable index picks among them with a
 tree of `Ite`s on the bits of the index, and an assignment to one updates
-each element the index can pick, with `Ite` on whether the index is its
-address (an index that is no address writes nothing). The block owning the
+each element the index can pick, with `Ite` on whether the index picks it
+(see [`OutOfRange`](crate::ast::OutOfRange); an index that picks no
+element writes nothing). The block owning the
 array therefore controls all its elements, and a block reading `m[i]`
 reads or awaits all of them.
 
@@ -341,7 +342,10 @@ pub struct Translation {
     /// Reads with a variable index that may select bits outside their
     /// signal, located (with the instance path), sorted by position:
     /// those bits read 0, which for a 4-state signal is one choice for the
-    /// standard's x (see [`typing::may_leave`]).
+    /// standard's x (see [`typing::may_leave`]). Also the reads of elements
+    /// of arrays whose index may be no address, and under
+    /// [`OutOfRange::Wrap`](crate::ast::OutOfRange::Wrap) the writes whose
+    /// index has more bits than the addresses.
     pub out_of_range: Vec<Warning>,
     /// One located warning per instance of a blackbox (with the instance
     /// path), in order: the signals on its outputs take any value in every

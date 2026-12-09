@@ -51,7 +51,7 @@ have no paths: the signals connected to its outputs are free values.
 
 use crate::ast::{
     Array, Conn, Dir, Error, ErrorKind, Expr, ExprKind, Formal, Instance, Item, Message, Module,
-    Name, Override, SignalId, Span, Warning,
+    Name, OutOfRange, Override, SignalId, Span, Warning,
 };
 use crate::frontend::{self, Design};
 use crate::value::BitVec;
@@ -638,6 +638,15 @@ impl Inst {
         m.inits.retain(|i| !registers.contains(&i.target));
         for (_, child) in &mut self.children {
             child.ignore_initializers();
+        }
+    }
+
+    /// Makes every element read or written with an index beyond the
+    /// addresses of its array, in every instance, mean what `mode` says.
+    pub fn set_out_of_range(&mut self, mode: OutOfRange) {
+        self.module.out_of_range = mode;
+        for (_, child) in &mut self.children {
+            child.set_out_of_range(mode);
         }
     }
 

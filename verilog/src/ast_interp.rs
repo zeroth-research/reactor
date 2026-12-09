@@ -45,9 +45,10 @@ reset branch of a block by itself, not with the helpers lowering uses
 (`typing::pieces`, `Item::targets`, `Stmt::reset_values`), so that a
 mistake in one of those makes the two disagree.
 
-The element `m[i]` of an array is the signal `m[k]` with `k` the value of
-`i` (typing makes sure it is an address when read); an assignment to an
-element at an index that is no address writes nothing.
+The element `m[i]` of an array is the signal `m[k]` with `k` the address
+that the value of `i` picks ([`OutOfRange::address`](crate::ast::OutOfRange::address), with the choice of
+the module): a read that picks no element gives 0, an assignment writes
+nothing.
 
 The outputs of blackboxes (see [`crate::lower`]) are inputs of the design,
 given to [`Interp::step`] like the inputs of the top module; nothing reads
@@ -110,7 +111,7 @@ covered by no oracle, only by the negative tests of each rule.
 */
 
 use crate::ast::{
-    BinOp, Cast, Dir, Edge, Elems, Error, ErrorKind, Expr, ExprKind, Index, Item, Lvalue,
+    BinOp, Cast, Dir, Edge, Elem, Elems, Error, ErrorKind, Expr, ExprKind, Index, Item, Lvalue,
     LvalueKind, Name, Select, Stmt, StmtKind, Ty, UnOp,
 };
 use crate::elab::{self, Inst, Path};
@@ -488,9 +489,9 @@ impl<'m> Interp<'m> {
                     Some(sel) => self.range(c, sel, scope, values, active)?,
                     None => whole(&ys[0]),
                 };
-                // the element the index picks, if it is an address
-                let k = self.index(c, &e.index, scope, values, active)?;
-                (k.to_usize().and_then(|k| ys.get(k)).cloned(), bits)
+                // the element the index picks, if any
+                let k = self.address(c, e, scope, values, active)?;
+                (k.map(|k| ys[k].clone()), bits)
             }
             LvalueKind::Concat(ls) => {
                 for l in ls {
@@ -523,6 +524,26 @@ impl<'m> Interp<'m> {
     }
 
     /// The value of an index, unsigned.
+    /// The address of the element of `el` that its index picks
+    /// ([`OutOfRange::address`](crate::ast::OutOfRange::address) with the module's choice), if any.
+    fn address(
+        &self,
+        c: usize,
+        el: &Elem,
+        scope: &Values,
+        values: &mut Overlay,
+        active: &mut BTreeSet<Name>,
+    ) -> Result<Option<usize>, String> {
+        Ok(match &el.index {
+            Index::Const(k) => Some(*k),
+            Index::Expr(i) => {
+                let i = self.own(c, i, scope, values, active)?;
+                let mode = self.ctxs[c].checked.source().out_of_range;
+                mode.address(i.unsigned(), el.size())
+            }
+        })
+    }
+
     fn index(
         &self,
         c: usize,
@@ -817,14 +838,8 @@ impl<'m> Interp<'m> {
                 acc
             }
             ExprKind::Elem(el) => {
-                // an index that is no address reads 0
-                let k = match &el.index {
-                    Index::Const(k) => Some(*k),
-                    Index::Expr(i) => {
-                        let i = self.own(c, i, scope, values, active)?;
-                        i.unsigned().to_usize().filter(|k| *k < el.size())
-                    }
-                };
+                // an index that picks no element reads 0
+                let k = self.address(c, el, scope, values, active)?;
                 let v = match (k, &el.elems) {
                     (None, Elems::Signals(ys)) => {
                         BitVec::zero(sig(&ys[0], values, active)?.width())

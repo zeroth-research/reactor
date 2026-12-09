@@ -97,6 +97,20 @@ fn wrong_arguments() {
             &["--no-iverilog", "examples/counter.sv"],
             &["`--no-iverilog` is about the replay of `--yosys`, it needs `--yosys`"],
         ),
+        (
+            &["--out-of-range", "x", "examples/counter.sv"],
+            &["`--out-of-range` needs `wrap` or `zero`"],
+        ),
+        (
+            &[
+                "--out-of-range",
+                "wrap",
+                "--out-of-range",
+                "zero",
+                "examples/counter.sv",
+            ],
+            &["`--out-of-range` given twice"],
+        ),
         (&["-x", "examples/counter.sv"], &["unknown option `-x`"]),
         (&[], &["no input file"]),
     ];
