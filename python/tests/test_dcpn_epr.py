@@ -408,8 +408,8 @@ class Fork(ImmediateTransition):
 def test_transition_relation_names_and_formula():
     complete0, complete1 = type(Complete)(), type(Complete)()
     net = _net(Work, Finished, transitions=(complete0, complete1, Fork))
-    sig = _Signature.from_net(net)
-    tr = transition_relation(net, sig)
+    pre, post = _vocabularies(net)
+    tr = transition_relation(net, pre, post)
 
     # one firing per transition, keyed by the transition, in order
     assert list(tr.firings) == [complete0, complete1, Fork]
@@ -427,10 +427,9 @@ def test_transition_relation_names_and_formula():
 
 def test_firing_consumes_and_produces():
     net = _net(Work, Finished, transitions=(Complete,))
-    sig = _Signature.from_net(net)
-    pre, post = sig.pre, sig.post
+    pre, post = _vocabularies(net)
 
-    tr = transition_relation(net, sig)
+    tr = transition_relation(net, pre, post)
     firing = tr.firings[Complete]
     assert firing.transition is Complete
     # the firing is possible
@@ -455,10 +454,9 @@ def test_firing_consumes_and_produces():
 
 def test_firing_leaves_other_tokens_unchanged():
     net = _net(Work, Finished, transitions=(Complete,))
-    sig = _Signature.from_net(net)
-    pre, post = sig.pre, sig.post
+    pre, post = _vocabularies(net)
 
-    tr = transition_relation(net, sig)
+    tr = transition_relation(net, pre, post)
     firing = tr.firings[Complete]
     assert _satisfiable(firing.formula)
 
@@ -476,10 +474,9 @@ def test_firing_leaves_other_tokens_unchanged():
 
 def test_firing_produces_colours():
     net = _net(Work, transitions=(Fork,))
-    sig = _Signature.from_net(net)
-    pre, post = sig.pre, sig.post
+    pre, post = _vocabularies(net)
 
-    tr = transition_relation(net, sig)
+    tr = transition_relation(net, pre, post)
     firing = tr.firings[Fork]
     assert _satisfiable(firing.formula)
 
@@ -503,12 +500,11 @@ def test_firing_produces_colours():
 
 def test_tick_applies_resident_updates():
     net = _net(Work, Finished, transitions=(Complete,))
-    sig = _Signature.from_net(net)
-    pre, post = sig.pre, sig.post
+    pre, post = _vocabularies(net)
     progress_pre = pre.color_functions[Work].progress
     progress_post = post.color_functions[Work].progress
 
-    tick = transition_relation(net, sig).tick
+    tick = transition_relation(net, pre, post).tick
 
     # below, `t` is free, so validity means the property holds for every token `t`
     t = z3.Const("t", pre.token_sort)
@@ -528,11 +524,10 @@ def test_tick_applies_resident_updates():
 
 def test_no_tick_while_a_transition_is_enabled():
     net = _net(Work, Finished, transitions=(Complete,))
-    sig = _Signature.from_net(net)
-    pre = sig.pre
+    pre, post = _vocabularies(net)
     progress_pre = pre.color_functions[Work].progress
 
-    tick = transition_relation(net, sig).tick
+    tick = transition_relation(net, pre, post).tick
 
     t = z3.Const("t", pre.token_sort)
     in_work = pre.at(t) == pre.place_const[Work]
@@ -553,11 +548,10 @@ def test_no_tick_while_some_binding_is_enabled():
             return work.progress >= flag.count
 
     net = _net(Work, Flag, transitions=(Pair,))
-    sig = _Signature.from_net(net)
-    pre = sig.pre
+    pre, post = _vocabularies(net)
     progress, count = pre.color_functions[Work].progress, pre.color_functions[Flag].count
 
-    tick =  transition_relation(net, sig).tick
+    tick =  transition_relation(net, pre, post).tick
 
     t0, t1 = z3.Consts("t0 t1", pre.token_sort)
     # at(t0) == Work ∧ at(t1) == Flag
@@ -577,5 +571,5 @@ def test_tick_is_impossible_with_an_unguarded_source():
             return (Finished.Color(),)
 
     net = _net(Finished, transitions=(Source,))
-    sig = _Signature.from_net(net)
-    assert not _satisfiable(transition_relation(net, sig).tick)
+    pre, post = _vocabularies(net)
+    assert not _satisfiable(transition_relation(net, pre, post).tick)

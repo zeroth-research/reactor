@@ -517,11 +517,11 @@ class Firing:
 
 
 def _firing(
-    sig: _Signature, places: "Sequence[Place]", transition: "Transition", name: str,
+    pre: EPRVocabulary, post: EPRVocabulary, places: "Sequence[Place]",
+    transition: "Transition", name: str,
 ) -> Firing:
     """Return the firing of ``transition``."""
 
-    pre, post = sig.pre, sig.post
     ctx, absent = pre.ctx, pre.place_const[None]
     inputs = tuple(
         z3.Const(f"{name}.in{i}", pre.token_sort) for i in range(len(transition.inputs))
@@ -600,14 +600,13 @@ def _firing(
     return Firing(transition=transition, inputs=inputs, outputs=outputs, formula=formula)
 
 
-def _tick(sig: _Signature, net) -> z3.BoolRef:
+def _tick(pre: EPRVocabulary, post: EPRVocabulary, net) -> z3.BoolRef:
     """Return the tick: if no transition is enabled, every token runs its resident place's ``update``.
 
     A tick is possible only if no transition is enabled (urgency). Every token
     stays in its place; its colours evolve by the place's ``update``.
     Its colours in all other places remain unchanged.
     """
-    pre, post = sig.pre, sig.post
 
     # no transition is enabled for any binding (urgency):
     disabled = []
@@ -686,10 +685,10 @@ class TransitionRelation:
         return z3.Or(self.tick, *(firing.formula for firing in self.firings.values()))
 
 
-def transition_relation(net, sig: _Signature) -> TransitionRelation:
-    """Return the transition relation of ``net`` over the vocabularies of ``sig``."""
+def transition_relation(net, pre: EPRVocabulary, post: EPRVocabulary) -> TransitionRelation:
+    """Return the transition relation of ``net`` over the vocabularies ``pre`` and ``post``."""
     firings = {
-        transition: _firing(sig, net.places, transition, name)
+        transition: _firing(pre, post, net.places, transition, name)
         for name, transition in zip(_unique_names(net.transitions), net.transitions)
     }
-    return TransitionRelation(firings=firings, tick=_tick(sig, net))
+    return TransitionRelation(firings=firings, tick=_tick(pre, post, net))
