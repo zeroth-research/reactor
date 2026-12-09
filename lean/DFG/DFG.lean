@@ -1,0 +1,11 @@
+-- DFG.lean
+import DFG.Core.Types
+import DFG.Core.Theories
+import DFG.Core.Boundary
+import DFG.Syntax.Programs
+import DFG.Syntax.Graphs
+import DFG.Semantics.Interpretation
+import DFG.Semantics.Compile
+import DFG.Semantics.ExecutePrograms
+import DFG.Semantics.ExecuteGraphs
+import DFG.Semantics.CompileCorrectness
