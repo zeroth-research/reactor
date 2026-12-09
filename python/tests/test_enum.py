@@ -16,8 +16,8 @@ COND = Bool([1, 1])
 def test_an_enumeration_is_built_from_the_names_of_its_members():
     Enum("idle", "busy", "done")
     Enum(*["on", "off"])
-    # of any strings, but at least one
-    Enum("my-state", "two words", "")
+    # of identifiers, but at least one
+    Enum("my_state", "state2", "State_2")
     with pytest.raises(ValueError, match="at least one member"):
         Enum()
     # a string is one name, not its characters
@@ -25,6 +25,14 @@ def test_an_enumeration_is_built_from_the_names_of_its_members():
     # the members are distinct
     with pytest.raises(ValueError):
         Enum("idle", "busy", "idle")
+    # the names are identifiers
+    for name in ["my-state", "two words", "", "2nd", "état"]:
+        with pytest.raises(ValueError, match="not an identifier"):
+            Enum("idle", name)
+    # the names starting and ending with underscores are reserved, as the dunders
+    for name in ["__len__", "__match_args__", "_len_", "_"]:
+        with pytest.raises(ValueError, match="reserved"):
+            Enum("idle", name)
     # the names are strings, each an argument: not a list of them
     for members in [(1, 2), (["idle", "busy"],)]:
         with pytest.raises(TypeError):
@@ -68,12 +76,9 @@ def test_an_enumeration_gives_its_members_as_its_attributes():
     with pytest.raises(AttributeError):
         e.done
     assert hasattr(e, "idle") and not hasattr(e, "done")
-    # of any name, though not written with a dot
-    g = Enum("two words", "")
-    assert getattr(g, "two words").name == "two words" and getattr(g, "").name == ""
-    # but for the names of the attributes of every enumeration, which stay theirs
-    h = Enum("__len__")
-    assert h.__len__() == 1 and Member("__len__", h).name == "__len__"
+    # of any name, those of the methods of other classes too
+    g = Enum("tangent", "mro", "_x", "x_")
+    assert [getattr(g, n).name for n in ["tangent", "mro", "_x", "x_"]] == ["tangent", "mro", "_x", "x_"]
     # the members are not set
     with pytest.raises(AttributeError):
         e.idle = e.busy
@@ -87,9 +92,9 @@ def test_an_enumeration_gives_its_members_by_their_names_as_its_items():
         e["done"]
     with pytest.raises(TypeError):
         e[0]
-    # of any name, those of the attributes of every enumeration too
-    g = Enum("two words", "", "__len__")
-    assert [g[n].name for n in ["two words", "", "__len__"]] == ["two words", "", "__len__"]
+    # of any name
+    g = Enum("tangent", "_x")
+    assert [g[n].name for n in ["tangent", "_x"]] == ["tangent", "_x"]
 
 
 def test_a_member_reads_nothing_and_writes_its_enumeration():

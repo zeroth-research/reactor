@@ -12,8 +12,15 @@ fn an_enumeration_is_built_from_any_iterable_of_strings() {
     let names = vec![String::from("on"), String::from("off")];
     assert!(Enum::new(names.iter().map(String::as_str)).is_ok());
     assert!(Enum::new(names).is_ok());
-    // of any strings
-    assert!(Enum::new(["my-state", "two words", ""]).is_ok());
+    // of ASCII identifiers
+    assert!(Enum::new(["my_state", "state2", "State_2"]).is_ok());
+}
+
+#[test]
+fn the_members_are_identifiers() {
+    for name in ["my-state", "two words", "", "2nd", "a.b", "x!", "état"] {
+        assert!(Enum::new(["idle", name]).is_err(), "{name:?}");
+    }
 }
 
 #[test]
@@ -25,6 +32,17 @@ fn an_enumeration_declares_at_least_one_member() {
 #[test]
 fn the_members_are_distinct() {
     assert!(Enum::new(["idle", "busy", "idle"]).is_err());
+}
+
+#[test]
+fn the_names_starting_and_ending_with_underscores_are_reserved() {
+    for name in ["__len__", "_len_", "_", "__", "___x___", "__x_", "_x__"] {
+        assert!(Enum::new(["idle", name]).is_err(), "{name:?}");
+    }
+    // but not the names starting or ending with them only
+    for name in ["_x", "x_", "__x", "x__"] {
+        assert!(Enum::new([name]).is_ok(), "{name:?}");
+    }
 }
 
 #[test]

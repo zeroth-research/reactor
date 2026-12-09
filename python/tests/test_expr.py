@@ -18,9 +18,12 @@ from reactor.word import Word
 from reactor.zero import Real0
 from reactor import real, word
 from reactor import event as _ev
+from reactor.enum import Enum
+from reactor import enum as _en
 from reactor.eval import eval_itype
 from reactor.expr import expr, cast, ite, collecting, IExpr, RExpr, BExpr, SExpr, UExpr, X
 from reactor.expr import EExpr, Expr, recv, Havoc, d as expr_d
+from reactor.expr import NExpr
 
 INT = Int([1, 1])
 REAL = Real([1, 1])
@@ -657,10 +660,6 @@ def test_havoc_is_an_arbitrary_value_of_a_concrete_sort():
 
 
 # --- enumerations ----------------------------------------------------------------
-
-from reactor.enum import Enum
-from reactor import enum as _en
-from reactor.expr import NExpr
 
 
 def test_a_member_is_a_constant_of_its_enumeration():

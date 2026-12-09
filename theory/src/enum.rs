@@ -1,8 +1,10 @@
 //! Enumerations: finite sets of members, each set a sort of its own.
 //!
 //! An enumeration declares its members by their names, such as `idle`,
-//! `busy` and `done`, at least one. It is *nominal*: each declaration is a new
-//! enumeration, of a process-unique identity, as a wire is. Two enumerations
+//! `busy` and `done`, at least one, each an ASCII identifier, and none
+//! starting and ending with `_`, as the dunders, such as `__len__`, and the
+//! sunders, such as `_len_`, that Python reserves. It is *nominal*: each
+//! declaration is a new enumeration, of a process-unique identity, as a wire is. Two enumerations
 //! declared with the same names are different sorts, and so are their
 //! members, which are told apart by the enumeration they belong to: the
 //! `idle` of one is not the `idle` of another.
@@ -63,12 +65,21 @@ pub struct Enum {
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
+fn is_identifier(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with(|c: char| c.is_ascii_digit())
+        && s.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+}
+
 impl Enum {
     /// A new enumeration, of a fresh identity, declaring the members named
     /// `members`, in order: a sort that no other enumeration is, whatever
     /// its names.
     ///
-    /// Fails when it declares no member, or a name is repeated.
+    /// Fails when it declares no member, or a name is repeated, or is not an
+    /// ASCII identifier, `[A-Za-z_][A-Za-z0-9_]*`, or is reserved: starts and
+    /// ends with `_`, as the dunders, such as `__len__`, and the sunders, such
+    /// as `_len_`.
     pub fn new<I>(members: I) -> Result<Self, crate::Error>
     where
         I: IntoIterator,
@@ -84,6 +95,16 @@ impl Enum {
             if members[..i].contains(m) {
                 return Err(crate::Error(format!(
                     "the member {m:?} of an enumeration is repeated"
+                )));
+            }
+            if !is_identifier(m.as_str()) {
+                return Err(crate::Error(format!(
+                    "the member {m:?} of an enumeration is not an identifier"
+                )));
+            }
+            if m.starts_with('_') && m.ends_with('_') {
+                return Err(crate::Error(format!(
+                    "the member {m:?} of an enumeration is reserved"
                 )));
             }
         }
@@ -151,8 +172,7 @@ impl Enum {
         self.len()
     }
 
-    /// Its member named `name`, by indexing: `e["idle"]`, which reaches the
-    /// members of any name, those named as an attribute too, as `__len__`.
+    /// Its member named `name`, by indexing: `e["idle"]`.
     fn __getitem__(&self, name: &str) -> PyResult<Member> {
         self.get(name).ok_or_else(|| {
             pyo3::exceptions::PyKeyError::new_err(format!(
@@ -162,8 +182,8 @@ impl Enum {
     }
 
     /// Its member named `name`, as the attribute of that name. Python asks
-    /// for it only when the class has no attribute of that name, so that a
-    /// member named as one, `__len__`, is not reached.
+    /// for it only when the class has no attribute of that name, which the
+    /// members never are, as their names are neither dunders nor sunders.
     fn __getattr__(&self, name: &str) -> PyResult<Member> {
         self.get(name).ok_or_else(|| {
             pyo3::exceptions::PyAttributeError::new_err(format!(
