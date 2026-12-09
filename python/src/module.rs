@@ -55,6 +55,7 @@ impl Module {
     /// `Atom(ctrl, read, wait, init, update, delay)`; with nothing, the
     /// module is empty. The `hide` variables are hidden when given.
     #[new]
+    #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (*args, ctrl = None, read = None, wait = None, init = None, update = None, delay = None, hide = None, **_kwargs))]
     fn new(
         args: &Bound<'_, PyTuple>,

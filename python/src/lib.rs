@@ -34,8 +34,6 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Block>()?;
     m.add_class::<Module>()?;
 
-    m.add_function(wrap_pyfunction!(var::x, m)?)?;
-    m.add_function(wrap_pyfunction!(var::d, m)?)?;
     m.add_function(wrap_pyfunction!(tangent, m)?)?;
 
     // The structural operations, which belong to no theory, at the top
@@ -317,13 +315,7 @@ fn try_wire_iter_cloned(
         if let Ok(wire) = i.extract::<PyRef<Wire>>() {
             return Ok(wire.base().clone());
         }
-        // a variable stands for its latched wire in a wire position
-        if let Ok(var) = i.extract::<PyRef<Var>>() {
-            return Ok(dataflow::diagram::Wire::from(var.base().clone()));
-        }
-        Err(pyo3::exceptions::PyTypeError::new_err(
-            "expected a Wire or a Variable",
-        ))
+        Err(pyo3::exceptions::PyTypeError::new_err("expected a Wire"))
     });
     let seq = seq.map(Result::unwrap);
     Ok(seq)
