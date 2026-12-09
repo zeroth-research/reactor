@@ -1489,7 +1489,11 @@ more than one input arc.
     \item The initialization function~${\cal I}^{id}$ is~$\mathcal{I}_K$, where
       the $(k+1)$-th component, which we call an \emph{id}, is~$0$ for the
       tokens of~$\mathcal{I}$, and the $K$ tokens of
-      colour~$c_{\mathit{par}}$ get the ids~$1, \dots, K$.
+      colour~$c_{\mathit{par}}$ get the ids~$1, \dots, K$. We call the
+      tokens of~$\mathcal{I}$ \emph{base tokens}. They are present in every
+      instance and are typically needed to initialize the net, for example,
+      the tokens in $P_N$, $P_{\mathit{id}}$, and~$P_{\mathit{accum}}$ in
+      Section~\ref{sec:undecidability}.
 
   \end{itemize}
 \end{definition}
@@ -1501,7 +1505,7 @@ $\bfm^{id}|_k = \mset{(P, c) \mid (P, (c, i)) \in \bfm^{id}}$,\footnote{%
   colour that extends $c \in \Dom^k$ with the id $i \in \Dom$.} where every
 token is taken with its multiplicity in~$\bfm^{id}$. Note
 that~$\bfm^{id}|_k$ is a marking of~$\Net$, and that the id-erasure
-preserves $+$, $-$, and~$\le$, as well as the number of tokens in every
+preserves the multiset operations, as well as the number of tokens in every
 place.
 
 We relate the configurations of~$\Net[K]$ and~$\Net^{id}$ by the relation
@@ -1516,9 +1520,7 @@ that is, if $\bfm = \bfm^{id}|_k$.
 
 \begin{lemma}[Bisimulation]\label{lem:bisim}
   The relation~$B$ is a bisimulation between~$\Net[K]$ and~$\Net^{id}$
-  w.r.t.\ firings, rounds, and clock ticks. In particular,
-  $\mathit{Reach}(\mathcal{I}_K) =
-    \{\bfm^{id}|_k \mid \bfm^{id} \in \mathit{Reach}({\cal I}^{id})\}$.
+  w.r.t.\ firings, rounds, and clock ticks.
 \end{lemma}
 
 \begin{proof}
@@ -1574,11 +1576,6 @@ that is, if $\bfm = \bfm^{id}|_k$.
   is admissible for~$\bfm$. Thus, $\bfm^{id} \tickto{\Delta_t} \bfm^{id}_2$
   iff $\bfm \tickto{\Delta_t} \bfm^{id}_2|_k$, and
   $\bfm^{id}_2|_k \approx_B \bfm^{id}_2$.
-
-  Finally, the initial markings are related, since
-  ${\cal I}^{id}$ erases to~$\mathcal{I}_K$. Hence,
-  $\mathit{Reach}(\mathcal{I}_K) =
-    \{\bfm^{id}|_k \mid \bfm^{id} \in \mathit{Reach}({\cal I}^{id})\}$.
 \end{proof}
 
 \begin{theorem}[Cut-off for one input arc]\label{thm:cutoff1}
@@ -1590,14 +1587,75 @@ that is, if $\bfm = \bfm^{id}|_k$.
 \end{theorem}
 
 \begin{proof}
-  Fix a coloured safety~$(P, \varphi)$ and assume that~$\mathcal{I}_K$
-  covers~$(P, \neg \varphi)$ for some~$K \ge 1$. It is sufficient to show
-  that~$\mathcal{I}_1$ covers~$(P, \neg \varphi)$ for~$n=1$ as well.
 
-  Consider the net~$\Net^{id}$ of Definition~\ref{def:idnet} for the
-  parameter~$K$. By Lemma~\ref{lem:bisim}, a reachable marking
-  of~$\Net^{id}$ has a token $(P, (c, i))$ with $\neg \varphi(c)$.
-  % TODO: project onto the ids of the base tokens and one parameter token
+  Fix a coloured safety property~$(P, \varphi)$ and assume that~$\mathcal{I}_K$
+  covers~$(P, \neg \varphi)$ for some~$K \ge 1$. It is sufficient to show
+  that~$\mathcal{I}_1$ covers~$(P, \neg \varphi)$.
+
+  \emph{Execution in~$\Net^{id}$.} Since $\mathcal{I}_K$ covers
+  $(P, \neg \varphi)$, there is a finite sequence of rounds and ticks
+  of~$\Net[K]$, as in the definition of~$\mathit{Reach}$, that starts with
+  the initial marking of~$\Net[K]$ and ends with a marking that contains a
+  token~$(P, c)$ with~$\neg \varphi(c)$. Consider the net~$\Net^{id}$ of
+  Definition~\ref{def:idnet} for the parameter~$K$. The initial markings are
+  related by~$\approx_B$, since ${\cal I}^{id}$ erases to~$\mathcal{I}_K$.
+  By applying Lemma~\ref{lem:bisim} to every firing and tick of the
+  sequence, we obtain a sequence of rounds and ticks of~$\Net^{id}$ whose
+  configurations are related to those of the original sequence by~$B$. In
+  particular, its last marking contains a token~$(P, (c, i))$ for
+  some~$i \in \{0, \dots, K\}$.
+
+  \emph{Removing the other ids.} Let $\ell = i$ if $i \ne 0$, and
+  $\ell = 1$ otherwise, which is possible since $K \ge 1$. Let
+  $S = \{0, \ell\}$. For a
+  multiset~$\bfm^{id}$ of tokens of~$\Net^{id}$, let
+  $\bfm^{id} {\restriction} S$ be the multiset of its tokens whose id is
+  in~$S$. We replace every configuration
+  $\langle \bfm^{id}, \bfNabla^{id} \rangle$ of the sequence with
+  $\langle \bfm^{id} {\restriction} S, \bfNabla^{id} {\restriction} S
+  \rangle$, and remove the firings on bindings $(c', j)$ with $j \notin S$.
+  The result is again a sequence of rounds and ticks of~$\Net^{id}$:
+  \begin{itemize}
+    \item A firing on $(c', j)$ consumes a token with the id~$j$ and
+      produces tokens with the id~$j$. Hence, a removed firing does not touch
+      the tokens with ids in~$S$, and a kept firing is still a firing: its
+      binding is still in~$\bfm^{id} {\restriction} S$, and if no immediate
+      transition has a binding in~$\bfm^{id}$, then neither has one
+      in~$\bfm^{id} {\restriction} S$.
+    \item The kept rounds are still maximal. At the end of a round, no
+      immediate transition has a binding in the remaining tokens, since it
+      could fire otherwise. Hence, no guard transition is enabled by a binding
+      in the remaining tokens either, and these properties are preserved by
+      removing tokens.
+    \item The ticks are still possible. The flow keeps the ids, so it
+      commutes with~${\restriction} S$, and it is defined on a submultiset if
+      it is defined on the multiset. A transition that is enabled
+      in~$\Phi^{id}(\bfm^{id} {\restriction} S, s)$ is enabled
+      in~$\Phi^{id}(\bfm^{id}, s)$. Hence, every duration that is admissible
+      for~$\bfm^{id}$ is admissible for~$\bfm^{id} {\restriction} S$.
+  \end{itemize}
+  The new sequence starts with ${\cal I}^{id} {\restriction} S$, which
+  consists of the base tokens and the parameter token with the id~$\ell$.
+  Its last marking still contains $(P, (c, i))$, since $i \in S$.
+
+  \emph{Symmetry.} The parameter token with the id~$\ell$ has the colour
+  $(c_{\mathit{par}}, \ell)$, and the ids do not influence the guards, the
+  rates, and the firing relations. Since only the ids $0$ and~$\ell$ occur,
+  we can rename the id~$\ell$ to~$1$ in every configuration, and obtain a
+  sequence that starts with the base tokens and the token
+  $(P_{\mathit{par}}, (c_{\mathit{par}}, 1))$, and ends with a marking that
+  contains $(P, (c, i'))$ for some $i' \in \{0, 1\}$.
+
+  \emph{Replay in~$\Net[1]$.} The resulting sequence starts with the initial
+  marking of~$\Net^{id}$ for the parameter~$1$, which is related by~$\approx_B$
+  to the initial marking of~$\Net[1]$, since it erases to~$\mathcal{I}_1$.
+  We apply Lemma~\ref{lem:bisim} for the parameter~$1$ by induction on the
+  length of the sequence: every firing and every tick of the sequence is
+  matched by a firing or a tick of~$\Net[1]$, and the resulting
+  configurations are related by~$B$. Hence, we obtain a sequence of rounds
+  and ticks of~$\Net[1]$ whose last marking is the id-erasure of the last
+  marking of our sequence. It contains~$(P, c)$ with~$\neg \varphi(c)$, so
+  $\mathcal{I}_1$ covers $(P, \neg \varphi)$.
 \end{proof}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
