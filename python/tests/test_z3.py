@@ -244,3 +244,44 @@ def test_a_value_of_an_enumeration_is_one_of_its_members():
     # the members of two enumerations of the same names are of two sorts
     f = Enum("idle", "busy", "done")
     assert not smt.eval(f.idle, [])[0][0, 0].sort().eq(members[0].sort())
+    # the sort and the members named as they are written: distinct across enumerations
+    assert str(members[0].sort()) == str(E)
+    assert [str(m) for m in members] == [f"{E}.{n}" for n in ["idle", "busy", "done"]]
+    assert str(smt.eval(f.idle, [])[0][0, 0]) == f"{f}.idle" != f"{E}.idle"
+
+
+def _havoc(sort):
+    """A fresh Z3 value of the enumeration `sort`."""
+    z3_sort, _ = smt._enum_sort(sort)
+    return z3.FreshConst(z3_sort)
+
+
+def _const(member):
+    """The Z3 constant of `member`."""
+    return smt.eval(member, [])[0][0, 0]
+
+
+def _reparsed(solver):
+    """A new solver of the assertions of `solver`, through SMT-LIB2."""
+    again = z3.Solver()
+    again.from_string(solver.to_smt2())
+    return again
+
+
+def test_a_member_named_true_is_not_the_boolean_true():
+    e = Enum("true", "false")
+    s = z3.Solver()
+    s.add(z3.Bool("p") == z3.BoolVal(True), _havoc(e) == _const(e["false"]))
+    assert _reparsed(s).check() == z3.sat
+    assert not z3.is_true(_const(e["true"]))
+
+
+def test_a_model_tells_the_members_of_two_enumerations_apart():
+    a, b = Enum("far", "near"), Enum("far", "near")
+    xa, xb = _havoc(a), _havoc(b)
+    s = z3.Solver()
+    s.add(xa == _const(a.far), xb == _const(b.far))
+    assert s.check() == z3.sat
+    va, vb = str(s.model().eval(xa)), str(s.model().eval(xb))
+    # each value names its member, and differs from the other's
+    assert "far" in va and "far" in vb and va != vb

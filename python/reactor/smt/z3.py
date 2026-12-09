@@ -14,6 +14,8 @@ and use no SMT-LIB2 theory of arrays.
 
 An enumeration is a Z3 enumeration sort, a datatype whose constants are its members,
 declared once for each enumeration, and a value of it a `[1, 1]` matrix of one entry.
+The sort and its members are named as they are written, `Enum3` and `Enum3.idle`: plain
+SMT-LIB2 symbols, distinct for the members of two enumerations of the same names.
 """
 
 import z3 as _z3
@@ -48,10 +50,11 @@ _enum_sorts = {}
 
 
 def _enum_sort(sort):
-    """The Z3 sort of the enumeration `sort`, a sort of its own, named as `sort` is, by its
-    identity, and the constants of it of its members, each by its member."""
+    """The Z3 sort of the enumeration `sort`, a sort of its own, named as it is written,
+    `Enum3`, and the constants of it of its members, each by its member, named as it is
+    written, `Enum3.idle`."""
     if sort not in _enum_sorts:
-        z3_sort, members = _z3.EnumSort(str(sort), [m.name for m in sort])
+        z3_sort, members = _z3.EnumSort(str(sort), [str(m) for m in sort])
         _enum_sorts[sort] = z3_sort, dict(zip(sort, members))
     return _enum_sorts[sort]
 
