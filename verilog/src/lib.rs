@@ -11,7 +11,7 @@ where the edge of its clock happens (see [`lower`]).
 - [`value`]: bit-vector values [`BitVec`] and the evaluator [`value::eval`].
 - [`rm_sim`]: a round-by-round interpreter for modules over [`SvOp`].
 - [`smt`]: sorts, values, ops and rounds of modules as SMT-LIB text; [`z3`]
-  runs the solver on it; [`yosys`] translates a design into SMT-LIB
+  runs z3 on it, [`solver`] z3 or Bitwuzla; [`yosys`] translates a design into SMT-LIB
   independently, for comparison, and [`miter`] checks that both agree on
   the init round and on one time step, replaying counterexamples in both
   interpreters; [`iverilog`] simulates a design in Icarus Verilog, an
@@ -94,6 +94,7 @@ pub mod print;
 pub mod rm_sim;
 pub mod sizing;
 pub mod smt;
+pub mod solver;
 pub mod theory;
 pub mod typing;
 pub mod value;

@@ -115,6 +115,14 @@ fn wrong_arguments() {
             &["--slang", "examples/counter.sv"],
             &["`--slang` chooses how Yosys reads the design, it needs `--yosys`"],
         ),
+        (
+            &["--yosys", "--solver", "cvc5", "examples/counter.sv"],
+            &["`--solver` needs `z3` or `bitwuzla`"],
+        ),
+        (
+            &["--solver", "bitwuzla", "examples/counter.sv"],
+            &["`--solver` chooses the solver of `--yosys`, it needs `--yosys`"],
+        ),
         (&["-x", "examples/counter.sv"], &["unknown option `-x`"]),
         (&[], &["no input file"]),
     ];

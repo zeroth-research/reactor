@@ -370,6 +370,59 @@ fn miter_examples() {
     }
 }
 
+/// Bitwuzla, asked instead of z3, proves the same examples equal; on a
+/// design where Yosys and we differ (an element read at an index beyond
+/// the array, which Yosys's `memory_map` wraps and our translation reads as
+/// 0 under `OutOfRange::Zero`), it gives z3's verdicts and a
+/// counterexample that the replay confirms.
+#[test]
+fn miter_with_bitwuzla() {
+    use verilog::ast::OutOfRange;
+    use verilog::solver::Solver;
+    let Some((yosys, z3)) = tools() else { return };
+    let Ok(bitwuzla) = Solver::find("bitwuzla") else {
+        common::missing("bitwuzla", "the whole test");
+        return;
+    };
+    for path in examples() {
+        let (_, _, m) = miter_of(&yosys, &path);
+        for (phase, name, verdict) in miter::check_with(&bitwuzla, &m).unwrap() {
+            let at = format!("{}: `{name}` in {phase:?}", path.display());
+            assert_eq!(verdict, Verdict::Equal, "{at}");
+        }
+    }
+    let src = "module m(input logic clk, input logic [7:0] a, input logic [2:0] i, \
+               input logic [1:0] j, output logic [7:0] y);
+  logic [7:0] t [4];
+  always_ff @(posedge clk) t[j] <= a;
+  assign y = t[i];
+endmodule
+";
+    let tmp = TempDir::new("yosys");
+    let path = tmp.write("wide.sv", src);
+    let mut inst = elab::load(src, &path).unwrap();
+    inst.set_out_of_range(OutOfRange::Zero);
+    let t = lower_inst(&inst).unwrap();
+    let ys = yosys::run(&yosys, &[&path], &t.name, &[]).unwrap();
+    let m = miter::build(&t, &ys).unwrap();
+    let theirs = miter::check(&z3, &m).unwrap();
+    let ours = miter::check_with(&bitwuzla, &m).unwrap();
+    assert_eq!(ours, theirs);
+    let differ: Vec<_> = ours
+        .iter()
+        .filter(|(_, _, v)| *v == Verdict::Differs)
+        .collect();
+    assert!(differ.iter().any(|(_, name, _)| name == "y"), "{ours:?}");
+    let (phase, name, _) = differ[0];
+    let q = (m.queries.iter())
+        .find(|q| q.phase == *phase && &q.name == name)
+        .unwrap();
+    let cex = miter::counterexample_with(&bitwuzla, &m, q).unwrap();
+    assert_ne!(cex.ours, cex.theirs, "{cex}");
+    let replay = miter::replay(&inst, &t, &cex).unwrap();
+    assert_eq!(replay.side, Side::Ours, "{replay}");
+}
+
 /// Designs on which Yosys's defaults would give SMT the miter cannot use:
 /// a `case` selecting only constants (a ROM, written with SMT arrays) and
 /// empty modules (blackboxes, instances left undeclared). Each is compared

@@ -470,3 +470,47 @@ fn z3_reports_script_errors_in_its_output() {
     assert!(out[0].starts_with("(error "), "{out:?}");
     assert_eq!(out[1], "sat");
 }
+
+/// `Solver::Bitwuzla` runs the binary as `bitwuzla --lang smt2
+/// --produce-models`, with the time limit per query in milliseconds; an
+/// unknown solver name is refused.
+#[cfg(unix)]
+#[test]
+fn bitwuzla_arguments() {
+    use std::os::unix::fs::PermissionsExt;
+    use verilog::solver::Solver;
+    let tmp = TempDir::new("smt");
+    let dir = tmp.join("bitwuzla-stub");
+    std::fs::create_dir_all(&dir).unwrap();
+    let args = dir.join("args");
+    std::fs::write(&args, "#!/bin/sh\ncat >/dev/null; echo \"$@\"\n").unwrap();
+    std::fs::set_permissions(&args, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let solver = Solver::Bitwuzla(args);
+    assert_eq!(
+        solver.run_with("", None).unwrap(),
+        ["--lang smt2 --produce-models"]
+    );
+    let t = std::time::Duration::from_millis(2500);
+    assert_eq!(
+        solver.run_with("", Some(t)).unwrap(),
+        ["--lang smt2 --produce-models --time-limit-per=2500"]
+    );
+    let e = Solver::find("cvc5").unwrap_err();
+    assert!(e.contains("unknown solver `cvc5`"), "{e}");
+}
+
+/// Bitwuzla answers the `check-sat`s and `get-value`s of a script, between
+/// `push` and `pop`, as z3 does.
+#[test]
+fn bitwuzla_answers_like_z3() {
+    use verilog::solver::Solver;
+    let Ok(solver) = Solver::find("bitwuzla") else {
+        common::missing("bitwuzla", "the whole test");
+        return;
+    };
+    let script = "(declare-const x (_ BitVec 4))\n\
+                  (assert (= (bvmul x #x3) #x9))\n(check-sat)\n(get-value (x))\n\
+                  (push 1)\n(assert (= x #x0))\n(check-sat)\n(pop 1)\n(check-sat)\n";
+    let out = solver.run_with(script, None).unwrap();
+    assert_eq!(out, ["sat", "((x #b0011))", "unsat", "sat"]);
+}

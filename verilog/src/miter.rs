@@ -36,7 +36,7 @@ time:
 Each controlled variable `v` of our module then gives a [`Query`] per
 round: can `|X(v)|` differ from the wire `v`, in `|s|` after our init round,
 in `|s'|` after our update round? [`check`] asks all of them, in one z3
-run per round, each query between `push` and `pop`, after checking that
+run per round ([`check_with`] another [`Solver`], such as Bitwuzla), each query between `push` and `pop`, after checking that
 the round's script without a query is satisfiable.
 
 ## What it shows
@@ -87,7 +87,8 @@ carries the difference on, while every update query is `unsat`.
 
 ## Counterexamples
 
-For a query that is `sat`, [`counterexample`] runs z3 again on that query
+For a query that is `sat`, [`counterexample`] runs z3 (or, with
+[`counterexample_with`], another solver) again on that query
 alone and reads a model: the registers (by path) and inputs in `|s|`, the
 inputs in `|s'|`, the latched values of our round and both sides' next
 values ([`Cex`]). [`replay`] runs that step in [`rm_sim`](crate::rm_sim)
@@ -125,6 +126,7 @@ use crate::iverilog;
 use crate::lower::Translation;
 use crate::rm_sim::{Sim, Valuation};
 use crate::smt::{self, Phase, Round};
+use crate::solver::Solver;
 use crate::yosys::{self, Sample, Smt2};
 use crate::{BitVec, Var};
 use num_bigint::BigUint;
@@ -153,7 +155,7 @@ pub struct Miter {
     pub queries: Vec<Query>,
     /// The values a [`counterexample`] reads from a model.
     pub probes: Probes,
-    /// The time z3 may take for each single query in [`check`] and
+    /// The time the solver may take for each single query in [`check`] and
     /// [`counterexample`] (and for the check without a query that comes
     /// first in each round); none if `None`, as [`build`] leaves it. A
     /// query that runs out of time is [`Verdict::Unknown`].
@@ -655,21 +657,27 @@ pub fn interfaces(
     errors
 }
 
-/// Asks every query of `m`, in one run of the z3 binary `z3` per round,
-/// each query between `push` and `pop`. Fails if z3 cannot be started or
+/// [`check_with`] the z3 binary `z3`.
+pub fn check(z3: &Path, m: &Miter) -> Result<Vec<(Phase, Name, Verdict)>, String> {
+    check_with(&Solver::Z3(z3.to_path_buf()), m)
+}
+
+/// Asks every query of `m`, in one run of `solver` per round, each query
+/// between `push` and `pop`. Fails if the solver cannot be started or
 /// answers anything but one `sat`, `unsat` or `unknown` per query (z3
-/// reports errors in its output and goes on).
+/// reports errors in its output and goes on, Bitwuzla stops).
 ///
 /// Before the queries, each run asks whether the round's script without a
 /// query is satisfiable: Yosys's predicates for the two states and the
 /// ties of the round. If it is not, every query is `unsat` whatever the
-/// two sides compute, so `check` fails unless z3 answers `sat` (also on
-/// `unknown`).
+/// two sides compute, so `check` fails unless the solver answers `sat`
+/// (also on `unknown`).
 ///
 /// The rounds run separately so that their ties are at the outermost
 /// level, where z3 simplifies with them; asserted within a `push`, they
 /// can make a query much slower (`mac`: seconds instead of milliseconds).
-pub fn check(z3: &Path, m: &Miter) -> Result<Vec<(Phase, Name, Verdict)>, String> {
+pub fn check_with(solver: &Solver, m: &Miter) -> Result<Vec<(Phase, Name, Verdict)>, String> {
+    let z3 = solver.name();
     let mut verdicts = vec![];
     for phase in [Phase::Init, Phase::Update] {
         let queries: Vec<&Query> = m.queries.iter().filter(|q| q.phase == phase).collect();
@@ -677,7 +685,7 @@ pub fn check(z3: &Path, m: &Miter) -> Result<Vec<(Phase, Name, Verdict)>, String
         for q in &queries {
             script += &format!("(push 1)\n{}\n(check-sat)\n(pop 1)\n", q.differ());
         }
-        let out = crate::z3::run_with(z3, &script, m.timeout)?;
+        let out = solver.run_with(&script, m.timeout)?;
         let round = match phase {
             Phase::Init => "init",
             Phase::Update => "update",
@@ -686,10 +694,10 @@ pub fn check(z3: &Path, m: &Miter) -> Result<Vec<(Phase, Name, Verdict)>, String
             Some("sat") => {}
             Some(base @ ("unsat" | "unknown")) => {
                 let found = match (base, m.timeout) {
-                    ("unsat", _) => "have no solution (z3: unsat)".to_string(),
-                    (_, None) => "may have no solution (z3: unknown)".to_string(),
+                    ("unsat", _) => format!("have no solution ({z3}: unsat)"),
+                    (_, None) => format!("may have no solution ({z3}: unknown)"),
                     (_, Some(t)) => format!(
-                        "may have no solution (z3: unknown, perhaps out of its time limit \
+                        "may have no solution ({z3}: unknown, perhaps out of its time limit \
                          of {} ms per query)",
                         t.as_millis()
                     ),
@@ -701,7 +709,7 @@ pub fn check(z3: &Path, m: &Miter) -> Result<Vec<(Phase, Name, Verdict)>, String
             }
             _ => {
                 return Err(format!(
-                    "unexpected z3 output for the {round} round without a query:\n{}",
+                    "unexpected {z3} output for the {round} round without a query:\n{}",
                     out.join("\n")
                 ));
             }
@@ -722,7 +730,7 @@ pub fn check(z3: &Path, m: &Miter) -> Result<Vec<(Phase, Name, Verdict)>, String
             }
             _ => {
                 return Err(format!(
-                    "unexpected z3 output for {} queries:\n{}",
+                    "unexpected {z3} output for {} queries:\n{}",
                     queries.len(),
                     out[1..].join("\n")
                 ));
@@ -756,11 +764,17 @@ pub struct Cex {
     pub theirs: BitVec,
 }
 
-/// A model of query `q` of `m`, from a second run of the z3 binary `z3`
+/// [`counterexample_with`] the z3 binary `z3`.
+pub fn counterexample(z3: &Path, m: &Miter, q: &Query) -> Result<Cex, String> {
+    counterexample_with(&Solver::Z3(z3.to_path_buf()), m, q)
+}
+
+/// A model of query `q` of `m`, from a second run of `solver`
 /// with only this query and a `get-value` of the probes of `m` and both
 /// sides of `q`. Fails if the query is `unsat` (or `unknown`), or if the
 /// output cannot be read.
-pub fn counterexample(z3: &Path, m: &Miter, q: &Query) -> Result<Cex, String> {
+pub fn counterexample_with(solver: &Solver, m: &Miter, q: &Query) -> Result<Cex, String> {
+    let z3 = solver.name();
     let none = vec![];
     let (registers, next_inputs, latched) = match q.phase {
         Phase::Init => (&m.probes.initial, &none, &none),
@@ -784,7 +798,7 @@ pub fn counterexample(z3: &Path, m: &Miter, q: &Query) -> Result<Cex, String> {
         q.differ(),
         terms.join(" ")
     );
-    let out = crate::z3::run_with(z3, &script, m.timeout)?;
+    let out = solver.run_with(&script, m.timeout)?;
     let fail = |why: &str| {
         format!(
             "no counterexample for `{}`: {why}:\n{}",
@@ -795,11 +809,11 @@ pub fn counterexample(z3: &Path, m: &Miter, q: &Query) -> Result<Cex, String> {
     match out.first().map(String::as_str) {
         Some("sat") => {}
         Some("unsat") => return Err(fail("the query is unsat")),
-        _ => return Err(fail("z3 did not answer `sat`")),
+        _ => return Err(fail(&format!("{z3} did not answer `sat`"))),
     }
     let mut values = model(&out[1..].join("\n"))
         .filter(|v| v.len() == terms.len())
-        .ok_or_else(|| fail("unexpected z3 output"))?
+        .ok_or_else(|| fail(&format!("unexpected {z3} output")))?
         .into_iter();
     let mut take = |g: &Vec<Probe>| -> Result<Values, String> {
         g.iter()

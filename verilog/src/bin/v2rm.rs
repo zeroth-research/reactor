@@ -1,4 +1,4 @@
-//! `v2rm [--top NAME] [-G NAME=VALUE]… [--ignore-initializers] [--out-of-range wrap|zero] [--instances | --sized | --smt | --smt-init | --yosys [-t:MS] [--no-iverilog] [--slang]] FILE.sv…`:
+//! `v2rm [--top NAME] [-G NAME=VALUE]… [--ignore-initializers] [--out-of-range wrap|zero] [--instances | --sized | --smt | --smt-init | --yosys [-t:MS] [--no-iverilog] [--slang] [--solver z3|bitwuzla]] FILE.sv…`:
 //! translates the top module of a SystemVerilog design (with its
 //! instances) and prints the reactive module. A design of several files is
 //! read as if the files were one, in the order given (a file of blackbox
@@ -51,7 +51,13 @@
 //! its query, and the other queries are still reported. `--slang` makes
 //! Yosys read the design with `read_slang` instead of `read_verilog` (see
 //! the `yosys` module of the library), for SystemVerilog that
-//! `read_verilog` does not read: array ports, assignment patterns, …
+//! `read_verilog` does not read: array ports, assignment patterns, … Its
+//! netlist reads x, so 0, for an element at an index beyond its array,
+//! where ours wraps by default: compare such a design with
+//! `--out-of-range zero`. `--solver bitwuzla` asks Bitwuzla instead of z3
+//! (see the `solver` module of the library), which decides equalities
+//! through wide multiplications much faster; `-t:MS` then limits each of
+//! its queries likewise.
 //!
 //! The parser recurses once per operand of a chain of binary operators and
 //! per level of parentheses, with about 10 KB of stack each, so the 8 MB of
@@ -80,11 +86,12 @@ use verilog::elab::Inst;
 use verilog::lower::Translation;
 use verilog::miter::{self, Verdict};
 use verilog::smt::{self, Phase};
-use verilog::{constant, elab, frontend, iverilog, lower, sizing, yosys, z3};
+use verilog::solver::Solver;
+use verilog::{constant, elab, frontend, iverilog, lower, sizing, yosys};
 
 const USAGE: &str = "usage: v2rm [--top NAME] [-G NAME=VALUE]... [--ignore-initializers] \
                      [--out-of-range wrap|zero] [--instances | --sized | --smt | --smt-init | --yosys [-t:MS] [--no-iverilog] \
-                     [--slang]] FILE.sv...";
+                     [--slang] [--solver z3|bitwuzla]] FILE.sv...";
 
 /// Exit status: the translation was printed, or every query of `--yosys`
 /// is equal.
@@ -133,6 +140,8 @@ struct Options {
     iverilog: bool,
     /// Whether Yosys reads the design with `read_slang` (`--slang`).
     slang: bool,
+    /// The solver of `--yosys` (`--solver`): `z3` or `bitwuzla`.
+    solver: Option<&'static str>,
 }
 
 /// Reads the arguments (without the program name), or every problem with
@@ -150,6 +159,7 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Option<Options>, Ve
     let mut time_flag = None;
     let mut iverilog = true;
     let mut slang = false;
+    let mut solver: Option<&'static str> = None;
     // an option's value: the next argument, unless it is missing or an option
     let value =
         |args: &mut dyn Iterator<Item = String>| args.next().filter(|v| !v.starts_with('-'));
@@ -190,6 +200,12 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Option<Options>, Ve
             },
             "--no-iverilog" => iverilog = false,
             "--slang" => slang = true,
+            "--solver" => match value(&mut args).as_deref() {
+                _ if solver.is_some() => problems.push("`--solver` given twice".into()),
+                Some("z3") => solver = Some("z3"),
+                Some("bitwuzla") => solver = Some("bitwuzla"),
+                _ => problems.push("`--solver` needs `z3` or `bitwuzla`".into()),
+            },
             "-G" => match value(&mut args) {
                 Some(p) => params.push(p),
                 None => problems.push("`-G` needs NAME=VALUE".into()),
@@ -224,6 +240,9 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Option<Options>, Ve
         problems
             .push("`--no-iverilog` is about the replay of `--yosys`, it needs `--yosys`".into());
     }
+    if solver.is_some() && mode != Mode::Yosys {
+        problems.push("`--solver` chooses the solver of `--yosys`, it needs `--yosys`".into());
+    }
     if slang && mode != Mode::Yosys {
         problems.push("`--slang` chooses how Yosys reads the design, it needs `--yosys`".into());
     }
@@ -238,6 +257,7 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Option<Options>, Ve
             timeout,
             iverilog,
             slang,
+            solver,
         }))
     } else {
         Err(problems)
@@ -303,6 +323,7 @@ fn run(o: Options) -> ExitCode {
         timeout,
         iverilog,
         slang,
+        solver,
     } = o;
     let path = paths[0].clone();
     // the design, once parsed, to locate errors in their files
@@ -382,6 +403,7 @@ fn run(o: Options) -> ExitCode {
                 timeout,
                 iverilog,
                 slang,
+                solver,
             };
             let code = output(mode, &paths, &inst, &t, &overrides, check, &located);
             ExitCode::from(code)
@@ -419,6 +441,7 @@ struct Check {
     timeout: Option<std::time::Duration>,
     iverilog: bool,
     slang: bool,
+    solver: Option<&'static str>,
 }
 
 /// Prints what `mode` asks for of the translation `t` of `inst`; returns
@@ -487,7 +510,7 @@ fn yosys_check(
     if let Some(w) = yosys::version_warning(&yosys::version(&yosys)) {
         eprintln!("{}: warning: {w}", paths[0]);
     }
-    let z3 = z3::find().ok_or("z3 not found (set $Z3_BIN)")?;
+    let solver = Solver::find(check.solver.unwrap_or("z3"))?;
     let files: Vec<&std::path::Path> = paths.iter().map(|p| p.as_ref()).collect();
     let reading = yosys::Reading::of(inst, t, check.slang);
     let ys = yosys::run_with(&yosys, &files, &t.name, overrides, &reading)?;
@@ -498,7 +521,7 @@ fn yosys_check(
     } else {
         None
     };
-    let verdicts = miter::check(&z3, &m)?;
+    let verdicts = miter::check_with(&solver, &m)?;
     let round = |phase| match phase {
         Phase::Init => "init",
         Phase::Update => "update",
@@ -517,7 +540,7 @@ fn yosys_check(
                     .iter()
                     .find(|q| q.phase == *phase && &q.name == name)
                     .ok_or_else(|| format!("the miter has no query of `{name}`"))
-                    .and_then(|q| miter::counterexample(&z3, &m, q));
+                    .and_then(|q| miter::counterexample_with(&solver, &m, q));
                 match cex {
                     Err(e) => println!("  no counterexample: {}", indent(e)),
                     Ok(cex) => {

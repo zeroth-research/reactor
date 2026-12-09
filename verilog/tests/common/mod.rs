@@ -25,7 +25,7 @@ use verilog::{BitVec, typing, yosys, z3};
 // external tools
 
 /// Whether the environment variable `V2RM_REQUIRE_TOOLS` is `1`: then a
-/// test that needs an external tool (Yosys, z3, iverilog) fails when the
+/// test that needs an external tool (Yosys, z3, Bitwuzla, iverilog) fails when the
 /// tool is not found, instead of skipping its work. For CI and for runs
 /// whose result must cover the comparisons with the tools.
 pub fn tools_required() -> bool {
