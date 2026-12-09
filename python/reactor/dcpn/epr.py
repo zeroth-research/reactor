@@ -19,7 +19,8 @@ post-state vocabularies.
 
 ``EPRSystem`` combines the vocabularies, an initial condition and the transition
 relation, and checks candidate inductive invariants with
-``EPRSystem.check_inductive``, reporting counterexamples to induction.
+``EPRSystem.check_inductive``, reporting counterexamples to induction. Before
+solving, ``_check_fragment`` rejects queries outside the decidable fragment.
 """
 
 from collections import Counter
@@ -753,6 +754,146 @@ def _initial_marking(net, pre: EPRVocabulary, initial_marking) -> z3.BoolRef:
 
 
 # ---------------------------------------------------------------------------
+# Decidable fragment
+# ---------------------------------------------------------------------------
+#
+# A query is decidable if it is stratified many-sorted EPR: its sort graph, with
+# an edge `S -> S'` for every function with an argument of sort `S` and result
+# sort `S'`, and for every existential `exists y: S'` in the scope of a
+# universal `forall x: S` after negation normal form (Skolemization turns `y`
+# into a function `S -> S'`), must be acyclic. Moreover, arithmetic may only
+# occur on the leaves of uninterpreted functions, so we only allow quantifiers
+# over the uninterpreted sort `token`.
+#
+# We compute the sort graph without converting to negation normal form: a
+# quantifier's polarity (positive, negative, or both, e.g. under `==` of
+# Booleans) determines whether it is effectively universal (`forall` in positive
+# or `exists` in negative polarity) or existential (the other two cases).
+
+
+class FragmentError(ValueError):
+    """A query lies outside the decidable fragment (see ``_check_fragment``)."""
+
+
+def _check_fragment(query: z3.BoolRef) -> None:
+    """Check that ``query`` lies in the decidable fragment.
+
+    Raises:
+        FragmentError: If ``query`` quantifies over a sort other than an
+            uninterpreted sort (e.g. ``Int`` or ``place``), or if its sort graph
+            has a cycle (e.g. a ``forall t. exists u.`` alternation over tokens).
+    """
+    edges: dict[str, set[str]] = {}
+    seen = set()
+
+    def visit(term: z3.ExprRef, polarity: int, universals: tuple[str, ...]) -> None:
+        # `polarity` is 1 (positive), -1 (negative) or 0 (both); `universals`
+        # are the sorts of the effectively universal variables in scope
+
+        # Z3 terms are shared DAGs; visit each subterm once per context (=
+        # polarity and universals), to avoid unfolding the DAG
+        key = (term.get_id(), polarity, universals)
+        if key in seen:
+            return
+        seen.add(key)
+
+        if z3.is_quantifier(term):
+            if term.is_lambda():
+                raise FragmentError("lambda terms are not supported")
+            if polarity == 0:
+                # in both polarities, the quantifier is both universal and existential
+                visit(term, 1, universals)
+                visit(term, -1, universals)
+                return
+            sorts = [term.var_sort(i) for i in range(term.num_vars())]
+            for sort in sorts:
+                if sort.kind() != z3.Z3_UNINTERPRETED_SORT:
+                    raise FragmentError(
+                        f"quantifier over sort {sort}: only tokens may be quantified"
+                    )
+            if term.is_forall() == (polarity > 0):  # effectively universal
+                visit(term.body(), polarity, universals + tuple(str(sort) for sort in sorts))
+            else:  # effectively existential: Skolemized over the universals in scope
+                for universal in universals:
+                    # add edges universal -> { *sorts }
+                    edges.setdefault(universal, set()).update(str(sort) for sort in sorts)
+                visit(term.body(), polarity, universals)
+        elif z3.is_app(term):
+            decl = term.decl()
+            if decl.kind() == z3.Z3_OP_UNINTERPRETED:
+                for i in range(decl.arity()):
+                    # add edge domain(i) -> range
+                    edges.setdefault(str(decl.domain(i)), set()).add(str(decl.range()))
+
+            children = term.children()
+            match decl.kind():
+                case z3.Z3_OP_NOT:
+                    polarities = [-polarity]
+                case z3.Z3_OP_AND | z3.Z3_OP_OR:
+                    polarities = [polarity] * len(children)
+                case z3.Z3_OP_IMPLIES:
+                    polarities = [-polarity, polarity]
+                case z3.Z3_OP_ITE:
+                    polarities = [0, polarity, polarity]
+                case _:
+                    # e.g. `==` of Booleans: both polarities; other children are terms
+                    polarities = [0] * len(children)
+            for child, child_polarity in zip(children, polarities):
+                visit(child, child_polarity, universals)
+        else:
+            # `term` is a bound variable: a leaf without edges or children
+            assert z3.is_var(term), f"unexpected term {term}"
+
+    visit(query, 1, ())
+
+    cycle = _find_cycle(edges)
+    if cycle is not None:
+        raise FragmentError(
+            f"the sort graph has a cycle, {' -> '.join(cycle)}, so the query is not "
+            "stratified (e.g. a forall-exists alternation over tokens)"
+        )
+
+
+def _find_cycle(edges: dict[str, set[str]]) -> list[str] | None:
+    """Return a cycle of the graph ``edges`` as a path ``[n, ..., n]``, or ``None``."""
+    visiting, done = set(), set()
+    path = []
+
+    # Depth-first search, with the usual three node states: unvisited; `visiting`,
+    # i.e. on the current search path `path` (from the search's start node to
+    # `node`); and `done`, i.e. fully explored without finding a cycle. An edge
+    # back to a `visiting` node closes a cycle, which is the part of `path` from
+    # that node on. An edge to a `done` node cannot lead to a cycle, so it is
+    # skipped. The outer loop starts a search from every node not yet `done`, so
+    # every node is visited once: O(nodes + edges). Successors are sorted only
+    # to make the reported cycle deterministic.
+    def search(node):
+        visiting.add(node)
+        path.append(node)
+        for successor in sorted(edges.get(node, ())):
+            if successor in visiting:
+                # closing a cycle
+                return path[path.index(successor):] + [successor]
+            if successor not in done:
+                # explore `successor`; `done` successors are skipped, since
+                # their subtree is fully explored
+                cycle = search(successor)
+                if cycle is not None:
+                    return cycle
+        visiting.remove(node)
+        done.add(node)
+        path.pop()
+        return None
+
+    for node in sorted(edges):
+        if node not in done:
+            cycle = search(node)
+            if cycle is not None:
+                return cycle
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Checking inductive invariants
 # ---------------------------------------------------------------------------
 #
@@ -883,9 +1024,12 @@ class EPRSystem:
             failing check.
 
         Raises:
+            FragmentError: If a check's query lies outside the decidable
+                fragment, e.g. because ``inv`` has a ``forall``-``exists``
+                alternation over tokens (see ``_check_fragment``). All queries
+                are checked before any is solved.
             RuntimeError: If Z3 returns ``unknown`` for a check. The checks are
-                decidable in the EPR fragment, so this indicates a query
-                outside it.
+                decidable in the fragment, so this is not expected.
         """
         inv_pre, inv_post = inv(self.pre), inv(self.post)
         checks = [("initiation", None, z3.And(self.initial, z3.Not(inv_pre)))]
@@ -896,6 +1040,8 @@ class EPRSystem:
         checks.append(("consecution", None, consecution))
         if safe is not None:
             checks.append(("safety", None, z3.And(inv_pre, z3.Not(safe(self.pre)))))
+        for _, _, query in checks:
+            _check_fragment(query)
 
         for check, firing, query in checks:
             solver = z3.Solver(ctx=self.pre.ctx)
