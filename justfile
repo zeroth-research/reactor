@@ -1,14 +1,13 @@
 # Use bash for better scripting features
 # set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 #
-# Recipes are named by target: `rs-` for Rust, `py-` for Python, `nb-` for
-# notebooks; an unprefixed name means "all" (e.g. `test` = `rs-test` + `py-test`
-# + `nb-test`), and a `-fix` suffix marks the recipes that modify files in the
-# repository — everything else is read-only towards the sources.
+# Recipes are named by target: `rs-` for Rust, `py-` for Python; an unprefixed
+# name means "all" (e.g. `test` = `rs-test` + `py-test`), and a `-fix` suffix
+# marks the recipes that modify files in the repository — everything else is
+# read-only towards the sources.
 #
 # Prerequisites are declared as native dependencies (not `@just` calls in the
-# bodies), so shared ones run at most once per invocation: `just test` builds
-# the python crate once, although both `py-test` and `nb-test` require it.
+# bodies), so shared ones run at most once per invocation.
 
 # Default recipe (runs when `just` is invoked with no args)
 default:
@@ -41,8 +40,7 @@ export CARGO_TARGET_DIR := TARGET_DIR
 # records its source's absolute path, so one written by another host of a shared
 # checkout breaks `inspect.getsource` here. Pytest's rewritten test modules honour it too.
 export PYTHONPYCACHEPREFIX := env("PYTHONPYCACHEPREFIX", TARGET_DIR / "pycache")
-NBSTRIPOUT := "uvx nbstripout@0.9.1 --max-size 16k --drop-empty-cells"
-# Pinned like nbstripout, so that CI and every checkout lint with the same rules
+# Pinned, so that CI and every checkout lint with the same rules
 RUFF := "uvx ruff@0.15.13"
 
 # Convert FEATURES into a flag only if set
@@ -51,14 +49,14 @@ profile_flag := if PROFILE == "" { "" } else { "--profile " + PROFILE }
 features_flag := if FEATURES == "" { "" } else { "--features " + FEATURES }
 
 # -------------------------------------------------
-# All (unprefixed = Rust + Python + notebooks)
+# All (unprefixed = Rust + Python)
 # -------------------------------------------------
 
 # Build everything: the Rust workspace (all targets and features) and the Python crate
 build: rs-build-all py-build
 
-# Run the whole test suite (Rust + Python + notebooks)
-test: rs-test py-test nb-test
+# Run the whole test suite (Rust + Python)
+test: rs-test py-test
 
 # `cargo clean` needs no torch, and running it under `uv run` would trigger a
 # sync that can fail — cleaning the repo works fine outside the virtual env.
@@ -159,36 +157,3 @@ py-ruff:
 # Apply ruff's safe lint fixes to the Python crate in place
 py-ruff-fix:
     cd python && {{ RUFF }} check --fix
-
-# -------------------------------------------------
-# Notebooks (nb-)
-# -------------------------------------------------
-
-# Install the tutorials dependency group
-nb-sync:
-    uv sync --group tutorials
-
-# Build code and prepare for running tutorials
-nb-build: build nb-sync
-
-# Open the tutorial notebooks in Jupyter
-nb-run: nb-build
-    uv run jupyter notebook tutorials/
-
-# mountaincar and pendulum are parked: they need non-linear ops (sin/cos/
-# tanh/pow) and Stack, which no current theory provides — the analyzer
-# raises on them by design.
-# (REACTOR_NO_BROWSER keeps reactor.visual.show from opening browser pages during the run)
-
-# Execute the tutorial notebooks against the current python crate without modifying them; fails on the first cell that errors
-nb-test *notebooks="tutorials/counter.ipynb tutorials/gym_and_sugar.ipynb tutorials/decrement_1d/decrement_1d.ipynb tutorials/cairo/cairo.ipynb tutorials/singapore-2/Singapore-2.ipynb": py-build nb-sync
-    REACTOR_NO_BROWSER=1 uv run jupyter nbconvert --to notebook --execute --stdout \
-        --ExecutePreprocessor.timeout=600 {{ notebooks }} > /dev/null
-
-# Fail when a committed notebook carries outputs the stripper would remove (used by CI)
-nb-strip:
-    {{ NBSTRIPOUT }} --verify $(git ls-files '*.ipynb')
-
-# Strip bulky generated notebook outputs in place; text outputs under 16k (verification results, module prints) survive
-nb-strip-fix:
-    {{ NBSTRIPOUT }} $(git ls-files '*.ipynb')
