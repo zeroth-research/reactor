@@ -62,8 +62,9 @@ The core is written in Rust, with a Python interface that lets you:
   such as Z3 (`reactor.z3`);
 - visualise them (`reactor.visual`).
 
-See the [tutorials](tutorials/README.md) for worked examples, from wrapping an environment and a
-neural network to proving termination of small programs with learned ranking functions.
+See the [tutorials](https://github.com/zeroth-research/reactor-pages) in the reactor-pages
+repository for worked examples, from wrapping an environment and a neural network to proving
+termination of small programs with learned ranking functions.
 
 ## Building
 
@@ -123,7 +124,6 @@ Crates are structured as follows.
 ```sh
  - base      # core data-structures
  - python    # Python API to access the crates
- - tutorials # Tutorials and use cases
  ```
 
 For details on each crate see its own README.
