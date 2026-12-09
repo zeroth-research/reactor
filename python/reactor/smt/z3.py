@@ -17,15 +17,11 @@ declared once for each enumeration, and a value of it a `[1, 1]` matrix of one e
 The sort and its members are named as they are written, `Enum3` and `Enum3.idle`: plain
 SMT-LIB2 symbols, distinct for the members of two enumerations of the same names.
 
-Z3 cannot express probabilities, so a distribution of ``reactor.random`` becomes a
-nondeterministic choice of any value it can take, whatever its parameters (so a
-value of probability 0 is a possible choice):
-
-    Bernoulli     any boolean
-    Exponential   any non-negative real
-    Normal        any real
-    Poisson       any non-negative integer
-    Categorical   any member of the enumeration
+``Havoc`` and the distributions of ``reactor.random`` have no encoding, and raise an
+error. Encoding one as the choice of any value (in its support) would introduce, in a quantifier-free
+formula, a variable that acquires whatever quantifier is applied afterwards, without
+committing to which question is asked about the outcome: whether it is sure or never,
+or their negations.
 """
 
 import z3 as _z3
@@ -53,7 +49,7 @@ import numpy as _np
 import operator
 
 
-__all__ = ["fresh", "interpret", "eval"]
+__all__ = ["sort", "eval"]
 
 
 # the Z3 sort of each enumeration, with its members, declared on first use
@@ -70,22 +66,24 @@ def _enum_sort(sort):
     return _enum_sorts[sort]
 
 
-def fresh(dtype, prefix):
+def sort(dtype):
+    """The Z3 sort of the entries of a value of `dtype`, whatever its shape, as the encoding
+    is element-wise: the caller declares the variables of it, `z3.Const("x", sort(dtype))`,
+    and arranges them in a matrix of the shape of `dtype`."""
     match dtype:
-        case Real([n, m]):
-            return _np.array([[_z3.FreshReal(f'{prefix}[{i},{j}]') for j in range(m)] for i in range(n)], dtype=object)
-        case Bool([n, m]):
-            return _np.array([[_z3.FreshBool(f'{prefix}[{i},{j}]') for j in range(m)] for i in range(n)], dtype=object)
-        case Int([n, m]):
-            return _np.array([[_z3.FreshInt(f'{prefix}[{i},{j}]') for j in range(m)] for i in range(n)], dtype=object)
-        case Word(w, [n, m]):
-            sort = _z3.BitVecSort(w)
-            return _np.array([[_z3.FreshConst(sort, f'{prefix}[{i},{j}]') for j in range(m)] for i in range(n)], dtype=object)
+        case Real():
+            return _z3.RealSort()
+        case Bool():
+            return _z3.BoolSort()
+        case Int():
+            return _z3.IntSort()
+        case Word(w, _):
+            return _z3.BitVecSort(w)
         case Enum():
-            sort, _ = _enum_sort(dtype)
-            return _np.array([[_z3.FreshConst(sort, prefix)]], dtype=object)
+            z3_sort, _ = _enum_sort(dtype)
+            return z3_sort
         case _:
-            raise NotImplementedError(f"fresh not implemented for dtype {dtype}")
+            raise NotImplementedError(f"{dtype} has no Z3 sort")
 
 
 def _zeros(dtype):
@@ -117,13 +115,14 @@ def _abs(x):
     return _z3.If(x < 0, -x, x)
 
 
-def interpret(itype):
+def _interpret(itype):
     match itype:
         # structural
         case Skip():
             return lambda x: x
-        case Havoc([dtype]):
-            return lambda: fresh(dtype, "HAVOC")
+        case Havoc():
+            # no encoding, see the module docstring
+            raise NotImplementedError(f"{itype} has no Z3 encoding")
         case _zz.Zero():
             # the singleton sort is the rate of change of discrete values, which are
             # never integrated: nothing encodes it
@@ -131,24 +130,9 @@ def interpret(itype):
         case _rl.Zero([Real(shape)]):
             return lambda: _zeros(Real(shape))
 
-        # distributions: nondeterministic choice of any value
-        case _rd.Bernoulli([Real(shape)]):
-            return lambda p: fresh(Bool(shape), "BERNOULLI")
-        case _rd.Exponential([Real(shape)]):
-            # the absolute value of an arbitrary real: any non-negative one
-            choice = _np.frompyfunc(_z3.Abs, 1, 1)
-            return lambda rate: choice(fresh(Real(shape), "EXPONENTIAL"))
-        case _rd.Normal([Real(shape), _]):
-            # any real, whatever the mean and the standard deviation
-            return lambda mean, std: fresh(Real(shape), "NORMAL")
-        case _rd.Poisson([Real(shape)]):
-            # the absolute value of an arbitrary integer: any non-negative one
-            choice = _np.frompyfunc(_z3.Abs, 1, 1)
-            return lambda rate: choice(fresh(Int(shape), "POISSON"))
-        case _rd.Categorical(_, [sort]):
-            # any member, as Havoc: the probabilities are read and ignored, so that a
-            # member of probability 0 is a possible choice too
-            return lambda *probs: fresh(sort, "CATEGORICAL")
+        # distributions: no encoding, see the module docstring
+        case _rd.Bernoulli() | _rd.Exponential() | _rd.Normal() | _rd.Poisson() | _rd.Categorical():
+            raise NotImplementedError(f"the distribution {itype} has no Z3 encoding")
 
         # constants
         case _bl.Truth(t):
@@ -345,5 +329,5 @@ def eval(itype, read):
             "their [n,m] sorts; a 1-D operand broadcasts incorrectly in matrix ops"
         )
 
-    result = interpret(itype)(*read)
+    result = _interpret(itype)(*read)
     return [result]
