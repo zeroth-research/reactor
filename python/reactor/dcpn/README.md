@@ -186,7 +186,7 @@ in principle we want all classes to be instantiated as singletons. The `@obj` he
 -  `@obj(extl=(...))` forwards constructor keywords
 - explicit instantiation remains supported
 
-## Translation
+## Translation to Reactive Modules
 
 `DCPN` describes the net for an arbitrary number of tokens.
 `to_modules(token_capacity=N)` lowers the net to a `DCPNReactiveModules` named
@@ -255,6 +255,132 @@ transition is enabled. Per round:
 Each firing is atomic: tokens await the controller's next-state outputs, while
 the controller reads only latched token state. Transitions may stay enabled
 forever (Zeno behaviour); this is a property of the net and is not detected.
+
+## Inductive invariants in EPR
+
+The bounded translation to reactive modules fixes a token capacity. To verify a
+net for **any number of tokens**, `to_epr` encodes it in a decidable fragment of
+first-order logic (many-sorted, stratified EPR with linear integer arithmetic on
+the leaves), and checks candidate inductive invariants with Z3:
+
+- tokens are the elements of an uninterpreted sort `token`
+- places form an enumerated sort `place`, with an extra `absent` place,
+- a token's place is a function `at : token -> place`, and each colour field of a
+  place is a function from tokens to `Int` or `Bool`.
+
+For example, `Start` turns an `Idle` token into a `Job` with progress 0, time
+advances every `Job`'s progress, and `Finish` turns a `Job` with progress at
+least 3 into a `Done` token and returns the `Idle` token:
+
+```python
+import z3
+from reactor import Int, LIA, Var
+from reactor.dcpn import DCPN, GuardedTransition, ImmediateTransition, Place, obj
+
+
+@obj
+class Idle(Place):
+    pass
+
+
+@obj
+class Job(Place):
+    progress = Var(Int([1, 1]))
+
+    def update(self, progress):
+        return (progress + 1,)
+
+
+@obj
+class Done(Place):
+    pass
+
+
+@obj
+class Start(ImmediateTransition):
+    inputs = (Idle,)
+    outputs = (Job,)
+
+    def produce(self, idle):
+        return (Job.Color(progress=0),)
+
+
+@obj
+class Finish(GuardedTransition):
+    inputs = (Job,)
+    outputs = (Done, Idle)
+
+    def guard(self, job):
+        return job.progress >= 3
+
+    def produce(self, job):
+        return (Done.Color(), Idle.Color())
+
+
+net = DCPN(theory=LIA, places=(Idle, Job, Done), transitions=(Start, Finish))
+system = net.to_epr(initial=((Idle, {}),))   # <- one `Idle` token
+
+
+def inv(v):                                    # <- every `Job` has progress in [0, 3]
+    t = z3.Const("t", v.token_sort)
+    progress = v.color_functions[Job].progress
+    return z3.ForAll(t, z3.Implies(v.at(t) == v.place_const[Job],
+                                   z3.And(0 <= progress(t), progress(t) <= 3)))
+
+
+assert system.check_inductive(inv) is None     # <- inductive: no counterexample
+```
+
+### Invariants and initial states
+
+Invariants (and safety properties) are Python callables that take a **state
+vocabulary** `v` and return a Z3 Boolean. `check_inductive` applies them to the
+pre- and the post-state vocabulary, so priming needs no substitution. A
+vocabulary provides:
+
+| Symbol                         | Meaning                                              |
+| ------------------------------ | ---------------------------------------------------- |
+| `v.token_sort`                 | the sort of tokens, to quantify over                 |
+| `v.place_const[P]`             | the place `P`; `v.place_const[None]` is `absent`     |
+| `v.at(t)`                      | the place of token `t`                               |
+| `v.color_functions[P].x(t)`    | colour `x` of token `t` in `P` (meaningful *only* if `v.at(t) == v.place_const[P]`) |
+| `v.extl[var]`                  | the external input `var`                             |
+
+Matrix-valued colours or inputs are numpy arrays with one function or constant
+per element. Invariants should only constrain present tokens.
+
+The `initial` state is either a concrete marking, with one entry `(place,
+{field: value})` per token, or a callable over the pre-state vocabulary for
+parameterized initial states, e.g. "any number of `Job` tokens, all with
+progress 0".
+
+### Counterexamples
+
+`check_inductive(inv, safe=None)` checks initiation (`Init -> Inv`), consecution
+(`Inv and TR -> Inv'`) and, if given, safety (`Inv -> Safe`). It returns `None`
+if all checks pass, and otherwise a `Counterexample` for the first failing
+check with fields:
+
+- `check`: `"initiation"`, `"consecution"` or `"safety"`,
+- `firing`: for consecution, the transition's firing that leaves the invariant,
+  or `None` for the time step,
+- `pre`, `post`: the states before and after the step, mapping each present
+  token to its place and colours, and
+- `inputs`, `outputs`: the tokens the firing consumes and produces.
+
+### Semantics and restrictions
+
+The encoding follows the bounded translation, except that
+
+- the choice among enabled transitions and bindings is **nondeterministic**,
+  rather than by definition and slot order,
+- produced tokens are always **fresh** tokens, rather than reused input slots,
+- it supports an aribtrary number of tokens, thus  there is no `overflow`.
+
+To stay decidable, invariants must not quantify over places or integers, and must
+not nest an existential token quantifier under a universal one (e.g. "every `Job`
+has some `Idle` token"). `check_inductive` rejects such invariants with a
+`FragmentError` before calling Z3.
 
 ## Implementation
 
