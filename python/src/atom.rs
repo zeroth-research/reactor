@@ -43,37 +43,37 @@ impl Atom {
     /// Fails on any other combination.
     #[new]
     #[pyo3(signature = (ctrl, read = None, wait = None, init = None, update = None, delay = None))]
-    fn new(
+    pub(crate) fn new(
         ctrl: &Bound<'_, PyAny>,
         read: Option<&Bound<'_, PyAny>>,
         wait: Option<&Bound<'_, PyAny>>,
-        init: Option<Bound<'_, Block>>,
-        update: Option<Bound<'_, Block>>,
-        delay: Option<Bound<'_, Block>>,
+        init: Option<&Bound<'_, Block>>,
+        update: Option<&Bound<'_, Block>>,
+        delay: Option<&Bound<'_, Block>>,
     ) -> PyResult<Self> {
         match (read, wait, init, update, delay) {
             (Some(read), Some(wait), Some(init), Some(update), Some(delay)) => {
-                Self::hybrid(ctrl, read, wait, &init, &update, &delay)
+                Self::hybrid(ctrl, read, wait, init, update, delay)
             }
             (Some(read), Some(wait), Some(init), Some(update), None) => {
-                Self::sequential(ctrl, read, wait, &init, &update)
+                Self::sequential(ctrl, read, wait, init, update)
             }
             (Some(read), Some(wait), Some(init), None, Some(delay)) => {
-                Self::differential(ctrl, read, wait, &init, &delay)
+                Self::differential(ctrl, read, wait, init, delay)
             }
             (Some(read), Some(wait), None, Some(update), None) => {
-                Self::jump(ctrl, read, wait, &update)
+                Self::jump(ctrl, read, wait, update)
             }
             (Some(read), Some(wait), None, Some(update), Some(delay)) => {
-                Self::uninitialized(ctrl, read, wait, &update, &delay)
+                Self::uninitialized(ctrl, read, wait, update, delay)
             }
             (Some(read), Some(wait), None, None, Some(delay)) => {
-                Self::flow(ctrl, read, wait, &delay)
+                Self::flow(ctrl, read, wait, delay)
             }
-            (None, Some(wait), Some(init), None, None) => Self::constant(ctrl, wait, &init),
+            (None, Some(wait), Some(init), None, None) => Self::constant(ctrl, wait, init),
             // the same block, by identity, as init and as update
-            (None, Some(wait), Some(init), Some(update), None) if init.is(&update) => {
-                Self::combinatorial(ctrl, wait, &init)
+            (None, Some(wait), Some(init), Some(update), None) if init.is(update) => {
+                Self::combinatorial(ctrl, wait, init)
             }
             (None, None, None, None, None) => Self::hold(ctrl),
             _ => Err(PyTypeError::new_err(
@@ -83,7 +83,7 @@ impl Atom {
     }
 
     #[staticmethod]
-    fn sequential(
+    pub(crate) fn sequential(
         ctrl: &Bound<'_, PyAny>,
         read: &Bound<'_, PyAny>,
         wait: &Bound<'_, PyAny>,
@@ -103,7 +103,7 @@ impl Atom {
     }
 
     #[staticmethod]
-    fn differential(
+    pub(crate) fn differential(
         ctrl: &Bound<'_, PyAny>,
         read: &Bound<'_, PyAny>,
         wait: &Bound<'_, PyAny>,
@@ -123,7 +123,7 @@ impl Atom {
     }
 
     #[staticmethod]
-    fn hybrid(
+    pub(crate) fn hybrid(
         ctrl: &Bound<'_, PyAny>,
         read: &Bound<'_, PyAny>,
         wait: &Bound<'_, PyAny>,
@@ -145,7 +145,7 @@ impl Atom {
     }
 
     #[staticmethod]
-    fn jump(
+    pub(crate) fn jump(
         ctrl: &Bound<'_, PyAny>,
         read: &Bound<'_, PyAny>,
         wait: &Bound<'_, PyAny>,
@@ -163,7 +163,7 @@ impl Atom {
     }
 
     #[staticmethod]
-    fn uninitialized(
+    pub(crate) fn uninitialized(
         ctrl: &Bound<'_, PyAny>,
         read: &Bound<'_, PyAny>,
         wait: &Bound<'_, PyAny>,
@@ -183,7 +183,7 @@ impl Atom {
     }
 
     #[staticmethod]
-    fn constant(
+    pub(crate) fn constant(
         ctrl: &Bound<'_, PyAny>,
         wait: &Bound<'_, PyAny>,
         init: &Bound<'_, Block>,
@@ -199,7 +199,7 @@ impl Atom {
     }
 
     #[staticmethod]
-    fn hold(ctrl: &Bound<'_, PyAny>) -> PyResult<Self> {
+    pub(crate) fn hold(ctrl: &Bound<'_, PyAny>) -> PyResult<Self> {
         let ctrl = try_var_iter_cloned(ctrl)?;
 
         match reactive::Atom::hold(ctrl) {
@@ -209,7 +209,7 @@ impl Atom {
     }
 
     #[staticmethod]
-    fn flow(
+    pub(crate) fn flow(
         ctrl: &Bound<'_, PyAny>,
         read: &Bound<'_, PyAny>,
         wait: &Bound<'_, PyAny>,
@@ -227,7 +227,7 @@ impl Atom {
     }
 
     #[staticmethod]
-    fn combinatorial(
+    pub(crate) fn combinatorial(
         ctrl: &Bound<'_, PyAny>,
         wait: &Bound<'_, PyAny>,
         assign: &Bound<'_, Block>,
