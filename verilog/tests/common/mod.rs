@@ -443,13 +443,16 @@ pub fn rm_matches_ast(
 
 /// Whether the miter of our translation `t` of the file `path` and
 /// Yosys's proves the init round and one update round equal on every
-/// controlled variable; if not, the queries not proved equal.
+/// controlled variable; if not, the queries not proved equal. Yosys reads
+/// the design as `reading` says.
 pub fn miter_equal(
     (yosys, z3): (&Path, &Path),
     path: &Path,
     t: &Translation,
+    reading: &yosys::Reading,
 ) -> Result<(), String> {
-    let ys = yosys::run(yosys, &[path], &t.name, &[]).map_err(|e| format!("Yosys: {e}"))?;
+    let ys = yosys::run_with(yosys, &[path], &t.name, &[], reading)
+        .map_err(|e| format!("Yosys: {e}"))?;
     let m = miter::build(t, &ys)?;
     let differ: Vec<String> = miter::check(z3, &m)?
         .into_iter()
@@ -468,6 +471,9 @@ pub fn miter_equal(
 pub enum Check {
     /// Against the AST semantics and Yosys.
     All,
+    /// Against the AST semantics and Yosys reading the design with
+    /// `read_slang` (see `yosys::Reading`).
+    Slang,
     /// Against the AST semantics only, for the reason given: Yosys reads
     /// the design otherwise than the standard, or the miter cannot compare
     /// what Yosys makes of it.
@@ -498,9 +504,14 @@ pub fn accepted_in(src: &str, check: Check, mode: OutOfRange) -> Translation {
     let label = format!("accepted design\n{src}\n");
     let mut rand = Rand(seed(0x9e37_79b9_7f4a_7c15, src));
     rm_matches_ast(&label, (&inst, &t), &mut rand, 3, 30);
-    if check == Check::All
+    if let Check::All | Check::Slang = check
         && let Some((yosys, z3)) = tools_for("the comparison of accepted designs with Yosys")
-        && let Err(e) = miter_equal((&yosys, &z3), &path, &t)
+        && let Err(e) = miter_equal(
+            (&yosys, &z3),
+            &path,
+            &t,
+            &yosys::Reading::of(&inst, &t, check == Check::Slang),
+        )
     {
         panic!("{label}differs from Yosys:\n{e}");
     }

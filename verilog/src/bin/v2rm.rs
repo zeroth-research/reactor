@@ -1,4 +1,4 @@
-//! `v2rm [--top NAME] [-G NAME=VALUE]… [--ignore-initializers] [--out-of-range wrap|zero] [--instances | --sized | --smt | --smt-init | --yosys [-t:MS] [--no-iverilog]] FILE.sv…`:
+//! `v2rm [--top NAME] [-G NAME=VALUE]… [--ignore-initializers] [--out-of-range wrap|zero] [--instances | --sized | --smt | --smt-init | --yosys [-t:MS] [--no-iverilog] [--slang]] FILE.sv…`:
 //! translates the top module of a SystemVerilog design (with its
 //! instances) and prints the reactive module. A design of several files is
 //! read as if the files were one, in the order given (a file of blackbox
@@ -48,7 +48,10 @@
 //! differ from our module the same way); without iverilog a note on
 //! standard error says the differences have no second opinion. A
 //! counterexample, replay or opinion that cannot be made is reported under
-//! its query, and the other queries are still reported.
+//! its query, and the other queries are still reported. `--slang` makes
+//! Yosys read the design with `read_slang` instead of `read_verilog` (see
+//! the `yosys` module of the library), for SystemVerilog that
+//! `read_verilog` does not read: array ports, assignment patterns, …
 //!
 //! The parser recurses once per operand of a chain of binary operators and
 //! per level of parentheses, with about 10 KB of stack each, so the 8 MB of
@@ -80,8 +83,8 @@ use verilog::smt::{self, Phase};
 use verilog::{constant, elab, frontend, iverilog, lower, sizing, yosys, z3};
 
 const USAGE: &str = "usage: v2rm [--top NAME] [-G NAME=VALUE]... [--ignore-initializers] \
-                     [--out-of-range wrap|zero] [--instances | --sized | --smt | --smt-init | --yosys [-t:MS] [--no-iverilog]] \
-                     FILE.sv...";
+                     [--out-of-range wrap|zero] [--instances | --sized | --smt | --smt-init | --yosys [-t:MS] [--no-iverilog] \
+                     [--slang]] FILE.sv...";
 
 /// Exit status: the translation was printed, or every query of `--yosys`
 /// is equal.
@@ -128,6 +131,8 @@ struct Options {
     /// Whether `--yosys` asks iverilog for a second opinion on each
     /// difference (not with `--no-iverilog`).
     iverilog: bool,
+    /// Whether Yosys reads the design with `read_slang` (`--slang`).
+    slang: bool,
 }
 
 /// Reads the arguments (without the program name), or every problem with
@@ -144,6 +149,7 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Option<Options>, Ve
     let mut timeout = None;
     let mut time_flag = None;
     let mut iverilog = true;
+    let mut slang = false;
     // an option's value: the next argument, unless it is missing or an option
     let value =
         |args: &mut dyn Iterator<Item = String>| args.next().filter(|v| !v.starts_with('-'));
@@ -183,6 +189,7 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Option<Options>, Ve
                 _ => problems.push("`--out-of-range` needs `wrap` or `zero`".into()),
             },
             "--no-iverilog" => iverilog = false,
+            "--slang" => slang = true,
             "-G" => match value(&mut args) {
                 Some(p) => params.push(p),
                 None => problems.push("`-G` needs NAME=VALUE".into()),
@@ -217,6 +224,9 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Option<Options>, Ve
         problems
             .push("`--no-iverilog` is about the replay of `--yosys`, it needs `--yosys`".into());
     }
+    if slang && mode != Mode::Yosys {
+        problems.push("`--slang` chooses how Yosys reads the design, it needs `--yosys`".into());
+    }
     if problems.is_empty() {
         Ok(Some(Options {
             top,
@@ -227,6 +237,7 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Option<Options>, Ve
             out_of_range,
             timeout,
             iverilog,
+            slang,
         }))
     } else {
         Err(problems)
@@ -291,6 +302,7 @@ fn run(o: Options) -> ExitCode {
         out_of_range,
         timeout,
         iverilog,
+        slang,
     } = o;
     let path = paths[0].clone();
     // the design, once parsed, to locate errors in their files
@@ -366,7 +378,11 @@ fn run(o: Options) -> ExitCode {
             for u in &t.unwritten {
                 eprintln!("{}", located_warning(u.warning()));
             }
-            let check = Check { timeout, iverilog };
+            let check = Check {
+                timeout,
+                iverilog,
+                slang,
+            };
             let code = output(mode, &paths, &inst, &t, &overrides, check, &located);
             ExitCode::from(code)
         }
@@ -402,6 +418,7 @@ fn overrides(params: &[String]) -> Result<Vec<Override>, Error> {
 struct Check {
     timeout: Option<std::time::Duration>,
     iverilog: bool,
+    slang: bool,
 }
 
 /// Prints what `mode` asks for of the translation `t` of `inst`; returns
@@ -472,7 +489,8 @@ fn yosys_check(
     }
     let z3 = z3::find().ok_or("z3 not found (set $Z3_BIN)")?;
     let files: Vec<&std::path::Path> = paths.iter().map(|p| p.as_ref()).collect();
-    let ys = yosys::run(&yosys, &files, &t.name, overrides)?;
+    let reading = yosys::Reading::of(inst, t, check.slang);
+    let ys = yosys::run_with(&yosys, &files, &t.name, overrides, &reading)?;
     let mut m = miter::build(t, &ys)?;
     m.timeout = check.timeout;
     let simulator = if check.iverilog {

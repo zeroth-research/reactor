@@ -647,6 +647,8 @@ pub fn interfaces(
             }
             Some(_) => {}
             None if t.blackbox_outputs.contains(name) => {}
+            // an instance's name for an input of the design nothing reads
+            None if t.unread_inputs.contains(name) => {}
             None => errors.push(format!("Yosys wire `{path}` is not a variable of ours")),
         }
     }

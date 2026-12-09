@@ -78,9 +78,55 @@ implicit global clock, so that one transition is one time step, as one of
 our rounds is (see below).
 
 `write_smt2` has no x: it encodes an x bit as 0, such as the value of an
-out-of-range read. That is why Yosys agrees with us on out-of-range reads with
-a variable index, which read 0 in our semantics; it is no independent check
-of that rule.
+out-of-range read. That is why Yosys agrees with us on reads with a
+variable index outside their signal, which read 0 in our semantics; it is
+no independent check of that rule. For an element of an array,
+`memory_map` decodes the low address bits of the index only, as
+[`OutOfRange::Wrap`](crate::ast::OutOfRange::Wrap) does, while slang's
+netlist (see below) reads x, so 0, as
+[`OutOfRange::Zero`](crate::ast::OutOfRange::Zero) does.
+
+## Reading with slang
+
+`read_verilog` reads only part of SystemVerilog: no unpacked array ports,
+no assignment patterns such as `'{default: 0}`, no array initializers.
+Yosys's `read_slang` (built into YoWASP's Yosys, a plugin elsewhere)
+reads them. With [`Reading::slang`], [`run_with`] reads the files with
+`read_slang --threads 1 --allow-use-before-declare --top TOP` (no threads
+under WebAssembly; a signal may be used before its declaration, as our
+frontend and Quartus allow). The design must still name its instances.
+
+The netlists differ from `read_verilog`'s in ways the comparison must
+undo, and some designs need such changes with either frontend. When one
+is needed (with slang, with tristate pins, or with signals that take any
+value for us), [`run_with`] runs Yosys twice: up to `flatten`, writing
+the netlist as JSON; then, from the JSON that [`rewrite`] changed, the
+rest of the script. The changes:
+
+- slang keeps an unpacked array as one wide wire (the leftmost element in
+  the top bits) and one wide flip-flop, where `memory_map` makes one per
+  element: [`rewrite`] splits both into wires and flip-flops `m[k]`, with
+  the initial values cut accordingly;
+- a tristate pin `assign P = c ? 'z : v;` of the top module is a `$tribuf`
+  cell driving the `inout` port, which `write_smt2` cannot write:
+  [`rewrite`] removes the cell, makes `P` an input and adds the outputs
+  `P@oe` and `P@out`, as our translation has them (`read_verilog` reads
+  such a pin as a multiplexer with `z` inputs, and the reads of `P` as the
+  value driven, so it is compared only with slang);
+- where our translation lets a signal `X` take any value (`X@any`, for a
+  `case` over every member of an enum without `default`), the standard
+  keeps the old value: a latch (`$dlatch`, or with slang in `always_comb`
+  a multiplexer feeding back its output). [`rewrite`] replaces the held
+  value by a fresh value per step, `X@any`, matched to ours like a
+  blackbox output. Equal then means that Yosys's behaviours are among ours
+  (the latch's held value is one of the values ours may take), not the
+  converse.
+
+`read_json` connects the cells of a net to the net's last name, and
+`clk2fflogic` names a register's samples after that name. [`rewrite`]
+therefore writes the names of our registers last, after the inputs of the
+top module, which is where `flatten` connects them when the netlist is
+not read back.
 
 ## The output
 
@@ -217,24 +263,333 @@ pub fn version_warning(version: &Result<String, String>) -> Option<String> {
     }
 }
 
+/// How Yosys reads a design, beyond the default [`script`], and how its
+/// netlist is brought into the shape of ours before the comparison (see
+/// the module docs, "Reading with slang").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reading {
+    /// Read the files with `read_slang` (the frontend built on slang, which
+    /// reads far more SystemVerilog than `read_verilog`: array ports,
+    /// assignment patterns, enums, …) instead of `read_verilog`.
+    pub slang: bool,
+    /// The `inout` ports of the top module driven by a tristate `assign`
+    /// ([`Module::tristates`](crate::ast::Module::tristates)), each split as
+    /// ours are.
+    pub tristates: Vec<String>,
+    /// The unpacked arrays of the design (not ROMs), by path, which slang
+    /// keeps as one wide wire each: split into one wire per element.
+    pub arrays: Vec<ArrayShape>,
+    /// The signals (by path) that take any value where no case matches
+    /// ours: the outputs of our `X@any` blackboxes, without `@any`.
+    pub any: Vec<String>,
+    /// Our registers, by path: in the netlist Yosys reads back, each names
+    /// its net (see [`rewrite`]).
+    pub registers: Vec<String>,
+}
+
+/// An unpacked array of the design, as [`Reading::arrays`] lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArrayShape {
+    pub path: String,
+    pub size: usize,
+    /// The width of an element.
+    pub width: usize,
+    /// Whether the range is written from the highest address down, so that
+    /// the leftmost element (the top bits of slang's wire) is `m[N-1]`.
+    pub descending: bool,
+}
+
+impl Reading {
+    /// The reading of the design `inst`, translated into `t`, with slang if
+    /// `slang`.
+    pub fn of(inst: &crate::elab::Inst, t: &crate::lower::Translation, slang: bool) -> Self {
+        let mut arrays = Vec::new();
+        for (path, i) in inst.iter() {
+            for a in i.module.arrays.iter().filter(|a| a.rom.is_none()) {
+                arrays.push(ArrayShape {
+                    path: path.signal(&a.name),
+                    size: a.size,
+                    width: a.ty.width,
+                    descending: a.descending,
+                });
+            }
+        }
+        Reading {
+            slang,
+            tristates: (inst.module.tristates.iter())
+                .map(|(p, _)| p.clone())
+                .collect(),
+            arrays,
+            any: (t.blackbox_outputs.iter())
+                .filter_map(|y| y.strip_suffix("@any"))
+                .map(str::to_string)
+                .collect(),
+            registers: t.registers.clone(),
+        }
+    }
+
+    /// Whether the netlist must be changed between two runs of Yosys.
+    fn rewrites(&self) -> bool {
+        self.slang || !self.tristates.is_empty() || !self.any.is_empty()
+    }
+}
+
+/// The paths of `files` as a Yosys script reads them: quoted for
+/// `read_verilog`, bare for `read_slang`, which takes the quotes as part of
+/// the name (so a path with white space cannot be read there). Fails on a
+/// path Yosys cannot read.
+fn script_paths<P: AsRef<Path>>(files: &[P], slang: bool) -> Result<Vec<String>, String> {
+    let mut paths = Vec::new();
+    for file in files {
+        let file = file.as_ref().to_string_lossy();
+        if file.contains(['"', '\n', '\r']) || slang && file.contains(char::is_whitespace) {
+            return Err(format!("{file}: path not usable in a Yosys script"));
+        }
+        paths.push(if slang {
+            file.to_string()
+        } else {
+            format!("\"{file}\"")
+        });
+    }
+    Ok(paths)
+}
+
+/// The command reading the design in `files` with the top module `top`.
+fn read_command<P: AsRef<Path>>(files: &[P], top: &str, slang: bool) -> Result<String, String> {
+    let paths = script_paths(files, slang)?.join(" ");
+    Ok(if slang {
+        // `--threads 1`: YoWASP's Yosys cannot start threads;
+        // `--allow-use-before-declare`: as our frontend and Quartus
+        format!("read_slang --threads 1 --allow-use-before-declare --top {top} {paths}")
+    } else {
+        format!("read_verilog -sv -noblackbox {paths}")
+    })
+}
+
+/// The part of the script between `proc` and `flatten` (see the module
+/// docs).
+const BEFORE_FLATTEN: &str = "setattr -set keep 1 w:[!$]*; opt_clean";
+
+/// The part of the script after `flatten` (see the module docs).
+const AFTER_FLATTEN: &str = "check; cutpoint -blackbox; memory_collect; memory_map; \
+                             setundef -undriven -zero; clk2fflogic; write_smt2 -wires -";
+
 /// The Yosys script translating the module `top` of the design in `files`
 /// (with all instances below it) into SMT-LIB on standard output. Fails on
 /// a path Yosys cannot read inside a script (one with `"` or a line break).
 pub fn script<P: AsRef<Path>>(files: &[P], top: &str) -> Result<String, String> {
-    let mut quoted = Vec::new();
-    for file in files {
-        let file = file.as_ref().to_string_lossy();
-        if file.contains(['"', '\n', '\r']) {
-            return Err(format!("{file}: path not usable in a Yosys script"));
-        }
-        quoted.push(format!("\"{file}\""));
-    }
+    script_with(files, top, false)
+}
+
+/// [`script`], reading the files with `read_slang` if `slang`.
+pub fn script_with<P: AsRef<Path>>(files: &[P], top: &str, slang: bool) -> Result<String, String> {
+    let read = read_command(files, top, slang)?;
     Ok(format!(
-        "read_verilog -sv -noblackbox {}; hierarchy -top {top}; proc -norom; \
-         setattr -set keep 1 w:[!$]*; opt_clean; flatten; check; cutpoint -blackbox; \
-         memory_collect; memory_map; setundef -undriven -zero; clk2fflogic; \
-         write_smt2 -wires -",
-        quoted.join(" ")
+        "{read}; hierarchy -top {top}; proc -norom; {BEFORE_FLATTEN}; flatten; {AFTER_FLATTEN}"
+    ))
+}
+
+/// A Yosys parameter value of 32 bits, as `write_json` writes it.
+fn param(v: usize) -> serde_json::Value {
+    serde_json::Value::String(format!("{v:032b}"))
+}
+
+/// Changes Yosys's flattened netlist `json` (`write_json` after `proc` and
+/// `flatten`) of the module `top` into the shape of our translation, as
+/// `reading` says (see the module docs, "Reading with slang"): splits the
+/// tristate pins and the wide wires of arrays, and replaces the latches of
+/// the signals that take any value for us. Fails where the netlist is not
+/// as expected.
+pub fn rewrite(json: &str, top: &str, reading: &Reading) -> Result<String, String> {
+    use serde_json::{Map, Value, json};
+    let mut netlist: Value =
+        serde_json::from_str(json).map_err(|e| format!("Yosys's netlist: {e}"))?;
+    let module = netlist
+        .get_mut("modules")
+        .and_then(|ms| ms.get_mut(top))
+        .ok_or(format!("Yosys's netlist has no module `{top}`"))?;
+    let take = |m: &mut Value, key: &str| -> Map<String, Value> {
+        match m.get_mut(key).map(Value::take) {
+            Some(Value::Object(o)) => o,
+            _ => Map::new(),
+        }
+    };
+    let mut ports = take(module, "ports");
+    let mut cells = take(module, "cells");
+    let mut nets = take(module, "netnames");
+    // the next unused net number
+    let mut next = 2
+        + (ports.values().chain(nets.values()))
+            .flat_map(|v| v["bits"].as_array().into_iter().flatten())
+            .filter_map(Value::as_u64)
+            .max()
+            .unwrap_or(0);
+    let mut fresh = |n: usize| -> Value {
+        let bits: Vec<Value> = (next..next + n as u64).map(Value::from).collect();
+        next += n as u64;
+        Value::Array(bits)
+    };
+    let driver = |cells: &Map<String, Value>, ty: &[&str], port: &str, bits: &Value| {
+        (cells.iter())
+            .filter(|(_, c)| ty.iter().any(|t| c["type"] == *t) && c["connections"][port] == *bits)
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>()
+    };
+    // tristate pins: `P` an input, `P@oe` and `P@out` outputs
+    for pin in &reading.tristates {
+        if ports.get(pin).map(|p| &p["direction"]) != Some(&json!("inout")) {
+            return Err(format!(
+                "`{pin}` is no `inout` port of `{top}` in Yosys's netlist"
+            ));
+        }
+        let bits = ports[pin]["bits"].clone();
+        let [d] = &driver(&cells, &["$tribuf"], "Y", &bits)[..] else {
+            return Err(format!(
+                "`{pin}` is not driven by one tristate buffer in Yosys's netlist"
+            ));
+        };
+        let cell = cells.remove(d).expect("a listed cell");
+        ports[pin]["direction"] = json!("input");
+        ports.insert(
+            format!("{pin}@oe"),
+            json!({"direction": "output", "bits": cell["connections"]["EN"]}),
+        );
+        ports.insert(
+            format!("{pin}@out"),
+            json!({"direction": "output", "bits": cell["connections"]["A"]}),
+        );
+    }
+    // latches of signals that take any value for us: the held value fresh
+    for x in &reading.any {
+        let Some(bits) = nets.get(x).map(|n| n["bits"].clone()) else {
+            return Err(format!("`{x}` is not a wire of Yosys's netlist"));
+        };
+        // a mux feeding back its own output (slang's `always_comb`)
+        let loops: Vec<(String, &str)> = (cells.iter())
+            .filter(|(_, c)| c["type"] == "$mux" || c["type"] == "$pmux")
+            .filter(|(_, c)| c["connections"]["Y"] == bits)
+            .flat_map(|(name, c)| {
+                (["A", "B"].into_iter())
+                    .filter(|port| c["connections"][*port] == bits)
+                    .map(|port| (name.clone(), port))
+            })
+            .collect();
+        if let [(name, port)] = &loops[..] {
+            let width = bits.as_array().map_or(0, Vec::len);
+            let any = fresh(width);
+            cells[name]["connections"][*port] = any.clone();
+            cells.insert(
+                format!("$v2rm$any${x}"),
+                json!({"type": "$anyseq", "parameters": {"WIDTH": param(width)},
+                       "connections": {"Y": any}}),
+            );
+            nets.insert(format!("{x}@any"), json!({"bits": any}));
+            continue;
+        }
+        let [d] = &driver(&cells, &["$dlatch"], "Q", &bits)[..] else {
+            // no latch: Yosys reads the signal otherwise, the comparison says how
+            continue;
+        };
+        let latch = cells.remove(d).expect("a listed cell");
+        let width = bits.as_array().map_or(0, Vec::len);
+        let any = fresh(width);
+        let (en, data) = (&latch["connections"]["EN"], &latch["connections"]["D"]);
+        let (a, b) = if latch["parameters"]["EN_POLARITY"] == param(0) {
+            (data.clone(), any.clone())
+        } else {
+            (any.clone(), data.clone())
+        };
+        cells.insert(
+            format!("$v2rm$any${x}"),
+            json!({"type": "$anyseq", "parameters": {"WIDTH": param(width)},
+                   "connections": {"Y": any}}),
+        );
+        cells.insert(
+            format!("$v2rm$hold${x}"),
+            json!({"type": "$mux", "parameters": {"WIDTH": param(width)},
+                   "connections": {"A": a, "B": b, "S": en, "Y": bits}}),
+        );
+        nets.insert(format!("{x}@any"), json!({"bits": any}));
+    }
+    // arrays kept whole by slang: one wire (and flip-flop) per element
+    if reading.slang {
+        for a in &reading.arrays {
+            let Some(net) = nets.get(&a.path).cloned() else {
+                continue;
+            };
+            let bits = net["bits"].as_array().cloned().unwrap_or_default();
+            if bits.len() != a.size * a.width {
+                return Err(format!(
+                    "the array `{}` is a wire of {} bits in Yosys's netlist, not {}",
+                    a.path,
+                    bits.len(),
+                    a.size * a.width
+                ));
+            }
+            // the element at address k: the leftmost element in the top bits
+            let slice = |k: usize| {
+                let position = if a.descending { a.size - 1 - k } else { k };
+                let lo = (a.size - 1 - position) * a.width;
+                lo..lo + a.width
+            };
+            let init = net["attributes"]["init"].as_str().map(str::to_string);
+            nets.remove(&a.path);
+            for k in 0..a.size {
+                let r = slice(k);
+                let mut element = json!({"bits": bits[r.clone()]});
+                if let Some(init) = &init {
+                    // MSB first
+                    let n = init.len();
+                    element["attributes"] = json!({"init": init[n - r.end..n - r.start]});
+                }
+                nets.insert(format!("{}[{k}]", a.path), element);
+            }
+            let flops = driver(&cells, &["$dff", "$dffe"], "Q", &Value::Array(bits.clone()));
+            for f in flops {
+                let cell = cells.remove(&f).expect("a listed cell");
+                for k in 0..a.size {
+                    let r = slice(k);
+                    let mut part = cell.clone();
+                    part["parameters"]["WIDTH"] = param(a.width);
+                    for port in ["D", "Q"] {
+                        let all = cell["connections"][port]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
+                        part["connections"][port] = json!(all[r.clone()]);
+                    }
+                    cells.insert(format!("{f}[{k}]"), part);
+                }
+            }
+        }
+    }
+    // `read_json` connects the cells of a net to its last name, and
+    // `clk2fflogic` names a register's samples after the name its output is
+    // connected to: the names of our registers come last, after the inputs
+    // of the top module (which no register drives), as `flatten` leaves
+    // them when Yosys does not read the netlist back
+    let inputs: BTreeSet<&String> = (ports.iter())
+        .filter(|(_, p)| p["direction"] == "input")
+        .map(|(name, _)| name)
+        .collect();
+    let registers: BTreeSet<&String> = reading.registers.iter().collect();
+    let rank =
+        |name: &String| u8::from(inputs.contains(name)) + 2 * u8::from(registers.contains(name));
+    let mut order: Vec<(&String, &Value)> = nets.iter().collect();
+    order.sort_by_key(|(name, _)| rank(name));
+    let entries: Vec<String> = (order.iter())
+        .map(|(name, v)| format!("{}:{v}", Value::String((*name).clone())))
+        .collect();
+    let netnames = format!("{{{}}}", entries.join(","));
+    // a placeholder, since a `Map` keeps its keys sorted
+    const MARK: &str = "v2rm-netnames";
+    module["ports"] = Value::Object(ports);
+    module["cells"] = Value::Object(cells);
+    module["netnames"] = json!(MARK);
+    Ok(netlist.to_string().replacen(
+        &format!("\"netnames\":\"{MARK}\""),
+        &format!("\"netnames\":{netnames}"),
+        1,
     ))
 }
 
@@ -248,6 +603,19 @@ pub fn run<P: AsRef<Path>>(
     files: &[P],
     top: &str,
     overrides: &[Override],
+) -> Result<Smt2, String> {
+    run_with(bin, files, top, overrides, &Reading::default())
+}
+
+/// [`run`], with Yosys reading the design as `reading` says: when the
+/// netlist needs changes, in two runs, the first writing it after
+/// `flatten` as JSON, which [`rewrite`] changes for the second to read.
+pub fn run_with<P: AsRef<Path>>(
+    bin: &Path,
+    files: &[P],
+    top: &str,
+    overrides: &[Override],
+    reading: &Reading,
 ) -> Result<Smt2, String> {
     let file = files
         .iter()
@@ -274,27 +642,48 @@ pub fn run<P: AsRef<Path>>(
         .collect::<Result<Vec<_>, _>>()?;
     let dir =
         crate::EmptyDir::new("v2rm-yosys").map_err(|e| format!("a directory for Yosys: {e}"))?;
-    // `-e`: Yosys stops with an error instead of the warning
-    let out = Command::new(bin)
-        .args(["-q", "-e", CONFLICT, "-p", &script(&absolute, top)?])
-        .current_dir(&dir.0)
-        .output()
-        .map_err(|e| format!("{}: {e}", bin.display()))?;
+    let yosys = |script: &str| {
+        // `-e`: Yosys stops with an error instead of the warning
+        let out = Command::new(bin)
+            .args(["-q", "-e", CONFLICT, "-p", script])
+            .current_dir(&dir.0)
+            .output()
+            .map_err(|e| format!("{}: {e}", bin.display()))?;
+        let err = String::from_utf8_lossy(&out.stderr);
+        // the warning's text, in case it does not stop Yosys
+        if err.contains(CONFLICT) {
+            return Err(format!(
+                "Yosys's netlist of {} has conflicting drivers, so a comparison with it would \
+                 not be meaningful:\n{err}",
+                file
+            ));
+        }
+        if !out.status.success() {
+            let log = String::from_utf8_lossy(&out.stdout);
+            return Err(format!("yosys failed on {file}:\n{err}{log}"));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let smt2 = if !reading.rewrites() {
+        yosys(&script_with(&absolute, top, reading.slang)?)?
+    } else {
+        let read = read_command(&absolute, top, reading.slang)?;
+        yosys(&format!(
+            "{read}; hierarchy -top {top}; proc -norom; {BEFORE_FLATTEN}; flatten; \
+             write_json netlist.json"
+        ))?;
+        let path = dir.0.join("netlist.json");
+        let json =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let changed = dir.0.join("changed.json");
+        std::fs::write(&changed, rewrite(&json, top, reading)?)
+            .map_err(|e| format!("{}: {e}", changed.display()))?;
+        yosys(&format!(
+            "read_json changed.json; hierarchy -top {top}; {AFTER_FLATTEN}"
+        ))?
+    };
     drop(dir);
-    let err = String::from_utf8_lossy(&out.stderr);
-    // the warning's text, in case it does not stop Yosys
-    if err.contains(CONFLICT) {
-        return Err(format!(
-            "Yosys's netlist of {} has conflicting drivers, so a comparison with it would \
-             not be meaningful:\n{err}",
-            file
-        ));
-    }
-    if !out.status.success() {
-        let log = String::from_utf8_lossy(&out.stdout);
-        return Err(format!("yosys failed on {file}:\n{err}{log}"));
-    }
-    parse(&String::from_utf8_lossy(&out.stdout))
+    parse(&smt2)
 }
 
 /// Yosys's warning about a wire with several drivers.

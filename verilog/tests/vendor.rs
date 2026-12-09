@@ -169,7 +169,7 @@ module sel(input logic clk, input logic [3:0] d [0:1], output logic [3:0] o [0:1
   assign o = r;
 endmodule
 ";
-    let t = accepted_with(src, Check::NotYosys("Yosys has no unpacked array ports"));
+    let t = accepted_with(src, Check::Slang);
     let printed = t.print();
     assert!(printed.contains("X(u.r[1]) := 4'd3"), "{printed}");
     // the shapes must agree
@@ -390,7 +390,7 @@ fn open_drain_pins() {
   assign z = b ^ 2'b01;
 endmodule
 ";
-    let t = accepted_with(src, Check::NotYosys("Yosys keeps the `inout` ports"));
+    let t = accepted_with(src, Check::Slang);
     let printed = t.print();
     for v in [
         "p : bv1",
@@ -454,9 +454,13 @@ fn enum_cases() {
   end
 endmodule
 ";
-    let t = accepted_with(src, Check::NotYosys("Yosys makes `y` a latch"));
+    let t = accepted_with(src, Check::Slang);
     let printed = t.print();
     assert!(printed.contains("y@any : bv1"), "{printed}");
+    // in `always @*`, which Yosys (with either frontend) makes a latch
+    let star = src.replace("always_comb", "always @*");
+    accepted(&star);
+    accepted_with(&star, Check::Slang);
     let ws = warnings(src);
     assert!(
         warned(

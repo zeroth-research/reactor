@@ -111,6 +111,10 @@ fn wrong_arguments() {
             ],
             &["`--out-of-range` given twice"],
         ),
+        (
+            &["--slang", "examples/counter.sv"],
+            &["`--slang` chooses how Yosys reads the design, it needs `--yosys`"],
+        ),
         (&["-x", "examples/counter.sv"], &["unknown option `-x`"]),
         (&[], &["no input file"]),
     ];
