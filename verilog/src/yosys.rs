@@ -9,7 +9,8 @@ gives it the script of [`script`]:
 ```text
 read_verilog -sv -noblackbox FILE…; hierarchy -top TOP; proc -norom;
 setattr -set keep 1 w:[!$]*; opt_clean; flatten; check; cutpoint -blackbox;
-memory_collect; memory_map; clk2fflogic; write_smt2 -wires -
+memory_collect; memory_map; setundef -undriven -zero; clk2fflogic;
+write_smt2 -wires -
 ```
 
 (all files of the design in one `read_verilog`, so that a macro defined in
@@ -53,11 +54,15 @@ backwards and drives the input bit `e[0]`, which in SMT-LIB defines the
 input as a function of other signals, so the comparison could find no
 difference where Yosys is wrong. [`parse`] checks this on the output too,
 whatever the cause (see below).
-The other problems `check` reports do not hide differences: a used wire
-without a driver is free in every step (Yosys's side only gets more
-behaviors; a register bit that is never written, which for us keeps its
-initial value, is one), and `write_smt2` itself fails on a combinational
-loop. `cutpoint -blackbox` replaces each instance of a module marked
+The other problems `check` reports do not hide differences: `write_smt2`
+itself fails on a combinational loop, and a used wire without a driver
+would be free in every step (Yosys's side only gets more behaviors).
+`setundef -undriven -zero` (after `memory_map`: on a memory port it breaks
+an assertion of Yosys 0.71) ties such wires to 0. Our frontend rejects a
+signal that nothing drives, and [`crate::miter::comparable`] a register
+with bits that no assignment writes, so in a design we compare the only
+such wires are the inputs of instances left unconnected, which we tie to
+0 as Quartus and Verilator do. `cutpoint -blackbox` replaces each instance of a module marked
 `(* blackbox *)` (which `-noblackbox` leaves marked) by a fresh value per
 step on each of its outputs, under the name of the wire it drives, and
 drops the outputs nothing is connected to: the same abstraction as ours, so
@@ -227,7 +232,8 @@ pub fn script<P: AsRef<Path>>(files: &[P], top: &str) -> Result<String, String> 
     Ok(format!(
         "read_verilog -sv -noblackbox {}; hierarchy -top {top}; proc -norom; \
          setattr -set keep 1 w:[!$]*; opt_clean; flatten; check; cutpoint -blackbox; \
-         memory_collect; memory_map; clk2fflogic; write_smt2 -wires -",
+         memory_collect; memory_map; setundef -undriven -zero; clk2fflogic; \
+         write_smt2 -wires -",
         quoted.join(" ")
     ))
 }

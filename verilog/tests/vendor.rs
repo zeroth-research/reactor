@@ -132,10 +132,7 @@ fn unconnected_inputs() {
 endmodule
 {CHILD}"
     );
-    let t = accepted_with(
-        &src,
-        Check::NotYosys("Yosys leaves an unconnected input undriven"),
-    );
+    let t = accepted_with(&src, Check::All);
     let printed = t.print();
     assert!(printed.contains("v.q@init"), "{printed}");
     let ws = warnings(&src);
