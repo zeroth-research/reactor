@@ -9,8 +9,8 @@ import z3
 from reactor import Bool, Int, LIA, Var
 from reactor.dcpn import DCPN, GuardedTransition, ImmediateTransition, Place, obj
 from reactor.dcpn.epr import (
-    EPRSystem, EPRVocabulary, _translate, _vocabularies, guard_term, produce_terms,
-    transition_relation, update_terms,
+    EPRSystem, EPRVocabulary, FragmentError, _check_fragment, _translate, _vocabularies,
+    guard_term, produce_terms, transition_relation, update_terms,
 )
 from reactor.expr import ite
 from reactor.reactor import Combinatorial, Wire
@@ -752,3 +752,93 @@ def test_counterexample_decodes_matrix_and_bool_colours():
     assert cex.check == "initiation"
     assert _tokens_in(cex.pre, Moving) == [{"position": [[1], [2]]}]
     assert _tokens_in(cex.pre, Flag) == [{"count": 7, "ok": True}]
+
+
+# ---------------------------------------------------------------------------
+# Decidable fragment
+# ---------------------------------------------------------------------------
+
+
+def _relation():
+    """Return a token sort, a relation `R` on tokens and two token variables."""
+    ctx = z3.Context()
+    token = z3.DeclareSort("token", ctx)
+    relation = z3.Function("R", token, token, z3.BoolSort(ctx))
+    x, y = z3.Consts("x y", token)
+    return ctx, relation, x, y
+
+
+def test_fragment_accepts_exists_forall():
+    ctx, R, x, y = _relation()
+    # exists-forall: the existential is not in the scope of a universal
+    _check_fragment(z3.Exists([x], z3.ForAll([y], R(x, y))))
+    # separate universal and existential conjuncts
+    _check_fragment(z3.And(z3.ForAll([x], R(x, x)), z3.Exists([y], R(y, y))))
+    # in an antecedent, forall-exists turns into exists-forall
+    _check_fragment(z3.Implies(z3.ForAll([x], z3.Exists([y], R(x, y))), z3.BoolVal(False, ctx)))
+
+
+def test_fragment_rejects_forall_exists():
+    ctx, R, x, y = _relation()
+    forall_exists = z3.ForAll([x], z3.Exists([y], R(x, y)))
+    with pytest.raises(FragmentError, match="token -> token"):
+        _check_fragment(forall_exists)
+    # a negated exists-forall is a forall-exists
+    with pytest.raises(FragmentError, match="token -> token"):
+        _check_fragment(z3.Not(z3.Exists([x], z3.ForAll([y], R(x, y)))))
+    # under `==` of Booleans, an exists-forall occurs in both polarities
+    with pytest.raises(FragmentError, match="token -> token"):
+        _check_fragment(z3.Exists([x], z3.ForAll([y], R(x, y))) == z3.BoolVal(True, ctx))
+
+
+def test_fragment_rejects_functions_from_tokens_to_tokens():
+    ctx = z3.Context()
+    token = z3.DeclareSort("token", ctx)
+    f = z3.Function("f", token, token)
+    c = z3.Const("c", token)
+    with pytest.raises(FragmentError, match="token -> token"):
+        _check_fragment(f(c) == c)
+
+
+def test_check_inductive_accepts_universal_and_existential_invariant():
+    # every `Job` has progress in [0, 3], and some token is present: a
+    # conjunction of a universal and an existential is alternation-free
+    def inv(v):
+        u = z3.Const("u", v.token_sort)
+        present = z3.Exists(u, v.at(u) != v.place_const[None])
+        return z3.And(_progress_between(0, 3)(v), present)
+
+    # initially, one `Idle` token is present
+    system = EPRSystem.from_net(
+        _net(Idle, Job, Done, transitions=(Start, Finish)), initial=((Idle, {}),),
+    )
+    assert system.check_inductive(inv) is None
+
+
+def test_check_inductive_rejects_forall_exists_invariant():
+    # every `Job` has some `Idle` token: a forall-exists over tokens
+    def inv(v):
+        t, u = z3.Consts("t u", v.token_sort)
+        has_idle = z3.Exists(u, v.at(u) == v.place_const[Idle])
+        return z3.ForAll(t, z3.Implies(v.at(t) == v.place_const[Job], has_idle))
+
+    system = EPRSystem.from_net(_net(Idle, Job, Done, transitions=(Start, Finish)))
+    with pytest.raises(FragmentError, match="token -> token"):
+        system.check_inductive(inv)
+
+
+def test_check_inductive_rejects_quantifiers_over_places_and_integers():
+    def over_places(v):
+        q = z3.Const("q", v.place_sort)
+        return z3.ForAll(q, q == q)
+
+    def over_integers(v):
+        n = z3.Int("n", v.ctx)
+        return z3.ForAll(n, n == n)
+
+    system = EPRSystem.from_net(_net(Idle, Job, Done, transitions=(Start, Finish)))
+    with pytest.raises(FragmentError, match="sort place"):
+        system.check_inductive(over_places)
+    with pytest.raises(FragmentError, match="sort Int"):
+        system.check_inductive(over_integers)
+
