@@ -15,6 +15,10 @@ structure; DCPN checks the theory, net connections, and symbolic method results.
 returns a ``DCPNReactiveModules`` named tuple of token modules and a
 transition controller, which together form a closed system.
 ``DCPN.to_token_modules`` returns only the open token modules.
+
+``DCPN.to_epr`` encodes the net, for any number of tokens, in a decidable
+fragment of first-order logic, and returns an ``EPRSystem`` that checks
+inductive invariants with Z3.
 """
 
 from dataclasses import fields, make_dataclass
@@ -25,6 +29,7 @@ from ..expr import collecting, expr
 from .lowering import (
     DCPNReactiveModules, TokenModule, TransitionControllerModule, _update, _value,
 )
+from .epr import EPRSystem
 
 
 def obj(cls=None, **kwargs):
@@ -178,6 +183,8 @@ class DCPN:
 
     ``to_modules`` lowers the net to reactive modules: one per token, plus a
     transition controller. ``to_token_modules`` returns only the token modules.
+    ``to_epr`` encodes the net for any number of tokens, to check inductive
+    invariants.
     """
 
     def __init__(self, *, theory, places=(), transitions=()):
@@ -289,3 +296,20 @@ class DCPN:
         tokens = self.to_token_modules(token_capacity=token_capacity, initial_marking=initial_marking)
         controller = TransitionControllerModule(self, tokens)
         return DCPNReactiveModules(tokens=tokens, controller=controller)
+
+    def to_epr(self, *, initial=()) -> EPRSystem:
+        """Return the EPR encoding of the net, to check inductive invariants.
+
+        Unlike ``to_modules``, the encoding has no token capacity: tokens are
+        the elements of an uninterpreted sort, so an invariant that the
+        encoding proves inductive holds for any number of tokens.
+
+        ``initial`` is either a concrete marking, with one entry ``(place,
+        {field: value})`` per resident token (omitted colour fields are zero or
+        False, and every other token is absent), or a callable taking the
+        pre-state ``EPRVocabulary`` and returning a Z3 Boolean, for
+        parameterized initial states. The default is the empty marking.
+
+        Check a candidate invariant with ``EPRSystem.check_inductive``.
+        """
+        return EPRSystem.from_net(self, initial)

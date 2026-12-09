@@ -844,3 +844,24 @@ def test_check_inductive_rejects_quantifiers_over_places_and_integers():
         system.check_inductive(over_places)
     with pytest.raises(FragmentError, match="sort Int"):
         system.check_inductive(over_integers)
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+
+def test_to_epr():
+    net = _net(Idle, Job, Done, transitions=(Start, Finish))
+    system = net.to_epr(initial=((Idle, {}),))
+
+    # as in `test_running_example_invariant_is_inductive`
+    assert system.check_inductive(_progress_between(0, 3)) is None
+    cex = system.check_inductive(_progress_between(0, 2))
+    assert cex.check == "consecution" and cex.firing is None
+
+
+def test_to_epr_defaults_to_the_empty_marking():
+    system = _net(Idle, Job, Done, transitions=(Start, Finish)).to_epr()
+    t = z3.Const("t", system.pre.token_sort)
+    assert _valid(z3.Implies(system.initial, system.pre.at(t) == system.pre.place_const[None]))
