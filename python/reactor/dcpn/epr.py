@@ -504,31 +504,6 @@ def _distinct(ctx: z3.Context, terms: Sequence[z3.ExprRef]) -> z3.BoolRef:
     return z3.Distinct(*terms) if len(terms) > 1 else z3.BoolVal(True, ctx)
 
 
-def enabled_term(
-    vocab: EPRVocabulary, transition: "Transition", z3_binding: Sequence[z3.ExprRef],
-) -> z3.BoolRef:
-    """Return whether ``transition`` is enabled for the binding ``z3_binding``.
-
-    Args:
-        vocab: The state in which enabledness is evaluated.
-        transition: The transition.
-        z3_binding: The symbolic binding: one Z3 term of sort ``token`` per
-            input place, in the order of ``transition.inputs``.
-
-    Returns:
-        The conjunction of: the tokens are pairwise distinct; each token
-        resides in its input place; and the transition's ``guard`` holds on
-        their colours (see ``guard_term``).
-    """
-    resident = [
-        vocab.at(token) == vocab.place_const[place]
-        for place, token in zip(transition.inputs, z3_binding)
-    ]
-    return z3.And(
-        _distinct(vocab.ctx, z3_binding), *resident, guard_term(vocab, transition, z3_binding),
-    )
-
-
 @dataclass(frozen=True)
 class Firing:
     """The firing of one transition: a disjunct of the transition relation.
@@ -588,11 +563,11 @@ def _firing(
     # colours are unchanged.
     #
     # For each place `P`, colour field `x` of `P` and matrix element of `x`, we
-    # construct an ite-chain over the outputs `out_1, ..., out_k` (in order) that
+    # construct an ite-chain over the outputs `out_0, ..., out_{m-1}` (in order) that
     # go to `P`, and equate it with the post-state colour (shown for a `[1, 1]`
     # field; a larger field has one such equation per element):
     #
-    #   P.x'(t) == If(t == out_k, produce_k.x, ... If(t == out_1, produce_1.x,
+    #   P.x'(t) == If(t == out_{m-1}, produce_{m-1}.x, ... If(t == out_0, produce_0.x,
     #                P.x(t)))
     #
     # where `produce_j.x` is field `x` of the colours that `produce` gives output
@@ -633,35 +608,71 @@ def _firing(
 
 
 def _tick(sig: _Signature, net) -> z3.BoolRef:
-    """Return the tick: every token runs its resident place's ``update``.
+    """Return the tick: if no transition is enabled, every token runs its resident place's ``update``.
 
-    A tick is possible only if no transition is enabled for any binding
-    (urgency). Every token stays where it is; a token's colours in its
-    resident place evolve by the place's ``update``, reading the pre-state's
-    external inputs, and its colours in all other places are unchanged.
+    A tick is possible only if no transition is enabled (urgency). Every token
+    stays in its place; its colours evolve by the place's ``update``.
+    Its colours in all other places remain unchanged.
     """
     pre, post = sig.pre, sig.post
-    urgency = []
+
+    # no transition is enabled for any binding (urgency):
+    disabled = []
     for transition in net.transitions:
         binding = tuple(z3.Const(f"b{i}", pre.token_sort) for i in range(len(transition.inputs)))
-        not_enabled = z3.Not(enabled_term(pre, transition, binding))
-        urgency.append(z3.ForAll(list(binding), not_enabled) if binding else not_enabled)
+        # the binding is enabled (as in `_firing`)
+        enabled = z3.And(
+            _distinct(pre.ctx, binding),
+            *(pre.at(token) == pre.place_const[place]
+              for place, token in zip(transition.inputs, binding)),
+            guard_term(pre, transition, binding),
+        )
+        not_enabled = z3.Not(enabled)
+        # quantify binding if the transition has inputs
+        disabled.append(z3.ForAll(list(binding), not_enabled) if binding else not_enabled)
+    # `none_enabled` holds iff every transition is disabled for every binding
+    none_enabled = z3.And(*disabled, pre.ctx)
 
-    # as in `_firing`, the equations below are terms over an arbitrary token `t`,
-    # which the formula quantifies universally
+    # The post-state is defined for an arbitrary token `t`:
+    #     ∀ t. at'(t) == ... and P.x'(t) == ... and ...
     t = z3.Const("t", pre.token_sort)
 
-    # every token stays in its place
+    # post-state place: every token stays in its place:
+    #   at'(t) == at(t)
     place_equation = post.at(t) == pre.at(t)
+
+    # post-state colours: a token's colours in its resident place evolve by the
+    # place's `update`; its colours in all other places are unchanged.
+    #
+    # For each place `P`, colour field `x` of `P` and matrix element of `x`
+    # (shown for a `[1, 1]` field):
+    #
+    #   P.x'(t) == If(at(t) == P, update_P(colours of t in P, extl_P).x, P.x(t))
+    #
+    # where a place without `update` has `update_P(...).x == P.x(t)`. E.g. for
+    # `Work` (progress increases by the external input `increment`):
+    #
+    #   Work.progress'(t) == If(at(t) == Work, Work.progress(t) + increment,
+    #                           Work.progress(t))
     color_equations = []
     for place in net.places:
         resident = pre.at(t) == pre.place_const[place]
-        updated = update_terms(pre, place, t)
-        unchanged = pre.token_colors(place, t)
-        for lhs, new, old in zip(post.token_colors(place, t), updated, unchanged):
-            color_equations += _equal(lhs, _ite(resident, new, old))
+        post_colors = post.token_colors(place, t)
+        updated_colors = update_terms(pre, place, t)
+        unchanged_colors = pre.token_colors(place, t)
+        # one colour field of `place` at a time
+        for post_color, updated_color, unchanged_color in zip(
+            post_colors, updated_colors, unchanged_colors,
+        ):
+            color_equations += _equal(post_color, _ite(resident, updated_color, unchanged_color))
 
-    return z3.And(*urgency, z3.ForAll([t], z3.And(place_equation, *color_equations)))
+    return z3.And(
+        # no transition is enabled (transition urgency)
+        none_enabled,
+        # the post-state is defined for an arbitrary token `t`:
+        #     ∀ t. at'(t) == ... and P.x'(t) == ... and ...
+        z3.ForAll([t], z3.And(place_equation, *color_equations)),
+    )
 
 
 @dataclass(frozen=True)

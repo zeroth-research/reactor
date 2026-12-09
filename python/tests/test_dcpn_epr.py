@@ -9,7 +9,7 @@ import z3
 from reactor import Bool, Int, LIA, Var
 from reactor.dcpn import DCPN, GuardedTransition, ImmediateTransition, Place, obj
 from reactor.dcpn.epr import (
-    EPRVocabulary, _Signature, _translate, enabled_term, guard_term, produce_terms,
+    EPRVocabulary, _Signature, _translate, guard_term, produce_terms,
     transition_relation, update_terms,
 )
 from reactor.expr import ite
@@ -408,45 +408,13 @@ class Fork(ImmediateTransition):
         return (Work.Color(progress=token.progress), Work.Color(progress=token.progress + 1))
 
 
-def test_enabled_term():
-    @obj
-    class Pair(GuardedTransition):
-        inputs = (Work, Flag)
-
-        def guard(self, work, flag):
-            return work.progress >= flag.count
-
-    sig = _Signature.from_net(_net(Work, Flag, transitions=(Pair,)))
-    pre = sig.pre
-    a, b = z3.Consts("a b", pre.token_sort)
-    progress, count = pre.color_functions[Work].progress, pre.color_functions[Flag].count
-    assert _valid(enabled_term(pre, Pair, (a, b)) == z3.And(
-        a != b,
-        pre.at(a) == pre.place_const[Work],
-        pre.at(b) == pre.place_const[Flag],
-        progress(a) >= count(b),
-    ))
-
-
-def test_enabled_term_without_inputs_is_guard():
-    @obj
-    class Source(ImmediateTransition):
-        outputs = (Finished,)
-
-        def produce(self):
-            return (Finished.Color(),)
-
-    sig = _Signature.from_net(_net(Finished, transitions=(Source,)))
-    assert _valid(enabled_term(sig.pre, Source, ()))
-
-
 def test_firing_consumes_and_produces():
     net = _net(Work, Finished, transitions=(Complete,))
     sig = _Signature.from_net(net)
     pre, post = sig.pre, sig.post
     firing = transition_relation(net, sig).firings["Complete"]
     assert firing.transition is Complete
-    b, = firing.binding
+    b, = firing.inputs
     u, = firing.outputs
     progress = pre.color_functions[Work].progress
 
@@ -470,7 +438,7 @@ def test_firing_leaves_other_tokens_unchanged():
     sig = _Signature.from_net(net)
     pre, post = sig.pre, sig.post
     firing = transition_relation(net, sig).firings["Complete"]
-    b, = firing.binding
+    b, = firing.inputs
     u, = firing.outputs
     t = z3.Const("t", pre.token_sort)
     progress = pre.color_functions[Work].progress
@@ -489,7 +457,7 @@ def test_firing_produces_colours():
     sig = _Signature.from_net(net)
     pre, post = sig.pre, sig.post
     firing = transition_relation(net, sig).firings["Fork"]
-    b, = firing.binding
+    b, = firing.inputs
     u0, u1 = firing.outputs
     progress = pre.color_functions[Work].progress
     post_progress = post.color_functions[Work].progress
@@ -545,6 +513,28 @@ def test_tick_is_urgent():
     assert _satisfiable(z3.And(tick, in_work, progress(c) == 0))
 
 
+def test_tick_urgency_quantifies_over_bindings():
+    @obj
+    class Pair(GuardedTransition):
+        inputs = (Work, Flag)
+
+        def guard(self, work, flag):
+            return work.progress >= flag.count
+
+    net = _net(Work, Flag, transitions=(Pair,))
+    sig = _Signature.from_net(net)
+    pre = sig.pre
+    tick = transition_relation(net, sig).tick
+    a, b = z3.Consts("a b", pre.token_sort)
+    progress, count = pre.color_functions[Work].progress, pre.color_functions[Flag].count
+    resident = z3.And(pre.at(a) == pre.place_const[Work], pre.at(b) == pre.place_const[Flag])
+
+    # no tick while some binding of a `Work` and a `Flag` token satisfies the guard
+    assert not _satisfiable(z3.And(tick, resident, progress(a) >= count(b)))
+    # but a tick while it does not
+    assert _satisfiable(z3.And(tick, resident, progress(a) < count(b)))
+
+
 def test_tick_is_impossible_with_an_unguarded_source():
     # a transition without inputs and guard is always enabled: the net is Zeno
     @obj
@@ -569,8 +559,8 @@ def test_transition_relation_names_and_formula():
     assert relation.firings["Complete#1"].transition is first
     assert relation.firings["Complete#2"].transition is second
     # the firings have their own Skolem constants
-    assert relation.firings["Complete#1"].binding[0].decl().name() == "Complete#1.in0"
-    assert relation.firings["Complete#2"].binding[0].decl().name() == "Complete#2.in0"
+    assert relation.firings["Complete#1"].inputs[0].decl().name() == "Complete#1.in0"
+    assert relation.firings["Complete#2"].inputs[0].decl().name() == "Complete#2.in0"
     # the relation is the disjunction of the tick and the firings
     assert relation.formula.eq(z3.Or(
         relation.tick, *(firing.formula for firing in relation.firings.values()),
