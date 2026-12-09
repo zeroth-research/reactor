@@ -26,6 +26,7 @@
 \newcommand{\bfm}{\mathbf{m}}
 \newcommand{\bfNabla}{\boldsymbol{\nabla}}
 \newcommand{\tickto}[1]{\xrightarrow{\mathit{tick}(#1)}}
+\newcommand{\Net}{\mathfrak{N}}
 \newcommand{\DCPN}[1]{\texorpdfstring{\textup{DCPN}\ensuremath{_{#1}}}{DCPN#1}}
 
 \newtheorem{definition}{Definition}
@@ -532,12 +533,12 @@ that contains~$c$ with multiplicity~$n$.
 
 \begin{definition}[Parameterized \DCPN{0}]\label{def:param}
   A \emph{parameterized \DCPN{0}} is a triple
-  $(\mathcal{N}, P_{\mathit{par}}, c_{\mathit{par}})$, where $\mathcal{N}$
+  $(\Net, P_{\mathit{par}}, c_{\mathit{par}})$, where $\Net$
   is a \DCPN{0} with the initialisation function~$\mathcal{I}$,
   $P_{\mathit{par}} \in \mathcal{P}$ is the \emph{parameter place}, and
   $c_{\mathit{par}} \in \Dom^k$ is the \emph{parameter colour}. For
-  $n \in \NatZero$, the \emph{instance}~$\mathcal{N}[n]$ is the \DCPN{0}
-  that coincides with~$\mathcal{N}$, except for the initialisation
+  $n \in \NatZero$, the \emph{instance}~$\Net[n]$ is the \DCPN{0}
+  that coincides with~$\Net$, except for the initialisation
   function~$\mathcal{I}_n$, which adds $n$ tokens of the
   colour~$c_{\mathit{par}}$ to the parameter place:
   \[
@@ -550,8 +551,8 @@ that contains~$c$ with multiplicity~$n$.
 \end{definition}
 
 That is, $\mathcal{I}$ fixes the tokens that are present in every instance,
-and the instances form the family $\{\mathcal{N}[n] \mid n \in \NatZero\}$.
-The markings reachable in the instance~$\mathcal{N}[n]$ are
+and the instances form the family $\{\Net[n] \mid n \in \NatZero\}$.
+The markings reachable in the instance~$\Net[n]$ are
 $\mathit{Reach}(\mathcal{I}_n)$.
 
 \begin{remark}[One parameter place suffices]\label{rem:one-place}
@@ -568,7 +569,7 @@ $\mathit{Reach}(\mathcal{I}_n)$.
   first round consumes every token of~$P_{\mathit{par}}$. Since every token
   is consumed at most once, every token goes to exactly one of
   $P_1, \dots, P_r$, which is chosen nondeterministically. Hence, the
-  instance $\mathcal{N}[n]$ covers every distribution
+  instance $\Net[n]$ covers every distribution
   $(n_1, \dots, n_r)$ with $n_1 + \dots + n_r = n$, and the family covers
   all of them.
 
@@ -867,7 +868,7 @@ special cases of ours.
 Fix a template~$\mathsf{P}$ and a set $\mathit{Bad} \subseteq Q$. We assume
 without loss of generality that $Q$ is a finite subset of~$\NatZero$,
 that is, local states are encoded as numbers.
-We construct a \DCPN{0}~$\mathcal{N}_{\mathsf{P}}$
+We construct a \DCPN{0}~$\Net_{\mathsf{P}}$
 with $k = 3$ and $\Dom = \NatZero$, see Figure~\ref{fig:ring}. We unpack every
 colour $c \in \NatZero^3$ into a record with three fields: if $c = (v, N, q)$,
 then $c.v = v$, $c.N = N$, and $c.q = q$. The tokens are of three kinds:
@@ -963,9 +964,9 @@ The initialisation function~$\mathcal{I}$ puts one token of
 colour~$\bar{0}$ in each of $P_N$, $P_{\mathit{id}}$,
 and~$P_{\mathit{accum}}$. All other places are empty. We consider the
 parameterized \DCPN{0}
-$(\mathcal{N}_{\mathsf{P}}, P_{\mathit{init}}, \bar{0})$, see
+$(\Net_{\mathsf{P}}, P_{\mathit{init}}, \bar{0})$, see
 Definition~\ref{def:param}. That is, the initialisation
-function~$\mathcal{I}_n$ of the instance~$\mathcal{N}_{\mathsf{P}}[n]$
+function~$\mathcal{I}_n$ of the instance~$\Net_{\mathsf{P}}[n]$
 additionally puts $n$ tokens of colour~$\bar{0}$ in~$P_{\mathit{init}}$.
 
 \begin{figure}[tbp]
@@ -1048,7 +1049,7 @@ additionally puts $n$ tokens of colour~$\bar{0}$ in~$P_{\mathit{init}}$.
     \draw[arc] (P5) -- node[ins, above] {$c$} (Det);
     \draw[arc] (Det) -- node[ins, above] {$c$} (Err);
   \end{tikzpicture}
-  \caption{The \DCPN{0}~$\mathcal{N}_{\mathsf{P}}$ with the initial
+  \caption{The \DCPN{0}~$\Net_{\mathsf{P}}$ with the initial
     marking~$\mathcal{I}_n$: (a)~bootstrapping and (b)~token passing.
     A dot is a token of colour~$\bar{0}$, and $n$ stands for $n$~such tokens.
     Arcs without inscriptions carry tokens of colour~$\bar{0}$, and the
@@ -1126,8 +1127,8 @@ is not fixed, rather than reachability of a specific marking.
   reachable global state~$s$ of the ring of size~$N$ with
   $s(i) \in \mathit{Bad}$ for some~$i$. Consequently, the following problem
   is undecidable: given a parameterized \DCPN{0}
-  $(\mathcal{N}, P_{\mathit{par}}, c_{\mathit{par}})$ and a
-  place~$P_{\mathit{Err}}$ of~$\mathcal{N}$, is $P_{\mathit{Err}}$ coverable
+  $(\Net, P_{\mathit{par}}, c_{\mathit{par}})$ and a
+  place~$P_{\mathit{Err}}$ of~$\Net$, is $P_{\mathit{Err}}$ coverable
   from~$\mathcal{I}_n$ for some~$n$?
 \end{theorem}
 
@@ -1218,20 +1219,20 @@ is not fixed, rather than reachability of a specific marking.
   in the ring of size~$N$.
 
   Undecidability follows from Theorem~\ref{thm:rings}, since
-  $\mathcal{N}_{\mathsf{P}}$ is computable from $\mathsf{P}$
+  $\Net_{\mathsf{P}}$ is computable from $\mathsf{P}$
   and~$\mathit{Bad}$.
 \end{proof}
 
 \begin{corollary}[No computable cutoff]\label{cor:cutoff}
   There is no computable function~$f$ that maps every parameterized
-  \DCPN{0} $(\mathcal{N}, P_{\mathit{par}}, c_{\mathit{par}})$ with a
+  \DCPN{0} $(\Net, P_{\mathit{par}}, c_{\mathit{par}})$ with a
   place~$P_{\mathit{Err}}$ to a number such that the following holds: if $P_{\mathit{Err}}$ is coverable from~$\mathcal{I}_n$
   for some~$n$, then it is coverable from~$\mathcal{I}_n$ for some
-  $n \le f(\mathcal{N})$.
+  $n \le f(\Net)$.
 \end{corollary}
 
 \begin{proof}
-  From~$\mathcal{I}_n$, the net~$\mathcal{N}_{\mathsf{P}}$ has only finitely
+  From~$\mathcal{I}_n$, the net~$\Net_{\mathsf{P}}$ has only finitely
   many reachable markings:
   \begin{itemize}
     \item they contain $n + 3$ tokens;
@@ -1241,7 +1242,7 @@ is not fixed, rather than reachability of a specific marking.
   Every round has finitely many outcomes, so the set of reachable markings is
   computable. Given such an~$f$, we could decide the problem of
   Theorem~\ref{thm:undecidable} by exploring the reachable markings
-  from~$\mathcal{I}_n$ for every $n \le f(\mathcal{N}_{\mathsf{P}})$.
+  from~$\mathcal{I}_n$ for every $n \le f(\Net_{\mathsf{P}})$.
 \end{proof}
 
 \begin{remark}[Why token rings?]\label{rem:why-rings}
@@ -1435,33 +1436,33 @@ properties, see Definition~\ref{def:safety}:
 
 Since \DCPN{nd} only changes the firing relation, Definitions
 \ref{def:param} and~\ref{def:safety} carry over: a \emph{parameterized
-\DCPN{nd}} is a triple $(\mathcal{N}, P_{\mathit{par}}, c_{\mathit{par}})$,
-where $\mathcal{N}$ is a \DCPN{nd}, and its instances~$\mathcal{N}[n]$ have
+\DCPN{nd}} is a triple $(\Net, P_{\mathit{par}}, c_{\mathit{par}})$,
+where $\Net$ is a \DCPN{nd}, and its instances~$\Net[n]$ have
 the initialisation functions~$\mathcal{I}_n$ for $n \in \NatZero$.
 
 \paragraph{Cut-offs.}
-Let $(\mathcal{N}, P_{\mathit{par}}, c_{\mathit{par}})$ be a parameterized
+Let $(\Net, P_{\mathit{par}}, c_{\mathit{par}})$ be a parameterized
 \DCPN{nd}, and let $(P, \varphi)$ be a coloured safety property. The
 \emph{parameterized safety problem} asks whether $\mathcal{I}_n$ is safe for
 $(P, \varphi)$ for every $n \in \NatZero$. A number $n_0 \in \NatZero$ is a
-\emph{cut-off} for $(\mathcal{N}, P_{\mathit{par}}, c_{\mathit{par}})$
+\emph{cut-off} for $(\Net, P_{\mathit{par}}, c_{\mathit{par}})$
 and $(P, \varphi)$ if the following holds: if $\mathcal{I}_n$ is safe for
 $(P, \varphi)$ for every $n \le n_0$, then $\mathcal{I}_n$ is safe for
 $(P, \varphi)$ for every $n \in \NatZero$. Dually, if some~$\mathcal{I}_n$
 covers $(P, \neg \varphi)$, then some~$\mathcal{I}_n$ with $n \le n_0$
 covers it. Given a cut-off, the parameterized safety problem reduces to
 safety of the finitely many instances
-$\mathcal{N}[0], \dots, \mathcal{N}[n_0]$.
+$\Net[0], \dots, \Net[n_0]$.
 
 In this section, we show that there is a cut-off of size~1 if no transition has
 more than one input arc.
 
 \begin{theorem}[Cut-off for one input arc]\label{thm:cutoff1}
-  Let $(\mathcal{N}, P_{\mathit{par}}, c_{\mathit{par}})$ be a
+  Let $(\Net, P_{\mathit{par}}, c_{\mathit{par}})$ be a
   parameterized \DCPN{nd} in which every transition has exactly one input arc.
   Then, for every coloured safety
   property $(P, \varphi)$, the number~$1$ is a cut-off for
-  $(\mathcal{N}, P_{\mathit{par}}, c_{\mathit{par}})$ and $(P, \varphi)$.
+  $(\Net, P_{\mathit{par}}, c_{\mathit{par}})$ and $(P, \varphi)$.
 \end{theorem}
 
 \begin{proof}
@@ -1470,37 +1471,120 @@ more than one input arc.
   covers~$(P, \neg \varphi)$ for some~$K \ge 1$. It is sufficient to show
   that~$\mathcal{I}_1$ covers~$(P, \neg \varphi)$ for~$n=1$ as well.
 
-  To this end, we construct the net~$\mathcal{N}^{id}$ from~$\mathcal{N}$
+  To this end, we construct the net~$\Net^{id}$ from~$\Net$
   for the parameter~$K$:
 
   \begin{itemize}
 
-    \item $\mathcal{N}^{id}$ has exactly the same sets of places~${\cal P}$,
+    \item $\Net^{id}$ has exactly the same sets of places~${\cal P}$,
       transitions~${\cal T}$, arcs~${\cal A}$, and the same node
       function~${\cal N}$.
 
-    \item The color dimension of~$\mathcal{N}^{id}$ is~$k + 1$, that is, we add
+    \item The color dimension of~$\Net^{id}$ is~$k + 1$, that is, we add
       one more dimension. Hence, the colour types are~${\cal S}^{id} =
-      \{\Dom^{k+1}\}$, and the colour function is~${\cal C}^{id}: {\cal P}
-      \rightarrow {\cal S}$.
+      \{\Dom^{k+1}\}$, and the colour function is~${\cal C}^{id}(P) =
+      \Dom^{k+1}$ for every~$P \in {\cal P}$.
 
     \item The rates~${\cal V}^{id}$ are exactly as in~${\cal V}$ for the
-      first~$k$ dimensions, and zero at the~$k + 1$-th dimension.
+      first~$k$ dimensions, and zero at the~$(k + 1)$-th dimension.
 
-    \item The transition guards~${\cal G}$ are exactly the same as in~${\cal
-      N}$.
+    \item The guard~${\cal G}^{id}_T$ evaluates~${\cal G}_T$ on the first~$k$
+      components.
 
-    \item The firing measures are as in~${\cal F}^{id}$, except the~$(k + 1)$-th
-      dimension is copied as is.
+    \item The firing relation~$\psi^{id}_T$ is~$\psi_T$ on the first~$k$
+      components, and every produced token gets the~$(k + 1)$-th component of
+      the consumed token, which is unique, since~$T$ has one input arc.
+      Since~$\psi_T$ is total, so is~$\psi^{id}_T$.
 
-    \item The initialization function~${\cal I}^{id}$ places exactly~$K$ tokens
-      in~$P_{par}$. Importantly, each token~$c$ has a unique~$(k+1)$-th
-      component in~$\{1, \dots, K\}$, which we call an \emph{id}.
+    \item The initialization function~${\cal I}^{id}$ is~$\mathcal{I}_K$, where
+      the $(k+1)$-th component, which we call an \emph{id}, is~$0$ for the
+      tokens of~$\mathcal{I}$, and the $K$ tokens of
+      colour~$c_{\mathit{par}}$ get the ids~$1, \dots, K$.
 
   \end{itemize}
 
-  TODO: fix a naming conflict between the node function~${\cal N}$ and the
-  net~${\cal N}$.
+  Given a multiset~$\bfm^{id}$ of tokens of~$\Net^{id}$, we define the
+  \emph{id-erasure}
+  $\bfm^{id}|_k = \mset{(P, c) \mid (P, (c, i)) \in \bfm^{id}}$,\footnote{%
+    We identify $\Dom^{k+1}$ with $\Dom^k \times \Dom$, so $(c, i)$ is the
+    colour that extends $c \in \Dom^k$ with the id $i \in \Dom$.} where every
+  token is taken with its multiplicity in~$\bfm^{id}$. Note
+  that~$\bfm^{id}|_k$ is a marking of~$\Net$, and that the id-erasure
+  preserves $+$, $-$, and~$\le$, as well as the number of tokens in every
+  place.
+
+  Further, we show that~$\Net^{id}$ is bisimilar to the instance~$\Net[K]$. To
+  this end, we define the relation on the configurations of~$\Net[K]$
+  and~$\Net^{id}$:
+
+  \begin{equation}
+    B = \{(\langle \bfm, \bfNabla \rangle,
+      \langle \bfm^{id}, \bfNabla^{id} \rangle) \mid
+      \bfm = \bfm^{id}|_k \text{ and } \bfNabla = \bfNabla^{id}|_k\}
+  \end{equation}
+
+  We show that~$B$ is a bisimulation w.r.t.\ firings and clock ticks. For
+  markings, we write $\bfm \approx_B \bfm^{id}$ if
+  $(\langle \bfm, \mset{} \rangle, \langle \bfm^{id}, \mset{} \rangle) \in B$,
+  that is, if $\bfm = \bfm^{id}|_k$.
+
+  We use two observations. First, the bindings of a transition~$T$
+  in~$\bfm^{id}$ are the tuples $(c, i)$ such that
+  $(P(A_1), (c, i)) \in \bfm^{id}$, where $A_1$ is the input arc of~$T$.
+  Hence, $c$ is a binding of~$T$ in~$\bfm^{id}|_k$ iff $(c, i)$ is a
+  binding of~$T$ in~$\bfm^{id}$ for some~$i$, and $(c, i)$ enables~$T$
+  in~$\Net^{id}$ iff $c$ enables~$T$ in~$\Net$. In particular, $T$ is
+  enabled in~$\bfm^{id}$ iff $T$ is enabled in~$\bfm^{id}|_k$. Second, since
+  the $(k + 1)$-th rate is zero, the flow keeps the ids and acts on the first
+  $k$ components as in~$\Net$. That is, $\Phi^{id}(\bfm^{id}, s)$ is defined
+  iff $\Phi(\bfm^{id}|_k, s)$ is defined, and then
+  $\Phi^{id}(\bfm^{id}, s)|_k = \Phi(\bfm^{id}|_k, s)$.
+
+  \emph{Firings.} Let
+  $(\langle \bfm, \bfNabla \rangle,
+    \langle \bfm^{id}, \bfNabla^{id} \rangle) \in B$.
+  \begin{itemize}
+    \item Let
+      $\langle \bfm^{id}, \bfNabla^{id} \rangle \xrightarrow{T, (c, i)}
+        \langle \bfm^{id}_2, \bfNabla^{id}_2 \rangle$ with the produced
+      colours $(o_1, i), \dots, (o_n, i)$. By the first observation, $c$
+      is a binding of~$T$ in~$\bfm$ that enables~$T$, and
+      condition~2 of Definition~\ref{def:firing} carries over, since
+      $\bfm$ and~$\bfm^{id}$ have the same number of tokens in every place.
+      Since $\psi_T(c, (o_1, \dots, o_n))$ holds,
+      $\langle \bfm, \bfNabla \rangle \xrightarrow{T, c}
+        \langle \bfm^{id}_2|_k, \bfNabla^{id}_2|_k \rangle$.
+    \item Let
+      $\langle \bfm, \bfNabla \rangle \xrightarrow{T, c}
+        \langle \bfm_2, \bfNabla_2 \rangle$ with the produced colours
+      $o_1, \dots, o_n$. Since $\bfm = \bfm^{id}|_k$, there is an~$i$ such
+      that $(c, i)$ is a binding of~$T$ in~$\bfm^{id}$. We fire~$T$
+      on~$(c, i)$ and produce the colours $(o_1, i), \dots, (o_n, i)$, which
+      satisfy~$\psi^{id}_T$. As above, this is a firing, and the
+      configuration it leads to is related to
+      $\langle \bfm_2, \bfNabla_2 \rangle$ by~$B$.
+  \end{itemize}
+  Hence, a firing is possible from $\langle \bfm, \bfNabla \rangle$ iff a
+  firing is possible from $\langle \bfm^{id}, \bfNabla^{id} \rangle$. By
+  induction on the number of firings, $B$ is preserved by rounds: if
+  $\bfm \approx_B \bfm^{id}$, then every round from~$\bfm$ is matched by a
+  round from~$\bfm^{id}$ and vice versa, and the resulting markings are
+  related by~$B$, since
+  $(\bfm^{id}_2 + \bfNabla^{id}_2)|_k = \bfm_2 + \bfNabla_2$.
+
+  \emph{Clock ticks.} Let $\bfm \approx_B \bfm^{id}$ and
+  $\Delta_t \in \Dom$. By the two observations, $\Phi^{id}(\bfm^{id}, s)$ is
+  defined iff $\Phi(\bfm, s)$ is defined, and a transition is enabled
+  in~$\Phi^{id}(\bfm^{id}, s)$ iff it is enabled in~$\Phi(\bfm, s)$, for
+  every~$s \in \Dom$. Hence, $\Delta_t$ is admissible for~$\bfm^{id}$ iff it
+  is admissible for~$\bfm$. Thus, $\bfm^{id} \tickto{\Delta_t} \bfm^{id}_2$
+  iff $\bfm \tickto{\Delta_t} \bfm^{id}_2|_k$, and
+  $\bfm^{id}_2|_k \approx_B \bfm^{id}_2$.
+
+  Finally, the initial markings are related, since
+  ${\cal I}^{id}$ erases to~$\mathcal{I}_K$. Hence,
+  $\mathit{Reach}(\mathcal{I}_K) =
+    \{\bfm^{id}|_k \mid \bfm^{id} \in \mathit{Reach}({\cal I}^{id})\}$.
 
 \end{proof}
 
