@@ -1,5 +1,5 @@
 """Tests for the distributions of `reactor.random`: their classes, their sampling by the
-torch interpreter, their Z3 encoding as the choice of a value in their support, and the
+torch interpreter, the absence of their Z3 encoding, and the
 functions `bernoulli`, `exponential` and `poisson` of the DSL, with random walks written
 as `sugar` modules that branch on a Bernoulli sample."""
 
@@ -119,39 +119,19 @@ def test_a_parameter_out_of_its_range_raises():
 # --- Z3 ---------------------------------------------------------------------
 
 
-def _reals(values):
-    return np.array([[z3.RealVal(str(v)) for v in row] for row in values], dtype=object)
-
-
-def test_bernoulli_is_the_choice_of_a_boolean_in_its_support():
-    # even true at the probability 0, and false at the probability 1
-    [x] = smt.eval(Bernoulli(Real([1, 3])), [_reals([[0, 1, 0.5]])])
-    s = z3.Solver()
-    for v in x.flat:
-        assert s.check(v) == z3.sat and s.check(z3.Not(v)) == z3.sat
-
-
-def test_exponential_is_the_choice_of_a_non_negative_real():
-    [x] = smt.eval(Exponential(Real([1, 1])), [_reals([[2]])])
-    [v] = x.flat
-    s = z3.Solver()
-    assert s.check(v < 0) == z3.unsat
-    assert s.check(v == 0) == z3.sat and s.check(v == 7) == z3.sat
-
-
-def test_normal_is_the_choice_of_any_real():
-    [x] = smt.eval(Normal([Real([1, 1])] * 2), [_reals([[2]]), _reals([[0.5]])])
-    [v] = x.flat
-    s = z3.Solver()
-    assert s.check(v == -100) == z3.sat and s.check(v == 0) == z3.sat and s.check(v == 7) == z3.sat
-
-
-def test_poisson_is_the_choice_of_a_non_negative_integer():
-    [x] = smt.eval(Poisson(Real([1, 1])), [_reals([[2]])])
-    [v] = x.flat
-    s = z3.Solver()
-    assert s.check(v < 0) == z3.unsat
-    assert s.check(v == 0) == z3.sat and s.check(v == 7) == z3.sat
+def test_the_distributions_have_no_z3_encoding():
+    e = Enum("idle", "busy")
+    for op in [
+        Bernoulli(Real([1, 1])),
+        Exponential(Real([1, 1])),
+        Normal([Real([1, 1])] * 2),
+        Poisson(Real([1, 1])),
+        Categorical(e),
+    ]:
+        # each parameter a scalar variable of its sort
+        read = [np.array([[z3.Const(f"p{i}", smt.sort(s))]], dtype=object) for i, s in enumerate(op.dom)]
+        with pytest.raises(NotImplementedError, match="no Z3 encoding"):
+            smt.eval(op, read)
 
 
 # --- DSL --------------------------------------------------------------------
@@ -370,18 +350,6 @@ def test_categorical_samples_the_position_of_a_member_with_its_probability():
     counts = torch.bincount(torch.cat(samples).flatten(), minlength=3)
     assert counts[1] == 0
     assert (counts.float() / 5000).tolist() == pytest.approx([0.2, 0.0, 0.8], abs=0.03)
-
-
-def test_categorical_is_the_choice_of_any_member_whatever_its_probability():
-    e = Enum("idle", "busy", "done")
-    op = Categorical(e)
-    _, members = smt._enum_sort(e)
-    s = z3.Solver()
-    # even a member of probability 0, and even when another is of probability 1
-    for probs in ([[0.5]], [[0]], [[0.5]]), ([[0]], [[1]], [[0]]):
-        [x] = smt.eval(op, [_reals(p) for p in probs])
-        [v] = x.flat
-        assert all(s.check(v == m) == z3.sat for m in members.values())
 
 
 def test_categorical_samples_a_member_from_real_expressions_and_raw_numbers():
