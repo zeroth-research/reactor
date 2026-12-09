@@ -8,12 +8,14 @@ use std::fmt::Debug;
 use std::fmt::Write;
 
 mod atom;
+mod block;
 mod module;
 mod term;
 mod var;
 mod wire;
 
 use crate::atom::Atom;
+use crate::block::Block;
 use crate::module::Module;
 use crate::term::Term;
 use crate::var::Var;
@@ -29,6 +31,7 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Var>()?;
     m.add_class::<Atom>()?;
     m.add_class::<Term>()?;
+    m.add_class::<Block>()?;
     m.add_class::<Module>()?;
 
     m.add_function(wrap_pyfunction!(var::x, m)?)?;
