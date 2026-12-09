@@ -91,13 +91,12 @@ class Finished(Place):
 
 
 # ---------------------------------------------------------------------------
-# Signature
+# Vocabularies
 # ---------------------------------------------------------------------------
 
 
-def test_signature_sorts_and_places():
-    sig = _Signature.from_net(_net(Work, Flag, Finished))
-    pre, post = sig.pre, sig.post
+def test_vocabulary_sorts_and_places():
+    pre, post = _vocabularies(_net(Work, Flag, Finished))
     assert isinstance(pre, EPRVocabulary) and isinstance(post, EPRVocabulary)
     # token sort
     assert pre.token_sort.ctx is pre.ctx
@@ -117,8 +116,8 @@ def test_signature_sorts_and_places():
     for vocab in (pre, post):
         assert vocab.at.domain(0) == pre.token_sort
         assert vocab.at.range() == pre.place_sort
-    assert sig.pre.at.name() == "at"
-    assert sig.post.at.name() == "at'"
+    assert pre.at.name() == "at"
+    assert post.at.name() == "at'"
 
 
 def test_place_names_are_unique():
@@ -129,25 +128,24 @@ def test_place_names_are_unique():
         pass
 
     first, second, third = Shared(), Shared(), absent()
-    sig = _Signature.from_net(_net(first, second, third))
-    assert [str(sig.pre.place_const[p]) for p in (None, first, second, third)] == [
+    pre, _ = _vocabularies(_net(first, second, third))
+    assert [str(pre.place_const[p]) for p in (None, first, second, third)] == [
         "absent", "Shared#1", "Shared#2", "absent#1",
     ]
 
 
 def test_color_functions():
-    sig = _Signature.from_net(_net(Work, Flag, Moving, Finished))
-    pre, post = sig.pre, sig.post
+    pre, post = _vocabularies(_net(Work, Flag, Moving, Finished))
 
     progress = pre.color_functions[Work].progress
     assert isinstance(progress, z3.FuncDeclRef)
     assert progress.name() == "Work.progress"
-    assert progress.domain(0) == sig.pre.token_sort
-    assert progress.range() == z3.IntSort(sig.pre.ctx)
+    assert progress.domain(0) == pre.token_sort
+    assert progress.range() == z3.IntSort(pre.ctx)
     assert post.color_functions[Work].progress.name() == "Work.progress'"
 
-    assert pre.color_functions[Flag].ok.range() == z3.BoolSort(sig.pre.ctx)
-    assert pre.color_functions[Flag].count.range() == z3.IntSort(sig.pre.ctx)
+    assert pre.color_functions[Flag].ok.range() == z3.BoolSort(pre.ctx)
+    assert pre.color_functions[Flag].count.range() == z3.IntSort(pre.ctx)
 
     position = pre.color_functions[Moving].position
     assert isinstance(position, np.ndarray)
@@ -158,27 +156,27 @@ def test_color_functions():
 
 
 def test_token_colors():
-    sig = _Signature.from_net(_net(Work, Moving, Finished))
-    t = z3.Const("t", sig.pre.token_sort)
+    pre, post = _vocabularies(_net(Work, Moving, Finished))
+    t = z3.Const("t", pre.token_sort)
 
-    assert sig.pre.token_colors(Finished, t) == ()
+    assert pre.token_colors(Finished, t) == ()
 
-    progress, = sig.pre.token_colors(Work, t)
-    _assert_equivalent(progress, _scalar(sig.pre.color_functions[Work].progress(t)))
+    progress, = pre.token_colors(Work, t)
+    _assert_equivalent(progress, _scalar(pre.color_functions[Work].progress(t)))
 
-    position, = sig.post.token_colors(Moving, t)
-    functions = sig.post.color_functions[Moving].position
+    position, = post.token_colors(Moving, t)
+    functions = post.color_functions[Moving].position
     _assert_equivalent(position, _column(*(f(t) for f in functions.flat)))
 
 
-def test_signatures_use_separate_contexts():
+def test_different_vocabularies_use_separate_contexts():
     net = _net(Work)
-    first, second = _Signature.from_net(net), _Signature.from_net(net)
-    # different signatures use different Z3 contexts
-    assert first.pre.ctx is not second.pre.ctx
+    (first, _), (second, _) = _vocabularies(net), _vocabularies(net)
+    # each call declares its vocabularies in a new Z3 context
+    assert first.ctx is not second.ctx
     # same sort and const names
-    assert first.pre.place_sort.name() == second.pre.place_sort.name() == "place"
-    assert str(first.pre.place_const[Work]) == str(second.pre.place_const[Work]) == "Work"
+    assert first.place_sort.name() == second.place_sort.name() == "place"
+    assert str(first.place_const[Work]) == str(second.place_const[Work]) == "Work"
 
 
 def test_external_inputs():
@@ -188,8 +186,7 @@ def test_external_inputs():
     class Shares(Place):
         pass
 
-    sig = _Signature.from_net(_net(Work, Moving, Shares))
-    pre, post = sig.pre, sig.post
+    pre, post = _vocabularies(_net(Work, Moving, Shares))
     int_sort, bool_sort = z3.IntSort(pre.ctx), z3.BoolSort(pre.ctx)
 
     # one set of constants per Var, shared by the places reading it
@@ -230,10 +227,10 @@ def test_immediate_transition_guard_is_true():
         def produce(self):
             return (Finished.Color(),)
 
-    sig = _Signature.from_net(_net(Finished, transitions=(Source,)))
-    guard = guard_term(sig.pre, Source, ())
+    pre, _ = _vocabularies(_net(Finished, transitions=(Source,)))
+    guard = guard_term(pre, Source, ())
     assert z3.is_true(guard)
-    assert guard.ctx is sig.pre.ctx
+    assert guard.ctx is pre.ctx
 
 
 def test_guard_returning_literal():
@@ -242,11 +239,11 @@ def test_guard_returning_literal():
         def guard(self):
             return True
 
-    sig = _Signature.from_net(_net(Work, transitions=(Always,)))
-    guard = guard_term(sig.pre, Always, ())
+    pre, _ = _vocabularies(_net(Work, transitions=(Always,)))
+    guard = guard_term(pre, Always, ())
     assert _valid(guard)
     # the literal is created in the net's context, not in Z3's main context
-    assert guard.ctx is sig.pre.ctx
+    assert guard.ctx is pre.ctx
 
 
 def test_guard_with_bool_colour():
@@ -257,10 +254,10 @@ def test_guard_with_bool_colour():
         def guard(self, token):
             return token.ok & ~(token.count < 0)
 
-    sig = _Signature.from_net(_net(Flag, transitions=(Check,)))
-    b = z3.Const("b", sig.pre.token_sort)
-    color = sig.pre.color_functions[Flag]
-    guard = guard_term(sig.pre, Check, (b,))
+    pre, _ = _vocabularies(_net(Flag, transitions=(Check,)))
+    b = z3.Const("b", pre.token_sort)
+    color = pre.color_functions[Flag]
+    guard = guard_term(pre, Check, (b,))
     assert _valid(guard == z3.And(color.ok(b), color.count(b) >= 0))
 
 
@@ -272,10 +269,10 @@ def test_guard_with_linear_and_ite():
         def guard(self, a, b):
             return ite(a.progress > b.progress, a.progress, 2 * b.progress) - 1 >= 3
 
-    sig = _Signature.from_net(_net(Work, transitions=(Pair,)))
-    a, b = z3.Consts("a b", sig.pre.token_sort)
-    progress = sig.pre.color_functions[Work].progress
-    guard = guard_term(sig.pre, Pair, (a, b))
+    pre, _ = _vocabularies(_net(Work, transitions=(Pair,)))
+    a, b = z3.Consts("a b", pre.token_sort)
+    progress = pre.color_functions[Work].progress
+    guard = guard_term(pre, Pair, (a, b))
     assert z3.is_bool(guard)
     assert _valid(guard == (z3.If(progress(a) > progress(b), progress(a), 2 * progress(b)) - 1 >= 3))
 
@@ -292,10 +289,10 @@ def test_produce_without_outputs():
         def produce(self, token):
             return ()
 
-    sig = _Signature.from_net(_net(Work, transitions=(Sink, SinkWithProduce)))
-    t = z3.Const("t", sig.pre.token_sort)
-    assert produce_terms(sig.pre, Sink, (t,)) == ()
-    assert produce_terms(sig.pre, SinkWithProduce, (t,)) == ()
+    pre, _ = _vocabularies(_net(Work, transitions=(Sink, SinkWithProduce)))
+    t = z3.Const("t", pre.token_sort)
+    assert produce_terms(pre, Sink, (t,)) == ()
+    assert produce_terms(pre, SinkWithProduce, (t,)) == ()
 
 
 def test_produce_multiple_outputs():
@@ -311,12 +308,12 @@ def test_produce_multiple_outputs():
                 Flag.Color(count=7, ok=~flag.ok),
             )
 
-    sig = _Signature.from_net(_net(Work, Flag, Finished, transitions=(Split,)))
-    cf_Work, cf_Flag = sig.pre.color_functions[Work], sig.pre.color_functions[Flag]
+    pre, _ = _vocabularies(_net(Work, Flag, Finished, transitions=(Split,)))
+    cf_Work, cf_Flag = pre.color_functions[Work], pre.color_functions[Flag]
 
     # symbolically execute `produce`
-    w, f = z3.Consts("w f", sig.pre.token_sort)
-    output_Work, output_Finished, output_Flag = produce_terms(sig.pre, Split, (w, f))
+    w, f = z3.Consts("w f", pre.token_sort)
+    output_Work, output_Finished, output_Flag = produce_terms(pre, Split, (w, f))
 
     # output color 0: Work
     output_Work_progress, = output_Work
@@ -327,19 +324,19 @@ def test_produce_multiple_outputs():
 
     # output color 2: Flag
     count, ok = output_Flag
-    _assert_equivalent(count, _scalar(z3.IntVal(7, sig.pre.ctx)))
+    _assert_equivalent(count, _scalar(z3.IntVal(7, pre.ctx)))
     # the literal is created in the net's context, not in Z3's main context
-    assert count[0, 0].ctx is sig.pre.ctx
+    assert count[0, 0].ctx is pre.ctx
     _assert_equivalent(ok, _scalar(z3.Not(cf_Flag.ok(f))))
 
 
 def test_missing_update_keeps_colours():
-    sig = _Signature.from_net(_net(Flag))
-    t = z3.Const("t", sig.pre.token_sort)
+    pre, _ = _vocabularies(_net(Flag))
+    t = z3.Const("t", pre.token_sort)
 
     # symbolically execute `update()` on `t`
-    colours = sig.pre.token_colors(Flag, t)
-    updated = update_terms(sig.pre, Flag, t)
+    colours = pre.token_colors(Flag, t)
+    updated = update_terms(pre, Flag, t)
 
     # colors stutter (`Flag` defines no `update`)
     assert len(updated) == 2
@@ -348,12 +345,12 @@ def test_missing_update_keeps_colours():
 
 
 def test_update_of_tensor_colour():
-    sig = _Signature.from_net(_net(Moving))
-    t = z3.Const("t", sig.pre.token_sort)
+    pre, _ = _vocabularies(_net(Moving))
+    t = z3.Const("t", pre.token_sort)
 
-    position, = update_terms(sig.pre, Moving, t)
-    pos = sig.pre.color_functions[Moving].position
-    constants = sig.pre.extl[amount]
+    position, = update_terms(pre, Moving, t)
+    pos = pre.color_functions[Moving].position
+    constants = pre.extl[amount]
     _assert_equivalent(position, _column(
         pos[0, 0](t) + constants[0, 0],
         pos[1, 0](t) + constants[1, 0],
@@ -361,14 +358,14 @@ def test_update_of_tensor_colour():
 
 
 def test_update_with_external_input():
-    sig = _Signature.from_net(_net(Work))
-    t = z3.Const("t", sig.pre.token_sort)
+    pre, _ = _vocabularies(_net(Work))
+    t = z3.Const("t", pre.token_sort)
 
-    progress, = update_terms(sig.pre, Work, t)
-    p = sig.pre.color_functions[Work].progress
+    progress, = update_terms(pre, Work, t)
+    p = pre.color_functions[Work].progress
 
     # `Work.update` increments `progress` by external `increment`
-    _assert_equivalent(progress, _scalar(p(t) + sig.pre.extl[increment][0, 0]))
+    _assert_equivalent(progress, _scalar(p(t) + pre.extl[increment][0, 0]))
 
 
 def test_havoc_is_rejected():

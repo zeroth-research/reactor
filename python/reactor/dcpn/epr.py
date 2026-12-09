@@ -235,27 +235,20 @@ class EPRVocabulary:
         )
 
 
-@dataclass(frozen=True)
-class _Signature:
-    """The pre- and post-state vocabularies of a net."""
+def _vocabularies(net) -> tuple[EPRVocabulary, EPRVocabulary]:
+    """Declare the sorts and the pre- and post-state vocabularies of ``net``.
 
-    pre: EPRVocabulary
-    post: EPRVocabulary
-
-    @classmethod
-    def from_net(cls, net) -> "_Signature":
-        """Declare the sorts and the pre- and post-state vocabularies of ``net``.
-
-        The symbols are declared in a fresh Z3 context.
-        """
-        ctx = z3.Context()
-        token_sort = z3.DeclareSort("token", ctx)
-        place_names = [ABSENT, *_unique_names(net.places, reserved=(ABSENT,))]
-        place_sort, constants = z3.EnumSort("place", place_names, ctx=ctx)
-        place_const = {None: constants[0], **dict(zip(net.places, constants[1:]))}
-        pre = EPRVocabulary.from_net(net, token_sort, place_sort, place_const, prime="")
-        post = EPRVocabulary.from_net(net, token_sort, place_sort, place_const, prime="'")
-        return cls(pre=pre, post=post)
+    The symbols are declared in a fresh Z3 context. Both vocabularies share the
+    sorts and the place constants. Return the pair ``(pre, post)``.
+    """
+    ctx = z3.Context()
+    token_sort = z3.DeclareSort("token", ctx)
+    place_names = [ABSENT, *_unique_names(net.places, reserved=(ABSENT,))]
+    place_sort, constants = z3.EnumSort("place", place_names, ctx=ctx)
+    place_const = {None: constants[0], **dict(zip(net.places, constants[1:]))}
+    pre = EPRVocabulary.from_net(net, token_sort, place_sort, place_const, prime="")
+    post = EPRVocabulary.from_net(net, token_sort, place_sort, place_const, prime="'")
+    return pre, post
 
 
 # ---------------------------------------------------------------------------
