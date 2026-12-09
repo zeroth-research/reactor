@@ -36,6 +36,7 @@
   top=2pt, bottom=2pt, before skip=\topsep, after skip=\topsep}
 \newtheorem{gadget}{Gadget}
 \newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
 \newtheorem{corollary}{Corollary}
 
 \title{Semantics of Coloured Petri Nets in SDCPN sense}
@@ -1457,22 +1458,11 @@ $\Net[0], \dots, \Net[n_0]$.
 In this section, we show that there is a cut-off of size~1 if no transition has
 more than one input arc.
 
-\begin{theorem}[Cut-off for one input arc]\label{thm:cutoff1}
-  Let $(\Net, P_{\mathit{par}}, c_{\mathit{par}})$ be a
-  parameterized \DCPN{nd} in which every transition has exactly one input arc.
-  Then, for every coloured safety
-  property $(P, \varphi)$, the number~$1$ is a cut-off for
-  $(\Net, P_{\mathit{par}}, c_{\mathit{par}})$ and $(P, \varphi)$.
-\end{theorem}
-
-\begin{proof}
-
-  Fix a coloured safety~$(P, \varphi)$ and assume that~$\mathcal{I}_K$
-  covers~$(P, \neg \varphi)$ for some~$K \ge 1$. It is sufficient to show
-  that~$\mathcal{I}_1$ covers~$(P, \neg \varphi)$ for~$n=1$ as well.
-
-  To this end, we construct the net~$\Net^{id}$ from~$\Net$
-  for the parameter~$K$:
+\begin{definition}[Net with ids]\label{def:idnet}
+  Let $(\Net, P_{\mathit{par}}, c_{\mathit{par}})$ be a parameterized
+  \DCPN{nd} in which every transition has exactly one input arc, and let
+  $K \in \NatZero$. The net~$\Net^{id}$ for the parameter~$K$ is defined as
+  follows:
 
   \begin{itemize}
 
@@ -1502,32 +1492,36 @@ more than one input arc.
       colour~$c_{\mathit{par}}$ get the ids~$1, \dots, K$.
 
   \end{itemize}
+\end{definition}
 
-  Given a multiset~$\bfm^{id}$ of tokens of~$\Net^{id}$, we define the
-  \emph{id-erasure}
-  $\bfm^{id}|_k = \mset{(P, c) \mid (P, (c, i)) \in \bfm^{id}}$,\footnote{%
-    We identify $\Dom^{k+1}$ with $\Dom^k \times \Dom$, so $(c, i)$ is the
-    colour that extends $c \in \Dom^k$ with the id $i \in \Dom$.} where every
-  token is taken with its multiplicity in~$\bfm^{id}$. Note
-  that~$\bfm^{id}|_k$ is a marking of~$\Net$, and that the id-erasure
-  preserves $+$, $-$, and~$\le$, as well as the number of tokens in every
-  place.
+Given a multiset~$\bfm^{id}$ of tokens of~$\Net^{id}$, we define the
+\emph{id-erasure}
+$\bfm^{id}|_k = \mset{(P, c) \mid (P, (c, i)) \in \bfm^{id}}$,\footnote{%
+  We identify $\Dom^{k+1}$ with $\Dom^k \times \Dom$, so $(c, i)$ is the
+  colour that extends $c \in \Dom^k$ with the id $i \in \Dom$.} where every
+token is taken with its multiplicity in~$\bfm^{id}$. Note
+that~$\bfm^{id}|_k$ is a marking of~$\Net$, and that the id-erasure
+preserves $+$, $-$, and~$\le$, as well as the number of tokens in every
+place.
 
-  Further, we show that~$\Net^{id}$ is bisimilar to the instance~$\Net[K]$. To
-  this end, we define the relation on the configurations of~$\Net[K]$
-  and~$\Net^{id}$:
+We relate the configurations of~$\Net[K]$ and~$\Net^{id}$ by the relation
+\begin{equation}\label{eq:bisim}
+  B = \{(\langle \bfm, \bfNabla \rangle,
+    \langle \bfm^{id}, \bfNabla^{id} \rangle) \mid
+    \bfm = \bfm^{id}|_k \text{ and } \bfNabla = \bfNabla^{id}|_k\}
+\end{equation}
+For markings, we write $\bfm \approx_B \bfm^{id}$ if
+$(\langle \bfm, \mset{} \rangle, \langle \bfm^{id}, \mset{} \rangle) \in B$,
+that is, if $\bfm = \bfm^{id}|_k$.
 
-  \begin{equation}
-    B = \{(\langle \bfm, \bfNabla \rangle,
-      \langle \bfm^{id}, \bfNabla^{id} \rangle) \mid
-      \bfm = \bfm^{id}|_k \text{ and } \bfNabla = \bfNabla^{id}|_k\}
-  \end{equation}
+\begin{lemma}[Bisimulation]\label{lem:bisim}
+  The relation~$B$ is a bisimulation between~$\Net[K]$ and~$\Net^{id}$
+  w.r.t.\ firings, rounds, and clock ticks. In particular,
+  $\mathit{Reach}(\mathcal{I}_K) =
+    \{\bfm^{id}|_k \mid \bfm^{id} \in \mathit{Reach}({\cal I}^{id})\}$.
+\end{lemma}
 
-  We show that~$B$ is a bisimulation w.r.t.\ firings and clock ticks. For
-  markings, we write $\bfm \approx_B \bfm^{id}$ if
-  $(\langle \bfm, \mset{} \rangle, \langle \bfm^{id}, \mset{} \rangle) \in B$,
-  that is, if $\bfm = \bfm^{id}|_k$.
-
+\begin{proof}
   We use two observations. First, the bindings of a transition~$T$
   in~$\bfm^{id}$ are the tuples $(c, i)$ such that
   $(P(A_1), (c, i)) \in \bfm^{id}$, where $A_1$ is the input arc of~$T$.
@@ -1585,7 +1579,25 @@ more than one input arc.
   ${\cal I}^{id}$ erases to~$\mathcal{I}_K$. Hence,
   $\mathit{Reach}(\mathcal{I}_K) =
     \{\bfm^{id}|_k \mid \bfm^{id} \in \mathit{Reach}({\cal I}^{id})\}$.
+\end{proof}
 
+\begin{theorem}[Cut-off for one input arc]\label{thm:cutoff1}
+  Let $(\Net, P_{\mathit{par}}, c_{\mathit{par}})$ be a
+  parameterized \DCPN{nd} in which every transition has exactly one input arc.
+  Then, for every coloured safety
+  property $(P, \varphi)$, the number~$1$ is a cut-off for
+  $(\Net, P_{\mathit{par}}, c_{\mathit{par}})$ and $(P, \varphi)$.
+\end{theorem}
+
+\begin{proof}
+  Fix a coloured safety~$(P, \varphi)$ and assume that~$\mathcal{I}_K$
+  covers~$(P, \neg \varphi)$ for some~$K \ge 1$. It is sufficient to show
+  that~$\mathcal{I}_1$ covers~$(P, \neg \varphi)$ for~$n=1$ as well.
+
+  Consider the net~$\Net^{id}$ of Definition~\ref{def:idnet} for the
+  parameter~$K$. By Lemma~\ref{lem:bisim}, a reachable marking
+  of~$\Net^{id}$ has a token $(P, (c, i))$ with $\neg \varphi(c)$.
+  % TODO: project onto the ids of the base tokens and one parameter token
 \end{proof}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
