@@ -2,6 +2,8 @@
 matched as those of the other theories, from the parameters their sorts do not
 determine, then their domain, and optionally their codomain."""
 
+import re
+
 import pytest
 import reactor
 from reactor import Havoc, Skip, T, Term, Wire
@@ -21,7 +23,7 @@ def test_an_enumeration_is_built_from_the_names_of_its_members():
     with pytest.raises(ValueError, match="at least one member"):
         Enum()
     # a string is one name, not its characters
-    assert str(Enum("idle")).endswith("(idle)")
+    assert [m.name for m in Enum("idle")] == ["idle"]
     # the members are distinct
     with pytest.raises(ValueError):
         Enum("idle", "busy", "idle")
@@ -44,7 +46,10 @@ def test_each_enumeration_is_its_own_sort():
     assert e != f and str(e) != str(f)
     # equal to itself, and hashable, as a sort
     assert e == e and len({e, e, f}) == 2
-    assert str(e).startswith("Enum#") and str(e).endswith("(on, off)")
+    # written by its identity, a plain symbol
+    assert re.fullmatch(r"Enum\d+", str(e)) and re.fullmatch(r"Enum\d+", str(f))
+    # represented in angle brackets, as building it again is another enumeration
+    assert repr(e) == f"<reactor.enum {e}>"
     match e:
         case Enum():
             pass
@@ -101,7 +106,8 @@ def test_a_member_reads_nothing_and_writes_its_enumeration():
     e, f = Enum("idle", "busy"), Enum("idle", "busy")
     for m, name in [(e.busy, "busy"), (e.idle, "idle"), (Member("busy", e), "busy")]:
         assert (m.name, m.dom, m.cod) == (name, (), (e,))
-        assert str(m) == name
+        # written qualified by its enumeration, as Python's enum members are
+        assert str(m) == f"{e}.{name}" and repr(m) == f"<reactor.enum {e}.{name}>"
         match m:
             case Member(n, [c]):
                 assert (n, c) == (name, e)

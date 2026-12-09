@@ -159,6 +159,11 @@ impl Enum {
         pyo3::types::PyTuple::empty(py)
     }
 
+    /// Writes it in angle brackets as `<reactor.enum Enum3>`.
+    fn __repr__(&self) -> String {
+        format!("<reactor.enum {self}>")
+    }
+
     /// Its members, in the order of their declaration.
     fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyIterator>> {
         self.members()
@@ -200,18 +205,11 @@ impl Hash for Enum {
     }
 }
 
-/// Writes it by its identity, as wires are, with the names of its members:
-/// `Enum#3(idle, busy)`.
+/// Writes it by its identity: `Enum3`, a plain symbol, which the encodings,
+/// as Z3's, name its sort by.
 impl fmt::Display for Enum {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Enum#{}(", self.id)?;
-        for (i, m) in self.members.iter().enumerate() {
-            if i > 0 {
-                write!(f, ", ")?;
-            }
-            write!(f, "{m}")?;
-        }
-        write!(f, ")")
+        write!(f, "Enum{}", self.id)
     }
 }
 
@@ -251,10 +249,12 @@ pub struct Member {
     position: usize,
 }
 
-/// Writes it by its name: `busy`.
+/// Writes it by its name, qualified by its enumeration, as Python's `enum`
+/// writes its members: `Enum3.busy`, a plain symbol too, as the names of the
+/// members are identifiers, which the encodings name the member by.
 impl fmt::Display for Member {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.sort.members[self.position])
+        write!(f, "{}.{}", self.sort, self.name())
     }
 }
 
@@ -281,6 +281,12 @@ impl Member {
     #[classattr]
     fn __match_args__() -> (&'static str, &'static str) {
         ("name", "cod")
+    }
+
+    /// Writes it in angle brackets as `<reactor.enum Enum3.idle>`.
+    #[cfg(feature = "pyo3")]
+    fn __repr__(&self) -> String {
+        format!("<reactor.enum {self}>")
     }
 
     /// Its name, as its enumeration declares it.
