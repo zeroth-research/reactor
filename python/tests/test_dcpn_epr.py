@@ -669,7 +669,10 @@ def test_empty_initial_marking():
 
 
 def test_running_example_invariant_is_inductive():
-    system = EPRSystem.from_net(_net(Idle, Job, Done, transitions=(Start, Finish)))
+    # initially, one `Idle` token is present
+    system = EPRSystem.from_net(
+        _net(Idle, Job, Done, transitions=(Start, Finish)), initial=((Idle, {}),),
+    )
     # all `Job` tokens have progress ∊ [0,3]
     assert system.check_inductive(_progress_between(0, 3)) is None
 
@@ -841,4 +844,3 @@ def test_check_inductive_rejects_quantifiers_over_places_and_integers():
         system.check_inductive(over_places)
     with pytest.raises(FragmentError, match="sort Int"):
         system.check_inductive(over_integers)
-
