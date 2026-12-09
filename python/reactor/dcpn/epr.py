@@ -476,7 +476,7 @@ def update_terms(vocab: EPRVocabulary, place: "Place", z3_token: z3.ExprRef) -> 
 #
 #     TR = Fire_T1 or ... or Fire_Tn or Tick
 #
-# A firing chooses a binding of input tokens and fresh output tokens using
+# Each firing chooses a binding of input tokens and fresh output tokens using
 # existential quantification. The relation occurs only as the hypothesis of a
 # verification condition, so we Skolemize up front: each firing gets its own
 # constants for its binding and its outputs. This gives us model names for the
@@ -535,7 +535,7 @@ class Firing:
 
     Attributes:
         transition: The transition that fires.
-        binding: The Skolem constants for the consumed tokens, one per input
+        inputs: The Skolem constants for the consumed tokens, one per input
             place, in the order of ``transition.inputs``.
         outputs: The Skolem constants for the produced tokens, one per output
             place, in the order of ``transition.outputs``.
@@ -543,7 +543,7 @@ class Firing:
     """
 
     transition: "Transition"
-    binding: tuple[z3.ExprRef, ...]
+    inputs: tuple[z3.ExprRef, ...]
     outputs: tuple[z3.ExprRef, ...]
     formula: z3.BoolRef
 
@@ -551,55 +551,85 @@ class Firing:
 def _firing(
     sig: _Signature, places: "Sequence[Place]", transition: "Transition", name: str,
 ) -> Firing:
-    """Return the firing of ``transition``, with Skolem constants named after ``name``.
+    """Return the firing of ``transition``."""
 
-    The firing states that the binding is enabled in the pre-state, that the
-    produced tokens are pairwise distinct and absent in the pre-state, and,
-    for every token ``t``:
-
-    - a consumed token becomes absent, a produced token resides in its output
-      place, and every other token stays where it is;
-    - a produced token has the colours that ``produce`` gives it, and all
-      other colours are unchanged.
-    """
     pre, post = sig.pre, sig.post
     ctx, absent = pre.ctx, pre.place_const[None]
-    binding = tuple(
+    inputs = tuple(
         z3.Const(f"{name}.in{i}", pre.token_sort) for i in range(len(transition.inputs))
     )
     outputs = tuple(
         z3.Const(f"{name}.out{j}", pre.token_sort) for j in range(len(transition.outputs))
     )
-    produced = produce_terms(pre, transition, binding)
 
+    # The post-state is defined for an arbitrary token `t`:
+    #     ∀ t. at'(t) == ... and P.x'(t) == ... and ...
     t = z3.Const("t", pre.token_sort)
+
     # post-state place: consumed tokens become absent, produced tokens reside
-    # in their output place, all other tokens stay
-    post_place = pre.at(t)
-    for token, place in zip(outputs, transition.outputs):
-        post_place = z3.If(t == token, pre.place_const[place], post_place)
-    for token in binding:
-        post_place = z3.If(t == token, absent, post_place)
+    # in their output place, all other tokens stay in their place. With `at'`
+    # the post-state's `at` (`post.at`), the place equation is
+    #
+    #   at'(t) == If(t == out{m-1}, O_{m-1}, ... If(t == out0, O_0,
+    #               If(t == in{k-1}, absent, ... If(t == in0, absent,
+    #                 at(t))))))
+    #
+    # e.g. for `Complete` (Work -> Finished):
+    #
+    #   at'(t) == If(t == Complete.out0, Finished, If(t == Complete.in0, absent, at(t)))
+    place_ite_chain = pre.at(t)  # <- frame rule: all other tokens remain at their old place
+    for bound_token in inputs:
+        place_ite_chain = z3.If(t == bound_token, absent, place_ite_chain)
+    for bound_token, place in zip(outputs, transition.outputs):
+        place_ite_chain = z3.If(t == bound_token, pre.place_const[place], place_ite_chain)
+    place_equation = post.at(t) == place_ite_chain
+
     # post-state colours: produced tokens get their produced colours, all other
-    # colours are unchanged
+    # colours are unchanged.
+    #
+    # For each place `P`, colour field `x` of `P` and matrix element of `x`, we
+    # construct an ite-chain over the outputs `out_1, ..., out_k` (in order) that
+    # go to `P`, and equate it with the post-state colour (shown for a `[1, 1]`
+    # field; a larger field has one such equation per element):
+    #
+    #   P.x'(t) == If(t == out_k, produce_k.x, ... If(t == out_1, produce_1.x,
+    #                P.x(t)))
+    #
+    # where `produce_j.x` is field `x` of the colours that `produce` gives output
+    # `j`. A place that no output goes to gets `P.x'(t) == P.x(t)`.
     color_equations = []
+    new_colors = produce_terms(pre, transition, inputs)
     for place in places:
-        post_colors = pre.token_colors(place, t)
-        for token, output_place, colors in zip(outputs, transition.outputs, produced):
+        # `color_ite_chains` is the post-state value of `place`'s colour functions
+        # at token `t`, i.e. the right-hand sides of `P.x'(t) == ...`: one array
+        # per colour field, holding one ite-chain per matrix element.
+        color_ite_chains: Z3TokenColors = pre.token_colors(place, t)
+        for output_token, output_place, output_colors in zip(
+            outputs, transition.outputs, new_colors,
+        ):
             if output_place is place:
-                post_colors = tuple(
-                    _ite(t == token, new, old) for new, old in zip(colors, post_colors)
+                color_ite_chains = tuple(
+                    _ite(t == output_token, produced, chain)
+                    for produced, chain in zip(output_colors, color_ite_chains)
                 )
-        for lhs, rhs in zip(post.token_colors(place, t), post_colors):
+        for lhs, rhs in zip(post.token_colors(place, t), color_ite_chains):
             color_equations += _equal(lhs, rhs)
 
     formula = z3.And(
-        enabled_term(pre, transition, binding),
+        # input and output bindings are distinct skolemized constants
+        _distinct(ctx, inputs),
         _distinct(ctx, outputs),
+        # the inputs are in the input places
+        *(pre.at(token) == pre.place_const[place]
+          for place, token in zip(transition.inputs, inputs)),
+        # the outputs are fresh tokens
         *(pre.at(token) == absent for token in outputs),
-        z3.ForAll([t], z3.And(post.at(t) == post_place, *color_equations)),
+        # the binding is enabled
+        guard_term(pre, transition, inputs),
+        # ∀ t. at'(t) == ... and P.x'(t) == ... and ...
+        z3.ForAll([t], z3.And(place_equation, *color_equations)),
     )
-    return Firing(transition=transition, binding=binding, outputs=outputs, formula=formula)
+    return Firing(transition=transition, inputs=inputs, outputs=outputs, formula=formula)
 
 
 def _tick(sig: _Signature, net) -> z3.BoolRef:
@@ -617,7 +647,12 @@ def _tick(sig: _Signature, net) -> z3.BoolRef:
         not_enabled = z3.Not(enabled_term(pre, transition, binding))
         urgency.append(z3.ForAll(list(binding), not_enabled) if binding else not_enabled)
 
+    # as in `_firing`, the equations below are terms over an arbitrary token `t`,
+    # which the formula quantifies universally
     t = z3.Const("t", pre.token_sort)
+
+    # every token stays in its place
+    place_equation = post.at(t) == pre.at(t)
     color_equations = []
     for place in net.places:
         resident = pre.at(t) == pre.place_const[place]
@@ -626,7 +661,7 @@ def _tick(sig: _Signature, net) -> z3.BoolRef:
         for lhs, new, old in zip(post.token_colors(place, t), updated, unchanged):
             color_equations += _equal(lhs, _ite(resident, new, old))
 
-    return z3.And(*urgency, z3.ForAll([t], z3.And(post.at(t) == pre.at(t), *color_equations)))
+    return z3.And(*urgency, z3.ForAll([t], z3.And(place_equation, *color_equations)))
 
 
 @dataclass(frozen=True)
