@@ -1458,12 +1458,51 @@ more than one input arc.
 
 \begin{theorem}[Cut-off for one input arc]\label{thm:cutoff1}
   Let $(\mathcal{N}, P_{\mathit{par}}, c_{\mathit{par}})$ be a
-  parameterized \DCPN{nd} in which every transition has at most one input
-  arc, that is, exactly one input arc. Then, for every coloured safety
+  parameterized \DCPN{nd} in which every transition has exactly one input arc.
+  Then, for every coloured safety
   property $(P, \varphi)$, the number~$1$ is a cut-off for
   $(\mathcal{N}, P_{\mathit{par}}, c_{\mathit{par}})$ and $(P, \varphi)$.
 \end{theorem}
-% TODO: proof
+
+\begin{proof}
+
+  Fix a coloured safety~$(P, \varphi)$ and assume that~$\mathcal{I}_K$
+  covers~$(P, \neg \varphi)$ for some~$K \ge 1$. It is sufficient to show
+  that~$\mathcal{I}_1$ covers~$(P, \neg \varphi)$ for~$n=1$ as well.
+
+  To this end, we construct the net~$\mathcal{N}^{id}$ from~$\mathcal{N}$
+  for the parameter~$K$:
+
+  \begin{itemize}
+
+    \item $\mathcal{N}^{id}$ has exactly the same sets of places~${\cal P}$,
+      transitions~${\cal T}$, arcs~${\cal A}$, and the same node
+      function~${\cal N}$.
+
+    \item The color dimension of~$\mathcal{N}^{id}$ is~$k + 1$, that is, we add
+      one more dimension. Hence, the colour types are~${\cal S}^{id} =
+      \{\Dom^{k+1}\}$, and the colour function is~${\cal C}^{id}: {\cal P}
+      \rightarrow {\cal S}$.
+
+    \item The rates~${\cal V}^{id}$ are exactly as in~${\cal V}$ for the
+      first~$k$ dimensions, and zero at the~$k + 1$-th dimension.
+
+    \item The transition guards~${\cal G}$ are exactly the same as in~${\cal
+      N}$.
+
+    \item The firing measures are as in~${\cal F}^{id}$, except the~$(k + 1)$-th
+      dimension is copied as is.
+
+    \item The initialization function~${\cal I}^{id}$ places exactly~$K$ tokens
+      in~$P_{par}$. Importantly, each token~$c$ has a unique~$(k+1)$-th
+      component in~$\{1, \dots, K\}$, which we call an \emph{id}.
+
+  \end{itemize}
+
+  TODO: fix a naming conflict between the node function~${\cal N}$ and the
+  net~${\cal N}$.
+
+\end{proof}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{\DCPN{1}}
