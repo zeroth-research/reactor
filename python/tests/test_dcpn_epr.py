@@ -9,7 +9,7 @@ import z3
 from reactor import Bool, Int, LIA, Var
 from reactor.dcpn import DCPN, GuardedTransition, ImmediateTransition, Place, obj
 from reactor.dcpn.epr import (
-    EPRVocabulary, _Signature, _translate, guard_term, produce_terms,
+    EPRSystem, EPRVocabulary, _translate, _vocabularies, guard_term, produce_terms,
     transition_relation, update_terms,
 )
 from reactor.expr import ite
@@ -573,3 +573,182 @@ def test_tick_is_impossible_with_an_unguarded_source():
     net = _net(Finished, transitions=(Source,))
     pre, post = _vocabularies(net)
     assert not _satisfiable(transition_relation(net, pre, post).tick)
+
+
+# ---------------------------------------------------------------------------
+# Initial states and inductive invariants
+# ---------------------------------------------------------------------------
+#
+# Example net: an `Idle` token gates `Start`. `Start` turns the `Idle` token into a
+# `Job` with progress 0; time increments every `Job`'s progress; `Finish` turns a
+# `Job` with progress at least 3 into a `Done` token and returns the `Idle` token.
+
+
+@obj
+class Idle(Place):
+    pass
+
+
+@obj
+class Job(Place):
+    progress = Var(INT)
+
+    def update(self, progress):
+        return (progress + 1,)
+
+
+@obj
+class Done(Place):
+    pass
+
+
+@obj
+class Start(ImmediateTransition):
+    inputs = (Idle,)
+    outputs = (Job,)
+
+    def produce(self, idle):
+        return (Job.Color(progress=0),)
+
+
+@obj
+class Finish(GuardedTransition):
+    inputs = (Job,)
+    outputs = (Done, Idle)
+
+    def guard(self, job):
+        return job.progress >= 3
+
+    def produce(self, job):
+        return (Done.Color(), Idle.Color())
+
+
+def _progress_between(low, high):
+    """Return the invariant: every `Job` token's progress is in `[low, high]`."""
+    def inv(v):
+        t = z3.Const("t", v.token_sort)
+        progress = v.color_functions[Job].progress
+        in_job = v.at(t) == v.place_const[Job]
+        return z3.ForAll(t, z3.Implies(in_job, z3.And(low <= progress(t), progress(t) <= high)))
+    return inv
+
+
+def _tokens_in(state, place):
+    """Return the colours of the tokens in `place`, in a decoded state."""
+    return [colors for token_place, colors in state.values() if token_place is place]
+
+
+def test_initial_marking():
+    initial = ((Job, {"progress": 2}), (Idle, {}), (Job, {}))
+    system = EPRSystem.from_net(_net(Idle, Job, Done, transitions=(Start, Finish)), initial=initial)
+    pre = system.pre
+    init0, init1, init2 = z3.Consts("init0 init1 init2", pre.token_sort)
+    progress = pre.color_functions[Job].progress
+
+    assert _satisfiable(system.initial)
+
+    # one constant per token, pairwise distinct, with the given colours;
+    # omitted colours are zero
+    assert _valid(z3.Implies(system.initial, z3.And(
+        z3.Distinct(init0, init1, init2),
+        pre.at(init0) == pre.place_const[Job], progress(init0) == 2,
+        pre.at(init1) == pre.place_const[Idle],
+        pre.at(init2) == pre.place_const[Job], progress(init2) == 0,
+    )))
+    # every other token is absent; `t` is free, so this holds for every `t`
+    t = z3.Const("t", pre.token_sort)
+    others = z3.And(system.initial, t != init0, t != init1, t != init2)
+    assert _valid(z3.Implies(others, pre.at(t) == pre.place_const[None]))
+
+
+def test_empty_initial_marking():
+    system = EPRSystem.from_net(_net(Idle, Job, Done, transitions=(Start, Finish)))
+    # every token is absent; `t` is free, so this holds for every `t`
+    t = z3.Const("t", system.pre.token_sort)
+    assert _valid(z3.Implies(system.initial, system.pre.at(t) == system.pre.place_const[None]))
+
+
+def test_running_example_invariant_is_inductive():
+    system = EPRSystem.from_net(_net(Idle, Job, Done, transitions=(Start, Finish)))
+    # all `Job` tokens have progress ∊ [0,3]
+    assert system.check_inductive(_progress_between(0, 3)) is None
+
+
+def test_parameterized_initial_condition():
+    # an arbitrary number of tokens, all `Job` tokens with progress 0
+    def initial(v):
+        t = z3.Const("t", v.token_sort)
+        in_job = v.at(t) == v.place_const[Job]
+        return z3.ForAll(t, z3.Implies(in_job, v.color_functions[Job].progress(t) == 0))
+
+    system = EPRSystem.from_net(_net(Idle, Job, Done, transitions=(Start, Finish)), initial=initial)
+    assert system.check_inductive(_progress_between(0, 3)) is None
+
+
+def test_counterexample_in_resident_update():
+    # progress at most 2 is not inductive: time advances a `Job` with progress 2
+    system = EPRSystem.from_net(_net(Idle, Job, Done, transitions=(Start, Finish)))
+    cex = system.check_inductive(_progress_between(0, 2))
+
+    # failed in the `tick` consecution disjunct
+    assert cex.check == "consecution"
+    assert cex.firing is None
+    assert cex.inputs == cex.outputs == ()
+
+    # some `Job` token has progress 2 before the tick and 3 after it
+    assert any(
+        place is Job and colors == {"progress": 2} and cex.post[token] == (Job, {"progress": 3})
+        for token, (place, colors) in cex.pre.items()
+    )
+
+
+def test_counterexample_names_the_transition():
+    # every `Job` has progress at least 1:
+    # holds initially (there is no `Job`), but `Start` produces a `Job` with progress 0
+    system = EPRSystem.from_net(_net(Idle, Job, Done, transitions=(Start, Finish)))
+    cex = system.check_inductive(_progress_between(1, 3))
+
+    # failed in the `Start` transition consecution disjunct
+    assert cex.check == "consecution"
+    assert cex.firing.transition is Start
+    idle, = cex.inputs
+    job, = cex.outputs
+
+    # the consumed `Idle` token is absent afterwards, the produced `Job` is new
+    assert cex.pre[idle] == (Idle, {})
+    assert idle not in cex.post
+    assert job not in cex.pre
+    assert cex.post[job] == (Job, {"progress": 0})
+
+
+def test_counterexample_in_initiation():
+    initial = ((Job, {"progress": 5}),)
+    system = EPRSystem.from_net(_net(Idle, Job, Done, transitions=(Start, Finish)), initial=initial)
+
+    cex = system.check_inductive(_progress_between(0, 3))
+
+    assert cex.check == "initiation"
+    assert cex.firing is None and cex.post is None
+    assert _tokens_in(cex.pre, Job) == [{"progress": 5}]
+
+
+def test_counterexample_in_safety():
+    system = EPRSystem.from_net(_net(Idle, Job, Done, transitions=(Start, Finish)))
+    cex = system.check_inductive(_progress_between(0, 3), safe=_progress_between(0, 2))
+
+    assert cex.check == "safety"
+    assert cex.firing is None and cex.post is None
+    # a state of the invariant with a `Job` token of progress 3
+    assert {"progress": 3} in _tokens_in(cex.pre, Job)
+
+
+def test_counterexample_decodes_matrix_and_bool_colours():
+    system = EPRSystem.from_net(
+        _net(Moving, Flag),
+        initial=((Moving, {"position": [[1], [2]]}), (Flag, {"count": 7, "ok": True})),
+    )
+    # an invariant that fails initially, to obtain the initial state
+    cex = system.check_inductive(lambda v: z3.BoolVal(False, v.ctx))
+    assert cex.check == "initiation"
+    assert _tokens_in(cex.pre, Moving) == [{"position": [[1], [2]]}]
+    assert _tokens_in(cex.pre, Flag) == [{"count": 7, "ok": True}]

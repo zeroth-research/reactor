@@ -16,6 +16,10 @@ colour functions for the placeholders.
 ``transition_relation`` builds the transition relation from these terms: one
 firing per transition and a tick (resident update), each relating the pre- and
 post-state vocabularies.
+
+``EPRSystem`` combines the vocabularies, an initial condition and the transition
+relation, and checks candidate inductive invariants with
+``EPRSystem.check_inductive``, reporting counterexamples to induction.
 """
 
 from collections import Counter
@@ -24,6 +28,7 @@ from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING
 
 import numpy as np
+import torch
 import z3
 
 # `ReactorExpr` and `ReactorTerm`: reactor's expressions and terms, as opposed to Z3
@@ -32,7 +37,9 @@ from ..expr import Expr as ReactorExpr, collecting, expr
 from ..reactor import LIA, Combinatorial, Term as ReactorTerm, Var, Wire
 from ..smt import z3 as smt_z3
 from ..sort import Bool, Int
-from .lowering import BOOL, _color_record_to_tuple, _update, _value
+from .lowering import (
+    BOOL, _color_record_to_tuple, _update, _validate_initial_marking, _value,
+)
 
 if TYPE_CHECKING:
     from .specs import ColorRecord, Place, Transition
@@ -692,3 +699,238 @@ def transition_relation(net, pre: EPRVocabulary, post: EPRVocabulary) -> Transit
         for name, transition in zip(_unique_names(net.transitions), net.transitions)
     }
     return TransitionRelation(firings=firings, tick=_tick(pre, post, net))
+
+
+# ---------------------------------------------------------------------------
+# Initial states
+# ---------------------------------------------------------------------------
+
+
+def _zero(dtype):
+    """Return the zero (or False) tensor of an LIA colour sort."""
+    match dtype:
+        case Int(shape):
+            return torch.zeros(list(shape), dtype=torch.int64)
+        case Bool(shape):
+            return torch.zeros(list(shape), dtype=torch.bool)
+    raise TypeError(f"LIA colors must be Int or Bool, got {dtype}")
+
+
+def _initial_marking(net, pre: EPRVocabulary, initial_marking) -> z3.BoolRef:
+    """Return the initial condition of a concrete marking, over the pre-state.
+
+    ``initial_marking`` has one entry ``(place, {colour_field: value, ...})``
+    per token; omitted colour fields are zero or False.
+
+    Each resident token becomes an SMT constant ``init0, init1, ...``.
+    """
+    resident = [_validate_initial_marking(net, entry) for entry in initial_marking]
+    tokens = tuple(z3.Const(f"init{i}", pre.token_sort) for i in range(len(resident)))
+
+    # initial tokens are distinct
+    conjuncts = [_distinct(pre.ctx, tokens)]
+
+    # initial tokens have the given place and colours
+    for token, (place, colors) in zip(tokens, resident):
+        conjuncts.append(pre.at(token) == pre.place_const[place])
+        # translate the given (or zero) colour literals to Z3
+        with collecting() as terms:
+            values = [
+                _value(colors.get(color_field.name, _zero(var.dtype)), var.dtype)
+                for color_field, var in zip(fields(place.Color), place.ctrl)
+            ]
+        translation = _translate(terms, {}, pre.ctx) # env={} since we have only literals
+        for color, value in zip(pre.token_colors(place, token), values):
+            conjuncts += _equal(color, translation[value.wire])
+
+    # all other tokens are absent:
+    #   ∀ t. (t != init0 ∧ t != init1 ∧ ...) -> at(t) == absent
+    t = z3.Const("t", pre.token_sort)
+    is_other = z3.And(*(t != token for token in tokens), pre.ctx)
+    conjuncts.append(z3.ForAll([t], z3.Implies(is_other, pre.at(t) == pre.place_const[None])))
+
+    return z3.And(*conjuncts)
+
+
+# ---------------------------------------------------------------------------
+# Checking inductive invariants
+# ---------------------------------------------------------------------------
+#
+# Given a candidate invariant `Inv` and a safety property `Safe`, both callables
+# over a vocabulary, we check the validity of
+#
+#     Init -> Inv,    Inv and TR -> Inv',    Inv -> Safe
+#
+# as the unsatisfiability of their negations. Consecution is checked one
+# disjunct of the transition relation at a time.
+
+# A token's state: its place (``None`` if absent) and its colours there, by
+# field name; a ``[1, 1]`` colour is a scalar, a larger one a nested list.
+type TokenState = tuple["Place | None", dict[str, object]]
+
+# A state of the net: the state of each present token, keyed by the token's name
+# in the Z3 model (e.g. ``token!val!0``).
+type State = dict[str, TokenState]
+
+
+@dataclass(frozen=True)
+class Counterexample:
+    """A counterexample to induction, decoded from a Z3 model.
+
+    Attributes:
+        check: The check that fails: ``"initiation"`` (``Init -> Inv``),
+            ``"consecution"`` (``Inv and TR -> Inv'``) or ``"safety"``
+            (``Inv -> Safe``).
+        firing: For a consecution failure, the firing that leaves the
+            invariant, or ``None`` if it is the tick; ``None`` for the other
+            checks.
+        pre: The (initial, for initiation) state that violates the property.
+            For consecution, the state before the step.
+        post: For consecution, the state after the step; ``None`` otherwise.
+        inputs: For a firing, the names of its consumed tokens, in the order
+            of the transition's inputs; ``()`` otherwise.
+        outputs: For a firing, the names of its produced tokens, in the order
+            of the transition's outputs; ``()`` otherwise.
+    """
+
+    check: str
+    firing: Firing | None
+    pre: State
+    post: State | None = None
+    inputs: tuple[str, ...] = ()
+    outputs: tuple[str, ...] = ()
+
+
+def _decode_value(model: z3.ModelRef, term: z3.ExprRef) -> bool | int:
+    """Return the value of a Bool or Int term in ``model`` as a Python value."""
+    value = model.eval(term, model_completion=True)
+    return z3.is_true(value) if z3.is_bool(value) else value.as_long()
+
+
+def _decode_state(model: z3.ModelRef, vocab: EPRVocabulary) -> State:
+    """Return the present tokens of ``vocab``'s state in ``model``."""
+    universe = model.get_universe(vocab.token_sort) or []
+    places = {str(const): place for place, const in vocab.place_const.items()}
+    state = {}
+    for token in universe:
+        place = places[str(model.eval(vocab.at(token), model_completion=True))]
+        if place is None:
+            # skip absent tokens
+            continue
+        colors = {}
+        for color_field, values in zip(fields(place.Color), vocab.token_colors(place, token)):
+            decoded = [[_decode_value(model, value) for value in row] for row in values]
+            colors[color_field.name] = decoded[0][0] if values.shape == (1, 1) else decoded
+        state[str(token)] = (place, colors)
+    return state
+
+
+@dataclass(frozen=True)
+class EPRSystem:
+    """The EPR encoding of a net: vocabularies, initial condition and transitions.
+
+    Attributes:
+        net: The encoded net.
+        pre: The pre-state vocabulary.
+        post: The post-state vocabulary.
+        initial: The initial condition, over ``pre``.
+        transitions: The transition relation, over ``pre`` and ``post``.
+    """
+
+    net: object
+    pre: EPRVocabulary
+    post: EPRVocabulary
+    initial: z3.BoolRef
+    transitions: TransitionRelation
+
+    @classmethod
+    def from_net(cls, net, initial=()) -> "EPRSystem":
+        """Encode ``net`` with an initial condition.
+
+        Args:
+            net: The net, a ``DCPN``.
+            initial: Either a concrete marking, with one entry
+                ``(place, {field: value})`` per token. Or a callable taking
+                the pre-state vocabulary and returning a Z3 Boolean, for
+                parameterized initial states. Defaults to the empty
+                marking.
+        """
+        pre, post = _vocabularies(net)
+
+        # init
+        if callable(initial):
+            initial_condition = initial(pre)
+        else:
+            initial_condition = _initial_marking(net, pre, initial)
+
+        # transition relation
+        transitions = transition_relation(net, pre, post)
+
+        return cls(net=net, pre=pre, post=post, initial=initial_condition, transitions=transitions)
+
+    def check_inductive(self, inv, safe=None) -> Counterexample | None:
+        """Check that ``inv`` is an inductive invariant that implies ``safe``.
+
+        Args:
+            inv: The candidate invariant: a callable taking a vocabulary and
+                returning a Z3 Boolean. It is applied to ``pre`` and ``post``.
+            safe: An optional safety property, a callable as ``inv``, applied
+                to ``pre``.
+
+        Returns:
+            ``None`` if all checks pass, i.e. ``inv`` is inductive (and implies
+            ``safe``, if given). Otherwise, the counterexample of the first
+            failing check.
+
+        Raises:
+            RuntimeError: If Z3 returns ``unknown`` for a check. The checks are
+                decidable in the EPR fragment, so this indicates a query
+                outside it.
+        """
+        inv_pre, inv_post = inv(self.pre), inv(self.post)
+        checks = [("initiation", None, z3.And(self.initial, z3.Not(inv_pre)))]
+        for firing in self.transitions.firings.values():
+            consecution = z3.And(inv_pre, firing.formula, z3.Not(inv_post))
+            checks.append(("consecution", firing, consecution))
+        consecution = z3.And(inv_pre, self.transitions.tick, z3.Not(inv_post))
+        checks.append(("consecution", None, consecution))
+        if safe is not None:
+            checks.append(("safety", None, z3.And(inv_pre, z3.Not(safe(self.pre)))))
+
+        for check, firing, query in checks:
+            solver = z3.Solver(ctx=self.pre.ctx)
+            # model-based quantifier instantiation (Ge and de Moura, 2009)
+            # is complete for the EPR fragment with LIA leaves
+            solver.set("mbqi", True)
+            solver.add(query)
+            result = solver.check()
+            if result == z3.unknown:
+                raise RuntimeError(
+                    f"Z3 returned unknown for the {check} check: {solver.reason_unknown()}"
+                )
+            if result == z3.sat:
+                return self._counterexample(solver.model(), check, firing)
+        return None
+
+    def _counterexample(self, model: z3.ModelRef, check: str, firing: Firing | None):
+        """Decode a model of a failing check into a ``Counterexample``."""
+        pre = _decode_state(model, self.pre)
+
+        # initiation or safety
+        if check != "consecution":
+            return Counterexample(check=check, firing=None, pre=pre)
+
+        # consecution
+        post = _decode_state(model, self.post)
+        if firing is None:
+            # consecution: tick
+            return Counterexample(check=check, firing=None, pre=pre, post=post)
+
+        # consectuion: transition firing
+        def names(tokens):
+            return tuple(str(model.eval(token, model_completion=True)) for token in tokens)
+
+        return Counterexample(
+            check=check, firing=firing, pre=pre, post=post,
+            inputs=names(firing.inputs), outputs=names(firing.outputs),
+        )
