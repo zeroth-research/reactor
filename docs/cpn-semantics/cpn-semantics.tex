@@ -1456,7 +1456,21 @@ safety of the finitely many instances
 $\Net[0], \dots, \Net[n_0]$.
 
 In this section, we show that there is a cut-off of size~1 if no transition has
-more than one input arc.
+more than one input arc. The proof of Theorem~\ref{thm:cutoff1} below has four
+steps:
+\begin{itemize}
+  \item \emph{Execution in~$\Net^{id}$}: we tag every token with an id that
+    records the initial token it descends from, and transfer an execution
+    of~$\Net[K]$ that violates the property to the tagged
+    net~$\Net^{id}$ by bisimulation (Lemma~\ref{lem:bisim}).
+  \item \emph{Removing the other ids}: we drop all tokens and firings except
+    those of the base tokens and of one parameter token, which still gives an
+    execution that violates the property.
+  \item \emph{Symmetry}: since all parameter tokens start with the same
+    colour, we rename the id of the remaining parameter token to~$1$.
+  \item \emph{Replay in~$\Net[1]$}: we erase the ids and obtain an execution
+    of~$\Net[1]$ that violates the property, again by bisimulation.
+\end{itemize}
 
 \begin{definition}[Net with ids]\label{def:idnet}
   Let $(\Net, P_{\mathit{par}}, c_{\mathit{par}})$ be a parameterized
