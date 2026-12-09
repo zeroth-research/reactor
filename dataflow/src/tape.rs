@@ -247,10 +247,142 @@
 //! typed, imported tapes were checked when they were made, and every jump
 //! goes to a block already emitted. So the translation does not run the
 //! check of [`Tape::new`] again, except in debug builds.
+//!
+//! # Compaction
+//!
+//! [`Tape::compact`] rewrites a tape into one with the same meaning and no
+//! more nodes, routes or blocks, by applying [`Rule`]s until they change
+//! nothing. [`Tape::compact_with`] does the same with a selection of rules,
+//! a [`Rules`] set, and [`Tape::compact_step`] makes a single pass, so that
+//! selections can be applied in turn. The rules are:
+//!
+//! | rule | rewrite |
+//! |---|---|
+//! | [`PruneBlocks`](Rule::PruneBlocks) | drop the blocks that no entry reaches |
+//! | [`PruneNodes`](Rule::PruneNodes) | drop the nodes no route reads, directly or through other nodes, and the binders of the draws among them |
+//! | [`ShareNodes`](Rule::ShareNodes) | keep one deterministic node per operation and arguments in a block |
+//! | [`ShareRoutes`](Rule::ShareRoutes) | keep one route per kind, binders and values in a block |
+//! | [`ShareBlocks`](Rule::ShareBlocks) | keep one block per parameters, nodes and routes |
+//! | [`CollapseSplits`](Rule::CollapseSplits) | replace a split whose children are one route by that route, unless it binds a draw (with `PruneNodes`, a draw its child reads) |
+//! | [`DropParams`](Rule::DropParams) | drop the parameters a block reads nowhere, and the values jumps carry for them, except on entry blocks |
+//! | [`Forward`](Rule::Forward) | send a jump to a block with no node and a single end where that end goes, and drop the block, except entry blocks |
+//! | [`Inline`](Rule::Inline) | splice a block that a single route jumps to into the block of that route, except entry blocks |
+//!
+//! Dropping a draw that nothing reads keeps the meaning because operations
+//! are total, and so does inlining, which computes the nodes of the
+//! spliced block on every path of its new block. Draws are never shared:
+//! two draws of one distribution are two independent samples. A split
+//! that binds a draw is kept even when both its children are one route,
+//! if that route may read the draw. With pruning, a route keeps only the
+//! binders of draws that it or a route below it reads, so a split whose
+//! condition is the only reader of a draw goes with the draw.
+//!
+//! The parameters of an entry block are a summand of the domain, so they
+//! stay even when nothing reads them, and an entry block stays even when it
+//! only passes its values on. Forwarding removes the blocks that routings
+//! such as `id`, `swap` and `merge` translate to. A block it forwards
+//! through may copy values, so the jumps to it may carry more values than
+//! before: forwarding never adds nodes, routes or blocks, but may lengthen
+//! the lists of values of ends.
+//!
+//! The rules reach further together than apart: a split has one child only
+//! once its two children are shared, two blocks are equal only once the
+//! blocks they jump to are shared, and a block reads fewer parameters once
+//! the blocks it jumps to drop theirs and the nodes that computed them are
+//! pruned. A pass applies them bottom-up, so that a single pass finds every
+//! rewrite that they lead to, including chains of blocks to forward. For
+//! instance, `case ; (f ⊕ f) ; merge` becomes, with every rule, a block that
+//! jumps to a single copy of `f`, ignoring the boolean.
+//!
+//! Inlining is the exception: it counts the routes that jump to each block
+//! before the other rules run, so they may leave a block that a single
+//! route jumps to, for a later pass. It also competes with sharing: in
+//! `((f ; s) ⊕ (g ; s)) ; merge`, each copy of `s` has a single route that
+//! jumps to it, and could be spliced, or the two could be shared. So
+//! [`Tape::compact`] shares first: it runs passes without inlining until
+//! they change nothing, then a pass with every rule, and so on, so that
+//! inlining only takes blocks equal to no other. That tape then compacts
+//! to the same tape as `(f ⊕ g) ; merge ; s`. A chain of blocks, each
+//! jumped to by the one before only, as in `f ; g ; h`, becomes a single
+//! block.
+//!
+//! Every pass writes its output in the **canonical numbering**, whatever its
+//! rules:
+//!
+//! - blocks in depth-first post-order from the entries, in order: a block
+//!   comes right after the blocks it jumps to, which are visited in the
+//!   order of the routes that jump to them;
+//! - in each block, routes in depth-first post-order from the root, with
+//!   `hi` before `lo`, so that the root is last;
+//! - nodes in the order they are first read: by the values of an end, in
+//!   order, or by the condition of a split, after its children, and by a
+//!   node, after the nodes it reads. A draw that is only bound is numbered
+//!   at the route that binds it;
+//! - the binders of each route, sorted by node.
+//!
+//! What no traversal reaches, when it is kept, comes after the rest, in
+//! storage order: blocks after the blocks the entries reach, and nodes after
+//! the nodes the routes read. With both pruning rules, the numbering
+//! depends only on the structure of the tape, not on its storage order:
+//! two tapes that differ only in storage order compact to the same arrays.
+//! Every pass leaves a canonically numbered tape unchanged unless one of
+//! its rules rewrites something, so a pass with no rule ([`Rules::NONE`])
+//! changes a tape only to renumber it.
+//!
+//! So compaction terminates. Each rule that rewrites something removes a
+//! block, a route, a node or a parameter, and adds none: pruning removes
+//! what it prunes, sharing the copies, collapsing the split, and dropping
+//! parameters the parameters. Forwarding removes the block it takes, with
+//! its parameters and its single route, and retargets the jumps to it.
+//! Inlining removes the block it takes, with its parameters, and the route
+//! that jumped to it, whose place the root of the block takes. Only the
+//! values that ends carry may grow. So the **size** of a
+//! tape, its number of blocks, routes, nodes and parameters, decreases with
+//! every pass that changes a canonically numbered tape.
+//! [`Tape::compact_with`] makes at most two passes more than the size of
+//! its input, and [`Tape::compact`] at most one pass with every rule more
+//! than that size. Debug builds check that the size decreases.
+//!
+//! A tape is **compact** when [`Tape::compact`] leaves it unchanged, that
+//! is, when:
+//!
+//! - an entry reaches every block, and a route reads every node, directly
+//!   or through other nodes;
+//! - every route binds only draws that it or a route below it reads;
+//! - no two deterministic nodes of a block have the same operation and
+//!   arguments, no two routes of a block the same kind, binders and values,
+//!   and no two blocks the same parameters, nodes and routes;
+//! - no split that binds no draw has the same two children;
+//! - every block but the entries reads all its parameters;
+//! - no route jumps to a block but an entry with no node and a single
+//!   route;
+//! - no block but the entries has a single route jumping to it;
+//! - the tape is numbered canonically.
+//!
+//! Drafts related by these laws build tapes that compact to equal tapes,
+//! through the rules listed:
+//!
+//! | law | rules |
+//! |---|---|
+//! | associativity of `;`, units and associativity of `⊕`, units of `⊗` | none: the canonical numbering |
+//! | associativity of `⊗` | `PruneBlocks` |
+//! | `id ; t = t = t ; id` | `Forward` |
+//! | `swap ; swap = id` | `Forward` or `Inline` |
+//! | `f ; copy = copy ; (f ⊗ f)`, for `f` with deterministic operations and no split | `ShareNodes`, `Inline` |
+//! | `f ; discard = discard`, for the same `f` | `PruneNodes` |
+//! | `(t ⊗ id) ; (id ⊗ s) = t ⊗ s = (id ⊗ s) ; (t ⊗ id)`, for `t` and `s` with no split | `PruneNodes`, `Inline` |
+//! | `case ; (f ⊕ f) ; merge = (id ⊗ discard) ; f` | every rule but `Inline` |
+//! | `(a ⊕ b) ; merge ; s = ((a ; s) ⊕ (b ; s)) ; merge` | `PruneNodes`, `ShareBlocks` |
+//!
+//! Compaction does not order splits, so the interchange law does not hold
+//! when both factors split: `(case ⊗ id) ; (id ⊗ case)` tests the first
+//! boolean first, `(id ⊗ case) ; (case ⊗ id)` the second, and the two
+//! compact to distinct tapes of the same meaning.
 
 mod bits;
 mod build;
 mod check;
+mod compact;
 mod display;
 mod ids;
 mod layout;
@@ -261,6 +393,7 @@ mod view;
 mod write;
 
 pub use build::{Builder, Draft};
+pub use compact::{Rule, Rules};
 pub use ids::{BlockId, InputId, NodeId, OutputId, RouteId, Value};
 pub use layout::{Block, Tape, TapeParts};
 pub use node::{Node, Operation};
