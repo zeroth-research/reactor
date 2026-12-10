@@ -342,13 +342,10 @@ impl Eq {
     /// The comparison reading the enumerations of `dom`; fails unless they
     /// are the same enumeration.
     pub fn with_dom(dom: [Enum; 2]) -> Result<Self, crate::Error> {
-        let [x, y] = dom;
-        if x != y {
-            return Err(crate::Error(format!(
-                "expected a domain of 2 values of one enumeration, got two, of the members {:?} and {:?}",
-                x.members, y.members
-            )));
+        if dom[0] != dom[1] {
+            return Err(crate::unexpected_dom("2 values of one enumeration", &dom));
         }
+        let [x, _] = dom;
         Ok(Eq { sort: x })
     }
 }
@@ -390,13 +387,10 @@ impl Ne {
     /// The comparison reading the enumerations of `dom`; fails unless they
     /// are the same enumeration.
     pub fn with_dom(dom: [Enum; 2]) -> Result<Self, crate::Error> {
-        let [x, y] = dom;
-        if x != y {
-            return Err(crate::Error(format!(
-                "expected a domain of 2 values of one enumeration, got two, of the members {:?} and {:?}",
-                x.members, y.members
-            )));
+        if dom[0] != dom[1] {
+            return Err(crate::unexpected_dom("2 values of one enumeration", &dom));
         }
+        let [x, _] = dom;
         Ok(Ne { sort: x })
     }
 }
