@@ -55,14 +55,145 @@ Two base-class constraints force this (both flagged for design review):
 import inspect
 
 import reactor as _rr
-from .reactor import Module as _Module, Term as _Term, Var, Skip, T
 
-from .expr import expr, cast, ite, relu, argmax, recv, bernoulli, exponential, normal, poisson, categorical, Havoc, collecting, Expr, X as expr_X, d as expr_d  # re-exported for authoring
+from .expr import expr, cast, ite, relu, argmax, recv, bernoulli, exponential, normal, poisson, categorical, Havoc, collecting, Expr  # re-exported for authoring
 
 # Public authoring surface: `from reactor.sugar import Module, expr, X, d, ite, cast, ...`
 # The rate of change of a discrete variable, returned by ``delay`` for it: the operation
 # ``reactor.zero.Zero()``, reading nothing.
 from .zero import Zero
+from .real import Real
+from .int import Int
+from .bool import Bool
+from .word import Word
+from .enum import Enum
+from .event import Event
+from .expr import IExpr, RExpr, BExpr, SExpr, UExpr, NExpr, EExpr, ZExpr
+
+
+# ---------------------------------------------------------------------------
+# Variables, one class for each class of Expr: each is an Expr of that class, which reads
+# as its latched value, and a reactor.Var, of the sort it builds, whose identity and hash
+# it takes. No term writes a variable: it is the input of its latched value, and it holds
+# the inputs of its next value, of its class of Expr, and of its derivative, real for a
+# real variable and a ZExpr otherwise. It is created by the reactor.Var, of its sort, and
+# set up by its class of Expr.
+# ---------------------------------------------------------------------------
+
+
+class IVar(IExpr, _rr.Var):
+    """A variable of the integer matrices of the shape `shape`."""
+
+    __hash__ = _rr.Var.__hash__
+
+    def __new__(cls, shape=(1, 1)):
+        return super().__new__(cls, Int(list(shape)))
+
+    def __init__(self, shape=(1, 1)):
+        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I read it from my wire
+        super().__init__(_rr.Wire(sort))
+        self._nxt = IExpr(_rr.Wire(sort))
+        self._der = ZExpr(_rr.Wire(_rr.T(sort)))
+
+
+class RVar(RExpr, _rr.Var):
+    """A variable of the real matrices of the shape `shape`."""
+
+    __hash__ = _rr.Var.__hash__
+
+    def __new__(cls, shape=(1, 1)):
+        return super().__new__(cls, Real(list(shape)))
+
+    def __init__(self, shape=(1, 1)):
+        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I read it from my wire
+        super().__init__(_rr.Wire(sort))
+        self._nxt = RExpr(_rr.Wire(sort))
+        self._der = RExpr(_rr.Wire(_rr.T(sort)))
+
+
+class BVar(BExpr, _rr.Var):
+    """A variable of the boolean matrices of the shape `shape`."""
+
+    __hash__ = _rr.Var.__hash__
+
+    def __new__(cls, shape=(1, 1)):
+        return super().__new__(cls, Bool(list(shape)))
+
+    def __init__(self, shape=(1, 1)):
+        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I read it from my wire
+        super().__init__(_rr.Wire(sort))
+        self._nxt = BExpr(_rr.Wire(sort))
+        self._der = ZExpr(_rr.Wire(_rr.T(sort)))
+
+
+class SVar(SExpr, _rr.Var):
+    """A variable of the matrices of signed words of `width` bits, of the shape `shape`."""
+
+    __hash__ = _rr.Var.__hash__
+
+    def __new__(cls, width, shape=(1, 1)):
+        return super().__new__(cls, Word(width, list(shape)))
+
+    def __init__(self, width, shape=(1, 1)):
+        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I read it from my wire
+        super().__init__(_rr.Wire(sort))
+        self._nxt = SExpr(_rr.Wire(sort))
+        self._der = ZExpr(_rr.Wire(_rr.T(sort)))
+
+
+class UVar(UExpr, _rr.Var):
+    """A variable of the matrices of unsigned words of `width` bits, of the shape `shape`."""
+
+    __hash__ = _rr.Var.__hash__
+
+    def __new__(cls, width, shape=(1, 1)):
+        return super().__new__(cls, Word(width, list(shape)))
+
+    def __init__(self, width, shape=(1, 1)):
+        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I read it from my wire
+        super().__init__(_rr.Wire(sort))
+        self._nxt = UExpr(_rr.Wire(sort))
+        self._der = ZExpr(_rr.Wire(_rr.T(sort)))
+
+
+class NVar(NExpr, _rr.Var):
+    """A variable of the members of the enumeration `enum`."""
+
+    __hash__ = _rr.Var.__hash__
+
+    def __new__(cls, enum):
+        return super().__new__(cls, enum)
+
+    def __init__(self, enum):
+        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I read it from my wire
+        super().__init__(_rr.Wire(sort))
+        self._nxt = NExpr(_rr.Wire(sort))
+        self._der = ZExpr(_rr.Wire(_rr.T(sort)))
+
+
+class EVar(EExpr, _rr.Var):
+    """A variable of a new event, its own sort."""
+
+    __hash__ = _rr.Var.__hash__
+
+    def __new__(cls):
+        return super().__new__(cls, Event())
+
+    def __init__(self):
+        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I read it from my wire
+        super().__init__(_rr.Wire(sort))
+        self._nxt = EExpr(_rr.Wire(sort))
+        self._der = ZExpr(_rr.Wire(_rr.T(sort)))
+
+def X(var) -> Expr:
+    """The next value of the variable `var`, an input of its class of Expr."""
+    return var._nxt
+
+
+def d(var) -> Expr:
+    """The derivative of the variable `var`, an input of the sort T of its sort: real for a
+    real variable, and of Real0, a ZExpr, for any other."""
+    return var._der
 
 __all__ = ["Module", "expr", "cast", "ite", "relu", "argmax", "recv", "bernoulli", "exponential", "normal", "poisson", "categorical", "Havoc", "Expr", "X", "d", "Var", "Zero"]
 
@@ -94,7 +225,7 @@ def _build_init_block(cls, ctrl, extl) -> list:
             raise ValueError(f"init expects {len(ctrl)} return values, got {len(vals)}")
         for var, val in zip(ctrl, vals):
             e = val if isinstance(val, Expr) else expr(val, sort=var.dtype)
-            terms.append(_Term(Skip(var.dtype), [_rr.X(var)], [e.wire]))
+            terms.append(_rr.Term(_rr.Skip(var.dtype), [_rr.X(var)], [e.wire]))
         return terms
 
 
@@ -115,7 +246,7 @@ def _build_update_block(cls, ctrl, extl) -> list:
             raise ValueError(f"update expects {len(ctrl)} return values, got {len(vals)}")
         for var, val in zip(ctrl, vals):
             e = val if isinstance(val, Expr) else expr(val, sort=var.dtype)
-            terms.append(_Term(Skip(var.dtype), [_rr.X(var)], [e.wire]))
+            terms.append(_rr.Term(_rr.Skip(var.dtype), [_rr.X(var)], [e.wire]))
         return terms
 
 
@@ -135,30 +266,15 @@ def _build_delay_block(cls, ctrl, extl) -> list:
         if len(vals) != len(ctrl):
             raise ValueError(f"delay expects {len(ctrl)} return values, got {len(vals)}")
         for var, val in zip(ctrl, vals):
-            e = val if isinstance(val, Expr) else expr(val, sort=T(var.dtype))
-            terms.append(_Term(Skip(T(var.dtype)), [_rr.d(var)], [e.wire]))
+            e = val if isinstance(val, Expr) else expr(val, sort=_rr.T(var.dtype))
+            terms.append(_rr.Term(_rr.Skip(_rr.T(var.dtype)), [_rr.d(var)], [e.wire]))
         return terms
 
 
-def X(var):
-    if isinstance(var, Expr):
-        return expr_X(var)
-    elif isinstance(var, Var):
-        return _rr.X(var)
-    else:
-        raise ValueError(f"sugar.X expects Expr or Var, got {var}")
 
 
-def d(var):
-    if isinstance(var, Expr):
-        return expr_d(var)
-    elif isinstance(var, Var):
-        return _rr.d(var)
-    else:
-        raise ValueError(f"sugar.d expects Expr or Var, got {var}")
 
-
-class Module(_Module):
+class Module(_rr.Module):
     def __new__(cls, ctrl=(), extl=(), hide=frozenset()):
         ctrl = tuple(v for v in ctrl)
         extl = tuple(v for v in extl)

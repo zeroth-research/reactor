@@ -3,7 +3,7 @@ use theory::Any;
 
 /// The Python class of a [`reactive::Var`]: an identity and a sort, with no
 /// wires. Equality, hashing and ordering go by the identity, as in Rust.
-#[pyclass(module = "reactor", frozen, from_py_object, eq, hash, ord)]
+#[pyclass(module = "reactor", frozen, subclass, from_py_object, eq, hash, ord)]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Ord, PartialOrd)]
 pub(crate) struct Var {
     base: reactive::Var<Any>,
