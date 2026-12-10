@@ -1,4 +1,4 @@
-"""Tests for the eager Expression (`reactor.expr`).
+"""Tests for the eager Expression (`reactor.sugar.expr`).
 
 Covers `expr()`, the `IExpr`/`RExpr`/`BExpr`/`SExpr`/`UExpr` split, explicit-sort literals, signed/unsigned
 word ops, no-implicit-promotion (+ `cast`), the `collecting()` term collector, and eval.
@@ -21,9 +21,9 @@ from reactor import event as _ev
 from reactor.enum import Enum
 from reactor import enum as _en
 from reactor.eval import eval_itype
-from reactor.expr import expr, cast, ite, collecting, IExpr, RExpr, BExpr, SExpr, UExpr, X
-from reactor.expr import EExpr, Expr, recv, Havoc, d as expr_d
-from reactor.expr import NExpr
+from reactor.sugar.expr import expr, cast, ite, collecting, IExpr, RExpr, BExpr, SExpr, UExpr, X
+from reactor.sugar.expr import EExpr, Expr, recv, Havoc, d as expr_d
+from reactor.sugar.expr import NExpr
 
 INT = Int([1, 1])
 REAL = Real([1, 1])
