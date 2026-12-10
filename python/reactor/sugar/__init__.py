@@ -53,9 +53,9 @@ Two base-class constraints force this (both flagged for design review):
 """
 
 # Public authoring surface: `from reactor.sugar import Module, expr, X, d, ite, cast, ...`
-from .expr import expr, cast, ite, relu, argmax, recv, bernoulli, exponential, normal, poisson, categorical, Havoc, Expr
-from .module import Module, X, d
-from ..reactor import Var
+from .expr import expr, cast, ite, relu, argmax, recv, bernoulli, exponential, normal, poisson, categorical, Havoc, Expr, Var
+from .var import X, d
+from .module import Module
 from ..zero import Zero
 
 __all__ = ["Module", "expr", "cast", "ite", "relu", "argmax", "recv", "bernoulli", "exponential", "normal", "poisson", "categorical", "Havoc", "Expr", "X", "d", "Var", "Zero"]
