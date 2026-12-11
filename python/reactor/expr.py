@@ -397,8 +397,8 @@ class RExpr(MExpr):
     @staticmethod
     def _literal(value, sort=None) -> "RExpr":
         """The constant of the real sort `sort` of `value`: a tensor, a Python value or a
-        nested list of them, of floating-point or integer numbers; with no sort, of the
-        shape of `value` and of degree 0."""
+        nested list of them, of floating-point numbers; with no sort, of the shape of
+        `value` and of degree 0. An integer is rejected: a real is written as one, ``1.0``."""
         op = _rl.Num(_matrix(value), sort)
         return RExpr(Wire(*op.cod), op)
 
@@ -440,9 +440,6 @@ class RExpr(MExpr):
     def __mul__(self, o):
         o = self._coerce(o)
         # by a constant, on either side: the linear map scaling the other factor
-        # TODO: `real.Num` accepts integer tensors but `real.Scale` does not, so a real
-        # constant holding integers, as in `2 * x`, fails here; the theory should accept
-        # the same tensors in both
         if (c := o._value) is not None:
             return self._unary(_rl.Scale(c, self.dtype))
         if (c := self._value) is not None:
