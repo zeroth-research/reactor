@@ -53,7 +53,6 @@ from typing import Literal, overload, override
 
 import torch
 
-import reactor as _rr
 from ..real import Real
 from ..int import Int
 from ..bool import Bool
@@ -72,32 +71,6 @@ from .. import event as _ev
 from .. import zero as _zz
 from .. import random as _rd
 from ..reactor import Term, Wire
-
-__all__ = [
-    "collecting",
-    "Expr",
-    "MExpr",
-    "IExpr",
-    "RExpr",
-    "BExpr",
-    "WExpr",
-    "SExpr",
-    "UExpr",
-    "NExpr",
-    "EExpr",
-    "ZExpr",
-    "num",
-    "word",
-    "ite",
-    "relu",
-    "argmax",
-    "bernoulli",
-    "exponential",
-    "normal",
-    "poisson",
-    "categorical",
-    "Havoc",
-]
 
 
 # ---------------------------------------------------------------------------
@@ -253,7 +226,7 @@ class MExpr(Expr):
 
 
 class IExpr(MExpr):
-    """Integer arithmetic (Int): the operations of `_rr.int`; `/` is Euclidean division."""
+    """Integer arithmetic (Int): the operations of `reactor.int`; `/` is Euclidean division."""
 
     def __init__(self, *, op=None, args=(), dtype=None):
         super().__init__(op=op, args=args, dtype=dtype)
@@ -867,10 +840,12 @@ class EExpr(Expr):
         return self ^ True
 
     def __ne__(self, o) -> "BExpr":
+        if not isinstance(o, EExpr):
+            raise TypeError("an event compares only with another event")
         return self ^ o
 
     def __eq__(self, o) -> "BExpr":
-        return ~(self ^ o)
+        return ~(self != o)
 
 # ---------------------------------------------------------------------------
 # ZExpr — zero (Real0): no operations
