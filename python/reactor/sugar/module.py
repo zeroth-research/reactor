@@ -1,6 +1,7 @@
 """The Module of ``reactor.sugar``, built from the methods of its subclass."""
 
 import inspect
+from collections.abc import Sequence
 
 import reactor as _rr
 
@@ -18,17 +19,18 @@ def _as_tuple(r) -> tuple:
     return (r,)
 
 
-def _run(cls, name, outs, args) -> list | None:
+def _run(cls: type, name: str, outs: Sequence[Expr], args: Sequence[Expr]) -> list[_rr.Term] | None:
     """The terms of the method `name` of `cls`, run on the variables `args`, with a `Skip`
     writing each value it returns to the input of `outs` it is aligned with, the next value
     or the derivative of a controlled variable; `None` if `cls` has no such method."""
     fn = getattr(cls, name, None)
     if fn is None:
         return None
-    # we assume all arguments are taken, otherwise it's too ambiguous
-    nparams = len(inspect.signature(fn).parameters)
-    if nparams != len(args) + 1:
-        raise ValueError(f"{name} expects {len(args)} params, got {nparams - 1}")
+    # the method takes the variables as Python would bind them, `*args` included
+    try:
+        inspect.signature(fn).bind(None, *args)
+    except TypeError as e:
+        raise ValueError(f"{name} expects {len(args)} variables: {e}") from None
 
     with collecting() as terms:
         vals = _as_tuple(fn(None, *args))
