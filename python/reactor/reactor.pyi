@@ -4,7 +4,8 @@ They support type checking (mypy) and editor hints only, with no runtime effect,
 are maintained by hand: PyO3 does not generate stubs (see
 https://pyo3.rs/v0.29.0/python-typing-hints).
 
-The extension holds the structural layer `Wire` / `Var` / `Term` / `Atom` / `Module`;
+The extension holds the structural layer `Wire` / `Var` / `Term` / `Block` / `Atom` /
+`Module`;
 the structural operations `Havoc` and `Skip`, which belong to no theory; and the
 namespaces of the sorts and the other operations, mirroring the `theory` crate: `zero`
 holds the singleton sort `Real0`, shared by all theories, and the operation `Zero`
@@ -28,9 +29,13 @@ the sorts of its domain and codomain as tuples, `(x,)` for one and `()` for none
 match the same way:
 `case real.Neg([x]):`. The sorts and operations of
 the namespaces are typed loosely here, as `Sort` and `Op`: a stub file cannot describe
-the nested namespaces of a single extension module. A `Var` bundles the latched, next
-(`X(v)`), and derivative (`d(v)`) wires of a state variable and stands for its latched
-wire wherever a wire is expected.
+the nested namespaces of a single extension module. A `Var` is an identity and a sort,
+with no wires: the blocks of an atom refer to its variables through their ports, matched
+to its declared interfaces by position and sort:
+
+    init   : wait           -> ctrl
+    update : read * wait    -> ctrl
+    delay  : read * T(wait) -> T(ctrl)
 """
 
 import builtins
@@ -110,11 +115,11 @@ class Wire:
 
 
 class Var:
-    """A state variable: three wires (latched, next, derivative).
+    """A state variable: an identity and a sort, with no wires.
 
-    A variable stands for its latched wire — attribute lookups (`id`, `dtype`),
-    equality, hashing, and ordering all go through it, so a `Var`
-    and its latched `Wire` are interchangeable e.g. as dictionary keys.
+    Equality, hashing and ordering go by its identity, `id`, unique in the process,
+    and ordering is by creation; the sort takes no part in them. A variable equals no
+    wire.
     """
 
     def __init__(self, dtype: Sort) -> None: ...
@@ -128,32 +133,19 @@ class Var:
     @override
     def __eq__(self, other: object) -> builtins.bool: ...
 
-    def __lt__(self, other: Var | Wire) -> builtins.bool: ...
+    def __lt__(self, other: Var) -> builtins.bool: ...
 
-    def __le__(self, other: Var | Wire) -> builtins.bool: ...
+    def __le__(self, other: Var) -> builtins.bool: ...
 
-    def __gt__(self, other: Var | Wire) -> builtins.bool: ...
+    def __gt__(self, other: Var) -> builtins.bool: ...
 
-    def __ge__(self, other: Var | Wire) -> builtins.bool: ...
+    def __ge__(self, other: Var) -> builtins.bool: ...
 
     @override
     def __hash__(self) -> builtins.int: ...
 
     @override
-    def __str__(self) -> str: ...
-
-    @override
     def __repr__(self) -> str: ...
-
-
-def X(var: Var) -> Wire:
-    """The variable's next wire."""
-    ...
-
-
-def d(var: Var) -> Wire:
-    """The variable's derivative wire."""
-    ...
 
 
 def T(sort: Sort) -> Sort:
@@ -166,18 +158,18 @@ class Term:
     @staticmethod
     def function(
             itype: Op,
-            write: Sequence[Wire | Var],
-            read: Sequence[Wire | Var],
+            write: Sequence[Wire],
+            read: Sequence[Wire],
     ) -> Term: ...
 
     @staticmethod
-    def constant(itype: Op, write: Sequence[Wire | Var]) -> Term: ...
+    def constant(itype: Op, write: Sequence[Wire]) -> Term: ...
 
     def __init__(
             self,
             itype: Op,
-            write: Sequence[Wire | Var],
-            read: Sequence[Wire | Var] | None = None,
+            write: Sequence[Wire],
+            read: Sequence[Wire] | None = None,
     ) -> None: ...
 
     @property
@@ -197,55 +189,126 @@ class Term:
 
 
 # ---------------------------------------------------------------------------
+# Blocks
+# ---------------------------------------------------------------------------
+
+class Block:
+    """Terms over declared inputs `read` and outputs `write`, kept as given: its domain
+    is the sorts of `read`, its codomain those of `write`, in their order.
+
+    Every wire a term reads is an input or written by an earlier term, no term writes
+    an input, no wire is written twice, and every output is written by a term. Inputs
+    need not be read and may repeat, each a port of its own; outputs are unique. Wires
+    the terms write but `write` does not list are local to the block.
+    """
+
+    def __init__(
+            self, read: Iterable[Wire], write: Iterable[Wire], terms: Iterable[Term]
+    ) -> None: ...
+
+    @property
+    def read(self) -> Sequence[Wire]: ...
+
+    @property
+    def write(self) -> Sequence[Wire]: ...
+
+    @property
+    def dom(self) -> Sequence[Sort]: ...
+
+    @property
+    def cod(self) -> Sequence[Sort]: ...
+
+    def __getitem__(self, index: builtins.int) -> Term: ...
+
+    def __len__(self) -> builtins.int: ...
+
+    @override
+    def __repr__(self) -> str: ...
+
+
+# ---------------------------------------------------------------------------
 # Atoms
 # ---------------------------------------------------------------------------
 
 class Atom:
+    """An atom controlling `ctrl`, reading the latched values of `read` and awaiting the
+    next values of `wait`, with the blocks `init : wait -> ctrl`, `update : read * wait
+    -> ctrl` and `delay : read * T(wait) -> T(ctrl)`; the blocks not given are
+    synthesised by the constructor."""
+
     def __init__(
             self,
-            vars: Iterable[Var],
-            init: Iterable[Term] | None = None,
-            delay: Iterable[Term] | None = None,
-            update: Iterable[Term] | None = None,
-    ) -> None: ...
+            ctrl: Iterable[Var],
+            read: Iterable[Var] | None = None,
+            wait: Iterable[Var] | None = None,
+            init: Block | None = None,
+            update: Block | None = None,
+            delay: Block | None = None,
+    ) -> None:
+        """The atom of the constructor whose arguments are exactly those given, besides
+        `ctrl`: `hybrid` (`read`, `wait`, `init`, `update`, `delay`), `sequential` (`read`,
+        `wait`, `init`, `update`), `differential` (`read`, `wait`, `init`, `delay`), `jump`
+        (`read`, `wait`, `update`), `uninitialized` (`read`, `wait`, `update`, `delay`),
+        `flow` (`read`, `wait`, `delay`), `constant` (`wait`, `init`), `combinatorial`
+        (`wait`, and the same block as `init` and `update`), or `hold` (none). Raises
+        TypeError on any other combination."""
+        ...
 
     @staticmethod
     def sequential(
-            vars: Iterable[Var], init: Iterable[Term], update: Iterable[Term]
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            init: Block,
+            update: Block,
     ) -> Atom: ...
 
     @staticmethod
     def differential(
-            vars: Iterable[Var], init: Iterable[Term], delay: Iterable[Term]
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            init: Block,
+            delay: Block,
     ) -> Atom: ...
 
     @staticmethod
     def hybrid(
-            vars: Iterable[Var],
-            init: Iterable[Term],
-            update: Iterable[Term],
-            delay: Iterable[Term],
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            init: Block,
+            update: Block,
+            delay: Block,
     ) -> Atom: ...
 
     @staticmethod
-    def jump(vars: Iterable[Var], update: Iterable[Term]) -> Atom: ...
+    def jump(
+            ctrl: Iterable[Var], read: Iterable[Var], wait: Iterable[Var], update: Block
+    ) -> Atom: ...
 
     @staticmethod
     def uninitialized(
-            vars: Iterable[Var], update: Iterable[Term], delay: Iterable[Term]
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            update: Block,
+            delay: Block,
     ) -> Atom: ...
 
     @staticmethod
-    def constant(vars: Iterable[Var], init: Iterable[Term]) -> Atom: ...
+    def constant(ctrl: Iterable[Var], wait: Iterable[Var], init: Block) -> Atom: ...
 
     @staticmethod
-    def hold(vars: Iterable[Var]) -> Atom: ...
+    def hold(ctrl: Iterable[Var]) -> Atom: ...
 
     @staticmethod
-    def flow(vars: Iterable[Var], delay: Iterable[Term]) -> Atom: ...
+    def flow(
+            ctrl: Iterable[Var], read: Iterable[Var], wait: Iterable[Var], delay: Block
+    ) -> Atom: ...
 
     @staticmethod
-    def combinatorial(vars: Iterable[Var], assign: Iterable[Term]) -> Atom: ...
+    def combinatorial(ctrl: Iterable[Var], wait: Iterable[Var], assign: Block) -> Atom: ...
 
     @property
     def read(self) -> Sequence[Var]: ...
@@ -257,18 +320,15 @@ class Atom:
     def wait(self) -> Sequence[Var]: ...
 
     @property
-    def init(self) -> Sequence[Term]: ...
+    def init(self) -> Block: ...
 
     @property
-    def update(self) -> Sequence[Term]: ...
+    def update(self) -> Block: ...
 
     @property
-    def delay(self) -> Sequence[Term]: ...
+    def delay(self) -> Block: ...
 
     def show(self, names: Mapping[Var, str]) -> str: ...
-
-    @override
-    def __str__(self) -> str: ...
 
     @override
     def __repr__(self) -> str: ...
@@ -282,81 +342,98 @@ class Module:
     def __init__(
             self,
             *args: Atom | Module,
-            init: Iterable[Term] | None = None,
-            delay: Iterable[Term] | None = None,
-            update: Iterable[Term] | None = None,
-            vars: Iterable[Var] | None = None,
+            ctrl: Iterable[Var] | None = None,
+            read: Iterable[Var] | None = None,
+            wait: Iterable[Var] | None = None,
+            init: Block | None = None,
+            update: Block | None = None,
+            delay: Block | None = None,
             hide: Hide = None,
-    ) -> None: ...
-
-    @staticmethod
-    def atomic(
-            vars: Iterable[Var],
-            init: Iterable[Term] | None = None,
-            delay: Iterable[Term] | None = None,
-            update: Iterable[Term] | None = None,
-            *,
-            hide: Hide = None,
-    ) -> Module: ...
+            **kwargs: Any,
+    ) -> None:
+        """Positional atoms build a single module of them, positional modules compose
+        in parallel, and with `ctrl` the module is atomic, of the atom `Atom(ctrl, read,
+        wait, init, update, delay)`; with nothing, the module is empty. The `hide`
+        variables are hidden when given. Other keyword arguments are accepted and
+        ignored, for the subclasses that take their own."""
+        ...
 
     @staticmethod
     def sequential(
-            vars: Iterable[Var],
-            init: Iterable[Term],
-            update: Iterable[Term],
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            init: Block,
+            update: Block,
             *,
             hide: Hide = None,
     ) -> Module: ...
 
     @staticmethod
     def combinatorial(
-            vars: Iterable[Var], assign: Iterable[Term], *, hide: Hide = None
+            ctrl: Iterable[Var], wait: Iterable[Var], assign: Block, *, hide: Hide = None
     ) -> Module: ...
 
     @staticmethod
     def differential(
-            vars: Iterable[Var],
-            init: Iterable[Term],
-            delay: Iterable[Term],
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            init: Block,
+            delay: Block,
             *,
             hide: Hide = None,
     ) -> Module: ...
 
     @staticmethod
     def hybrid(
-            vars: Iterable[Var],
-            init: Iterable[Term],
-            update: Iterable[Term],
-            delay: Iterable[Term],
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            init: Block,
+            update: Block,
+            delay: Block,
             *,
             hide: Hide = None,
     ) -> Module: ...
 
     @staticmethod
     def jump(
-            vars: Iterable[Var], update: Iterable[Term], *, hide: Hide = None
-    ) -> Module: ...
-
-    @staticmethod
-    def uninitialized(
-            vars: Iterable[Var],
-            update: Iterable[Term],
-            delay: Iterable[Term],
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            update: Block,
             *,
             hide: Hide = None,
     ) -> Module: ...
 
     @staticmethod
-    def hold(vars: Iterable[Var], *, hide: Hide = None) -> Module: ...
+    def uninitialized(
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            update: Block,
+            delay: Block,
+            *,
+            hide: Hide = None,
+    ) -> Module: ...
+
+    @staticmethod
+    def hold(ctrl: Iterable[Var], *, hide: Hide = None) -> Module: ...
 
     @staticmethod
     def flow(
-            vars: Iterable[Var], delay: Iterable[Term], *, hide: Hide = None
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            delay: Block,
+            *,
+            hide: Hide = None,
     ) -> Module: ...
 
     @staticmethod
     def constant(
-            vars: Iterable[Var], init: Iterable[Term], *, hide: Hide = None
+            ctrl: Iterable[Var], wait: Iterable[Var], init: Block, *, hide: Hide = None
     ) -> Module: ...
 
     @staticmethod
