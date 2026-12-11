@@ -4,7 +4,8 @@ import inspect
 
 import reactor as _rr
 
-from .expr import expr, collecting, Expr
+from .expr import Havoc, collecting, Expr
+from .var import X, d, _expr
 
 
 def _as_tuple(r) -> tuple:
@@ -17,82 +18,74 @@ def _as_tuple(r) -> tuple:
     return (r,)
 
 
-def _build_init_block(cls, ctrl, extl) -> list:
-    fn = getattr(cls, "init", None)
+def _run(cls, name, outs, args) -> list | None:
+    """The terms of the method `name` of `cls`, run on the variables `args`, with a `Skip`
+    writing each value it returns to the input of `outs` it is aligned with, the next value
+    or the derivative of a controlled variable; `None` if `cls` has no such method."""
+    fn = getattr(cls, name, None)
     if fn is None:
         return None
-    nparams = len(inspect.signature(fn).parameters)
-
-    # we assume all arguments are taken , otherwise it's too ambiguous
-    args = tuple(expr(v) for v in extl)
-    if nparams != len(args) + 1:
-        raise ValueError(f"init expects len(extl) == {len(args)} params, got {nparams - 1}")
-
-    with collecting() as terms:
-        vals = _as_tuple(fn(None, *args))
-        if len(vals) != len(ctrl):
-            raise ValueError(f"init expects {len(ctrl)} return values, got {len(vals)}")
-        for var, val in zip(ctrl, vals):
-            e = val if isinstance(val, Expr) else expr(val, sort=var.dtype)
-            terms.append(_rr.Term(_rr.Skip(var.dtype), [_rr.X(var)], [e.wire]))
-        return terms
-
-
-def _build_update_block(cls, ctrl, extl) -> list:
-    fn = getattr(cls, "update", None)
-    if fn is None:
-        return None
-    nparams = len(inspect.signature(fn).parameters)
-
     # we assume all arguments are taken, otherwise it's too ambiguous
-    args = tuple(expr(v) for v in ctrl + extl)
-    if nparams != len(args) + 1:
-        raise ValueError(f"update expects len(ctrl + extl) == {len(args)} params, got {nparams - 1}")
-
-    with collecting() as terms:
-        vals = _as_tuple(fn(None, *args))
-        if len(vals) != len(ctrl):
-            raise ValueError(f"update expects {len(ctrl)} return values, got {len(vals)}")
-        for var, val in zip(ctrl, vals):
-            e = val if isinstance(val, Expr) else expr(val, sort=var.dtype)
-            terms.append(_rr.Term(_rr.Skip(var.dtype), [_rr.X(var)], [e.wire]))
-        return terms
-
-
-def _build_delay_block(cls, ctrl, extl) -> list:
-    fn = getattr(cls, "delay", None)
-    if fn is None:
-        return None
     nparams = len(inspect.signature(fn).parameters)
-
-    # we assume all arguments are taken, otherwise it's too ambiguous
-    args = tuple(expr(v) for v in ctrl + extl)
     if nparams != len(args) + 1:
-        raise ValueError(f"delay expects len(ctrl + extl) == {len(args)} params, got {nparams - 1}")
+        raise ValueError(f"{name} expects {len(args)} params, got {nparams - 1}")
 
     with collecting() as terms:
         vals = _as_tuple(fn(None, *args))
-        if len(vals) != len(ctrl):
-            raise ValueError(f"delay expects {len(ctrl)} return values, got {len(vals)}")
-        for var, val in zip(ctrl, vals):
-            e = val if isinstance(val, Expr) else expr(val, sort=_rr.T(var.dtype))
-            terms.append(_rr.Term(_rr.Skip(_rr.T(var.dtype)), [_rr.d(var)], [e.wire]))
-        return terms
-
-
-
+        if len(vals) != len(outs):
+            raise ValueError(f"{name} expects {len(outs)} return values, got {len(vals)}")
+        for o, val in zip(outs, vals):
+            if val is Havoc:
+                # an arbitrary value, which leaves the variable uninitialised
+                # TODO: Havoc is temporary, until we get rid of it
+                val = type(o)(op=_rr.Havoc(o.dtype))
+            elif not isinstance(val, Expr):
+                # a literal, a constant of the class and the sort of `o`
+                val = o._literal(val, o.dtype)
+            if val._op is not None and val._wire is None:
+                # an operation not emitted yet: its Term writes `o` itself
+                val._emit(o._emit())
+            else:
+                # an input, or read already: copied to `o`
+                terms.append(_rr.Term(_rr.Skip(o.dtype), [o._emit()], [val._emit()]))
+    return terms
 
 
 class Module(_rr.Module):
     def __new__(cls, ctrl=(), extl=(), hide=frozenset()):
-        ctrl = tuple(v for v in ctrl)
-        extl = tuple(v for v in extl)
+        # the variables as the methods read them, an expression each, made once so that the
+        # three methods share its wires
+        ctrl, extl = tuple(_expr(v) for v in ctrl), tuple(_expr(v) for v in extl)
 
-        init = _build_init_block(cls, ctrl, extl)
-        update = _build_update_block(cls, ctrl, extl)
-        delay = _build_delay_block(cls, ctrl, extl)
+        init = _run(cls, "init", [X(v) for v in ctrl], extl)
+        update = _run(cls, "update", [X(v) for v in ctrl], ctrl + extl)
+        delay = _run(cls, "delay", [d(v) for v in ctrl], ctrl + extl)
 
-        self = super().__new__(
-            cls, init=init, update=update, delay=delay, vars=ctrl + extl, hide=hide
+        # every variable of `ctrl` is read, as the atoms with no update need for the update
+        # they synthesise; one of `extl` is read when a method reads its latched value, and
+        # awaited when a method reads its next value or its derivative
+        used = {w.id for terms in (init, update, delay) if terms for t in terms for w in t.read}
+
+        read = ctrl + tuple(v for v in extl if v._emit().id in used)
+        wait = tuple(v for v in extl if X(v)._emit().id in used or d(v)._emit().id in used)
+
+        # the blocks, over the ports of the interfaces: `init` reads the next values of
+        # `wait`, `update` the latched values of `read` and the next values of `wait`,
+        # and `delay` the latched values of `read` and the derivatives of `wait`
+        if init is not None:
+            init = _rr.Block([X(v)._emit() for v in wait], [X(v)._emit() for v in ctrl], init)
+        if update is not None:
+            update = _rr.Block([v._emit() for v in read] + [X(v)._emit() for v in wait], [X(v)._emit() for v in ctrl], update)
+        if delay is not None:
+            delay = _rr.Block([v._emit() for v in read] + [d(v)._emit() for v in wait], [d(v)._emit() for v in ctrl], delay)
+
+        # the variables, as the atom constructors take them: a constant atom reads nothing,
+        # and a hold atom neither reads nor awaits
+        ctrl, read, wait = [v._var for v in ctrl], [v._var for v in read], [v._var for v in wait]
+        if update is None and delay is None:
+            read = None
+            if init is None:
+                wait = None
+        return super().__new__(
+            cls, ctrl=ctrl, read=read, wait=wait, init=init, update=update, delay=delay, hide=hide
         )
-        return self
