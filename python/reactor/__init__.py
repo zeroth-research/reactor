@@ -3,8 +3,8 @@ import sys as _sys
 
 from .builder import TermBuilder as TermBuilder, TheoryError as TheoryError, builder_for as builder_for
 
-# TODO: import `gym` (with `Env`), `smv` (with `parse_smv`) and `torch` again once they
-# are ported to variables with no wires: they still import `X` from the extension
+# TODO: import `gym` (with `Env`) and `torch` again
+from .smv import parse_smv as parse_smv
 
 # Submodule access: from reactor.sugar import Module
 from . import sugar as sugar

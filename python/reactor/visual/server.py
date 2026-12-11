@@ -19,24 +19,39 @@ from pathlib import Path
 import asyncio
 import websockets
 
-from ..reactor import Var, X
+from ..reactor import Var
 
 
 _TEMPLATE_PATH = Path(__file__).parent / "template.html"
 
 
-def _serialize_terms(terms, atom_idx, phase, counter):
-    """Serialize a block of terms to JSON-compatible dicts."""
+# The ids of the variables on the page start here: above every wire id, so that they are
+# distinct from the ids of the wires internal to the blocks, and still exact as numbers
+# of JavaScript.
+_VAR_IDS = 1 << 52
+
+
+def _var_ids(v):
+    """The ids of the latched and of the next value of the variable `v` on the page: the
+    wires of the blocks are their own, so the page links a variable across blocks and
+    atoms by these instead."""
+    return _VAR_IDS + 2 * v.id, _VAR_IDS + 2 * v.id + 1
+
+
+def _serialize_terms(block, ports, atom_idx, phase, counter):
+    """Serialize a block of terms to JSON-compatible dicts, its port wires by the ids of
+    their variables in `ports`, as many as the ports of the block, inputs then outputs."""
+    ids = dict(zip([w.id for w in list(block.read) + list(block.write)], ports))
     result = []
-    for term in terms:
+    for term in block:
         tid = f"a{atom_idx}_{phase}_{counter[0]}"
         counter[0] += 1
         writes = list(term.write)
         result.append({
             "id": tid,
             "label": str(term.itype),
-            "reads": [w.id for w in term.read],
-            "writes": [w.id for w in writes],
+            "reads": [ids.get(w.id, w.id) for w in term.read],
+            "writes": [ids.get(w.id, w.id) for w in writes],
             "dtype": str(writes[0].dtype) if writes else None,
         })
     return result
@@ -48,19 +63,24 @@ def _serialize_module(module):
     atoms = []
 
     for atom_idx, atom in enumerate(module.atoms):
+        ltc = [_var_ids(v)[0] for v in atom.read]
+        wait = [_var_ids(v)[1] for v in atom.wait]
+        ctrl = [_var_ids(v)[1] for v in atom.ctrl]
         atoms.append({
             "id": atom_idx,
-            # ctrl and wait circles must carry the next-wire ids, the ones the
-            # init/update terms actually write and await; reads are latched
-            "ctrl": [{"id": X(v).id, "dtype": str(v.dtype)} for v in atom.ctrl],
-            "wait": [{"id": X(v).id, "dtype": str(v.dtype)} for v in atom.wait],
-            "read": [{"id": v.id, "dtype": str(v.dtype)} for v in atom.read],
-            "init": _serialize_terms(atom.init, atom_idx, "init", counter),
-            "update": _serialize_terms(atom.update, atom_idx, "update", counter),
+            # ctrl and wait circles carry the ids of the next values, the ones the
+            # init/update terms write and await; reads are latched
+            "ctrl": [{"id": i, "dtype": str(v.dtype)} for i, v in zip(ctrl, atom.ctrl)],
+            "wait": [{"id": i, "dtype": str(v.dtype)} for i, v in zip(wait, atom.wait)],
+            "read": [{"id": i, "dtype": str(v.dtype)} for i, v in zip(ltc, atom.read)],
+            # `init` reads the next values of `wait`, `update` the latched values of
+            # `read` and then the next values of `wait`; both write those of `ctrl`
+            "init": _serialize_terms(atom.init, wait + ctrl, atom_idx, "init", counter),
+            "update": _serialize_terms(atom.update, ltc + wait + ctrl, atom_idx, "update", counter),
         })
 
     def wire_pairs(iface):
-        return [{"ltc": v.id, "nxt": X(v).id, "dtype": str(v.dtype)} for v in iface]
+        return [{"ltc": l, "nxt": n, "dtype": str(v.dtype)} for v in iface for l, n in [_var_ids(v)]]
 
     return {
         "atoms": atoms,
@@ -81,8 +101,9 @@ def _wire_names(names):
     wire_names = {}
     for k, v in (names or {}).items():
         if isinstance(k, Var):
-            wire_names[k.id] = str(v)
-            wire_names[X(k).id] = str(v) + "'"
+            ltc, nxt = _var_ids(k)
+            wire_names[ltc] = str(v)
+            wire_names[nxt] = str(v) + "'"
         else:
             wire_names[k.id if hasattr(k, 'id') else int(k)] = str(v)
     return wire_names

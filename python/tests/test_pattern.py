@@ -1,8 +1,28 @@
 import gymnasium as gym
-from reactor import Module, Wire, Term, Var, X
+from reactor import Module, Wire, Term, Block, Var
 from reactor.real import Real
 from reactor import Havoc
 from gymnasium import spaces
+
+
+# The wires of the variables, minted here on first use: the latched and the next wire of
+# each.
+_LTCS = {}
+_NEXTS = {}
+
+
+def ltc(v):
+    """The wire of the latched value of the variable `v`."""
+    if v not in _LTCS:
+        _LTCS[v] = Wire(v.dtype)
+    return _LTCS[v]
+
+
+def X(v):
+    """The wire of the next value of the variable `v`."""
+    if v not in _NEXTS:
+        _NEXTS[v] = Wire(v.dtype)
+    return _NEXTS[v]
 
 
 def convert_method(method, read: dict[str, Wire], write: dict[str, Wire], result: list[Wire]):
@@ -26,12 +46,16 @@ class SimpleEnv(gym.Env, Module):
 
         result = (X(observation), X(reward), X(terminated), X(truncated))
         reset = convert_method(cls.reset, read={}, write={"self.state": X(state)}, result=result)
-        step = convert_method(cls.step, read={"q_value": q_values, "self.state": state},
+        step = convert_method(cls.step, read={"q_value": ltc(q_values), "self.state": ltc(state)},
                               write={"self.state": X(state)}, result=result)
 
-        obs = [q_values, observation, reward, terminated, truncated]
-        prvt = [state]
-        return super().__new__(cls, init=reset, update=step, vars=obs + prvt, hide=prvt)
+        # the environment controls its observations and its state, and reads the
+        # q-values and its state
+        ctrl = [observation, reward, terminated, truncated, state]
+        read = [q_values, state]
+        init = Block([], [X(v) for v in ctrl], reset)
+        update = Block([ltc(v) for v in read], [X(v) for v in ctrl], step)
+        return super().__new__(cls, ctrl=ctrl, read=read, wait=[], init=init, update=update, hide=[state])
 
     def __init__(self):
         """Initialize simple chain environment"""

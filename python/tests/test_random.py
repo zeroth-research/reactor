@@ -16,9 +16,10 @@ from reactor import real
 from reactor.enum import Enum
 from reactor.random import Bernoulli, Categorical, Exponential, Normal, Poisson
 from reactor.eval import eval_itype
-from reactor.sugar.expr import expr, collecting, bernoulli, exponential, normal, poisson, categorical, BExpr, IExpr, NExpr, RExpr
+from reactor.sugar.expr import collecting, bernoulli, exponential, normal, poisson, categorical, BExpr, IExpr, NExpr, RExpr
 from reactor.smt import z3 as smt
-from reactor import Var, sugar, X
+from reactor import Var, sugar
+from reactor.sugar import X
 from reactor.eval import execute_init, execute_update
 
 

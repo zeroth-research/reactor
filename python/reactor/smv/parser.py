@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from lark import Lark, Transformer, Tree, Token
 
-from ..reactor import Wire, Term, Module, Var, X, Skip
+from ..reactor import Wire, Term, Block, Module, Var, Skip
 from ..real import Real
 from ..int import Int
 from ..bool import Bool
@@ -64,13 +64,13 @@ def _get_parser():
 
 def parse_smv(
         text: str,
-        overrides: dict[str, tuple[Wire, Wire]] | None = None,
-) -> tuple[Module, dict[str, tuple[Wire, Wire]]]:
+        overrides: dict[str, Var] | None = None,
+) -> tuple[Module, dict[str, Var]]:
     """Parse an SMV source string and return ``(Module, name_map)``.
 
-    *name_map* maps every variable name to its ``(latched, next)`` wire pair.
-    *overrides* lets the caller supply pre-existing wires for specific
-    variables (used for module composition via shared wires).
+    *name_map* maps every variable name to its ``Var``.
+    *overrides* lets the caller supply pre-existing variables for specific
+    names (used for module composition via shared variables).
     """
     tree = _get_parser().parse(text)
     decls = _collect_declarations(tree)
@@ -368,13 +368,14 @@ class _Lowerer:
 
     def __init__(
             self,
-            name_map: dict[str, tuple[Wire, Wire]],
+            pairs: dict[str, tuple[Wire, Wire]],
             defines: dict[str, Tree],
             enum_values: dict[str, int],
             var_types: dict[str, _SMVType],
             is_init: bool = False,
     ):
-        self.name_map = name_map
+        # the (latched, next) wires of each variable, by name
+        self.pairs = pairs
         self.defines = defines
         self.enum_values = enum_values
         self.var_types = var_types
@@ -632,8 +633,8 @@ class _Lowerer:
     def _lower_next(self, tree: Tree, target: Wire | None, hint=None) -> Wire:
         inner = tree.children[0]
         name = _extract_name(_peel(inner))
-        if name and name in self.name_map:
-            next_w = X(self.name_map[name])
+        if name and name in self.pairs:
+            next_w = self.pairs[name][1]
             if name in self.var_types:
                 self._wire_types[id(next_w)] = self.var_types[name]
             return self._enforce(next_w, target)
@@ -679,9 +680,9 @@ class _Lowerer:
         if name in self.enum_values:
             return self._emit_const(self.enum_values[name], target, hint)
         # Wire lookup
-        if name in self.name_map:
-            var = self.name_map[name]
-            w = X(var) if self.is_init else var
+        if name in self.pairs:
+            ltc, nxt = self.pairs[name]
+            w = nxt if self.is_init else ltc
             if name in self.var_types:
                 self._wire_types[id(w)] = self.var_types[name]
             return self._enforce(w, target)
@@ -756,8 +757,9 @@ def _build_module(
 
     # Combine: state vars first, then ivars
     all_decls = all_var_decls + list(d.ivar_decls)
-    # Create wire pairs and type map
+    # Create the variables, their (latched, next) wires, and the type map
     name_map: dict[str, Var] = {}
+    pairs: dict[str, tuple[Wire, Wire]] = {}
     var_types: dict[str, _SMVType] = {}
     for name, smv_type in all_decls:
         var_types[name] = smv_type
@@ -766,29 +768,49 @@ def _build_module(
             if name in overrides
             else Var(smv_type.dtype)
         )
+        pairs[name] = (Wire(smv_type.dtype), Wire(smv_type.dtype))
 
-    init_low = _Lowerer(name_map, d.define_map, d.enum_values, var_types, is_init=True)
-    update_low = _Lowerer(name_map, d.define_map, d.enum_values, var_types, is_init=False)
+    init_low = _Lowerer(pairs, d.define_map, d.enum_values, var_types, is_init=True)
+    update_low = _Lowerer(pairs, d.define_map, d.enum_values, var_types, is_init=False)
 
     for name, smv_type in all_var_decls:
         var = name_map[name]
+        ltc, nxt = pairs[name]
 
         # --- INIT ---
         init_expr = d.init_assigns.get(name)
         if init_expr is not None:
-            init_low.lower(init_expr, X(var))
+            init_low.lower(init_expr, nxt)
         else:
-            init_low.terms.append(Term(_const_op(0, var.dtype), [X(var)]))
+            init_low.terms.append(Term(_const_op(0, var.dtype), [nxt]))
 
         # --- UPDATE ---
         next_expr = d.next_assigns.get(name)
         if next_expr is not None:
-            update_low.lower(next_expr, X(var))
+            update_low.lower(next_expr, nxt)
         else:
-            update_low.terms.append(Term(Skip(var.dtype), [X(var)], [var]))
+            update_low.terms.append(Term(Skip(var.dtype), [nxt], [ltc]))
 
-    # Build obs_pairs: all variables (state + ivar)
-    obs_pairs = [name_map[n] for n, _ in all_decls]
+    # The atom controls the state variables; it reads the variables whose latched values
+    # `update` reads, and awaits the inputs whose next values are read, as `init` reads
+    # every name, and `update` every `next(...)`. An input neither read nor awaited is not
+    # of the module. The next value of a state variable read by another is internal to the
+    # block, which writes it.
+    used = {w.id for t in init_low.terms + update_low.terms for w in t.read}
+    ctrl = [n for n, _ in all_var_decls]
+    read = [n for n, _ in all_decls if pairs[n][0].id in used]
+    wait = [n for n, _ in d.ivar_decls if pairs[n][1].id in used]
 
-    module = Module.sequential(obs_pairs, init_low.terms, update_low.terms)
+    # `init` reads the next values of `wait`, `update` the latched values of `read` and
+    # then the next values of `wait`; both write the next values of `ctrl`
+    init = Block([pairs[n][1] for n in wait], [pairs[n][1] for n in ctrl], init_low.terms)
+    update = Block(
+        [pairs[n][0] for n in read] + [pairs[n][1] for n in wait],
+        [pairs[n][1] for n in ctrl],
+        update_low.terms,
+    )
+    module = Module.sequential(
+        [name_map[n] for n in ctrl], [name_map[n] for n in read], [name_map[n] for n in wait],
+        init, update,
+    )
     return module, name_map
