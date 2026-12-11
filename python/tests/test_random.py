@@ -18,9 +18,7 @@ from reactor.random import Bernoulli, Categorical, Exponential, Normal, Poisson
 from reactor.eval import eval_itype
 from reactor.sugar.expr import collecting, bernoulli, exponential, normal, poisson, categorical, BExpr, IExpr, NExpr, RExpr
 from reactor.smt import z3 as smt
-from reactor import Var, sugar
-from reactor.sugar import X
-from reactor.eval import execute_init, execute_update
+from reactor import sugar
 
 
 # --- classes ----------------------------------------------------------------
@@ -138,20 +136,28 @@ def test_the_distributions_have_no_z3_encoding():
 # --- DSL --------------------------------------------------------------------
 
 
-def test_bernoulli_and_exponential_sample_from_real_expressions():
+def _terms(*exprs):
+    """The terms emitted for `exprs`, in order, after those they read: building an Expr emits
+    nothing, emitting it emits what it reads that is not emitted yet."""
     with collecting() as terms:
-        p = expr(Var(Real([2, 2])))
-        b, e, n = bernoulli(p), exponential(p), poisson(p)
-        assert isinstance(b, BExpr) and b.shape == [2, 2]
-        assert isinstance(e, RExpr) and e.shape == [2, 2]
-        assert isinstance(n, IExpr) and n.shape == [2, 2]
-        with pytest.raises(TypeError, match="Real"):
-            bernoulli(b)
-        with pytest.raises(TypeError, match="Real"):
-            exponential(b)
-        with pytest.raises(TypeError, match="Real"):
-            poisson(b)
-    assert [t.itype for t in terms[-3:]] == [
+        for e in exprs:
+            e._emit()
+    return terms
+
+
+def test_bernoulli_and_exponential_sample_from_real_expressions():
+    p = sugar.Real((2, 2))
+    b, e, n = bernoulli(p), exponential(p), poisson(p)
+    assert isinstance(b, BExpr) and b.shape == [2, 2]
+    assert isinstance(e, RExpr) and e.shape == [2, 2]
+    assert isinstance(n, IExpr) and n.shape == [2, 2]
+    with pytest.raises(TypeError, match="Real"):
+        bernoulli(b)
+    with pytest.raises(TypeError, match="Real"):
+        exponential(b)
+    with pytest.raises(TypeError, match="Real"):
+        poisson(b)
+    assert [t.itype for t in _terms(b, e, n)] == [
         Bernoulli(Real([2, 2])),
         Exponential(Real([2, 2])),
         Poisson(Real([2, 2])),
@@ -159,17 +165,20 @@ def test_bernoulli_and_exponential_sample_from_real_expressions():
 
 
 def test_the_distributions_coerce_a_raw_parameter_into_a_real_constant():
-    with collecting() as terms:
-        b = bernoulli(0.5)
-        e = exponential([[1.0, 2.0]])
-        n = poisson(torch.tensor([[3.0], [4.0]]))
-        assert isinstance(b, BExpr) and b.shape == [1, 1]
-        assert isinstance(e, RExpr) and e.shape == [1, 2]
-        assert isinstance(n, IExpr) and n.shape == [2, 1]
-        # an integer is a real constant too, but a boolean is no number
-        assert poisson(3).shape == [1, 1]
-        with pytest.raises(TypeError, match="boolean"):
-            bernoulli(True)
+    b = bernoulli(0.5)
+    e = exponential([[1.0, 2.0]])
+    n = poisson(torch.tensor([[3.0], [4.0]]))
+    assert isinstance(b, BExpr) and b.shape == [1, 1]
+    assert isinstance(e, RExpr) and e.shape == [1, 2]
+    assert isinstance(n, IExpr) and n.shape == [2, 1]
+    # a real constant is of floating-point elements: neither an integer nor a boolean
+    # is one
+    assert poisson(3.0).shape == [1, 1]
+    with pytest.raises(ValueError, match="floating-point"):
+        poisson(3)
+    with pytest.raises(ValueError, match="floating-point"):
+        bernoulli(True)
+    terms = _terms(b, e, n)
     assert [t.itype for t in terms[1::2][:3]] == [
         Bernoulli(Real([1, 1])),
         Exponential(Real([1, 2])),
@@ -202,20 +211,19 @@ def test_normal_reads_a_mean_and_a_standard_deviation_of_the_same_shape():
 
 
 def test_normal_samples_from_real_expressions_and_raw_numbers():
-    with collecting() as terms:
-        mean, std = expr(Var(Real([2, 2]))), expr(Var(Real([2, 2])))
-        n = normal(mean, std)
-        assert isinstance(n, RExpr) and n.shape == [2, 2]
-        # a raw number is a real constant of the shape of the other operand
-        assert normal(mean, 1.0).shape == [2, 2] and normal(0.0, std).shape == [2, 2]
-        assert normal(0.0, 1.0).shape == [1, 1]
-        with pytest.raises(TypeError, match="Real"):
-            normal(bernoulli(mean), std)
-        with pytest.raises(TypeError, match="same shape"):
-            normal(mean, expr(Var(Real([1, 2]))))
-    [term] = [t for t in terms if isinstance(t.itype, Normal)][:1]
+    mean, std = sugar.Real((2, 2)), sugar.Real((2, 2))
+    n = normal(mean, std)
+    assert isinstance(n, RExpr) and n.shape == [2, 2]
+    # a raw number is a real constant of the shape of the other operand
+    assert normal(mean, 1.0).shape == [2, 2] and normal(0.0, std).shape == [2, 2]
+    assert normal(0.0, 1.0).shape == [1, 1]
+    with pytest.raises(TypeError, match="Real"):
+        normal(bernoulli(mean), std)
+    with pytest.raises(TypeError, match="same shape"):
+        normal(mean, sugar.Real((1, 2)))
+    [term] = _terms(n)
     assert term.itype == Normal([Real([2, 2])] * 2)
-    assert list(term.read) == [mean.wire, std.wire]
+    assert list(term.read) == [mean._emit(), std._emit()]
 
 
 # --- random walks -----------------------------------------------------------
@@ -242,23 +250,58 @@ class OpenWalk(sugar.Module):
         return sugar.ite(sugar.bernoulli(p), x + 1, x - 1)
 
 
+# A state maps the id of each variable to its value. A block is evaluated by its ports, not
+# by its wires: `init` reads the next values of the awaited variables, `update` the latched
+# values of the read ones and then the next values of the awaited ones, and both write the
+# next values of the controlled variables, in order.
+
+
+def _eval_block(block, inputs):
+    """The values of the outputs of `block`, in order, from those of its inputs."""
+    env = {w.id: v for w, v in zip(block.read, inputs)}
+    for t in block:
+        read = [env[w.id] for w in t.read]
+        out_sort = t.write[0].dtype if len(t.write) else None
+        env.update(zip([w.id for w in t.write], eval_itype(t.itype, read, out_sort)))
+    return [env[w.id] for w in block.write]
+
+
+def _init(m, ext):
+    """The initial values of the controlled variables of `m`, along with `ext`, the next
+    values of the external variables it awaits."""
+    nxt = dict(ext)
+    for a in m.atoms:
+        outs = _eval_block(a.init, [nxt[v.id] for v in a.wait])
+        nxt.update(zip([v.id for v in a.ctrl], outs))
+    return nxt
+
+
+def _update(m, lat, ext):
+    """The next values of the controlled variables of `m`, along with `ext`, from the
+    latched values `lat` and the next values `ext` of the external variables it awaits."""
+    nxt = dict(ext)
+    for a in m.atoms:
+        outs = _eval_block(a.update, [lat[v.id] for v in a.read] + [nxt[v.id] for v in a.wait])
+        nxt.update(zip([v.id for v in a.ctrl], outs))
+    return nxt
+
+
 def _walk(module, steps, inputs={}):
     """The positions of a walk, from its initial one through `steps` steps, with the
-    external inputs fixed to `inputs`."""
+    external inputs fixed to `inputs`, by variable."""
     x = module.ctrl[0]
-    state = dict(inputs)
-    execute_init(state, module.atoms)
-    positions = [state[X(x)].item()]
+    ext = {v.id: t for v, t in inputs.items()}
+    state = _init(module, ext)
+    positions = [state[x.id].item()]
     for _ in range(steps):
-        state = {x: state[X(x)], **inputs}
-        execute_update(state, module.atoms)
-        positions.append(state[X(x)].item())
+        state = _update(module, state, ext)
+        positions.append(state[x.id].item())
     return positions
 
 
 @torch.random.fork_rng()
 def test_a_random_walk_branches_on_a_bernoulli_sample():
-    x = Var(Int([1, 1]))
+    x = sugar.Int()
     walk = Walk(ctrl=(x,))
     # its update samples a coin, from the constant 0.5, and chooses between the two steps
     [atom] = walk.atoms
@@ -274,7 +317,7 @@ def test_a_random_walk_branches_on_a_bernoulli_sample():
 
 @torch.random.fork_rng()
 def test_an_open_random_walk_drifts_with_its_input_probability():
-    x, p = Var(Int([1, 1])), Var(Real([1, 1]))
+    x, p = sugar.Int(), sugar.Real()
     walk = OpenWalk(ctrl=(x,), extl=(p,))
     torch.manual_seed(0)
     # the mean step is 2p - 1: up with p = 0.8, down with p = 0.2, never with p = 1 or 0
@@ -299,7 +342,7 @@ class Gambler(sugar.Module):
 
 @torch.random.fork_rng()
 def test_the_gambler_is_ruined_at_0_and_stays_there():
-    x = Var(Int([1, 1]))
+    x = sugar.Int()
     gambler = Gambler(ctrl=(x,))
     # its update samples a coin from the constant 0.51
     [atom] = gambler.atoms
@@ -307,9 +350,8 @@ def test_the_gambler_is_ruined_at_0_and_stays_there():
     torch.manual_seed(0)
     # once ruined, kept at 0, whatever the coin
     for _ in range(100):
-        state = {x: torch.tensor([[0]])}
-        execute_update(state, gambler.atoms)
-        assert state[X(x)].item() == 0
+        state = _update(gambler, {x.id: torch.tensor([[0]])}, {})
+        assert state[x.id].item() == 0
     # with a capital, up or down by one; never below 0, and at 0 for good once there,
     # which some of the runs reach, though the game is in the gambler's favour
     ruined = 0
@@ -355,28 +397,27 @@ def test_categorical_samples_the_position_of_a_member_with_its_probability():
 
 def test_categorical_samples_a_member_from_real_expressions_and_raw_numbers():
     e = Enum("idle", "busy")
-    with collecting() as terms:
-        q = expr(Var(Real([1, 1])))
-        c = categorical(e, [q, 0.5])
-        assert isinstance(c, NExpr) and c.dtype == e
-        assert categorical(e, probs=[q, 0.5]).dtype == e
-        with pytest.raises(TypeError, match="Real scalar"):
-            categorical(e, [q, expr(Var(Real([2, 1])))])
-        with pytest.raises(TypeError, match="Real scalar"):
-            categorical(e, [q, bernoulli(q)])
-        with pytest.raises(TypeError, match="2 probabilities"):
-            categorical(e, [q])
-    [term, _] = [t for t in terms if isinstance(t.itype, Categorical)]
+    q = sugar.Real()
+    c = categorical(e, [q, 0.5])
+    assert isinstance(c, NExpr) and c.dtype == e
+    assert categorical(e, probs=[q, 0.5]).dtype == e
+    with pytest.raises(TypeError, match="Real scalar"):
+        categorical(e, [q, sugar.Real((2, 1))])
+    with pytest.raises(TypeError, match="Real scalar"):
+        categorical(e, [q, bernoulli(q)])
+    with pytest.raises(TypeError, match="2 probabilities"):
+        categorical(e, [q])
+    [term] = [t for t in _terms(c) if isinstance(t.itype, Categorical)]
     assert term.itype == Categorical(e)
-    assert term.read[0] == q.wire
+    assert term.read[0] == q._emit()
     assert sugar.categorical is categorical
 
 
 def test_categorical_is_uniform_when_no_probability_is_given():
     e = Enum("idle", "busy", "done", "off")
-    with collecting() as terms:
-        c = categorical(e)
-        assert isinstance(c, NExpr) and c.dtype == e
+    c = categorical(e)
+    assert isinstance(c, NExpr) and c.dtype == e
+    terms = _terms(c)
     [term] = [t for t in terms if isinstance(t.itype, Categorical)]
     # it reads a real constant 1 / 4 for each member
     consts = {t.write[0]: t for t in terms}
