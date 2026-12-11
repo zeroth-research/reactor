@@ -2,6 +2,7 @@
 schedulers, skipped guards, driven inputs, and the birth-death example over a long run."""
 
 import pytest
+import torch
 
 from reactor import Module as compose
 from reactor import Var
@@ -20,7 +21,8 @@ from reactor.simulate import (
     simulate,
     uniform,
 )
-from reactor.sugar import Havoc, Module, Zero, d, expr, ite, recv
+from reactor.petri import Arc, Place, Transition
+from reactor.sugar import Havoc, Module, X, Zero, d, expr, ite, recv
 
 
 class Ticker(Module):
@@ -443,3 +445,24 @@ def test_a_quiescent_step_needs_an_until():
     with pytest.raises(ValueError, match="quiescent"):
         sim.step()
     assert sim.step(until=3.0)[0] == 3.0 and sim.quiescent
+
+
+def test_a_matrix_valued_state_is_compared_entry_by_entry():
+    # a vector written from a count: latched and watched for change like a scalar, no extra rounds
+    out = Arc("production")
+    ticks = Place(inputs=[out], count=Var(Real([1, 1])))
+    tick = Transition(rate=1.0, outputs=[out])
+    vec = Var(Real([1, 2]))
+
+    class Pack(Module):
+        def init(self, n):
+            return expr(torch.tensor([[0.0, 0.0]]), sort=Real)
+
+        def update(self, v, n):
+            return X(n) @ expr(torch.tensor([[1.0, 2.0]]), sort=Real)
+
+    packed = compose(tick, ticks, Pack(ctrl=(vec,), extl=(ticks.count,)))
+    one, two = simulate(packed, horizon=10.0, seed=1), simulate(compose(tick, ticks), horizon=10.0, seed=1)
+    assert one.times == two.times and len(one) > 3
+    n = one.states[-1][ticks.count]
+    assert torch.equal(one.states[-1][vec], torch.tensor([[n, 2 * n]]))

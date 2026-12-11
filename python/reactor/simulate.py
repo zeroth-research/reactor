@@ -360,7 +360,7 @@ def _latch(state, ctrl) -> bool:
     changed = False
     for v in ctrl:
         nxt = state[X(v)]
-        if v not in state or nxt != state[v]:
+        if v not in state or _differs(nxt, state[v]):
             changed = True
         state[v] = nxt
     return changed
@@ -418,7 +418,14 @@ def _changing(atoms, state, clocks, rates, t, delta, pins) -> list:
     s = _advanced(state, clocks, rates, t, delta, pins)
     scratch = random.Random(0)
     _round(atoms, s, lambda term, r: _eval(term, r, scratch))
-    return [i for i, atom in enumerate(atoms) if any(s[nxt] != s[v] for v, nxt, _ in atom.ctrl)]
+    return [i for i, atom in enumerate(atoms) if any(_differs(s[nxt], s[v]) for v, nxt, _ in atom.ctrl)]
+
+
+def _differs(a, b) -> bool:
+    """Whether two values of a variable differ, matrices entry by entry."""
+    if isinstance(a, torch.Tensor) or isinstance(b, torch.Tensor):
+        return not torch.equal(torch.as_tensor(a), torch.as_tensor(b))
+    return a != b
 
 
 def _oracle(atoms, state, clocks, t):
