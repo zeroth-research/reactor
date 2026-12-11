@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Any, Dict, List, Set, Tuple, Union, Callable
 
-from .reactor import Wire, Term, Var, X, Havoc
+from .reactor import Wire, Term, Var, Havoc
 from .real import Real
 from .int import Int
 from .bool import Bool
@@ -1463,13 +1463,13 @@ class MethodVisitor(ast.NodeVisitor):
             if if_wire is None:
                 if_wire = parent_scope.get(var)
             if if_wire is None and var in self.wire_pairs:
-                if_wire = self.wire_pairs[var]
+                if_wire = self.wire_pairs[var][0]
 
             else_wire = else_scope_after.get(var)
             if else_wire is None:
                 else_wire = parent_scope.get(var)
             if else_wire is None and var in self.wire_pairs:
-                else_wire = self.wire_pairs[var]
+                else_wire = self.wire_pairs[var][0]
 
             if if_wire != else_wire and if_wire is not None and else_wire is not None:
                 ite_term = self.builder.ite(cond_wire, if_wire, else_wire)
@@ -1480,7 +1480,7 @@ class MethodVisitor(ast.NodeVisitor):
                 # value to the output wire — replacing any earlier Id term, since
                 # this if-branch supersedes whatever was assigned before it.
                 if var in self.wire_pairs and len(self.scopes) == 0:
-                    output_wire = X(self.wire_pairs[var])
+                    output_wire = self.wire_pairs[var][1]
                     if var in self.written_wires:
                         for i in range(len(self.terms) - 1, -1, -1):
                             t = self.terms[i]
@@ -1500,7 +1500,7 @@ class MethodVisitor(ast.NodeVisitor):
                         and var not in parent_scope
                         and var not in self.written_wires
                 ):
-                    output_wire = X(self.wire_pairs[var])
+                    output_wire = self.wire_pairs[var][1]
                     term = self.builder.id_(if_wire, output_wire=output_wire)
                     self.terms.append(term)
                     self.written_wires.add(var)
@@ -1540,12 +1540,12 @@ class MethodVisitor(ast.NodeVisitor):
 
         elif isinstance(target, ast.Attribute) and target.attr in self.wire_pairs:
             wire_name = target.attr
-            target_dtype = X(self.wire_pairs[wire_name]).dtype
+            target_dtype = self.wire_pairs[wire_name][1].dtype
             result_val = self._convert_expr(node.value, target_dtype=target_dtype)
             self.temp_vars[wire_name] = result_val
 
             if len(self.scopes) == 0:
-                output_wire = X(self.wire_pairs[wire_name])
+                output_wire = self.wire_pairs[wire_name][1]
                 if wire_name in self.written_wires:
                     # Re-assignment: drop the previous Id term for this output wire
                     for i in range(len(self.terms) - 1, -1, -1):
@@ -2082,7 +2082,7 @@ class MethodVisitor(ast.NodeVisitor):
                 return self.temp_vars[wire_name]
 
             if wire_name in self.wire_pairs:
-                return self.wire_pairs[wire_name]
+                return self.wire_pairs[wire_name][0]
 
             if wire_name in self.params:
                 return self.params[wire_name]
@@ -2134,7 +2134,7 @@ class MethodVisitor(ast.NodeVisitor):
 
 def convert_method(
         method,
-        wires: dict[str, Var],
+        wires: dict[str, tuple[Wire, Wire]],
         result: list[Wire],
         cls=None,
         layers: dict[str, int] | None = None,
@@ -2148,8 +2148,9 @@ def convert_method(
 
     Args:
         method: Unbound method to convert (e.g. cls.reset, cls.step, cls.forward)
-        wires: All named wire pairs available to the method - both method
-               parameters (by parameter name) and self.* attributes (by attr name)
+        wires: All named (latched, next) wire pairs available to the method - both
+               method parameters (by parameter name) and self.* attributes (by attr
+               name); a read is of the latched wire, an assignment writes the next one
         result: Ordered list of next-wires matched positionally to the return tuple
         cls: Class owning the method, needed only for inlining self.helper() calls
         params: Read-only parameter wires (single wires, not pairs) for self.* constants
@@ -2185,7 +2186,7 @@ def convert_method(
         static_attrs=static_attrs,
     )
     visitor.temp_vars.update(
-        {name: wires[name] for name in param_names if name in wires}
+        {name: wires[name][0] for name in param_names if name in wires}
     )
 
     for stmt in func_def.body:
