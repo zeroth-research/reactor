@@ -3,8 +3,8 @@
 A policy here is whatever drives the module's inputs step by step. For training it is split
 in two: `policy`, a `torch.nn.Module` holding the parameters, and `act(state)`, a function
 that samples the inputs of the next step from the state the step starts in and returns them
-with the log-probability of the choice. `reward(state, dt)` is what a step earns: it sees
-the state the step started in and how long the step lasted.
+with the log-probability of the choice. `reward(state, inputs, dt)` is what a step earns:
+it sees the state the step started in, the inputs chosen for it and how long it lasted.
 
     history = reinforce(system, policy, act, reward=reward, horizon=30.0, iterations=40)
 
@@ -33,7 +33,7 @@ def rollout(system, act, horizon, reward, seed, t=None):
         sim.step(inputs, until=horizon)
         logps.append(logp)
         lengths.append(sim.now - before)
-        rewards.append(reward(state, lengths[-1]))
+        rewards.append(reward(state, inputs, lengths[-1]))
     return logps, rewards, lengths
 
 

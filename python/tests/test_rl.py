@@ -22,7 +22,7 @@ def test_rollout_covers_the_horizon_one_entry_per_step():
         system,
         lambda state: ({go.enabled: True}, torch.tensor(0.0)),
         horizon=5.0,
-        reward=lambda state, dt: state[count.count] * dt,
+        reward=lambda state, inputs, dt: state[count.count] * dt,
         seed=1,
     )
     assert len(logps) == len(rewards) == len(lengths) > 3
@@ -53,7 +53,7 @@ def test_reinforce_learns_to_enable_and_is_reproducible():
             system,
             logits,
             act,
-            reward=lambda state, dt: state[count.count] * dt,
+            reward=lambda state, inputs, dt: state[count.count] * dt,
             horizon=5.0,
             iterations=12,
             batch=4,
