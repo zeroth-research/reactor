@@ -44,10 +44,10 @@ controller module or the inputs of a `Simulation` step, decides whether the tran
 fire. That is how a controllable transition is written; one without such an arc fires
 whenever it can.
 
-Two nets glue through an arc: one gives a place an output arc with no transition behind
+Two nets compose through an arc: one gives a place an output arc with no transition behind
 it, the other gives that same arc to a transition, and composition fills it. Two nets that
 each hold the shared place in full, one as its output place (tokens come in, none leave)
-and the other as its input place (tokens leave, none come in), glue by `place_fusion`
+and the other as its input place (tokens leave, none come in), fuse by `place_fusion`
 instead: the two places become one, with the arcs of both.
 """
 

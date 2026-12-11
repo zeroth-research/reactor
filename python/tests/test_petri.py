@@ -304,13 +304,13 @@ def test_fused_places_rebuild_the_planned_net():
     assert two.series(B2.count)[-1] == 0 and two.series(C2.count)[-1] == 4
 
 
-def test_place_fusion_glues_two_closed_nets():
+def test_place_fusion_joins_two_closed_nets():
     (planned, A, B, C), (TAB, A2, B_ab), (TBC, B_bc, C2) = _chain()
     netAB, netBC = compose(TAB, A2, B_ab), compose(TBC, B_bc, C2)
-    glued = place_fusion(netAB, netBC, pairs=[(B_ab, B_bc)])
-    assert set(glued.prvt) == {TAB.clock, TBC.clock} and list(glued.extl) == [TIME]
-    assert B_bc.count not in set(glued.ctrl) and B_ab.count in set(glued.ctrl)
-    one, two = simulate(planned, horizon=15.0, seed=1), simulate(glued, horizon=15.0, seed=1)
+    fused_net = place_fusion(netAB, netBC, pairs=[(B_ab, B_bc)])
+    assert set(fused_net.prvt) == {TAB.clock, TBC.clock} and list(fused_net.extl) == [TIME]
+    assert B_bc.count not in set(fused_net.ctrl) and B_ab.count in set(fused_net.ctrl)
+    one, two = simulate(planned, horizon=15.0, seed=1), simulate(fused_net, horizon=15.0, seed=1)
     assert one.times == two.times
     for p, q in zip((A, B, C), (A2, B_ab, C2)):
         assert one.series(p.count) == two.series(q.count)
