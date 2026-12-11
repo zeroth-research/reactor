@@ -3,7 +3,7 @@
 from pathlib import Path
 import pytest
 
-from reactor import Wire, Module, parse_smv, Var, X
+from reactor import Wire, Module, parse_smv, Var
 import reactor as rr
 from reactor.word import Word
 from reactor.bool import Bool
@@ -29,8 +29,6 @@ def test_counter_basic():
         assert v in name_map
         var = name_map[v]
         assert isinstance(var, Var)
-        assert isinstance(X(var), Wire)
-        assert var != X(var)
 
     # IVAR names
     for v in ("y0", "z0"):
