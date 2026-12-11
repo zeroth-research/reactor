@@ -54,24 +54,24 @@ from typing import override
 import torch
 
 import reactor as _rr
-from .real import Real
-from .int import Int
-from .bool import Bool
-from .word import Word
-from .zero import Real0
-from .enum import Enum
-from .event import Event
-from . import real as _rl
-from . import int as _ii
-from . import bool as _bb
-from . import word as _ww
-from .word import signed as _ws
-from .word import unsigned as _wu
-from . import enum as _en
-from . import event as _ev
-from . import zero as _zz
-from . import random as _rd
-from .reactor import Term, Wire
+from ..real import Real
+from ..int import Int
+from ..bool import Bool
+from ..word import Word
+from ..zero import Real0
+from ..enum import Enum
+from ..event import Event
+from .. import real as _rl
+from .. import int as _ii
+from .. import bool as _bb
+from .. import word as _ww
+from ..word import signed as _ws
+from ..word import unsigned as _wu
+from .. import enum as _en
+from .. import event as _ev
+from .. import zero as _zz
+from .. import random as _rd
+from ..reactor import Term, Wire
 
 __all__ = [
     "collecting",
@@ -867,10 +867,12 @@ class EExpr(Expr):
         return self ^ True
 
     def __ne__(self, o) -> "BExpr":
+        if not isinstance(o, EExpr):
+            raise TypeError("an event compares only with another event")
         return self ^ o
 
     def __eq__(self, o) -> "BExpr":
-        return ~(self ^ o)
+        return ~(self != o)
 
 # ---------------------------------------------------------------------------
 # ZExpr — zero (Real0): no operations
