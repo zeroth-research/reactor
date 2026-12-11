@@ -61,8 +61,8 @@ import inspect
 
 import reactor as _rr
 
-# Public authoring surface: `from reactor.sugar import Module, IVar, expr, X, d, ite, ...`
-from .expr import expr, ite, relu, argmax, bernoulli, exponential, normal, poisson, categorical, Havoc, collecting, Expr  # re-exported for authoring
+# Public authoring surface: `from reactor.sugar import Module, IVar, X, d, ite, ...`
+from .expr import ite, num, word, relu, argmax, bernoulli, exponential, normal, poisson, categorical, Havoc, collecting, Expr  # re-exported for authoring
 from .expr import IExpr, RExpr, BExpr, SExpr, UExpr, NExpr, EExpr, ZExpr
 
 
@@ -226,7 +226,7 @@ def d(v) -> Expr:
 
 __all__ = [
     "Module", "var", "Int", "Real", "Bool", "Signed", "Unsigned", "Event", "X", "d",
-    "expr", "ite", "relu", "argmax", "bernoulli", "exponential", "normal", "poisson", "categorical", "Havoc", "Expr",
+    "ite", "num", "word", "relu", "argmax", "bernoulli", "exponential", "normal", "poisson", "categorical", "Havoc", "Expr",
 ]
 
 

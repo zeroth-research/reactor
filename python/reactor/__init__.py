@@ -9,6 +9,5 @@ from .builder import TermBuilder as TermBuilder, TheoryError as TheoryError, bui
 # Submodule access: from reactor.sugar import Module
 from . import sugar as sugar
 from .smt import z3 as z3
-from .expr import expr as expr
 
 _sys.modules[__name__ + ".z3"] = z3
