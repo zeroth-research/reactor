@@ -18,9 +18,12 @@ from reactor.word import Word
 from reactor.zero import Real0
 from reactor import real, word
 from reactor import event as _ev
+from reactor.enum import Enum
+from reactor import enum as _en
 from reactor.eval import eval_itype
 from reactor.expr import expr, cast, ite, collecting, IExpr, RExpr, BExpr, SExpr, UExpr, X
 from reactor.expr import EExpr, Expr, recv, Havoc, d as expr_d
+from reactor.expr import NExpr
 
 INT = Int([1, 1])
 REAL = Real([1, 1])
@@ -654,3 +657,98 @@ def test_havoc_is_an_arbitrary_value_of_a_concrete_sort():
     # a family does not say which sort
     with pytest.raises(TypeError):
         expr(Havoc, sort=Int)
+
+
+# --- enumerations ----------------------------------------------------------------
+
+
+def test_a_member_is_a_constant_of_its_enumeration():
+    e = Enum("idle", "busy")
+    for build in [lambda: expr(e.idle), lambda: expr(e.idle, sort=e), lambda: expr("idle", sort=e)]:
+        with collecting() as terms:
+            n = build()
+        assert isinstance(n, NExpr) and n.dtype == e and not hasattr(n, "shape")
+        assert [t.itype for t in terms] == [e.idle]
+    # a variable of it, and an arbitrary value of it
+    assert isinstance(expr(Var(e)), NExpr)
+    with collecting() as terms:
+        h = expr(Havoc, sort=e)
+    assert isinstance(h, NExpr) and [t.itype for t in terms] == [rr.Havoc(e)]
+    # the theory checks the members: no member of that name, a value that is no member,
+    # and no enumeration to take; a member carries its enumeration, which a sort, if given,
+    # must be
+    with pytest.raises(ValueError):
+        expr("done", sort=e)
+    for build in [
+        lambda: expr(0, sort=e),
+        lambda: expr("idle"),
+        lambda: expr("idle", sort=Enum),
+        lambda: expr(Havoc, sort=Enum),
+        lambda: expr(e.idle, sort=Enum("idle", "busy")),
+        lambda: expr(e.idle, sort=Int([1, 1])),
+    ]:
+        with pytest.raises(TypeError):
+            build()
+
+
+def test_values_of_an_enumeration_are_compared_to_a_boolean():
+    e = Enum("idle", "busy")
+    x, y = expr(Var(e)), expr(Var(e))
+    for build, op in [
+        (lambda: x == y, _en.Eq),
+        (lambda: x != y, _en.Ne),
+        (lambda: x == e.busy, _en.Eq),
+        (lambda: x != "busy", _en.Ne),
+        # the member on the left defers to the expression
+        (lambda: e.busy == x, _en.Eq),
+        (lambda: "busy" != x, _en.Ne),
+    ]:
+        with collecting() as terms:
+            r = build()
+        assert isinstance(r, BExpr) and r.dtype == COND
+        assert terms[-1].itype == op([e, e])
+        assert terms[-1].read[0].id == x.wire.id
+
+
+def test_an_enumeration_meets_no_other_enumeration_and_no_other_sort():
+    e, f = Enum("on", "off"), Enum("on", "off")
+    x, y = expr(Var(e)), expr(Var(f))
+    # the theory rejects the comparison of two enumerations, a member of another and a
+    # name of none
+    for build in [lambda: x == y, lambda: x == f.on, lambda: x == "dim"]:
+        with pytest.raises(ValueError):
+            build()
+    # and anything that is not an enumeration, which has no other operations
+    for build in [
+        lambda: x == expr(Var(COND)),
+        lambda: x == 0,
+        lambda: x & x,
+        lambda: x + x,
+    ]:
+        with pytest.raises(TypeError):
+            build()
+
+
+def test_a_value_of_an_enumeration_is_chosen_by_a_scalar_boolean():
+    e = Enum("red", "green", "yellow")
+    x, c = expr(Var(e)), expr(Var(COND))
+    for build in [
+        lambda: ite(c, x, x),
+        # a member carries its enumeration: no branch needs be an expression
+        lambda: ite(c, e.green, e.red),
+        lambda: ite(c, x, e.red),
+        lambda: ite(c, "green", x),
+        lambda: ite(x == e.red, e.green, ite(x == e.green, e.yellow, e.red)),
+    ]:
+        with collecting() as terms:
+            r = build()
+        assert isinstance(r, NExpr) and r.dtype == e
+        assert terms[-1].itype == _en.Ite([COND, e, e])
+    # the theory chooses by a scalar condition only
+    with pytest.raises(ValueError):
+        ite(expr(Var(Bool([2, 2]))), x, x)
+    # and between two values of one enumeration only
+    f = Enum("red", "green", "yellow")
+    for build in [lambda: ite(c, x, f.red), lambda: ite(c, e.red, f.red), lambda: ite(c, x, 0)]:
+        with pytest.raises(TypeError):
+            build()

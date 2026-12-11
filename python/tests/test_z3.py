@@ -14,6 +14,7 @@ from reactor.real import Real
 from reactor.int import Int
 from reactor.bool import Bool
 from reactor.word import Word
+from reactor.enum import Enum
 from reactor import real, word
 import reactor as rr
 from reactor import Skip
@@ -21,6 +22,8 @@ from reactor.eval import eval_itype
 from reactor.smt import z3 as smt
 
 R, I, B, W = Real([2, 2]), Int([2, 2]), Bool([2, 2]), Word(8, [2, 2])  # noqa: E741
+E = Enum("idle", "busy", "done")
+
 
 signed, unsigned = word.signed, word.unsigned
 
@@ -157,6 +160,14 @@ CASES = [
     (unsigned.Extend(8, W), [WX]),
     (signed.Extend(8, W), [WX]),
     (word.Ite([B, W, W]), [BX, WX, WY]),
+    # enumerations, of a value each: a member, and the comparisons of two, equal or not
+    (rr.enum.Member("busy", E), []),
+    (rr.enum.Eq([E, E]), [torch.tensor([[1]]), torch.tensor([[1]])]),
+    (rr.enum.Eq([E, E]), [torch.tensor([[0]]), torch.tensor([[2]])]),
+    (rr.enum.Ne([E, E]), [torch.tensor([[1]]), torch.tensor([[1]])]),
+    (rr.enum.Ne([E, E]), [torch.tensor([[0]]), torch.tensor([[2]])]),
+    (rr.enum.Ite([Bool([1, 1]), E, E]), [torch.tensor([[True]]), torch.tensor([[0]]), torch.tensor([[2]])]),
+    (rr.enum.Ite([Bool([1, 1]), E, E]), [torch.tensor([[False]]), torch.tensor([[0]]), torch.tensor([[2]])]),
 ]
 
 
@@ -171,6 +182,10 @@ def _z3_value(sort, v):
             return z3.BoolVal(bool(v))
         case Word(w):
             return z3.BitVecVal(int(v), w)
+        case Enum():
+            # the member at the position `v`
+            _, members = smt._enum_sort(sort)
+            return members[list(sort)[int(v)]]
 
 
 def _z3_matrix(sort, t):
@@ -188,6 +203,10 @@ def _python_value(e):
         return float(e.as_fraction())
     if z3.is_int_value(e) or z3.is_bv_value(e):
         return e.as_long()
+    if e.sort().kind() == z3.Z3_DATATYPE_SORT:
+        # a member of an enumeration, as its position
+        s = e.sort()
+        return [s.constructor(i) for i in range(s.num_constructors())].index(e.decl())
     raise AssertionError(f"not a value: {e}")
 
 
@@ -212,3 +231,57 @@ def test_z3_agrees_with_eval(op, args):
     got = np.vectorize(_python_value, otypes=[object])(got)
     assert list(got.shape) == list(expected.shape)
     assert list(got.flat) == pytest.approx(expected.flatten().tolist())
+
+
+def test_a_value_of_an_enumeration_is_one_of_its_members():
+    # an arbitrary value is some member, and no other value
+    x = smt.eval(rr.Havoc(E), [])[0]
+    assert x.shape == (1, 1)
+    members = [smt.eval(m, [])[0][0, 0] for m in E]
+    solver = z3.Solver()
+    solver.add([x[0, 0] != m for m in members])
+    assert solver.check() == z3.unsat
+    # the members of two enumerations of the same names are of two sorts
+    f = Enum("idle", "busy", "done")
+    assert not smt.eval(f.idle, [])[0][0, 0].sort().eq(members[0].sort())
+    # the sort and the members named as they are written: distinct across enumerations
+    assert str(members[0].sort()) == str(E)
+    assert [str(m) for m in members] == [f"{E}.{n}" for n in ["idle", "busy", "done"]]
+    assert str(smt.eval(f.idle, [])[0][0, 0]) == f"{f}.idle" != f"{E}.idle"
+
+
+def _havoc(sort):
+    """A fresh Z3 value of the enumeration `sort`."""
+    z3_sort, _ = smt._enum_sort(sort)
+    return z3.FreshConst(z3_sort)
+
+
+def _const(member):
+    """The Z3 constant of `member`."""
+    return smt.eval(member, [])[0][0, 0]
+
+
+def _reparsed(solver):
+    """A new solver of the assertions of `solver`, through SMT-LIB2."""
+    again = z3.Solver()
+    again.from_string(solver.to_smt2())
+    return again
+
+
+def test_a_member_named_true_is_not_the_boolean_true():
+    e = Enum("true", "false")
+    s = z3.Solver()
+    s.add(z3.Bool("p") == z3.BoolVal(True), _havoc(e) == _const(e["false"]))
+    assert _reparsed(s).check() == z3.sat
+    assert not z3.is_true(_const(e["true"]))
+
+
+def test_a_model_tells_the_members_of_two_enumerations_apart():
+    a, b = Enum("far", "near"), Enum("far", "near")
+    xa, xb = _havoc(a), _havoc(b)
+    s = z3.Solver()
+    s.add(xa == _const(a.far), xb == _const(b.far))
+    assert s.check() == z3.sat
+    va, vb = str(s.model().eval(xa)), str(s.model().eval(xb))
+    # each value names its member, and differs from the other's
+    assert "far" in va and "far" in vb and va != vb

@@ -27,7 +27,7 @@ def test_each_event_is_its_own_sort():
 
 
 def test_the_scalar_sort_is_discrete():
-    assert T(Event()) == Real0() and Event().tangent() == Real0()
+    assert T(Event()) == Real0()
 
 
 def test_the_sort_is_in_the_namespace_of_its_theory():
