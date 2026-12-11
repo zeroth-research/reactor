@@ -353,6 +353,22 @@ def test_delay_of_a_discrete_variable_is_zero_only(rate):
         Bad(ctrl=(x, n), extl=(t,))
 
 
+def test_a_real_is_not_written_by_an_integer():
+    # a real literal is written as one, 1.0: an integer is rejected, returned or scaling
+    class Init(sugar.Module):
+        def init(self):
+            return 0
+
+    class Rate(sugar.Module):
+        def delay(self, x, t):
+            return 1 * d(t)
+
+    with pytest.raises(ValueError, match="floating-point"):
+        Init(ctrl=(var(Real1),))
+    with pytest.raises(ValueError, match="floating-point"):
+        Rate(ctrl=(var(Real1),), extl=(var(Real1),))
+
+
 def test_delay_literal_takes_the_degree_of_the_rate():
     class Steady(sugar.Module):
         def init(self):
