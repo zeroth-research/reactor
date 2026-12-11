@@ -664,7 +664,7 @@ def test_havoc_is_an_arbitrary_value_of_a_concrete_sort():
 
 def test_a_member_is_a_constant_of_its_enumeration():
     e = Enum("idle", "busy")
-    for build in [lambda: expr(e.idle), lambda: expr("idle", sort=e)]:
+    for build in [lambda: expr(e.idle), lambda: expr(e.idle, sort=e), lambda: expr("idle", sort=e)]:
         with collecting() as terms:
             n = build()
         assert isinstance(n, NExpr) and n.dtype == e and not hasattr(n, "shape")
@@ -675,7 +675,8 @@ def test_a_member_is_a_constant_of_its_enumeration():
         h = expr(Havoc, sort=e)
     assert isinstance(h, NExpr) and [t.itype for t in terms] == [rr.Havoc(e)]
     # the theory checks the members: no member of that name, a value that is no member,
-    # and no enumeration to take
+    # and no enumeration to take; a member carries its enumeration, which a sort, if given,
+    # must be
     with pytest.raises(ValueError):
         expr("done", sort=e)
     for build in [
@@ -683,6 +684,8 @@ def test_a_member_is_a_constant_of_its_enumeration():
         lambda: expr("idle"),
         lambda: expr("idle", sort=Enum),
         lambda: expr(Havoc, sort=Enum),
+        lambda: expr(e.idle, sort=Enum("idle", "busy")),
+        lambda: expr(e.idle, sort=Int([1, 1])),
     ]:
         with pytest.raises(TypeError):
             build()

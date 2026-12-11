@@ -739,7 +739,9 @@ def expr(value, *, sort=None, signed=False, tag=None) -> Expr:
     elif isinstance(value, bool) and sort is None:
         return _const(value, Bool, signed=signed, tag=tag)
     elif isinstance(value, _en.Member):  # a member carries its enumeration
-        return NExpr._member(value, sort, tag=tag)
+        if sort is not None and sort != value.cod[0]:
+            raise TypeError(f"expr(): {value!r} is a member of {value.cod[0]}, not of {sort!r}")
+        return NExpr._member(value, None, tag=tag)
     else:
         return _const(value, sort, signed=signed, tag=tag)
 
