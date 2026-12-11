@@ -139,10 +139,10 @@ fn compose_seq() {
     let z = Var::new(Sort("real"));
 
     let assign: Vec<Term<Ops, Sort>> = [term!(mk_op("ID"), [X(x)], [X(y)]).unwrap()].to_vec();
-    let m1 = Module::combinatorial([y], [x], init_block(&[y], &[x], assign).unwrap()).unwrap();
+    let m1 = Module::combinatorial([x], [y], init_block(&[y], &[x], assign).unwrap()).unwrap();
 
     let assign: Vec<Term<Ops, Sort>> = [term!(mk_op("ID"), [X(z)], [X(x)]).unwrap()].to_vec();
-    let m2 = Module::combinatorial([x], [z], init_block(&[x], &[z], assign).unwrap()).unwrap();
+    let m2 = Module::combinatorial([z], [x], init_block(&[x], &[z], assign).unwrap()).unwrap();
 
     Module::compose([m1, m2]).unwrap();
 }
@@ -166,10 +166,10 @@ fn compose_hiding() {
     let z = &Var::new(Sort("real"));
 
     let assign: Vec<Term<Ops, Sort>> = [term!(mk_op("ID"), [X(x)], [X(y)]).unwrap()].to_vec();
-    let m1 = Module::combinatorial([*y], [*x], init_block(&[*y], &[*x], assign).unwrap()).unwrap();
+    let m1 = Module::combinatorial([*x], [*y], init_block(&[*y], &[*x], assign).unwrap()).unwrap();
 
     let assign: Vec<Term<Ops, Sort>> = [term!(mk_op("ID"), [X(z)], [X(x)]).unwrap()].to_vec();
-    let m2 = Module::combinatorial([*x], [*z], init_block(&[*x], &[*z], assign).unwrap()).unwrap();
+    let m2 = Module::combinatorial([*z], [*x], init_block(&[*x], &[*z], assign).unwrap()).unwrap();
 
     // hiding the shared variable privatises it in the composite
     let m = Module::compose_hiding([m1.clone(), m2.clone()], |v| v == x).unwrap();
@@ -209,7 +209,7 @@ fn constructor_then_hiding() {
     let (read, ctrl) = ([*e, *x, *p], [*x, *p]);
     let init = init_block(&[], &ctrl, [init]).unwrap();
     let update = update_block(&read, &[], &ctrl, [update]).unwrap();
-    let m = Module::sequential(read, [], ctrl, init, update).unwrap();
+    let m = Module::sequential(ctrl, read, [], init, update).unwrap();
 
     let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
     assert_eq!(ids(m.intf()), vec![x.id(), p.id()]);
@@ -232,7 +232,7 @@ fn constructor_then_hiding() {
     let (read, ctrl) = ([*e, *x, *p], [*x, *p]);
     let init = init_block(&[], &ctrl, [init]).unwrap();
     let update = update_block(&read, &[], &ctrl, [update]).unwrap();
-    let m = Module::sequential(read, [], ctrl, init, update).and_then(|m| m.hide(|v| v == e));
+    let m = Module::sequential(ctrl, read, [], init, update).and_then(|m| m.hide(|v| v == e));
     assert!(m.is_err());
 }
 
@@ -289,7 +289,7 @@ fn compose_seq_2() {
     let (read, wait, ctrl) = ([x, y, z], [y0, z0], [x, y, z]);
     let init = init_block(&wait, &ctrl, init).unwrap();
     let update = update_block(&read, &wait, &ctrl, update).unwrap();
-    let m1 = Module::sequential(read, wait, ctrl, init, update).unwrap();
+    let m1 = Module::sequential(ctrl, read, wait, init, update).unwrap();
 
     //
     // class Inv(smt.Module):
@@ -315,14 +315,14 @@ fn compose_seq_2() {
 
     let (wait, ctrl) = ([x, y, z], [inv]);
     let block = init_block(&wait, &ctrl, assign.clone()).unwrap();
-    let m2 = Module::combinatorial(wait, ctrl, block).unwrap();
+    let m2 = Module::combinatorial(ctrl, wait, block).unwrap();
 
     Module::compose([m1.clone(), m2]).unwrap();
 
     // the same assignments as a sequential atom awaiting x, y, z
     let init = init_block(&wait, &ctrl, assign.clone()).unwrap();
     let update = update_block(&[], &wait, &ctrl, assign).unwrap();
-    let m2 = Module::sequential([], wait, ctrl, init, update).unwrap();
+    let m2 = Module::sequential(ctrl, [], wait, init, update).unwrap();
     let _m = Module::compose([m1, m2]).unwrap();
     println!("{:?}", _m);
 }
@@ -338,7 +338,7 @@ fn more_controlled_than_external() {
     let (read, ctrl) = ([*y, *z], [*y, *z]);
     let init = init_block(&[], &ctrl, [init]).unwrap();
     let update = update_block(&read, &[], &ctrl, [update]).unwrap();
-    let a = Atom::sequential(read, [], ctrl, init, update);
+    let a = Atom::sequential(ctrl, read, [], init, update);
     assert!(a.is_ok());
     let m = Module::partially_observable([a.unwrap()], |v| v == y || v == z);
     assert!(m.is_ok());
@@ -432,7 +432,7 @@ fn constructor_interfaces_are_exact() {
     let (read, ctrl) = ([*e, *x, *p], [*x, *p]);
     let init = init_block(&[], &ctrl, [init]).unwrap();
     let update = update_block(&read, &[], &ctrl, [update]).unwrap();
-    let m = Module::sequential(read, [], ctrl, init, update).unwrap();
+    let m = Module::sequential(ctrl, read, [], init, update).unwrap();
 
     let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
     assert_eq!(ids(m.extl()), vec![e.id()]);
@@ -455,7 +455,7 @@ fn hiding_interfaces_are_exact() {
     let (read, ctrl) = ([*e, *x, *p], [*x, *p]);
     let init = init_block(&[], &ctrl, [init]).unwrap();
     let update = update_block(&read, &[], &ctrl, [update]).unwrap();
-    let m = Module::sequential(read, [], ctrl, init, update)
+    let m = Module::sequential(ctrl, read, [], init, update)
         .unwrap()
         .hide(|v| v == p)
         .unwrap();
@@ -482,7 +482,7 @@ fn duplicate_scope_variable_is_collapsed() {
     let (read, ctrl) = ([*e, *x, *e, *x, *p], [*x, *p]);
     let init = init_block(&[], &ctrl, [init]).unwrap();
     let update = update_block(&read, &[], &ctrl, [update]).unwrap();
-    let m = Module::sequential(read, [], ctrl, init, update).unwrap();
+    let m = Module::sequential(ctrl, read, [], init, update).unwrap();
 
     let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
     assert_eq!(ids(m.extl()), vec![e.id()]);
@@ -506,7 +506,7 @@ fn unused_external_variable_is_declared() {
     let (read, ctrl) = ([*e, *unused, *x, *p], [*x, *p]);
     let init = init_block(&[], &ctrl, [init]).unwrap();
     let update = update_block(&read, &[], &ctrl, [update]).unwrap();
-    let m = Module::sequential(read, [], ctrl, init, update).unwrap();
+    let m = Module::sequential(ctrl, read, [], init, update).unwrap();
 
     let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
     assert_eq!(ids(m.extl()), vec![e.id(), unused.id()]);
@@ -527,17 +527,17 @@ fn heterogeneous_composition() {
     let jump = Term::function(SeqOps::skip(&Sort("A")), [X(x)], [latched(x)]).unwrap();
     let init = init_block(&[], &[x], [init]).unwrap();
     let jump = update_block(&[x], &[], &[x], [jump]).unwrap();
-    let P = reactive::Module::sequential([x], [], [x], init, jump).unwrap();
+    let P = reactive::Module::sequential([x], [x], [], init, jump).unwrap();
 
     let init = Term::constant(SeqOps::havoc(&Sort("B")), [X(y)]).unwrap();
     let flow = Term::constant(DifOps::zero(&Sort("B")), [d(y)]).unwrap();
     let init = init_block(&[], &[y], [init]).unwrap();
     let flow = delay_block(&[y], &[], &[y], [flow]).unwrap();
-    let Q = reactive::Module::differential([y], [], [y], init, flow).unwrap();
+    let Q = reactive::Module::differential([y], [y], [], init, flow).unwrap();
 
     let comb = term!(SeqOps(mk_op("+")), [X(z)], [X(x), X(y)]).unwrap();
     let comb = init_block(&[x, y], &[z], [comb]).unwrap();
-    let R = reactive::Module::combinatorial([x, y], [z], comb).unwrap();
+    let R = reactive::Module::combinatorial([z], [x, y], comb).unwrap();
 
     let S = reactive::Module::compose([P, Q, R]);
     assert!(S.is_ok());

@@ -291,7 +291,7 @@ pub fn example_counter() -> Result<(Module, HashMap<Var<Sort>, String>), String>
     let (read, wait, ctrl) = ([x, y, z, y0, z0], [y0, z0], [x, y, z]);
     let init = init_block(&wait, &ctrl, init)?;
     let update = update_block(&read, &wait, &ctrl, update)?;
-    let module = Module::sequential(read, wait, ctrl, init, update)?;
+    let module = Module::sequential(ctrl, read, wait, init, update)?;
     // every module variable needs a name: the display indexes them all
     let varnames = [(x, "x"), (y, "y"), (z, "z"), (y0, "y0"), (z0, "z0")]
         .into_iter()
@@ -366,7 +366,7 @@ pub fn example_peterson1() -> Result<Module, String> {
     let (read, ctrl) = ([pc2, x2, pc1, x1], [pc1, x1]);
     let init = init_block(&[], &ctrl, init)?;
     let update = update_block(&read, &[], &ctrl, update)?;
-    Module::sequential(read, [], ctrl, init, update)
+    Module::sequential(ctrl, read, [], init, update)
 }
 
 pub fn example_tiny1(
@@ -407,6 +407,6 @@ pub fn example_tiny1(
     };
     let init = init_block(&wait, &ctrl, [init])?;
     let update = update_block(&read, &wait, &ctrl, [cons, update])?;
-    let atom = Atom::sequential(read, wait, ctrl, init, update)?;
+    let atom = Atom::sequential(ctrl, read, wait, init, update)?;
     Module::partially_observable([atom], |v| prvt.contains(v))
 }

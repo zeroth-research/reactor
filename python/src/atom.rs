@@ -96,7 +96,7 @@ impl Atom {
         let init = init.get().base().clone();
         let update = update.get().base().clone();
 
-        match reactive::Atom::sequential(read, wait, ctrl, init, update) {
+        match reactive::Atom::sequential(ctrl, read, wait, init, update) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
@@ -116,7 +116,7 @@ impl Atom {
         let init = init.get().base().clone();
         let delay = delay.get().base().clone();
 
-        match reactive::Atom::differential(read, wait, ctrl, init, delay) {
+        match reactive::Atom::differential(ctrl, read, wait, init, delay) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
@@ -138,7 +138,7 @@ impl Atom {
         let update = update.get().base().clone();
         let delay = delay.get().base().clone();
 
-        match reactive::Atom::hybrid(read, wait, ctrl, init, update, delay) {
+        match reactive::Atom::hybrid(ctrl, read, wait, init, update, delay) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
@@ -156,7 +156,7 @@ impl Atom {
         let wait = try_var_iter_cloned(wait)?;
         let update = update.get().base().clone();
 
-        match reactive::Atom::jump(read, wait, ctrl, update) {
+        match reactive::Atom::jump(ctrl, read, wait, update) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
@@ -176,7 +176,7 @@ impl Atom {
         let update = update.get().base().clone();
         let delay = delay.get().base().clone();
 
-        match reactive::Atom::uninitialized(read, wait, ctrl, update, delay) {
+        match reactive::Atom::uninitialized(ctrl, read, wait, update, delay) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
@@ -192,7 +192,7 @@ impl Atom {
         let wait = try_var_iter_cloned(wait)?;
         let init = init.get().base().clone();
 
-        match reactive::Atom::constant(wait, ctrl, init) {
+        match reactive::Atom::constant(ctrl, wait, init) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
@@ -220,7 +220,7 @@ impl Atom {
         let wait = try_var_iter_cloned(wait)?;
         let delay = delay.get().base().clone();
 
-        match reactive::Atom::flow(read, wait, ctrl, delay) {
+        match reactive::Atom::flow(ctrl, read, wait, delay) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
@@ -236,7 +236,7 @@ impl Atom {
         let wait = try_var_iter_cloned(wait)?;
         let assign = assign.get().base().clone();
 
-        match reactive::Atom::combinatorial(wait, ctrl, assign) {
+        match reactive::Atom::combinatorial(ctrl, wait, assign) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
