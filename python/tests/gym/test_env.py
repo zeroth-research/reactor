@@ -11,7 +11,7 @@ from .environments import SimpleEnv
 from .qnetworks import SimpleQNet
 from reactor.gym import Env
 from reactor.torch import Module
-from reactor import Wire, Var, X
+from reactor import Wire, Var
 from reactor.real import Real
 
 # SimpleEnv's only private state is `state`; its sort must be declared explicitly.
@@ -93,7 +93,7 @@ def test_attrs_wire_pair_used_verbatim():
     pair = Var(real)
     e = Env(SimpleEnv(), attrs={"state": pair})
     got = e.get_prvt("state")
-    assert got == pair and X(got) == X(pair)
+    assert got == pair
 
 
 def test_attrs_rejects_unknown_name():
@@ -155,8 +155,7 @@ def test_get_prvt_and_getattr():
 
 def test_env_atom_idx_identifies_env_atom():
     e = Env(SimpleEnv(), Module(SimpleQNet(1, 2, 2), combinatorial=True), attrs=STATE)
-    obs_next = X(e._pairs['observation'])
-    assert obs_next in {X(w) for w in e.atoms[e._env_atom_idx].ctrl}
+    assert e._pairs['observation'] in e.atoms[e._env_atom_idx].ctrl
 
 
 def test_wire_names_inherited_through_unwrap():
