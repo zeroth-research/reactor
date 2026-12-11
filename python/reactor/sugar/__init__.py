@@ -57,12 +57,12 @@ Two base-class constraints force this (both flagged for design review):
     ``ctrl``/``extl`` getters, so those names can't be reused declaratively.
 """
 
-# Public authoring surface: `from reactor.sugar import Module, Int, expr, X, d, ite, ...`
-from .expr import expr, ite, relu, argmax, bernoulli, exponential, normal, poisson, categorical, Havoc, Expr
+# Public authoring surface: `from reactor.sugar import Module, Int, X, d, ite, ...`
+from .expr import ite, num, word, relu, argmax, bernoulli, exponential, normal, poisson, categorical, Havoc, Expr
 from .var import Int, Real, Bool, Signed, Unsigned, Variant, Event, X, d
 from .module import Module
 
 __all__ = [
     "Module", "Int", "Real", "Bool", "Signed", "Unsigned", "Variant", "Event", "X", "d",
-    "expr", "ite", "relu", "argmax", "bernoulli", "exponential", "normal", "poisson", "categorical", "Havoc", "Expr",
+    "ite", "num", "word", "relu", "argmax", "bernoulli", "exponential", "normal", "poisson", "categorical", "Havoc", "Expr",
 ]

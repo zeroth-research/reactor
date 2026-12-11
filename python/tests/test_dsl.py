@@ -12,9 +12,9 @@ import pytest
 import torch
 
 from reactor import Module, sugar, T
-from reactor import bool as _bl, real as _rl
+from reactor import real as _rl
 from reactor.enum import Enum
-from reactor.sugar import ite, d, X, expr, Havoc, Int, Real, Bool, Variant, Event
+from reactor.sugar import ite, num, d, X, Havoc, Int, Real, Bool, Variant, Event
 from reactor.zero import Zero
 from reactor.eval import eval_itype
 
@@ -146,7 +146,7 @@ B4 = -A4 - 1
 
 class Choose(sugar.Module):
     def update(self, m, x, y):
-        return ite(x < y, expr(A4, sort=_rl.Real([4, 4])), expr(B4, sort=_rl.Real([4, 4])))
+        return ite(x < y, num(A4, over="R"), B4)
 
 
 def test_ite_by_a_scalar_condition_chooses_between_matrices():
@@ -165,7 +165,7 @@ Q4 = ~P4
 
 class ChooseBool(sugar.Module):
     def update(self, m, c):
-        return ite(c.any(), expr(P4, sort=_bl.Bool([4, 4])), expr(Q4, sort=_bl.Bool([4, 4])))
+        return ite(c.any(), P4, Q4)
 
 
 def test_ite_by_a_reduced_condition_chooses_between_boolean_matrices():
