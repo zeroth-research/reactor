@@ -11,13 +11,11 @@ from itertools import product
 import pytest
 import torch
 
-from reactor import Module, sugar, T
-from reactor import real as _rl
-from reactor.enum import Enum
-from reactor.sugar import ite, num, d, X, Havoc, Int, Real, Bool, Variant, Event
+from reactor import Module, Var, sugar, T
+from reactor import real as _rl, int as _in, word as _wd
+from reactor.sugar import ite, num, d, X, Havoc, Int, Real, Bool, Variant, Event, Enum
 from reactor.zero import Zero
 from reactor.eval import eval_itype
-
 
 
 def _pair():
@@ -99,6 +97,18 @@ def test_counter_counts():
     assert _trace(m, 5, x) == [0, 1, 2, 3, 4, 5]
 
 
+def test_counter_counts_a_variable_made_without_sugar():
+    # a sugar Module reads a variable by its sort, so that variables, the means by which
+    # modules share information, need not be made by sugar
+    x = Var(_in.Int([1, 1]))
+    assert _trace(Counter(ctrl=(x,)), 3, x) == [0, 1, 2, 3]
+
+
+def test_a_word_variable_made_without_sugar_has_no_signedness():
+    with pytest.raises(TypeError, match="no signedness"):
+        Counter(ctrl=(Var(_wd.Word(8, [1, 1])),))
+
+
 # --- multi-var with ite and an unchanged var --------------------------------
 
 
@@ -135,6 +145,29 @@ def test_extl_is_external_and_module_is_open():
     assert m.open()
     assert len(list(m.ctrl)) == 1
     assert len(list(m.extl)) == 1
+
+
+class All(sugar.Module):
+    """Holds when every one of its inputs holds, for any number of inputs."""
+
+    def init(self, *inputs):
+        return False
+
+    def update(self, held, *inputs):
+        out = inputs[0]
+        for i in inputs[1:]:
+            out = out & i
+        return out
+
+
+def test_methods_take_the_external_variables_as_varargs():
+    y, a, b, c = Bool(), Bool(), Bool(), Bool()
+    m = All(ctrl=(y,), extl=(a, b, c))
+    t, f = torch.tensor([[True]]), torch.tensor([[False]])
+    assert _init(m)[y.id].item() is False
+    # update reads the latched values of the inputs
+    assert _update(m, {y.id: f, a.id: t, b.id: t, c.id: t})[y.id].item() is True
+    assert _update(m, {y.id: f, a.id: t, b.id: f, c.id: t})[y.id].item() is False
 
 
 # --- a scalar condition chooses between matrices ----------------------------
@@ -451,6 +484,7 @@ def test_compose_hiding_coupled_variables():
 
 
 # --- events ------------------------------------------------------------------
+
 
 
 def _light(state, s):

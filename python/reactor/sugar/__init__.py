@@ -18,7 +18,8 @@ module is built in the constructor:
 
 The methods receive the variables **unpacked, as positional parameters**: ``init`` takes
 the ``extl`` variables, ``update`` and ``delay`` take ``ctrl`` followed by ``extl`` (all
-of them — arities are checked). A parameter reads as the variable's latched value;
+of them — arities are checked). A parameter is an expression of the variable, made for
+the module and not the variable itself, which reads as the variable's latched value;
 ``X(v)`` is its next and ``d(v)`` its derivative expression. Each method returns a tuple
 aligned with ``ctrl`` (a single value for a single variable): entry *i* drives
 ``ctrl[i]``'s next wire (``init`` / ``update``) or its derivative wire (``delay``); a
@@ -57,12 +58,13 @@ Two base-class constraints force this (both flagged for design review):
     ``ctrl``/``extl`` getters, so those names can't be reused declaratively.
 """
 
-# Public authoring surface: `from reactor.sugar import Module, Int, X, d, ite, ...`
-from .expr import ite, num, word, relu, argmax, bernoulli, exponential, normal, poisson, categorical, Havoc, Expr
+from .expr import ite, num, word, relu, argmax, bernoulli, exponential, normal, poisson, categorical, Havoc
 from .var import Int, Real, Bool, Signed, Unsigned, Variant, Event, X, d
 from .module import Module
+# the enumerations, the sorts of the variables `Variant(e)`, whose members are its attributes
+from ..enum import Enum
 
 __all__ = [
-    "Module", "Int", "Real", "Bool", "Signed", "Unsigned", "Variant", "Event", "X", "d",
-    "ite", "num", "word", "relu", "argmax", "bernoulli", "exponential", "normal", "poisson", "categorical", "Havoc", "Expr",
+    "Module", "Int", "Real", "Bool", "Signed", "Unsigned", "Variant", "Event", "Enum", "X", "d",
+    "ite", "num", "word", "relu", "argmax", "bernoulli", "exponential", "normal", "poisson", "categorical", "Havoc",
 ]
