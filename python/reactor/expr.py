@@ -123,13 +123,6 @@ class collecting:
         _open_collectors.pop()
 
 
-def _emit(term: Term) -> Term:
-    if not _open_collectors:
-        raise RuntimeError("build Exprs inside a `with collecting():` block")
-    _open_collectors[-1].append(term)
-    return term
-
-
 def _matrix(value):
     """The literal `value` as a matrix, a 2-D tensor: a tensor as given, and a Python value
     (a number, a boolean or a nested list) as torch infers its elements, unconverted, so
@@ -150,20 +143,31 @@ class Expr:
     """Shared plumbing; instances are always one of IExpr / RExpr / BExpr / SExpr / UExpr /
     NExpr / EExpr / ZExpr."""
 
-    def __init__(self, wire, op=None, args=()):
-        """The expr of `wire`: an input, which no term writes, with no `op`; otherwise the
-        output of `op` reading the exprs `args`, in order, whose Term writing `wire` is
-        emitted into the active collector. The Term constructor raises if `args` or `wire`
-        do not match the domain or the codomain of `op`; the constructor of my class, if
-        `wire` is not of my sort."""
-        self.wire, self._op, self._args = wire, op, tuple(args)
-        if op is not None:
-            _emit(Term(op, [wire], [a.wire for a in self._args]))
+    def __init__(self, *, op=None, args=(), dtype=None):
+        """The output of `op` reading `args`, or, with no `op`, an input of the sort `dtype`.
+        Nothing is emitted until it is read."""
+        assert (op is None) != (dtype is None), "an Expr is of an operation or, an input, of a sort"
+        self._wire, self._op, self._args = None, op, tuple(args)
+        self._dtype = dtype if op is None else op.cod[0]
+
+    def _emit(self, wire=None) -> Wire:
+        """The wire of the expression, emitting it and its arguments first if not yet: to
+        `wire` if given, else to a fresh one. An input is only bound to its wire."""
+        if self._wire is not None and wire is not None:
+            raise ValueError(f"{self} is emitted already, to {self._wire}: it cannot be emitted to {wire}")
+        if self._wire is None and self._op is not None and not _open_collectors:
+            raise RuntimeError("build Exprs inside a `with collecting():` block")
+        if self._wire is None:
+            read = [a._emit() for a in self._args]
+            self._wire = wire if wire is not None else Wire(self._dtype)
+            if self._op is not None:
+                _open_collectors[-1].append(Term(self._op, [self._wire], read))
+        return self._wire
 
     # --- accessors ---
     @property
     def dtype(self) -> Real | Int | Bool | Word | Enum | Event:
-        return self.wire.dtype
+        return self._dtype
 
     # --- truth-testing ---
     def __bool__(self):
@@ -199,16 +203,15 @@ class Expr:
     # Helper for the predicates, which return a boolean; the constructor raises if the
     # operation writes another sort.
     def _predicate(self, op, o: "Expr") -> "BExpr":
-        """The Term of the predicate `op` reading me and `o`, a boolean."""
-        return BExpr(Wire(*op.cod), op, (self, o))
+        """The predicate `op` of the expression and `o`."""
+        return BExpr(op=op, args=(self, o))
 
     @override
     def __str__(self) -> str:
-        """Me, written recursively: my operation, as it writes itself, applied to my
-        arguments, if any: ``Add(Havoc, Num)``; an input, by its wire, ``#3``. A shared
-        sub-expression is written each time it is read."""
+        """The expression, written recursively as ``Add(Havoc, Num)``; an input by its wire,
+        ``#3``, or ``#?`` before it is emitted."""
         if self._op is None:
-            return f"#{self.wire.id}"
+            return f"#{self._wire.id if self._wire is not None else '?'}"
         if self._args:
             return f"{self._op}({', '.join(str(a) for a in self._args)})"
         else:
@@ -216,7 +219,7 @@ class Expr:
 
     @override
     def __repr__(self) -> str:
-        return f"{type(self).__name__}(#{self.wire.id}, {self.dtype})"
+        return f"{type(self).__name__}({self}, {self.dtype})"
 
 
 # ---------------------------------------------------------------------------
@@ -225,20 +228,17 @@ class Expr:
 
 
 class MExpr(Expr):
-    """The values that are matrices, of integers, reals, booleans or words: their shape,
-    and the coercion of a raw operand into a literal of my class and sort."""
+    """Matrices of integers, reals, booleans or words."""
 
     @property
     def shape(self) -> list:
-        """The ``[rows, cols]`` matrix shape of my sort (always 2-D)."""
+        """The ``[rows, cols]`` shape."""
         return self.dtype.shape
 
     def _coerce(self, o) -> "Expr":
-        """The other operand `o` of an operation of mine: an Expr as is, and a raw literal
-        as a constant of my sort. An Expr of another sort, or of another width, shape or
-        degree, the operation itself rejects."""
+        """`o` as is if an Expr, else as a constant of this sort, a scalar broadcast."""
         if not isinstance(o, Expr):
-            # a matrix, and a scalar broadcast to my shape: operations are pointwise
+            # operations are pointwise: a scalar is broadcast
             o = _matrix(o)
             if o.numel() == 1:
                 o = o.expand(self.shape)
@@ -255,46 +255,44 @@ class MExpr(Expr):
 class IExpr(MExpr):
     """Integer arithmetic (Int): the operations of `_rr.int`; `/` is Euclidean division."""
 
-    def __init__(self, wire, op=None, args=()):
-        super().__init__(wire, op, args)
+    def __init__(self, *, op=None, args=(), dtype=None):
+        super().__init__(op=op, args=args, dtype=dtype)
         assert isinstance(self.dtype, Int), f"{type(self).__name__} is of Int, got {self.dtype}"
 
-    # the operations closed under my sort: the constructor raises if the operation writes
-    # another sort
+    # the operations closed under the sort; the constructor rejects any other
     def _unary(self, op) -> "IExpr":
-        """The Term of `op` reading me, an IExpr."""
-        return IExpr(Wire(*op.cod), op, (self,))
+        """The operation `op` of the expression."""
+        return IExpr(op=op, args=(self,))
 
     def _binary(self, op, o: "Expr") -> "IExpr":
-        """The Term of `op` reading me and `o`, an IExpr."""
-        return IExpr(Wire(*op.cod), op, (self, o))
+        """The operation `op` of the expression and `o`."""
+        return IExpr(op=op, args=(self, o))
 
     @staticmethod
     def _literal(value, sort=None) -> "IExpr":
         """The constant of the integer sort `sort` of `value`: a tensor, a Python value
         or a nested list of them, of integers; with no sort, of the shape of `value`."""
         op = _ii.Num(_matrix(value), sort)
-        return IExpr(Wire(*op.cod), op)
+        return IExpr(op=op)
 
     def _ifelse(self, cond: "BExpr", o) -> "IExpr":
-        """Me if `cond` holds, else `o`: pointwise by a condition of my shape, and the whole
-        matrix by a scalar one."""
+        """The expression where `cond` holds, else `o`; a scalar `cond` chooses whole matrices."""
         if not isinstance(cond, BExpr):
             cond = BExpr._literal(cond)
         o = self._coerce(o)
         choice = _ii.Ite if cond.shape == self.shape else _ii.broadcast.Ite
         op = choice([cond.dtype, self.dtype, o.dtype])
-        return IExpr(Wire(*op.cod), op, (cond, self, o))
+        return IExpr(op=op, args=(cond, self, o))
 
     def _relu(self) -> "IExpr":
-        """Me where positive, else 0, entrywise."""
+        """The expression where positive, else 0."""
         op = _ii.ReLU(self.dtype)
-        return IExpr(Wire(*op.cod), op, (self,))
+        return IExpr(op=op, args=(self,))
 
     def _argmax(self) -> "IExpr":
-        """The index of a maximal entry of mine, as a [1, 1] matrix of my sort."""
+        """The index of a maximal entry, as a [1, 1] integer."""
         op = _ii.Argmax(self.dtype)
-        return IExpr(Wire(*op.cod), op, (self,))
+        return IExpr(op=op, args=(self,))
 
     def __add__(self, o):
         o = self._coerce(o)
@@ -307,7 +305,7 @@ class IExpr(MExpr):
 
     @property
     def _value(self):
-        """My tensor, when I am an integer constant, written by `Num`; or `None`."""
+        """The tensor of an integer constant, else `None`."""
         return self._op.tensor if isinstance(self._op, _ii.Num) else None
 
     def __mul__(self, o):
@@ -371,19 +369,18 @@ class RExpr(MExpr):
     """Real arithmetic (Real): the operations of `real`, which keep, add up or take
     off the degrees of their operands."""
 
-    def __init__(self, wire, op=None, args=()):
-        super().__init__(wire, op, args)
+    def __init__(self, *, op=None, args=(), dtype=None):
+        super().__init__(op=op, args=args, dtype=dtype)
         assert isinstance(self.dtype, Real), f"{type(self).__name__} is of Real, got {self.dtype}"
 
-    # the operations closed under my sort: the constructor raises if the operation writes
-    # another sort
+    # the operations closed under the sort; the constructor rejects any other
     def _unary(self, op) -> "RExpr":
-        """The Term of `op` reading me, an RExpr."""
-        return RExpr(Wire(*op.cod), op, (self,))
+        """The operation `op` of the expression."""
+        return RExpr(op=op, args=(self,))
 
     def _binary(self, op, o: "Expr") -> "RExpr":
-        """The Term of `op` reading me and `o`, an RExpr."""
-        return RExpr(Wire(*op.cod), op, (self, o))
+        """The operation `op` of the expression and `o`."""
+        return RExpr(op=op, args=(self, o))
 
     @staticmethod
     def _literal(value, sort=None) -> "RExpr":
@@ -391,28 +388,26 @@ class RExpr(MExpr):
         nested list of them, of floating-point numbers; with no sort, of the shape of
         `value` and of degree 0. An integer is rejected: a real is written as one, ``1.0``."""
         op = _rl.Num(_matrix(value), sort)
-        return RExpr(Wire(*op.cod), op)
+        return RExpr(op=op)
 
     def _ifelse(self, cond: "BExpr", o) -> "RExpr":
-        """Me if `cond` holds, else `o`: pointwise by a condition of my shape, and the whole
-        matrix by a scalar one."""
+        """The expression where `cond` holds, else `o`; a scalar `cond` chooses whole matrices."""
         if not isinstance(cond, BExpr):
             cond = BExpr._literal(cond)
         o = self._coerce(o)
         choice = _rl.Ite if cond.shape == self.shape else _rl.broadcast.Ite
         op = choice([cond.dtype, self.dtype, o.dtype])
-        return RExpr(Wire(*op.cod), op, (cond, self, o))
+        return RExpr(op=op, args=(cond, self, o))
 
     def _relu(self) -> "RExpr":
-        """Me where positive, else 0, entrywise."""
+        """The expression where positive, else 0."""
         op = _rl.ReLU(self.dtype)
-        return RExpr(Wire(*op.cod), op, (self,))
+        return RExpr(op=op, args=(self,))
 
     def _argmax(self) -> "RExpr":
-        """The index of a maximal entry of mine, as a [1, 1] matrix of my sort: a plain
-        real."""
+        """The index of a maximal entry, as a [1, 1] real."""
         op = _rl.Argmax(self.dtype)
-        return RExpr(Wire(*op.cod), op, (self,))
+        return RExpr(op=op, args=(self,))
 
     def __add__(self, o):
         o = self._coerce(o)
@@ -425,7 +420,7 @@ class RExpr(MExpr):
 
     @property
     def _value(self):
-        """My tensor, when I am a real constant, written by `Num`; or `None`."""
+        """The tensor of a real constant, else `None`."""
         return self._op.tensor if isinstance(self._op, _rl.Num) else None
 
     def __mul__(self, o):
@@ -494,36 +489,34 @@ class RExpr(MExpr):
 
 
 class BExpr(MExpr):
-    def __init__(self, wire, op=None, args=()):
-        super().__init__(wire, op, args)
+    def __init__(self, *, op=None, args=(), dtype=None):
+        super().__init__(op=op, args=args, dtype=dtype)
         assert isinstance(self.dtype, Bool), f"{type(self).__name__} is of Bool, got {self.dtype}"
 
-    # the operations closed under my sort: the constructor raises if the operation writes
-    # another sort
+    # the operations closed under the sort; the constructor rejects any other
     def _unary(self, op) -> "BExpr":
-        """The Term of `op` reading me, an BExpr."""
-        return BExpr(Wire(*op.cod), op, (self,))
+        """The operation `op` of the expression."""
+        return BExpr(op=op, args=(self,))
 
     def _binary(self, op, o: "Expr") -> "BExpr":
-        """The Term of `op` reading me and `o`, an BExpr."""
-        return BExpr(Wire(*op.cod), op, (self, o))
+        """The operation `op` of the expression and `o`."""
+        return BExpr(op=op, args=(self, o))
 
     @staticmethod
     def _literal(value, sort=None) -> "BExpr":
         """The constant of the boolean sort `sort` of `value`: a tensor, a Python value or
         a nested list of them, of booleans; with no sort, of the shape of `value`."""
         op = _bb.Truth(_matrix(value), sort)
-        return BExpr(Wire(*op.cod), op)
+        return BExpr(op=op)
 
     def _ifelse(self, cond: "BExpr", o) -> "BExpr":
-        """Me if `cond` holds, else `o`: pointwise by a condition of my shape, and the whole
-        matrix by a scalar one."""
+        """The expression where `cond` holds, else `o`; a scalar `cond` chooses whole matrices."""
         if not isinstance(cond, BExpr):
             cond = BExpr._literal(cond)
         o = self._coerce(o)
         choice = _bb.Ite if cond.shape == self.shape else _bb.broadcast.Ite
         op = choice([cond.dtype, self.dtype, o.dtype])
-        return BExpr(Wire(*op.cod), op, (cond, self, o))
+        return BExpr(op=op, args=(cond, self, o))
 
     def __eq__(self, o):
         o = self._coerce(o)
@@ -542,10 +535,10 @@ class BExpr(MExpr):
         return self._binary(_bb.Or([self.dtype, o.dtype]), o)
 
     def __xor__(self, o):
-        # an event, shifted by me
+        # an event, shifted by the boolean
         if isinstance(o, EExpr):
             op = _ev.Xor([self.dtype, o.dtype])
-            return EExpr(Wire(*op.cod), op, (self, o))
+            return EExpr(op=op, args=(self, o))
         o = self._coerce(o)
         return self._binary(_bb.Xor([self.dtype, o.dtype]), o)
 
@@ -553,17 +546,13 @@ class BExpr(MExpr):
         return self._unary(_bb.Not(self.dtype))
 
     def all(self, axis: int | None = None) -> "BExpr":
-        """Whether all my entries hold along `axis`, as in NumPy keeping both dimensions:
-        in each column along 0, a ``[1, n]`` matrix, and in each row along 1, an ``[m, 1]``
-        matrix; along both when `axis` is None, a ``[1, 1]`` matrix."""
+        """Whether all entries hold along `axis`, keeping both dimensions; along both if None."""
         if axis is None:
             return self.all(0).all(1)
         return self._unary(_bb.reduce.And(axis, self.dtype))
 
     def any(self, axis: int | None = None) -> "BExpr":
-        """Whether any of my entries holds along `axis`, as in NumPy keeping both
-        dimensions: in each column along 0, a ``[1, n]`` matrix, and in each row along 1,
-        an ``[m, 1]`` matrix; along both when `axis` is None, a ``[1, 1]`` matrix."""
+        """Whether any entry holds along `axis`, keeping both dimensions; along both if None."""
         if axis is None:
             return self.any(0).any(1)
         return self._unary(_bb.reduce.Or(axis, self.dtype))
@@ -579,13 +568,13 @@ class WExpr(MExpr):
     """The operations shared by signed and unsigned words: arithmetic modulo 2^width,
     equality and the bitwise operations, which do not depend on the sign."""
 
-    def __init__(self, wire, op=None, args=()):
-        super().__init__(wire, op, args)
+    def __init__(self, *, op=None, args=(), dtype=None):
+        super().__init__(op=op, args=args, dtype=dtype)
         assert isinstance(self.dtype, Word), f"{type(self).__name__} is of Word, got {self.dtype}"
 
     @property
     def width(self) -> int:
-        """The number of bits of the words of my sort."""
+        """The width of the words, in bits."""
         return self.dtype.width
 
     def __eq__(self, o):
@@ -639,26 +628,23 @@ class SExpr(WExpr):
     """Signed words (Word): two's complement division, remainder and comparisons, of
     `word.signed`."""
 
-    # the operations closed under my sort: the constructor raises if the operation writes
-    # another sort
+    # the operations closed under the sort; the constructor rejects any other
     def _unary(self, op) -> "SExpr":
-        """The Term of `op` reading me, an SExpr."""
-        return SExpr(Wire(*op.cod), op, (self,))
+        """The operation `op` of the expression."""
+        return SExpr(op=op, args=(self,))
 
     def _binary(self, op, o: "Expr") -> "SExpr":
-        """The Term of `op` reading me and `o`, an SExpr: `o` is signed too, since the theory
-        does not tell signed and unsigned words apart."""
+        """The operation `op` of the expression and `o`, which must be signed too."""
         if not isinstance(o, SExpr):
             raise TypeError(f"cannot combine SExpr and {type(o).__name__}")
-        return SExpr(Wire(*op.cod), op, (self, o))
+        return SExpr(op=op, args=(self, o))
 
     @override
     def _predicate(self, op, o: "Expr") -> "BExpr":
-        """The Term of the predicate `op` reading me and `o`, a boolean: `o` is signed too, as
-        for `_binary`."""
+        """The predicate `op` of the expression and `o`, which must be signed too."""
         if not isinstance(o, SExpr):
             raise TypeError(f"cannot combine SExpr and {type(o).__name__}")
-        return BExpr(Wire(*op.cod), op, (self, o))
+        return BExpr(op=op, args=(self, o))
 
     @staticmethod
     def _literal(value, sort) -> "SExpr":
@@ -670,11 +656,10 @@ class SExpr(WExpr):
         if t.numel() and (t.min() < low or t.max() > high):
             raise ValueError(f"a signed {sort} holds the integers in [{low}, {high}], got {t.tolist()}")
         op = _ww.Num(t, sort)
-        return SExpr(Wire(*op.cod), op)
+        return SExpr(op=op)
 
     def _ifelse(self, cond: "BExpr", o) -> "SExpr":
-        """Me if `cond` holds, else `o`: pointwise by a condition of my shape, and the whole
-        matrix by a scalar one."""
+        """The expression where `cond` holds, else `o`; a scalar `cond` chooses whole matrices."""
         if not isinstance(cond, BExpr):
             cond = BExpr._literal(cond)
         o = self._coerce(o)
@@ -682,7 +667,7 @@ class SExpr(WExpr):
             raise TypeError(f"cannot combine SExpr and {type(o).__name__}")
         choice = _ww.Ite if cond.shape == self.shape else _ww.broadcast.Ite
         op = choice([cond.dtype, self.dtype, o.dtype])
-        return SExpr(Wire(*op.cod), op, (cond, self, o))
+        return SExpr(op=op, args=(cond, self, o))
 
     def __floordiv__(self, o):
         o = self._coerce(o)
@@ -714,26 +699,23 @@ class UExpr(WExpr):
     """Unsigned words (Word): the division, remainder and comparisons of
     `word.unsigned`."""
 
-    # the operations closed under my sort: the constructor raises if the operation writes
-    # another sort
+    # the operations closed under the sort; the constructor rejects any other
     def _unary(self, op) -> "UExpr":
-        """The Term of `op` reading me, an UExpr."""
-        return UExpr(Wire(*op.cod), op, (self,))
+        """The operation `op` of the expression."""
+        return UExpr(op=op, args=(self,))
 
     def _binary(self, op, o: "Expr") -> "UExpr":
-        """The Term of `op` reading me and `o`, an UExpr: `o` is unsigned too, since the theory
-        does not tell signed and unsigned words apart."""
+        """The operation `op` of the expression and `o`, which must be unsigned too."""
         if not isinstance(o, UExpr):
             raise TypeError(f"cannot combine UExpr and {type(o).__name__}")
-        return UExpr(Wire(*op.cod), op, (self, o))
+        return UExpr(op=op, args=(self, o))
 
     @override
     def _predicate(self, op, o: "Expr") -> "BExpr":
-        """The Term of the predicate `op` reading me and `o`, a boolean: `o` is unsigned too, as
-        for `_binary`."""
+        """The predicate `op` of the expression and `o`, which must be unsigned too."""
         if not isinstance(o, UExpr):
             raise TypeError(f"cannot combine UExpr and {type(o).__name__}")
-        return BExpr(Wire(*op.cod), op, (self, o))
+        return BExpr(op=op, args=(self, o))
 
     @staticmethod
     def _literal(value, sort) -> "UExpr":
@@ -744,11 +726,10 @@ class UExpr(WExpr):
         if t.numel() and (t.min() < low or t.max() > high):
             raise ValueError(f"an unsigned {sort} holds the integers in [{low}, {high}], got {t.tolist()}")
         op = _ww.Num(t, sort)
-        return UExpr(Wire(*op.cod), op)
+        return UExpr(op=op)
 
     def _ifelse(self, cond: "BExpr", o) -> "UExpr":
-        """Me if `cond` holds, else `o`: pointwise by a condition of my shape, and the whole
-        matrix by a scalar one."""
+        """The expression where `cond` holds, else `o`; a scalar `cond` chooses whole matrices."""
         if not isinstance(cond, BExpr):
             cond = BExpr._literal(cond)
         o = self._coerce(o)
@@ -756,7 +737,7 @@ class UExpr(WExpr):
             raise TypeError(f"cannot combine UExpr and {type(o).__name__}")
         choice = _ww.Ite if cond.shape == self.shape else _ww.broadcast.Ite
         op = choice([cond.dtype, self.dtype, o.dtype])
-        return UExpr(Wire(*op.cod), op, (cond, self, o))
+        return UExpr(op=op, args=(cond, self, o))
 
     def __floordiv__(self, o):
         o = self._coerce(o)
@@ -797,14 +778,13 @@ class NExpr(Expr):
     meet only its own: the ``idle`` of one is not the ``idle`` of another. The sorts are
     checked by the theory, which rejects the operands of any other."""
 
-    def __init__(self, wire, op=None, args=()):
-        super().__init__(wire, op, args)
+    def __init__(self, *, op=None, args=(), dtype=None):
+        super().__init__(op=op, args=args, dtype=dtype)
         assert isinstance(self.dtype, Enum), f"{type(self).__name__} is of Enum, got {self.dtype}"
 
     @override
     def _coerce(self, o) -> "Expr":
-        """The other operand `o` of a comparison of mine: an Expr as is, a member of my
-        enumeration or its name as a constant of it."""
+        """`o` as is if an Expr, else as a member of the enumeration, or by its name."""
         return o if isinstance(o, Expr) else NExpr._literal(o, self.dtype)
 
     @staticmethod
@@ -813,15 +793,15 @@ class NExpr(Expr):
         the enumeration `sort`; the theory rejects any other."""
         member = value if isinstance(value, _en.Member) else _en.Member(value, sort)
         op = member
-        return NExpr(Wire(*op.cod), op)
+        return NExpr(op=op)
 
     def _ifelse(self, cond: "BExpr", o) -> "NExpr":
-        """Me if `cond` holds, else `o`."""
+        """The expression where `cond` holds, else `o`."""
         if not isinstance(cond, BExpr):
             cond = BExpr._literal(cond)
         o = self._coerce(o)
         op = _en.Ite([cond.dtype, self.dtype, o.dtype])
-        return NExpr(Wire(*op.cod), op, (cond, self, o))
+        return NExpr(op=op, args=(cond, self, o))
 
     def __eq__(self, o):
         o = self._coerce(o)
@@ -849,8 +829,8 @@ class EExpr(Expr):
     Each event is its own sort, so that the values of an event meet only its own: an event
     has no constants, and is shifted into no other event."""
 
-    def __init__(self, wire, op=None, args=()):
-        super().__init__(wire, op, args)
+    def __init__(self, *, op=None, args=(), dtype=None):
+        super().__init__(op=op, args=args, dtype=dtype)
         assert isinstance(self.dtype, Event), f"{type(self).__name__} is of Event, got {self.dtype}"
 
     # the exclusive or of the theory, whose domain chooses its typing, and which rejects
@@ -858,7 +838,7 @@ class EExpr(Expr):
     def __xor__(self, o) -> "EExpr | BExpr":
         o = o if isinstance(o, Expr) else BExpr._literal(o, Bool([1, 1]))
         op = _ev.Xor([self.dtype, o.dtype])
-        # the difference of two values of me is a boolean, a shift of me an event
+        # the difference of two events is a boolean, a shift an event
         if isinstance(o, EExpr):
             return self._predicate(op, o)
         return self._binary(op, o)
@@ -866,12 +846,12 @@ class EExpr(Expr):
     def __rxor__(self, o) -> "EExpr":
         o = BExpr._literal(o, Bool([1, 1]))
         op = _ev.Xor([o.dtype, self.dtype])
-        return EExpr(Wire(*op.cod), op, (o, self))
+        return EExpr(op=op, args=(o, self))
 
-    # the shifts of me: the constructor raises if the operation writes sort
+    # the shifts of the event; the constructor rejects any other sort
     def _binary(self, op, o: "Expr") -> "EExpr":
-        """The Term of `op` reading me and `o`, an EExpr."""
-        return EExpr(Wire(*op.cod), op, (self, o))
+        """The operation `op` of the expression and `o`."""
+        return EExpr(op=op, args=(self, o))
 
     @staticmethod
     def _literal(value, sort) -> "EExpr":
@@ -902,8 +882,8 @@ class ZExpr(Expr):
     written by `Zero`, is the rate of change of a discrete value, as the derivative of a
     variable that is not real. It has no operations."""
 
-    def __init__(self, wire, op=None, args=()):
-        super().__init__(wire, op, args)
+    def __init__(self, *, op=None, args=(), dtype=None):
+        super().__init__(op=op, args=args, dtype=dtype)
         assert isinstance(self.dtype, Real0), f"{type(self).__name__} is of Real0, got {self.dtype}"
 
     @staticmethod
@@ -912,7 +892,7 @@ class ZExpr(Expr):
         if value != 0:
             raise ValueError(f"the only value of Real0 is 0, got {value!r}")
         op = _zz.Zero()
-        return ZExpr(Wire(*op.cod), op)
+        return ZExpr(op=op)
 
 
 # ---------------------------------------------------------------------------
@@ -996,7 +976,7 @@ def bernoulli(p) -> "BExpr":
     if not isinstance(p, RExpr):
         raise TypeError(f"bernoulli() needs a Real operand, got {p!r}")
     op = _rd.Bernoulli(p.dtype)
-    return BExpr(Wire(*op.cod), op, (p,))
+    return BExpr(op=op, args=(p,))
 
 
 def exponential(rate) -> "RExpr":
@@ -1010,7 +990,7 @@ def exponential(rate) -> "RExpr":
     if not isinstance(rate, RExpr):
         raise TypeError(f"exponential() needs a Real operand, got {rate!r}")
     op = _rd.Exponential(rate.dtype)
-    return RExpr(Wire(*op.cod), op, (rate,))
+    return RExpr(op=op, args=(rate,))
 
 
 def normal(mean, std) -> "RExpr":
@@ -1033,7 +1013,7 @@ def normal(mean, std) -> "RExpr":
             f"got {mean.shape} and {std.shape}"
         )
     op = _rd.Normal([mean.dtype, std.dtype])
-    return RExpr(Wire(*op.cod), op, (mean, std))
+    return RExpr(op=op, args=(mean, std))
 
 
 def poisson(rate) -> "IExpr":
@@ -1047,7 +1027,7 @@ def poisson(rate) -> "IExpr":
     if not isinstance(rate, RExpr):
         raise TypeError(f"poisson() needs a Real operand, got {rate!r}")
     op = _rd.Poisson(rate.dtype)
-    return IExpr(Wire(*op.cod), op, (rate,))
+    return IExpr(op=op, args=(rate,))
 
 
 def categorical(sort, probs=None) -> "NExpr":
@@ -1066,4 +1046,4 @@ def categorical(sort, probs=None) -> "NExpr":
         if not isinstance(p, RExpr) or p.shape != [1, 1]:
             raise TypeError(f"categorical() needs Real scalar probabilities, got {p!r}")
     op = _rd.Categorical(sort)
-    return NExpr(Wire(*op.cod), op, probs)
+    return NExpr(op=op, args=probs)

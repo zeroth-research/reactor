@@ -86,10 +86,10 @@ class IVar(IExpr, _rr.Var):
         return super().__new__(cls, _rr.int.Int(list(shape)))
 
     def __init__(self, shape=(1, 1)):
-        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I read it from my wire
-        super().__init__(_rr.Wire(sort))
-        self._nxt = IExpr(_rr.Wire(sort))
-        self._der = ZExpr(_rr.Wire(_rr.T(sort)))
+        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I have none until initialised
+        super().__init__(dtype=sort)
+        self._nxt = IExpr(dtype=sort)
+        self._der = ZExpr(dtype=_rr.T(sort))
 
 
 class RVar(RExpr, _rr.Var):
@@ -101,10 +101,10 @@ class RVar(RExpr, _rr.Var):
         return super().__new__(cls, _rr.real.Real(list(shape)))
 
     def __init__(self, shape=(1, 1)):
-        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I read it from my wire
-        super().__init__(_rr.Wire(sort))
-        self._nxt = RExpr(_rr.Wire(sort))
-        self._der = RExpr(_rr.Wire(_rr.T(sort)))
+        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I have none until initialised
+        super().__init__(dtype=sort)
+        self._nxt = RExpr(dtype=sort)
+        self._der = RExpr(dtype=_rr.T(sort))
 
 
 class BVar(BExpr, _rr.Var):
@@ -116,10 +116,10 @@ class BVar(BExpr, _rr.Var):
         return super().__new__(cls, _rr.bool.Bool(list(shape)))
 
     def __init__(self, shape=(1, 1)):
-        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I read it from my wire
-        super().__init__(_rr.Wire(sort))
-        self._nxt = BExpr(_rr.Wire(sort))
-        self._der = ZExpr(_rr.Wire(_rr.T(sort)))
+        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I have none until initialised
+        super().__init__(dtype=sort)
+        self._nxt = BExpr(dtype=sort)
+        self._der = ZExpr(dtype=_rr.T(sort))
 
 
 class SVar(SExpr, _rr.Var):
@@ -131,10 +131,10 @@ class SVar(SExpr, _rr.Var):
         return super().__new__(cls, _rr.word.Word(width, list(shape)))
 
     def __init__(self, width, shape=(1, 1)):
-        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I read it from my wire
-        super().__init__(_rr.Wire(sort))
-        self._nxt = SExpr(_rr.Wire(sort))
-        self._der = ZExpr(_rr.Wire(_rr.T(sort)))
+        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I have none until initialised
+        super().__init__(dtype=sort)
+        self._nxt = SExpr(dtype=sort)
+        self._der = ZExpr(dtype=_rr.T(sort))
 
 
 class UVar(UExpr, _rr.Var):
@@ -146,10 +146,10 @@ class UVar(UExpr, _rr.Var):
         return super().__new__(cls, _rr.word.Word(width, list(shape)))
 
     def __init__(self, width, shape=(1, 1)):
-        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I read it from my wire
-        super().__init__(_rr.Wire(sort))
-        self._nxt = UExpr(_rr.Wire(sort))
-        self._der = ZExpr(_rr.Wire(_rr.T(sort)))
+        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I have none until initialised
+        super().__init__(dtype=sort)
+        self._nxt = UExpr(dtype=sort)
+        self._der = ZExpr(dtype=_rr.T(sort))
 
 
 class NVar(NExpr, _rr.Var):
@@ -161,10 +161,10 @@ class NVar(NExpr, _rr.Var):
         return super().__new__(cls, enum)
 
     def __init__(self, enum):
-        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I read it from my wire
-        super().__init__(_rr.Wire(sort))
-        self._nxt = NExpr(_rr.Wire(sort))
-        self._der = ZExpr(_rr.Wire(_rr.T(sort)))
+        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I have none until initialised
+        super().__init__(dtype=sort)
+        self._nxt = NExpr(dtype=sort)
+        self._der = ZExpr(dtype=_rr.T(sort))
 
 
 class EVar(EExpr, _rr.Var):
@@ -177,10 +177,10 @@ class EVar(EExpr, _rr.Var):
         return super().__new__(cls, _rr.event.Event())
 
     def __init__(self):
-        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I read it from my wire
-        super().__init__(_rr.Wire(sort))
-        self._nxt = EExpr(_rr.Wire(sort))
-        self._der = ZExpr(_rr.Wire(_rr.T(sort)))
+        sort = _rr.Var.dtype.__get__(self)  # as a reactor.Var: as an Expr, I have none until initialised
+        super().__init__(dtype=sort)
+        self._nxt = EExpr(dtype=sort)
+        self._der = ZExpr(dtype=_rr.T(sort))
 
 
 # The variables by the names of their sorts, which they shadow here, for the models: the
@@ -260,11 +260,16 @@ def _run(cls, name, outs, args) -> list | None:
             if val is Havoc:
                 # an arbitrary value, which leaves the variable uninitialised
                 # TODO: Havoc is temporary, until we get rid of it
-                val = type(o)(_rr.Wire(o.dtype), _rr.Havoc(o.dtype))
+                val = type(o)(op=_rr.Havoc(o.dtype))
             elif not isinstance(val, Expr):
                 # a literal, a constant of the class and the sort of `o`
                 val = o._literal(val, o.dtype)
-            terms.append(_rr.Term(_rr.Skip(o.dtype), [o.wire], [val.wire]))
+            if val._op is not None and val._wire is None:
+                # an operation not emitted yet: its Term writes `o` itself
+                val._emit(o._emit())
+            else:
+                # an input, or read already: copied to `o`
+                terms.append(_rr.Term(_rr.Skip(o.dtype), [o._emit()], [val._emit()]))
     return terms
 
 
@@ -281,18 +286,18 @@ class Module(_rr.Module):
         # awaited when a method reads its next value or its derivative
         used = {w.id for terms in (init, update, delay) if terms for t in terms for w in t.read}
 
-        read = ctrl + tuple(v for v in extl if v.wire.id in used)
-        wait = tuple(v for v in extl if X(v).wire.id in used or d(v).wire.id in used)
+        read = ctrl + tuple(v for v in extl if v._emit().id in used)
+        wait = tuple(v for v in extl if X(v)._emit().id in used or d(v)._emit().id in used)
 
         # the blocks, over the ports of the interfaces: `init` reads the next values of
         # `wait`, `update` the latched values of `read` and the next values of `wait`,
         # and `delay` the latched values of `read` and the derivatives of `wait`
         if init is not None:
-            init = _rr.Block([X(v).wire for v in wait], [X(v).wire for v in ctrl], init)
+            init = _rr.Block([X(v)._emit() for v in wait], [X(v)._emit() for v in ctrl], init)
         if update is not None:
-            update = _rr.Block([v.wire for v in read] + [X(v).wire for v in wait], [X(v).wire for v in ctrl], update)
+            update = _rr.Block([v._emit() for v in read] + [X(v)._emit() for v in wait], [X(v)._emit() for v in ctrl], update)
         if delay is not None:
-            delay = _rr.Block([v.wire for v in read] + [d(v).wire for v in wait], [d(v).wire for v in ctrl], delay)
+            delay = _rr.Block([v._emit() for v in read] + [d(v)._emit() for v in wait], [d(v)._emit() for v in ctrl], delay)
 
         # as the atom constructors take them: a constant atom reads nothing, and a hold
         # atom neither reads nor awaits
