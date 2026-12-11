@@ -12,21 +12,15 @@ import pytest
 import torch
 
 from reactor import Module, sugar, T
-from reactor.bool import Bool
-from reactor.int import Int
-from reactor.real import Real
-from reactor.enum import Enum
-from reactor.sugar import ite, num, d, X, Havoc, var, Event
+from reactor import real as _rl
+from reactor.sugar import ite, num, d, X, Havoc, Int, Real, Bool, Variant, Event, Enum
 from reactor.zero import Zero
 from reactor.eval import eval_itype
-
-INT = Int([1, 1])
-Real1 = Real([1, 1])
 
 
 def _pair():
     """A fresh integer variable (test helper)."""
-    return var(INT)
+    return Int()
 
 
 # --- stepping helpers (same shape as test_eval) -----------------------------
@@ -156,7 +150,7 @@ class Choose(sugar.Module):
 def test_ite_by_a_scalar_condition_chooses_between_matrices():
     # x and y are scalars, [1, 1], and the branches [4, 4] matrices: the condition
     # chooses the whole matrix
-    m, x, y = var(Real([4, 4])), var(Real1), var(Real1)
+    m, x, y = Real([4, 4]), Real(), Real()
     module = Choose(ctrl=(m,), extl=(x, y))
     for xv, yv, expected in [(1.0, 2.0, A4), (2.0, 1.0, B4)]:
         state = {m.id: torch.zeros(4, 4), x.id: torch.tensor([[xv]]), y.id: torch.tensor([[yv]])}
@@ -175,7 +169,7 @@ class ChooseBool(sugar.Module):
 def test_ite_by_a_reduced_condition_chooses_between_boolean_matrices():
     # the same choice of whole matrices, between boolean ones: the [1, 1] condition is
     # whether any entry of the boolean matrix c holds, reduced along both axes
-    m, c = var(Bool([4, 4])), var(Bool([2, 3]))
+    m, c = Bool([4, 4]), Bool([2, 3])
     module = ChooseBool(ctrl=(m,), extl=(c,))
     some = torch.tensor([[False, False, False], [False, True, False]])
     none = torch.zeros(2, 3, dtype=torch.bool)
@@ -247,8 +241,8 @@ def test_simple_clock():
         def delay(self, x, t):
             return 1.0 * d(t)
 
-    x = var(Real1)
-    t = var(Real1)
+    x = Real()
+    t = Real()
     Simple(ctrl=(x,), extl=(t,))
 
 
@@ -263,8 +257,8 @@ def test_differential_sugar_module():
         def delay(self, x, t):
             return d(t) + d(t)  # dx = 2 dt: a drifting clock
 
-    x = var(Real1)
-    t = var(Real1)
+    x = Real()
+    t = Real()
     m = Drift(ctrl=(x,), extl=(t,))
 
     assert isinstance(m, Module)
@@ -275,7 +269,7 @@ def test_differential_sugar_module():
     a = m.atoms[0]
     # the delay drives d(x); the synthesised skip update drives the next value of x, on a
     # wire of its own
-    assert [w.id for w in a.delay.write] == [d(x)._emit().id]
+    assert [w.dtype for w in a.delay.write] == [T(x.dtype)]
     assert [w.dtype for w in a.update.write] == [x.dtype]
     assert len(a.update) == 1
 
@@ -294,8 +288,8 @@ def test_hybrid_sugar_module():
         def delay(self, x, t):
             return 1.0 * d(t)  # continuous drift with t
 
-    x = var(Real1)
-    t = var(Real1)
+    x = Real()
+    t = Real()
     m = Clock(ctrl=(x,), extl=(t,))
 
     assert isinstance(m, Module)
@@ -304,12 +298,15 @@ def test_hybrid_sugar_module():
     assert m.extl == [t]
 
     a = m.atoms[0]
-    # every block is explicit and drives its wire of x
-    assert [w.id for w in a.init.write] == [X(x)._emit().id]
-    assert [w.id for w in a.update.write] == [X(x)._emit().id]
-    assert [w.id for w in a.delay.write] == [d(x)._emit().id]
-    # the update reads the reset guard from the input's next value
-    assert X(t)._emit().id in [w.id for w in a.update.read]
+    # every block is explicit and drives its wire of x: init and update the same, its
+    # next value, and delay its derivative
+    assert [w.id for w in a.init.write] == [w.id for w in a.update.write]
+    assert [w.dtype for w in a.update.write] == [x.dtype]
+    assert [w.dtype for w in a.delay.write] == [T(x.dtype)]
+    # the update reads the reset guard from the input's next value, which it awaits: its
+    # port follows those of the latched values
+    assert a.wait == [t]
+    assert a.update.read[-1].id == a.init.read[0].id
 
 
 class _Mixed(sugar.Module):
@@ -326,17 +323,19 @@ class _Mixed(sugar.Module):
 
 
 def test_delay_of_mixed_real_and_discrete_variables():
-    x, n, t = var(Real1), var(Int([1, 1])), var(Real1)
+    x, n, t = Real(), Int(), Real()
     a = _Mixed(ctrl=(x, n), extl=(t,)).atoms[0]
     writer = {w.id: term for term in a.delay for w in term.write}
+    dx, dn = a.delay.write
     # the counter's rate of change is the singleton: `Zero`, reading nothing, writing d(n)
     # itself, with no copy
-    zero = writer[d(n)._emit().id]
+    zero = writer[dn.id]
     assert zero.itype == Zero() and len(zero.read) == 0
-    # the real's rate of change is a real of degree 1, the scale of d(t) writing d(x)
-    scale = writer[d(x)._emit().id]
-    assert [w.id for w in scale.read] == [d(t)._emit().id]
-    assert d(x).dtype == T(Real([1, 1]))
+    # the real's rate of change is a real of degree 1, the scale of d(t), the awaited port,
+    # writing d(x)
+    scale = writer[dx.id]
+    assert [w.id for w in scale.read] == [a.delay.read[-1].id]
+    assert dx.dtype == T(_rl.Real([1, 1]))
 
 
 @pytest.mark.parametrize("rate", [1, -1, 0.5, True])
@@ -345,7 +344,7 @@ def test_delay_of_a_discrete_variable_is_zero_only(rate):
         def delay(self, x, n, t):
             return 1.0 * d(t), rate
 
-    x, n, t = var(Real1), var(Int([1, 1])), var(Real1)
+    x, n, t = Real(), Int(), Real()
     with pytest.raises(ValueError, match="only value of Real0 is 0"):
         Bad(ctrl=(x, n), extl=(t,))
 
@@ -361,9 +360,9 @@ def test_a_real_is_not_written_by_an_integer():
             return 1 * d(t)
 
     with pytest.raises(ValueError, match="floating-point"):
-        Init(ctrl=(var(Real1),))
+        Init(ctrl=(Real(),))
     with pytest.raises(ValueError, match="floating-point"):
-        Rate(ctrl=(var(Real1),), extl=(var(Real1),))
+        Rate(ctrl=(Real(),), extl=(Real(),))
 
 
 def test_delay_literal_takes_the_degree_of_the_rate():
@@ -374,10 +373,10 @@ def test_delay_literal_takes_the_degree_of_the_rate():
         def delay(self, x):
             return 1.0  # x' = 1.0: a constant rate of change, of degree 1
 
-    x = var(Real1)
+    x = Real()
     a = Steady(ctrl=(x,)).atoms[0]
     sorts = [w.dtype for term in a.delay for w in term.write]
-    assert sorts and all(s == T(Real([1, 1])) for s in sorts)
+    assert sorts and all(s == T(_rl.Real([1, 1])) for s in sorts)
 
 
 def test_useless_module():
@@ -388,7 +387,7 @@ def test_useless_module():
         def update(self, i):
             return ()
 
-    i = var(Real1)
+    i = Real()
     m = Useless(ctrl=(), extl=(i,))
     assert m.closed()  # unused externals and no control -> closed module
     assert len(m.extl) + len(m.intf) + len(m.prvt) == 0
@@ -399,9 +398,9 @@ def test_private():
         def update(self, x, _o, i):
             return (i, x)
 
-    i = var(Real1)
-    o = var(Real1)
-    x = var(Real1)
+    i = Real()
+    o = Real()
+    x = Real()
     m = DigitalDelay(ctrl=(x, o), extl=(i,), hide=frozenset([x]))
 
     assert i in m.extl
@@ -424,7 +423,7 @@ def test_compose_hiding_coupled_variables():
         def update(self, _z, y, w):
             return y + w
 
-    x, y, z, w = (var(INT) for _ in range(4))
+    x, y, z, w = (Int() for _ in range(4))
 
     # m1 controls x and y, reading the shared input w; m2 reads y and w
     # and controls z: y couples the two, w is external on both sides
@@ -451,7 +450,6 @@ def test_compose_hiding_coupled_variables():
 
 # --- events ------------------------------------------------------------------
 
-LIGHT = Bool([1, 1])
 
 
 def _light(state, s):
@@ -493,7 +491,7 @@ class Button(sugar.Module):
 
 
 def test_a_light_switches_when_its_button_is_pressed():
-    s, press = var(LIGHT), Event()
+    s, press = Bool(), Event()
     m = Switch(ctrl=(s,), extl=(press,))
     value = torch.tensor([[False]])
     state = _init(m, {press.id: value})
@@ -508,13 +506,13 @@ def test_a_light_switches_when_its_button_is_pressed():
 
 
 def test_a_button_sends_its_event_by_true_and_not_by_false():
-    press, up = Event(), var(Bool([1, 1]))
+    press, up = Event(), Bool()
     m = Button(ctrl=(press, up))
     assert _happens(m, 5, press) == [False, True, False, True, False]
 
 
 def test_a_light_follows_the_button_it_is_composed_with():
-    s, press, up = var(LIGHT), Event(), var(Bool([1, 1]))
+    s, press, up = Bool(), Event(), Bool()
     m = Module.compose(Button(ctrl=(press, up)), Switch(ctrl=(s,), extl=(press,)))
     assert m.closed()
     state = _init(m)
@@ -537,7 +535,7 @@ class Pressed(sugar.Module):
 def test_an_event_happens_when_its_next_value_differs_from_its_latched_one():
     # `X(press) != press` is the difference of the event's next and latched values: not
     # Python's own comparison, by identity, the constant `True`
-    pressed, press, up = var(Bool([1, 1])), Event(), var(Bool([1, 1]))
+    pressed, press, up = Bool(), Event(), Bool()
     m = Module.compose(Button(ctrl=(press, up)), Pressed(ctrl=(pressed,), extl=(press,)))
     state, trace = _init(m), []
     for _ in range(5):
@@ -626,7 +624,7 @@ class CrossingGate(sugar.Module):
 def _railroad(controller):
     """The train, the controller `controller` and the gate, composed: open in `go` only,
     which its environment sends."""
-    train, gate = var(TRAIN), var(GATE)
+    train, gate = Variant(TRAIN), Variant(GATE)
     go, approach, leave, lower, lift = (Event() for _ in range(5))
     m = Module.compose(
         Train(ctrl=(train, approach, leave), extl=(go,)),
