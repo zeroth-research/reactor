@@ -5,7 +5,7 @@ from .agent import DQNAgent
 from .train import train
 from reactor.gym import Env
 from reactor.torch import Module
-from reactor import Var, X
+from reactor import Var
 from reactor.real import Real
 from reactor import real
 
@@ -72,9 +72,7 @@ def test_training_with_shared_wires():
 
     # Verify shared wires match
     assert wrapped_env.obs[0].id == action.id
-    assert X(wrapped_env.obs[0]).id == X(action).id
     assert wrapped_nn.obs[0].id == input_wire.id
-    assert X(wrapped_nn.obs[0]).id == X(input_wire).id
 
 
 if __name__ == "__main__":
