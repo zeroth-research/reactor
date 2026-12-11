@@ -37,19 +37,9 @@ to collect the terms of a block, build the exprs inside a ``with collecting() as
 context; ``terms`` ends up holding every term in dependency order (and a shared
 sub-expression appears once, because a term is emitted exactly when it is created).
 
-Outside this module, constants are built by ``expr()``:
-
-    expr(True)                                 # a Bool constant
-    expr(3, sort=Real([1, 1]))                 # a numeric constant (a concrete sort is REQUIRED)
-    expr(5, sort=Word(32, [1, 1]), signed=True)
-    expr(e.idle)                               # a member of the enumeration e = Enum("idle", "busy")
-    expr("idle", sort=e)                       # the same member, by its name
-    expr(Havoc, sort=Int([1, 1]))              # an arbitrary value, as with no init
-
-``expr()`` is **not idempotent** — passing an existing ``Expr`` is an error. Inside, each
-class builds its own constants, by its literal: operators coerce a *raw* operand into a
-literal of the sibling's class and sort, but never convert between sorts: mixing sorts
-raises.
+Each class builds its own constants, by its literal: operators coerce a *raw* operand
+into a literal of the sibling's class and sort, but never convert between sorts: mixing
+sorts raises. A number with no sibling is built by ``num()`` or ``word()``.
 
 ``==`` and ``!=`` build the equality predicates (as in z3 and gurobi); put the ``Expr`` on the
 left, since a numpy array on the left broadcasts instead of deferring. Truth-testing
@@ -96,7 +86,8 @@ __all__ = [
     "NExpr",
     "EExpr",
     "ZExpr",
-    "expr",
+    "num",
+    "word",
     "ite",
     "relu",
     "argmax",
@@ -925,13 +916,12 @@ class ZExpr(Expr):
 
 
 # ---------------------------------------------------------------------------
-# expr() — the constructor of constants, for the users of this module
+# _expr() — the constructor of constants
 # ---------------------------------------------------------------------------
 
 
 class _Havoc:
-    """The value `Havoc`: an arbitrary value of the sort it is built of, by `expr(Havoc,
-    sort=...)`, written by the operation `reactor.Havoc` of that sort, as the variables of
+    """The value `Havoc`: an arbitrary value of the sort it is built of, written by the operation `reactor.Havoc` of that sort, as the variables of
     a module with no init start from. Returned by `init`, it leaves a variable
     uninitialised, as an event, whose initial state is never observed, may be."""
 
@@ -942,26 +932,34 @@ class _Havoc:
 Havoc = _Havoc()
 
 
-def expr(value, *, sort=None, signed=False) -> Expr:
-    """The constant `value` of the sort `sort`, a concrete sort, as `Real([1, 1])`: a
-    literal, built by the class of the sort, signed or not for a word; `Havoc`, an
-    arbitrary value of the sort; or a member of an enumeration, which carries its sort.
-    A boolean with no sort is a scalar one."""
-    if isinstance(value, Expr):
-        raise TypeError("expr() builds from a raw value; got an Expr already")
-    if isinstance(value, _en.Member) and sort is not None and sort != value.cod[0]:
-        raise TypeError(f"expr(): {value!r} is a member of {value.cod[0]}, not of {sort!r}")
-    if sort is None:
-        # a boolean is a scalar one, and a member carries its enumeration
-        cls = {bool: BExpr, _en.Member: NExpr}.get(type(value))
-    else:
-        cls = {Bool: BExpr, Int: IExpr, Real: RExpr, Word: SExpr if signed else UExpr, Enum: NExpr, Event: EExpr, Real0: ZExpr}.get(type(sort))
-    if cls is None:
-        raise TypeError(f"expr() needs a concrete sort, as Real([1, 1]); got {sort!r}")
-    if value is Havoc:
-        op = _rr.Havoc(sort)
-        return cls(Wire(*op.cod), op)
-    return cls._literal(value, sort)
+def _expr(value) -> Expr:
+    """The constant `value` with no sibling to take its sort from: a member of an
+    enumeration, which carries its sort, or booleans, of the shape of `value`. A number
+    needs its sort, by `num()` or `word()`."""
+    if isinstance(value, _en.Member):
+        return NExpr._literal(value, None)
+    if _matrix(value).dtype == torch.bool:
+        return BExpr._literal(value)
+    raise TypeError(f"a number needs its sort: build it by num() or word(); got {value!r}")
+
+
+def num(value, *, over) -> "MExpr":
+    """The constant `value` over the reals, if `over` is 'R', or over the integers, if
+    `over` is 'Z', of the shape of `value`."""
+    t = _matrix(value)
+    if over == "R":
+        return RExpr._literal(t, Real(list(t.shape)))
+    if over == "Z":
+        return IExpr._literal(t, Int(list(t.shape)))
+    raise ValueError(f"over is 'R' or 'Z'; got {over!r}")
+
+
+def word(value, width, *, signed) -> "WExpr":
+    """The constant `value` of words of `width` bits, of the shape of `value`, signed or
+    not: a word sort does not tell."""
+    t = _matrix(value)
+    sort = Word(width, list(t.shape))
+    return SExpr._literal(t, sort) if signed else UExpr._literal(t, sort)
 
 
 # ---------------------------------------------------------------------------
@@ -970,10 +968,10 @@ def expr(value, *, sort=None, signed=False) -> Expr:
 
 
 def ite(cond: "BExpr", a, b) -> Expr:
-    # a raw branch takes the class and sort of the other; with no other, of its own: a
-    # boolean is a scalar one, and a member carries its enumeration
+    # a raw branch takes the class and sort of the other; with no other, its own: booleans
+    # are of their shape, and a member carries its enumeration
     if not isinstance(a, Expr):
-        a = b._coerce(a) if isinstance(b, Expr) else expr(a)
+        a = b._coerce(a) if isinstance(b, Expr) else _expr(a)
     return a._ifelse(cond, b)
 
 
