@@ -41,7 +41,7 @@ export CARGO_TARGET_DIR := TARGET_DIR
 # records its source's absolute path, so one written by another host of a shared
 # checkout breaks `inspect.getsource` here. Pytest's rewritten test modules honour it too.
 export PYTHONPYCACHEPREFIX := env("PYTHONPYCACHEPREFIX", TARGET_DIR / "pycache")
-NBSTRIPOUT := "uvx nbstripout@0.9.1 --max-size 16k --drop-empty-cells"
+NBSTRIPOUT := "uvx nbstripout@0.9.1 --max-size 64k --drop-empty-cells"
 # Pinned like nbstripout, so that CI and every checkout lint with the same rules
 RUFF := "uvx ruff@0.15.13"
 
@@ -217,6 +217,6 @@ nb-test *notebooks="tutorials/counter.ipynb tutorials/gym_and_sugar.ipynb tutori
 nb-strip:
     {{ NBSTRIPOUT }} --verify $(git ls-files '*.ipynb')
 
-# Strip bulky generated notebook outputs in place; text outputs under 16k (verification results, module prints) survive
+# Strip bulky generated notebook outputs in place; outputs under 64k (verification results, module prints, plots) survive
 nb-strip-fix:
     {{ NBSTRIPOUT }} $(git ls-files '*.ipynb')
