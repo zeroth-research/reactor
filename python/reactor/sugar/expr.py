@@ -73,32 +73,6 @@ from .. import zero as _zz
 from .. import random as _rd
 from ..reactor import Term, Wire
 
-__all__ = [
-    "collecting",
-    "Expr",
-    "MExpr",
-    "IExpr",
-    "RExpr",
-    "BExpr",
-    "WExpr",
-    "SExpr",
-    "UExpr",
-    "NExpr",
-    "EExpr",
-    "ZExpr",
-    "num",
-    "word",
-    "ite",
-    "relu",
-    "argmax",
-    "bernoulli",
-    "exponential",
-    "normal",
-    "poisson",
-    "categorical",
-    "Havoc",
-]
-
 
 # ---------------------------------------------------------------------------
 # Term collector: every Term is recorded, in creation (dependency) order, into
