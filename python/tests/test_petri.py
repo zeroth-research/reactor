@@ -263,11 +263,27 @@ def test_an_enabling_arc_with_no_place_is_a_control():
     assert trace.series(served2.count)[-1] == 2 and len(trace) > 5
 
 
-def test_scale_waits_for_the_cast():
+def test_scale_takes_real_counts_only():
     dth = Arc("consumption")
     pop = Place(initial=5, outputs=[dth])
-    with pytest.raises(NotImplementedError, match="integer to a real"):
+    with pytest.raises(TypeError, match="real count"):
         Transition(rate=1.0, inputs=[dth], scale=[pop])
+
+
+def test_a_real_count_scales_the_rate():
+    # a transition scaled by a place of two tokens is one at twice the rate: same draws, same times
+    def net(rate, scale, count=None):
+        en, out = Arc("enabling"), Arc("production")
+        pop = Place(initial=2, outputs=[en], count=count)
+        ticks = Place(inputs=[out])
+        tick = Transition(rate=rate, inputs=[en], outputs=[out], scale=[pop] if scale else [])
+        return compose(tick, pop, ticks), ticks
+
+    scaled, ticks = net(1.0, True, count=Var(Real([1, 1])))
+    plain, ticks2 = net(2.0, False)
+    one, two = simulate(scaled, horizon=20.0, seed=3), simulate(plain, horizon=20.0, seed=3)
+    assert one.times == two.times and len(one) > 20
+    assert one.series(ticks.count) == two.series(ticks2.count)
 
 
 def _chain(a0=3, b0=1):
@@ -371,4 +387,4 @@ def test_bad_arguments_raise():
     with pytest.raises(ValueError, match="twice"):
         Place(inputs=[prod, prod])
     with pytest.raises(TypeError, match="count"):
-        Place(inputs=[prod], count=Var(Real([1, 1])))
+        Place(inputs=[prod], count=Var(Bool([1, 1])))

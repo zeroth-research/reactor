@@ -128,11 +128,10 @@ class Transition(Module):
         if not inputs and not outputs:
             raise TypeError("a transition needs at least one arc")
         scale = tuple(scale)
-        if scale:
-            raise NotImplementedError(
-                "a transition's scale waits for the product of a count and a clock speed, "
-                "the conversion of an integer to a real"
-            )
+        factors = tuple(dict.fromkeys(f.count if isinstance(f, Place) else f for f in scale))
+        for f in factors:
+            if not isinstance(f, Var) or f.dtype != Real([1, 1]):
+                raise TypeError(f"a transition's scale lists places with a real count and Var(Real([1, 1])), got {f!r}")
         rate = float(rate)
         clock = Var(Real([1, 1]))
         events = [a.fired for a in inputs + outputs]
@@ -143,7 +142,7 @@ class Transition(Module):
             return _armed(rate), *[Havoc] * k
 
         def update(self, clk, *rest):
-            events, enabled = rest[:k], rest[k + 1 :]
+            events, enabled = rest[:k], rest[k + 1 : k + 1 + len(inputs)]
             expired = clk <= 0
             fires = expired
             for e in enabled:
@@ -151,13 +150,16 @@ class Transition(Module):
             return ite(expired, _armed(rate), clk), *[ev ^ fires for ev in events]
 
         def delay(self, clk, *rest):
-            return -1 * d(rest[k]), *[Zero()] * k
+            speed = -1 * d(rest[k])
+            for f in rest[k + 1 + len(inputs) :]:
+                speed = f * speed
+            return speed, *[Zero()] * k
 
         self = _build(
             cls,
             {"init": init, "update": update, "delay": delay},
             ctrl=(clock, *events),
-            extl=(t, *[a.enabled for a in inputs]),
+            extl=(t, *[a.enabled for a in inputs], *factors),
             hide={clock},
         )
         self.rate, self.t, self.name = rate, t, name
@@ -182,8 +184,8 @@ class Place(Module):
             raise TypeError("a place needs at least one input or output")
         if count is None:
             count = Var(Int([1, 1]))
-        elif not isinstance(count, Var) or count.dtype != Int([1, 1]):
-            raise TypeError(f"a place's count is a Var(Int([1, 1])), got {count!r}")
+        elif not isinstance(count, Var) or count.dtype not in (Int([1, 1]), Real([1, 1])):
+            raise TypeError(f"a place's count is a Var(Int([1, 1])) or Var(Real([1, 1])), got {count!r}")
         k = len(outputs)
         moving = [a for a in inputs + outputs if a.to_place or a.consumes]
 
