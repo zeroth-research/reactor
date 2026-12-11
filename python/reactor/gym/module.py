@@ -3,7 +3,7 @@ import torch
 import inspect
 import gymnasium as gym
 
-from ..reactor import Module, Wire, X, Var
+from ..reactor import Module, Wire, Var, Term, Block, Skip, Havoc
 from ..real import Real
 from ..int import Int
 from ..bool import Bool
@@ -19,6 +19,26 @@ from ..analyzer import (
     AbstractValue,
 )
 from ..eval import eval_itype, read_wire, getattr_wire
+
+
+# ============================================================================
+# The wires of the variables: minted here, a (latched, next) pair for each, over
+# which the methods are converted and the atoms are run
+# ============================================================================
+
+_PAIRS = {}
+
+
+def _pair(v):
+    """The (latched, next) wires of the variable `v`, minted on first use."""
+    if v not in _PAIRS:
+        _PAIRS[v] = (Wire(v.dtype), Wire(v.dtype))
+    return _PAIRS[v]
+
+
+def X(v):
+    """The wire of the next value of the variable `v`."""
+    return _pair(v)[1]
 
 
 # ============================================================================
@@ -209,7 +229,7 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
     terminated = resolve_wire("terminated", Bool([1, 1]), user_wires["terminated"])
     truncated = resolve_wire("truncated", Bool([1, 1]), user_wires["truncated"])
 
-    wires = {action_param: action, **prvt_wires, **const_wires}
+    wires = {name: _pair(v) for name, v in {action_param: action, **prvt_wires}.items()}
 
     # gym reset returns (obs, info) → 1 result wire; step returns 4
     reset_result = [X(observation)]
@@ -217,11 +237,11 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
 
     reset_terms = convert_method(
         env_cls.reset, wires, reset_result, cls=env_cls,
-        builder=_builder, static_attrs=static_attrs,
+        params=const_wires, builder=_builder, static_attrs=static_attrs,
     )
     step_terms = convert_method(
         env_cls.step, wires, step_result, cls=env_cls,
-        builder=_builder, static_attrs=static_attrs,
+        params=const_wires, builder=_builder, static_attrs=static_attrs,
     )
 
     # Add defaults for reward/terminated/truncated in init block
@@ -238,8 +258,6 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
                      for n in const_wires
                  ] + step_terms
 
-    obs = [action, observation, reward, terminated, truncated]
-
     # Build name → (latched, next) wire mapping
     wire_names = {name: pair for name, pair in prvt_wires.items()}
     wire_names["action"] = action
@@ -248,10 +266,30 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
     wire_names["terminated"] = terminated
     wire_names["truncated"] = truncated
 
+    # One atom: it controls the observable signals but the action, which it reads, and
+    # the private state. Its blocks are over the ports of its interfaces: `init` reads
+    # nothing, `update` the latched values of `read`; both write the next values of
+    # `ctrl`. A variable a method leaves unwritten is arbitrary initially, as with no
+    # init, and kept in an update.
+    ctrl = [observation, reward, terminated, truncated, *prvt_wires.values()]
+    read = ctrl + [action]
+    for terms, keep in [(reset_terms, False), (step_terms, True)]:
+        written = {w for t in terms for w in t.write}
+        for v in ctrl:
+            if X(v) not in written:
+                if keep:
+                    terms.append(Term(Skip(v.dtype), [X(v)], [_pair(v)[0]]))
+                else:
+                    terms.append(Term(Havoc(v.dtype), [X(v)], []))
+    init = Block([], [X(v) for v in ctrl], reset_terms)
+    update = Block([_pair(v)[0] for v in read], [X(v) for v in ctrl], step_terms)
+
     return dict(
-        init=reset_terms,
-        update=step_terms,
-        vars=obs + list(prvt_wires.values()),
+        ctrl=ctrl,
+        read=read,
+        wait=[],
+        init=init,
+        update=update,
         hide=list(prvt_wires.values()),
         _wire_names=wire_names,
     )
@@ -444,14 +482,22 @@ class Env(Module, gym.Wrapper):
                 action_tensor = one_hot
         return action_tensor
 
-    def _run_block(self, atom, get_block):
-        """Interpret an atom's init/update block, writing results to state."""
-        for term in get_block(atom):
-            read = [self._state[w] for w in term.read]
+    def _run_block(self, atom, init):
+        """Interpret an atom's init block, if `init`, else its update block, by its ports, writing the next values of
+        its controlled variables to state: `init` reads the next values of the awaited
+        variables, `update` the latched values of the read ones and then the next values
+        of the awaited ones."""
+        block = atom.init if init else atom.update
+        inputs = [self._state[X(v)] for v in atom.wait]
+        if not init:
+            inputs = [self._state[v] for v in atom.read] + inputs
+        env = {w.id: val for w, val in zip(block.read, inputs)}
+        for term in block:
+            read = [env[w.id] for w in term.read]
             out_sort = term.write[0].dtype if len(term.write) else None
-            results = eval_itype(term.itype, read, out_sort)
-            for w, val in zip(term.write, results):
-                self._state[w] = val
+            env.update(zip([w.id for w in term.write], eval_itype(term.itype, read, out_sort)))
+        for v, w in zip(atom.ctrl, block.write):
+            self._state[X(v)] = env[w.id]
 
     def _latch(self):
         for ctrl in self.ctrl:
@@ -485,7 +531,7 @@ class Env(Module, gym.Wrapper):
                     self._state[X(p["truncated"])] = torch.tensor([0.0])
                 self._sync_private_state_from_env()
             else:
-                self._run_block(atom, lambda a: a.init)
+                self._run_block(atom, init=True)
 
         self._latch()
         self._initialized = True
@@ -531,7 +577,7 @@ class Env(Module, gym.Wrapper):
                     )
                 self._sync_private_state_from_env()
             else:
-                self._run_block(atom, lambda a: a.update)
+                self._run_block(atom, init=False)
 
         self._latch()
         obs = read_wire(self._state, p["observation"])

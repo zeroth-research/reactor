@@ -5,7 +5,6 @@ import pytest
 import torch
 import torch.nn as nn
 
-from reactor import X
 from reactor.real import Real
 from reactor.int import Int
 from reactor.word import Word
@@ -82,7 +81,7 @@ def _read_ids(m):
 
 
 def _wait_ids(m):
-    return {X(w).id for w in m.atoms[0].wait}
+    return {w.id for w in m.atoms[0].wait}
 
 
 def test_default_is_sequential_reads_latched_input():
@@ -90,7 +89,7 @@ def test_default_is_sequential_reads_latched_input():
     m = Module(Net())
     extl = list(m.extl)[0]
     assert extl.id in _read_ids(m)
-    assert X(extl).id not in _wait_ids(m)
+    assert extl.id not in _wait_ids(m)
 
 
 def test_combinatorial_reads_next_only():
@@ -98,7 +97,7 @@ def test_combinatorial_reads_next_only():
     m = Module(Net(), combinatorial=True)
     extl = list(m.extl)[0]
     assert extl.id not in _read_ids(m)
-    assert X(extl).id in _wait_ids(m)
+    assert extl.id in _wait_ids(m)
 
 
 def test_sequential_with_int_builds():
