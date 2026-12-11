@@ -17,8 +17,7 @@ from reactor.int import Int
 from reactor.real import Real
 from reactor.enum import Enum
 from reactor.sugar import ite, num, d, X, Havoc, var, Event
-from reactor import Skip
-from reactor.zero import Real0, Zero
+from reactor.zero import Zero
 from reactor.eval import eval_itype
 
 INT = Int([1, 1])
@@ -276,7 +275,7 @@ def test_differential_sugar_module():
     a = m.atoms[0]
     # the delay drives d(x); the synthesised skip update drives the next value of x, on a
     # wire of its own
-    assert [w.id for w in a.delay.write] == [d(x).wire.id]
+    assert [w.id for w in a.delay.write] == [d(x)._emit().id]
     assert [w.dtype for w in a.update.write] == [x.dtype]
     assert len(a.update) == 1
 
@@ -306,11 +305,11 @@ def test_hybrid_sugar_module():
 
     a = m.atoms[0]
     # every block is explicit and drives its wire of x
-    assert [w.id for w in a.init.write] == [X(x).wire.id]
-    assert [w.id for w in a.update.write] == [X(x).wire.id]
-    assert [w.id for w in a.delay.write] == [d(x).wire.id]
+    assert [w.id for w in a.init.write] == [X(x)._emit().id]
+    assert [w.id for w in a.update.write] == [X(x)._emit().id]
+    assert [w.id for w in a.delay.write] == [d(x)._emit().id]
     # the update reads the reset guard from the input's next value
-    assert X(t).wire.id in [w.id for w in a.update.read]
+    assert X(t)._emit().id in [w.id for w in a.update.read]
 
 
 class _Mixed(sugar.Module):
@@ -330,16 +329,14 @@ def test_delay_of_mixed_real_and_discrete_variables():
     x, n, t = var(Real1), var(Int([1, 1])), var(Real1)
     a = _Mixed(ctrl=(x, n), extl=(t,)).atoms[0]
     writer = {w.id: term for term in a.delay for w in term.write}
-    # the counter's rate of change is the singleton: `Zero`, reading nothing, copied
-    # into d(n) at the singleton sort
-    skip = writer[d(n).wire.id]
-    assert skip.itype == Skip(Real0())
-    zero = writer[skip.read[0].id]
+    # the counter's rate of change is the singleton: `Zero`, reading nothing, writing d(n)
+    # itself, with no copy
+    zero = writer[d(n)._emit().id]
     assert zero.itype == Zero() and len(zero.read) == 0
-    # the real's rate of change is a real of degree 1, copied at that sort
-    skip = writer[d(x).wire.id]
-    assert skip.itype == Skip(T(Real([1, 1])))
-    assert skip.read[0].dtype == T(Real([1, 1]))
+    # the real's rate of change is a real of degree 1, the scale of d(t) writing d(x)
+    scale = writer[d(x)._emit().id]
+    assert [w.id for w in scale.read] == [d(t)._emit().id]
+    assert d(x).dtype == T(Real([1, 1]))
 
 
 @pytest.mark.parametrize("rate", [1, -1, 0.5, True])
