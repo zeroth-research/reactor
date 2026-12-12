@@ -38,7 +38,6 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // The structural operations, which belong to no theory, at the top
     // level, as in the `theory` crate.
-    m.add_class::<theory::Havoc>()?;
     m.add_class::<theory::Skip>()?;
 
     // The sorts and the other operations, in namespaces mirroring the

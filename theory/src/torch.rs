@@ -137,7 +137,6 @@ impl<'py> IntoPyObject<'py> for crate::Op<Tensor> {
             Op::Bool(op) => op.into_pyobject(py),
             Op::Word(op) => op.into_pyobject(py),
             Op::Enum(op) => op.into_pyobject(py),
-            Op::Havoc(op) => op.into_pyobject(py).map(Bound::into_any),
             Op::Skip(op) => op.into_pyobject(py).map(Bound::into_any),
             Op::Zero(op) => op.into_pyobject(py).map(Bound::into_any),
             Op::Event(op) => op.into_pyobject(py),
