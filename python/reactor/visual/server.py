@@ -80,7 +80,7 @@ def _serialize_module(module):
         })
 
     def wire_pairs(iface):
-        return [{"ltc": l, "nxt": n, "dtype": str(v.dtype)} for v in iface for l, n in [_var_ids(v)]]
+        return [{"ltc": ltc, "nxt": nxt, "dtype": str(v.dtype)} for v in iface for ltc, nxt in [_var_ids(v)]]
 
     return {
         "atoms": atoms,

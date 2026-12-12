@@ -53,7 +53,6 @@ from typing import override
 
 import torch
 
-import reactor as _rr
 from ..real import Real
 from ..int import Int
 from ..bool import Bool
@@ -227,7 +226,7 @@ class MExpr(Expr):
 
 
 class IExpr(MExpr):
-    """Integer arithmetic (Int): the operations of `_rr.int`; `/` is Euclidean division."""
+    """Integer arithmetic (Int): the operations of `reactor.int`; `/` is Euclidean division."""
 
     def __init__(self, *, op=None, args=(), dtype=None):
         super().__init__(op=op, args=args, dtype=dtype)

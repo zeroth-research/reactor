@@ -3,7 +3,7 @@
 from pathlib import Path
 import pytest
 
-from reactor import Wire, Module, parse_smv, Var
+from reactor import Module, parse_smv, Var
 import reactor as rr
 from reactor.word import Word
 from reactor.bool import Bool

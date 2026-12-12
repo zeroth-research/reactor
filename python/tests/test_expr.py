@@ -17,7 +17,7 @@ from reactor.enum import Enum
 from reactor import enum as _en
 from reactor.eval import eval_itype
 from reactor.sugar.expr import ite, collecting, num, word, IExpr, RExpr, BExpr, SExpr, UExpr
-from reactor.sugar.expr import EExpr, NExpr, ZExpr
+from reactor.sugar.expr import EExpr, NExpr
 from reactor.sugar import Int, Real, Bool, Signed, Unsigned, Event, var, X, d
 
 

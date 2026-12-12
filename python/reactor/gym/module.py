@@ -258,8 +258,6 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
                      for n in const_wires
                  ] + step_terms
 
-    obs = [action, observation, reward, terminated, truncated]
-
     # Build name → (latched, next) wire mapping
     wire_names = {name: pair for name, pair in prvt_wires.items()}
     wire_names["action"] = action
