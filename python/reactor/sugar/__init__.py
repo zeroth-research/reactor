@@ -59,7 +59,7 @@ Two base-class constraints force this (both flagged for design review):
     ``ctrl``/``extl`` getters, so those names can't be reused declaratively.
 """
 
-from .expr import ite, num, word, relu, argmax, bernoulli, exponential, normal, poisson, categorical, Havoc, Even
+from .expr import ite, num, word, relu, argmax, bernoulli, exponential, normal, poisson, categorical, Even
 from .var import Int, Real, Bool, Signed, Unsigned, Variant, Event, X, d
 from .module import Module
 # the enumerations, the sorts of the variables `Variant(e)`, whose members are its attributes
@@ -67,5 +67,5 @@ from ..enum import Enum
 
 __all__ = [
     "Module", "Int", "Real", "Bool", "Signed", "Unsigned", "Variant", "Event", "Enum", "X", "d",
-    "ite", "num", "word", "relu", "argmax", "bernoulli", "exponential", "normal", "poisson", "categorical", "Havoc", "Even",
+    "ite", "num", "word", "relu", "argmax", "bernoulli", "exponential", "normal", "poisson", "categorical", "Even",
 ]
