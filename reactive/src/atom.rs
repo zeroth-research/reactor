@@ -489,87 +489,6 @@ where
         Self::new(ctrl, read, wait, init, update, delay)
     }
 
-    /// Constructs a **jump atom**: sequential behaviour whose
-    /// initial state is left unconstrained.
-    ///
-    /// Only the update is given. The initialisation is synthesised as one
-    /// `HAVOC` term per controlled variable, so their initial values are
-    /// arbitrary, and the delay is synthesised as `ZERO`, so the atom has no
-    /// continuous dynamics.
-    ///
-    /// # Parameters
-    /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables,
-    ///   as in [`Atom`].
-    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
-    ///
-    /// # Returns
-    /// A `Result` containing the constructed atom if successful,
-    /// or an error string if the blocks do not conform to the interfaces.
-    ///
-    /// # See Also
-    /// - [`Atom::sequential`], when the initial state is constrained explicitly.
-    /// - [`Atom::constant`], the dual: only the initial state, no update.
-    pub fn jump<C, R, W>(ctrl: C, read: R, wait: W, update: Block<J, S>) -> Result<Self, String>
-    where
-        C: IntoIterator<Item = Var<S>>,
-        R: IntoIterator<Item = Var<S>>,
-        W: IntoIterator<Item = Var<S>>,
-    {
-        let ctrl: Interface<S> = ctrl.into_iter().collect();
-        let read: Interface<S> = read.into_iter().collect();
-        let wait: Interface<S> = wait.into_iter().collect();
-
-        // init : wait -> ctrl, synthesised
-        let init = Block::havoc(wait.dtype(), ctrl.dtype())?;
-        // delay : read * T(wait) -> T(ctrl), synthesised
-        let delay = Block::zero(read.dtype() * wait.dtype().map(T), ctrl.dtype().map(T))?;
-
-        Self::new(ctrl, read, wait, init, update, delay)
-    }
-
-    /// Constructs an **uninitialized atom**: discrete and continuous
-    /// dynamics with an unconstrained initial state.
-    ///
-    /// The discrete update and the continuous delay are given; the
-    /// initialisation is synthesised as one `HAVOC` term per controlled
-    /// variable, so the initial values are arbitrary.
-    ///
-    /// # Parameters
-    /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables,
-    ///   as in [`Atom`].
-    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
-    /// - `delay`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
-    ///
-    /// # Returns
-    /// A `Result` containing the constructed atom if successful,
-    /// or an error string if the blocks do not conform to the interfaces.
-    ///
-    /// # See Also
-    /// - [`Atom::hybrid`], when the initial state is constrained explicitly.
-    /// - [`Atom::jump`] and [`Atom::flow`], the purely discrete and purely
-    ///   continuous special cases.
-    pub fn uninitialized<C, R, W>(
-        ctrl: C,
-        read: R,
-        wait: W,
-        update: Block<J, S>,
-        delay: Block<F, S>,
-    ) -> Result<Self, String>
-    where
-        C: IntoIterator<Item = Var<S>>,
-        R: IntoIterator<Item = Var<S>>,
-        W: IntoIterator<Item = Var<S>>,
-    {
-        let ctrl: Interface<S> = ctrl.into_iter().collect();
-        let read: Interface<S> = read.into_iter().collect();
-        let wait: Interface<S> = wait.into_iter().collect();
-
-        // init : wait -> ctrl, synthesised
-        let init = Block::havoc(wait.dtype(), ctrl.dtype())?;
-
-        Self::new(ctrl, read, wait, init, update, delay)
-    }
-
     /// Constructs a **constant atom**: variables that are set once at
     /// initialisation and then hold their value forever.
     ///
@@ -588,7 +507,6 @@ where
     /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
-    /// - [`Atom::jump`], the dual: only an update, arbitrary initial state.
     /// - [`Atom::sequential`], when the variables also evolve over time.
     pub fn constant<C, W>(ctrl: C, wait: W, init: Block<I, S>) -> Result<Self, String>
     where
@@ -609,102 +527,6 @@ where
         let update = Block::skip(read.dtype() * wait.dtype(), from)?;
         // delay : read * T(wait) -> T(ctrl), synthesised
         let delay = Block::zero(read.dtype() * wait.dtype().map(T), ctrl.dtype().map(T))?;
-
-        Self::new(ctrl, read, wait, init, update, delay)
-    }
-
-    /// Constructs a **hold atom**: variables that hold an arbitrary but
-    /// fixed value — an adversarial constant.
-    ///
-    /// The atom takes no blocks: it controls every variable in `ctrl`, with
-    /// all three blocks synthesised per variable — `HAVOC` init, `SKIP`
-    /// update, `ZERO` delay — so the controlled variables are the read ones.
-    /// Each value is chosen nondeterministically at initialisation and never
-    /// changes: this models free parameters, i.e., quantities a system
-    /// depends on but does not compute.
-    ///
-    /// # Parameters
-    /// - `ctrl`: The controlled variables, as in [`Atom`].
-    ///
-    /// # Returns
-    /// A `Result` containing the constructed hold atom if successful,
-    /// or an error string if consistency checks fail.
-    ///
-    /// # See Also
-    /// - [`Atom::constant`], when the held value is set explicitly at initialisation.
-    /// - [`Atom::jump`], when the variables also evolve over time.
-    /// - [`Module::hold`], for the module-level shorthand.
-    pub fn hold<C>(ctrl: C) -> Result<Self, String>
-    where
-        C: IntoIterator<Item = Var<S>>,
-    {
-        let ctrl: Interface<S> = ctrl.into_iter().collect();
-        // the synthesised SKIP reads the controlled latched wires
-        let read: Interface<S> = ctrl.clone();
-        let wait: Interface<S> = Interface::empty();
-
-        // init : wait -> ctrl, synthesised
-        let init = Block::havoc(wait.dtype(), ctrl.dtype())?;
-        // update : read * wait -> ctrl, synthesised: each controlled variable
-        // is copied from its latched port in `read`
-        let from = ctrl.iter().map(|c| {
-            let n = read.iter().position(|v| v == c);
-            n.expect("controlled variable is read")
-        });
-        let update = Block::skip(read.dtype() * wait.dtype(), from)?;
-        // delay : read * T(wait) -> T(ctrl), synthesised
-        let delay = Block::zero(read.dtype() * wait.dtype().map(T), ctrl.dtype().map(T))?;
-
-        Self::new(ctrl, read, wait, init, update, delay)
-    }
-
-    /// Constructs a **flow atom**: purely continuous behaviour with an
-    /// unconstrained initial state.
-    ///
-    /// Only the continuous evolution (`delay`) is given. The initialisation
-    /// is synthesised as one `HAVOC` term per controlled variable, so the
-    /// initial values are arbitrary, and the update as `SKIP`, so all change
-    /// comes from the continuous dynamics; it reads the controlled
-    /// variables, which must therefore be in `read`.
-    ///
-    /// # Parameters
-    /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables,
-    ///   as in [`Atom`].
-    /// - `delay`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
-    ///
-    /// # Returns
-    /// A `Result` containing the constructed flow atom if successful,
-    /// or an error string if a controlled variable is not read, or if the
-    /// blocks do not conform to the interfaces.
-    ///
-    /// # See Also
-    /// - [`Atom::differential`], when the initial state is constrained explicitly.
-    /// - [`Atom::hybrid`], when discrete dynamics are involved as well.
-    pub fn flow<C, R, W>(ctrl: C, read: R, wait: W, delay: Block<F, S>) -> Result<Self, String>
-    where
-        C: IntoIterator<Item = Var<S>>,
-        R: IntoIterator<Item = Var<S>>,
-        W: IntoIterator<Item = Var<S>>,
-    {
-        let ctrl: Interface<S> = ctrl.into_iter().collect();
-        let read: Interface<S> = read.into_iter().collect();
-        let wait: Interface<S> = wait.into_iter().collect();
-        // the synthesised SKIP reads the controlled latched wires
-        for var in ctrl.iter() {
-            if !read.contains(var) {
-                return Err(format!("Controlled variable {:?} is not read", var));
-            }
-        }
-
-        // init : wait -> ctrl, synthesised
-        let init = Block::havoc(wait.dtype(), ctrl.dtype())?;
-        // update : read * wait -> ctrl, synthesised: each controlled variable
-        // is copied from its latched port in `read`
-        let from = ctrl.iter().map(|c| {
-            let n = read.iter().position(|v| v == c);
-            n.expect("controlled variable is read")
-        });
-        let update = Block::skip(read.dtype() * wait.dtype(), from)?;
 
         Self::new(ctrl, read, wait, init, update, delay)
     }
@@ -1016,132 +838,6 @@ where
         Self::observable(std::iter::once(atom))
     }
 
-    /// Constructs a **jump module**: sequential behaviour whose
-    /// initial state is left unconstrained.
-    ///
-    /// Only the update is given; the initial values of the controlled
-    /// variables are havoced. It is composed of a single
-    /// [`Atom::jump`] atom, and is **fully
-    /// observable**: use [`Module::hide`] to make variables private.
-    ///
-    /// # Parameters
-    /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables
-    ///   of the module's atom, as in [`Atom::jump`].
-    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
-    ///
-    /// # Returns
-    /// A `Result` containing the constructed module if successful,
-    /// or an error string if the blocks do not conform to the interfaces.
-    ///
-    /// # See Also
-    /// - [`Module::sequential`], when the initial state is constrained explicitly.
-    /// - [`Module::constant`], the dual: only the initial state, no update.
-    pub fn jump<C, R, W>(ctrl: C, read: R, wait: W, update: Block<J, S>) -> Result<Self, String>
-    where
-        C: IntoIterator<Item = Var<S>>,
-        R: IntoIterator<Item = Var<S>>,
-        W: IntoIterator<Item = Var<S>>,
-    {
-        let atom = Atom::jump(ctrl, read, wait, update)?;
-        Self::observable(std::iter::once(atom))
-    }
-
-    /// Constructs an **uninitialized module**: discrete and continuous
-    /// dynamics with an unconstrained initial state.
-    ///
-    /// The discrete update and the continuous delay are given; the initial
-    /// values of the controlled variables are havoced. It is composed of a
-    /// single [`Atom::uninitialized`] atom, and is **fully
-    /// observable**: use [`Module::hide`] to make variables private.
-    ///
-    /// # Parameters
-    /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables
-    ///   of the module's atom, as in [`Atom::uninitialized`].
-    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
-    /// - `delay`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
-    ///
-    /// # Returns
-    /// A `Result` containing the constructed module if successful,
-    /// or an error string if the blocks do not conform to the interfaces.
-    ///
-    /// # See Also
-    /// - [`Module::hybrid`], when the initial state is constrained explicitly.
-    /// - [`Module::jump`] and [`Module::flow`], the purely discrete and
-    ///   purely continuous special cases.
-    pub fn uninitialized<C, R, W>(
-        ctrl: C,
-        read: R,
-        wait: W,
-        update: Block<J, S>,
-        delay: Block<F, S>,
-    ) -> Result<Self, String>
-    where
-        C: IntoIterator<Item = Var<S>>,
-        R: IntoIterator<Item = Var<S>>,
-        W: IntoIterator<Item = Var<S>>,
-    {
-        let atom = Atom::uninitialized(ctrl, read, wait, update, delay)?;
-        Self::observable(std::iter::once(atom))
-    }
-
-    /// Constructs a **hold module**: variables that hold an arbitrary but
-    /// fixed value — symbolic constants.
-    ///
-    /// The module takes no blocks: each value is chosen nondeterministically
-    /// at initialisation and never changes, modelling free parameters of a
-    /// composition. It is composed of a single [`Atom::hold`] atom, and is
-    /// **fully observable**: use [`Module::hide`] to make variables private.
-    ///
-    /// # Parameters
-    /// - `ctrl`: The controlled variables, all the variables of the module,
-    ///   as in [`Atom::hold`].
-    ///
-    /// # Returns
-    /// A `Result` containing the constructed hold module if successful,
-    /// or an error string if consistency checks fail.
-    ///
-    /// # See Also
-    /// - [`Module::constant`], when the held value is set explicitly at initialisation.
-    /// - [`Module::jump`], when the variables also evolve over time.
-    /// - [`Atom::hold`], for creating individual hold atoms.
-    pub fn hold<C>(ctrl: C) -> Result<Self, String>
-    where
-        C: IntoIterator<Item = Var<S>>,
-    {
-        let atom = Atom::hold(ctrl)?;
-        Self::observable(std::iter::once(atom))
-    }
-
-    /// Constructs a **flow module**: purely continuous behaviour with an
-    /// unconstrained initial state.
-    ///
-    /// Only the continuous evolution of the derivatives is given; the initial
-    /// values are havoced and the discrete update is an implicit skip. It is
-    /// composed of a single [`Atom::flow`] atom, and is **fully
-    /// observable**: use [`Module::hide`] to make variables private.
-    ///
-    /// # Parameters
-    /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables
-    ///   of the module's atom, as in [`Atom::flow`].
-    /// - `delay`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
-    ///
-    /// # Returns
-    /// A `Result` containing the constructed flow module if successful,
-    /// or an error string if the blocks do not conform to the interfaces.
-    ///
-    /// # See Also
-    /// - [`Module::differential`], when the initial state is constrained explicitly.
-    /// - [`Atom::flow`], for creating individual flow atoms.
-    pub fn flow<C, R, W>(ctrl: C, read: R, wait: W, delay: Block<F, S>) -> Result<Self, String>
-    where
-        C: IntoIterator<Item = Var<S>>,
-        R: IntoIterator<Item = Var<S>>,
-        W: IntoIterator<Item = Var<S>>,
-    {
-        let atom = Atom::flow(ctrl, read, wait, delay)?;
-        Self::observable(std::iter::once(atom))
-    }
-
     /// Constructs a **constant module**: variables that are set once at
     /// initialisation and then hold their value forever.
     ///
@@ -1160,7 +856,6 @@ where
     /// or an error string if the blocks do not conform to the interfaces.
     ///
     /// # See Also
-    /// - [`Module::jump`], the dual: only an update, arbitrary initial state.
     /// - [`Atom::constant`], for creating individual constant atoms.
     pub fn constant<C, W>(ctrl: C, wait: W, init: Block<I, S>) -> Result<Self, String>
     where
