@@ -5,7 +5,7 @@ from collections.abc import Sequence
 
 import reactor as _rr
 
-from .expr import Havoc, collecting, Expr
+from .expr import Havoc, Even, collecting, Expr
 from .var import X, d
 
 
@@ -36,6 +36,9 @@ def _run(cls: type, name: str, outs: Sequence[Expr], args: Sequence[Expr]) -> li
         if len(vals) != len(outs):
             raise ValueError(f"{name} expects {len(outs)} return values, got {len(vals)}")
         for o, val in zip(outs, vals):
+            if val is Even and name != "init":
+                # the initial value of an event, which only `init` writes
+                raise TypeError(f"{name}: Even is the initial value of an event, which only init writes")
             if val is Havoc:
                 # an arbitrary value, which leaves the variable uninitialised
                 # TODO: Havoc is temporary, until we get rid of it

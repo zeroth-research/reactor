@@ -13,7 +13,7 @@ import torch
 
 from reactor import Module, sugar, T
 from reactor import real as _rl
-from reactor.sugar import ite, num, d, X, Havoc, Int, Real, Bool, Variant, Event, Enum
+from reactor.sugar import ite, num, d, X, Int, Real, Bool, Variant, Event, Enum, Even
 from reactor.zero import Zero
 from reactor.eval import eval_itype
 
@@ -485,8 +485,7 @@ class Button(sugar.Module):
     """A button pressed in every other step: whenever its phase is up."""
 
     def init(self):
-        # the initial state of an event is arbitrary
-        return Havoc, False
+        return Even, False
 
     def update(self, press, up):
         # shifted by its phase, the event is sent whenever the phase is up
@@ -580,7 +579,7 @@ def test_rx_is_only_of_an_event():
 def test_tx_sends_an_event():
     class Always(sugar.Module):
         def init(self):
-            return Havoc
+            return Even
 
         def update(self, e):
             return e.tx()
@@ -592,7 +591,7 @@ def test_tx_sends_an_event():
 def test_tx_of_a_condition_sends_an_event_when_it_holds():
     class Every(sugar.Module):
         def init(self):
-            return Havoc, False
+            return Even, False
 
         def update(self, e, up):
             return e.tx(up), ~up
@@ -604,7 +603,7 @@ def test_tx_of_a_condition_sends_an_event_when_it_holds():
 def test_tx_of_an_event_is_rejected():
     class Relay(sugar.Module):
         def init(self, f):
-            return Havoc
+            return Even
 
         def update(self, e, f):
             return e.tx(f)
@@ -616,23 +615,43 @@ def test_tx_of_an_event_is_rejected():
 def test_an_event_is_never_sent_by_a_module_with_no_update():
     class Never(sugar.Module):
         def init(self):
-            return Havoc
+            return Even
 
     e = Event()
-    # its initial state means nothing, and the update of a module with none keeps it,
-    # so that it never flips
+    # the update of a module with none keeps it, so that it never flips
     assert _happens(Never(ctrl=(e,)), 3, e) == [False, False, False]
 
 
 
-def test_an_event_is_initialised_arbitrarily_not_by_a_constant():
+def test_an_event_is_initialised_by_even_not_by_a_constant():
     class Start(sugar.Module):
         def init(self):
             return True
 
-    # an event has no constants: its initial state, never observed, is arbitrary
     with pytest.raises(TypeError):
         Start(ctrl=(Event(),))
+
+
+def test_even_initialises_only_an_event():
+    class Start(sugar.Module):
+        def init(self):
+            return Even
+
+    # the literal of another sort rejects it
+    with pytest.raises(RuntimeError):
+        Start(ctrl=(Bool(),))
+
+
+def test_even_is_not_an_update():
+    class Restart(sugar.Module):
+        def init(self):
+            return Even
+
+        def update(self, e):
+            return Even
+
+    with pytest.raises(TypeError, match="only init writes"):
+        Restart(ctrl=(Event(),))
 
 
 # --- enumerations and events: a railroad crossing ----------------------------
@@ -650,7 +669,7 @@ class Train(sugar.Module):
     `approach`, then crossing, then far again, sending `leave`."""
 
     def init(self, go):
-        return TRAIN.far, Havoc, Havoc
+        return TRAIN.far, Even, Even
 
     def update(self, train, approach, leave, go):
         arrives = (train == TRAIN.far) & go.rx
@@ -664,7 +683,7 @@ class Controller(sugar.Module):
     """Lowers the gate when the train approaches, and lifts it when the train leaves."""
 
     def init(self, approach, leave):
-        return Havoc, Havoc
+        return Even, Even
 
     def update(self, lower, lift, approach, leave):
         return lower.tx(approach.rx), lift.tx(leave.rx)
@@ -674,7 +693,7 @@ class FaultyController(sugar.Module):
     """A controller that forgets to lower the gate."""
 
     def init(self, approach, leave):
-        return Havoc, Havoc
+        return Even, Even
 
     def update(self, lower, lift, approach, leave):
         return lower, lift.tx(leave.rx)
