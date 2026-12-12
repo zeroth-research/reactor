@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::fmt::{Display, Formatter};
-use theory::{Combinatorial, Differential, Sequential};
+use theory::{Differential, Sequential};
 
 /// The sorts of the tests, named by strings: each its own tangent sort.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -41,12 +41,6 @@ pub struct Ops {
     pub name: &'static str,
     pub dom: Vec<Sort>,
     pub cod: Vec<Sort>,
-}
-
-impl Combinatorial<Sort> for Ops {
-    fn havoc(range: &Sort) -> Self {
-        Ops::new("HAVOC", vec![], vec![*range])
-    }
 }
 
 impl Sequential<Sort> for Ops {

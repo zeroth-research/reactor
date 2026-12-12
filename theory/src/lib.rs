@@ -537,15 +537,6 @@ impl Skip {
 
 impl_boundary!(Skip, Any);
 
-/// The nondeterministic choice of a value of any sort.
-impl<T: Matrix> Combinatorial<Any> for Op<T> {
-    fn havoc(range: &Any) -> Self {
-        Op::Havoc(Havoc {
-            sort: range.clone(),
-        })
-    }
-}
-
 /// The identity of any sort.
 impl<T: Matrix> Sequential<Any> for Op<T> {
     fn skip(range: &Any) -> Self {
@@ -762,15 +753,6 @@ impl From<Error> for pyo3::PyErr {
     fn from(e: Error) -> Self {
         pyo3::exceptions::PyValueError::new_err(e.0)
     }
-}
-
-/// The instructions of a theory that choose a value; as the other traits of
-/// the structural instructions, it carries their boundary, which the terms
-/// built of them check against their wires.
-pub trait Combinatorial<S>: base::poly::Boundary<Gen = S> {
-    /// The itype that chooses an element within the range: reading nothing,
-    /// and writing one value of `range`.
-    fn havoc(range: &S) -> Self;
 }
 
 pub trait Sequential<S>: base::poly::Boundary<Gen = S> {

@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::fmt::Debug;
-use theory::{Combinatorial, Differential, Sequential};
+use theory::{Differential, Sequential};
 
 //============================================================
 // Interface
@@ -129,7 +129,6 @@ impl<S: Debug> Debug for Interface<S> {
 #[derive(Debug, Clone)]
 pub struct Module<I, J, F, S>
 where
-    I: Combinatorial<S>,
     J: Sequential<S>,
     F: Differential<S>,
 {
@@ -157,7 +156,6 @@ where
 
 impl<I, J, F, S> Module<I, J, F, S>
 where
-    I: Combinatorial<S>,
     J: Sequential<S>,
     F: Differential<S>,
 {
@@ -211,7 +209,6 @@ where
 
 impl<I, J, F, S> Module<I, J, F, S>
 where
-    I: Combinatorial<S>,
     J: Sequential<S>,
     F: Differential<S>,
     S: Debug,
@@ -334,7 +331,6 @@ where
 
 impl<I, J, F, S> Module<I, J, F, S>
 where
-    I: Combinatorial<S>,
     J: Sequential<S>,
     F: Differential<S>,
     S: Clone + Debug,
@@ -691,7 +687,6 @@ where
 
 pub struct Display<'a, I, J, F, S, N>
 where
-    I: Combinatorial<S>,
     J: Sequential<S>,
     F: Differential<S>,
 {
@@ -701,7 +696,7 @@ where
 
 impl<'a, I, J, F, S, N> Display<'a, I, J, F, S, N>
 where
-    I: Combinatorial<S> + fmt::Display,
+    I: fmt::Display,
     J: Sequential<S> + fmt::Display,
     F: Differential<S> + fmt::Display,
     S: fmt::Display,
@@ -744,7 +739,7 @@ where
 
 impl<'a, I, J, F, S, N> fmt::Display for Display<'a, I, J, F, S, N>
 where
-    I: Combinatorial<S> + fmt::Display,
+    I: fmt::Display,
     J: Sequential<S> + fmt::Display,
     F: Differential<S> + fmt::Display,
     S: fmt::Display,
@@ -757,7 +752,7 @@ where
 
 impl<I, J, D, S> Module<I, J, D, S>
 where
-    I: Combinatorial<S> + fmt::Display,
+    I: fmt::Display,
     J: Sequential<S> + fmt::Display,
     D: Differential<S> + fmt::Display,
     S: fmt::Display,
