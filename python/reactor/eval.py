@@ -195,6 +195,8 @@ def eval_itype(itype, read, out_sort=None):
             return [t.clone() if t.is_floating_point() else t.to(torch.get_default_dtype())]
         case _ii.Num(t) | _bl.Truth(t) | _ww.Num(t):
             return [t.clone()]
+        case _ev.Init():
+            return [torch.zeros([1, 1], dtype=torch.bool)]
         case _rl.Linear(a) | _ii.Linear(a):
             return [a @ r[0]]
         case _rl.Affine(a, b) | _ii.Affine(a, b):
@@ -274,7 +276,7 @@ def eval_itype(itype, read, out_sort=None):
             return [r[0].logical_and(r[1])]
         case _bl.Or():
             return [r[0].logical_or(r[1])]
-        case _bl.Xor():
+        case _bl.Xor() | _ev.Xor():
             return [r[0].logical_xor(r[1])]
         case _bl.Not():
             return [r[0].logical_not()]
@@ -351,11 +353,6 @@ def eval_itype(itype, read, out_sort=None):
             return [r[0] == r[1]]
         case _en.Ne():
             return [r[0] != r[1]]
-
-        # --- events: flipped when they happen; the shift of an event by a boolean, and the
-        # difference of two values of it, are both the exclusive or of their booleans ---
-        case _ev.Xor():
-            return [r[0] ^ r[1]]
 
         # --- distributions: sampled pointwise, each entry independently, by those of
         # `torch.distributions`, which raise a `ValueError` for a parameter out of its

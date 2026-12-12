@@ -506,6 +506,10 @@ def test_structural_ops():
     assert eval_itype(real.Zero(T(Real([1, 2]))), [])[0].tolist() == [[0., 0.]]
 
 
+def test_the_initial_value_of_an_event_is_false():
+    assert eval_itype(rr.event.Init(rr.event.Event()), [])[0].tolist() == [[False]]
+
+
 def test_a_member_is_its_position_in_its_enumeration():
     e = rr.enum.Enum("idle", "busy", "done")
     # in the order of their declaration, not of their names

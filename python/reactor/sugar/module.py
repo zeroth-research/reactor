@@ -4,7 +4,7 @@ import inspect
 
 import reactor as _rr
 
-from .expr import Havoc, collecting, Expr
+from .expr import Havoc, collecting, Expr, EExpr
 from .var import X, d
 
 
@@ -35,7 +35,12 @@ def _run(cls, name, outs, args) -> list | None:
         if len(vals) != len(outs):
             raise ValueError(f"{name} expects {len(outs)} return values, got {len(vals)}")
         for o, val in zip(outs, vals):
-            if val is Havoc:
+            if val is ...:
+                # the initial value of an event, which only `init` writes
+                if name != "init" or not isinstance(o.dtype, _rr.event.Event):
+                    raise TypeError(f"{name}: ... is the initial value of an event, not of {o.dtype}")
+                val = EExpr(op=_rr.event.Init(o.dtype))
+            elif val is Havoc:
                 # an arbitrary value, which leaves the variable uninitialised
                 # TODO: Havoc is temporary, until we get rid of it
                 val = type(o)(op=_rr.Havoc(o.dtype))

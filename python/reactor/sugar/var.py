@@ -121,6 +121,19 @@ class EVar(EExpr, _rr.Var):
         self._nxt = EExpr(dtype=sort)
         self._der = ZExpr(dtype=_rr.T(sort))
 
+    @property
+    def rx(self) -> BExpr:
+        """Whether the event happens in this step: whether its next value differs from its
+        latched one, ``X(e) != e``."""
+        return self._nxt != self
+
+    def tx(self, c=True) -> EExpr:
+        """The event sent when the boolean ``c`` holds, ``e ^ c``: always, by default.
+        Returned for the event, it happens in this step when ``c`` holds."""
+        if isinstance(c, EExpr):
+            raise TypeError("tx() sends an event when a boolean holds, got an event")
+        return self ^ c
+
 
 # The variables by the names of their sorts, which they shadow here, for the models: the
 # sorts are those of `reactor.int`, `reactor.real` and so on

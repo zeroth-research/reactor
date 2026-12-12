@@ -96,6 +96,18 @@ mod event {
         for dom in [[e.into(), e.into()], [e.into(), c], [c, e.into()]] {
             assert_eq!(Xor::with_dom(dom).unwrap().to_string(), "Xor");
         }
+        assert_eq!(Init::with_cod([e]).to_string(), "Init");
+    }
+
+    #[test]
+    fn the_initial_value_of_an_event_reads_nothing() {
+        let e = Event::new();
+        let op = Init::with_cod([e]);
+        assert_eq!(op.dom(), mono![].into());
+        assert_eq!(op.cod(), mono![e.into()].into());
+        // each event has its own
+        assert_ne!(op, Init::with_cod([Event::new()]));
+        assert_eq!(op, Init::with_cod([e]));
     }
 }
 
@@ -130,16 +142,21 @@ mod op {
     fn the_operations_keep_their_boundary_and_display() {
         let b = Bool::new_unchecked([1, 1]);
         let ev = Event::new();
-        let op: Op = event::Xor::with_dom([ev.into(), b.into()]).unwrap().into();
+        let op = Op::Event(event::Xor::with_dom([ev.into(), b.into()]).unwrap().into());
         assert_eq!(op.dom(), mono![Any::from(ev), Any::from(b)].into());
         assert_eq!(op.cod(), mono![Any::from(ev)].into());
         assert_eq!(op.to_string(), "Xor");
+
+        let op = Op::Event(event::Init::with_cod([ev]).into());
+        assert_eq!(op.dom(), mono![].into());
+        assert_eq!(op.cod(), mono![Any::from(ev)].into());
+        assert_eq!(op.to_string(), "Init");
     }
 
     #[test]
     fn the_differences_write_the_booleans_of_the_matrix_theories() {
         let ev = Event::new();
-        let op: Op = event::Xor::with_dom([ev.into(), ev.into()]).unwrap().into();
+        let op = Op::Event(event::Xor::with_dom([ev.into(), ev.into()]).unwrap().into());
         assert_eq!(
             op.cod(),
             mono![Any::Bool(Bool::new_unchecked([1, 1]))].into()

@@ -84,7 +84,7 @@ fn the_operations_of_every_theory_lift_their_boundary() {
 
     // a scalar operation, whose difference writes a boolean of the shape [1, 1]
     let ev = Event::new();
-    let diff: Op = event::Xor::with_dom([ev.into(), ev.into()]).unwrap().into();
+    let diff = Op::Event(event::Xor::with_dom([ev.into(), ev.into()]).unwrap().into());
     assert_eq!(diff.dom(), mono![Any::from(ev), Any::from(ev)].into());
     assert_eq!(
         diff.cod(),

@@ -220,6 +220,7 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         let event = PyModule::new(py, "event")?;
         event.add_class::<theory::event::Event>()?;
         event.add_class::<theory::event::Xor>()?;
+        event.add_class::<theory::event::Init>()?;
         m.add("event", &event)?;
         namespaces.push(("event", event));
     }
