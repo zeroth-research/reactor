@@ -22,6 +22,8 @@
 //!
 //! Sums of monomials are [polynomials](crate::poly).
 
+use crate::differentiable::Differentiable;
+
 /// A product type: the tuple of a word of base types, `g₁ ⊗ … ⊗ gₙ`. A value
 /// has one component of each base type, in order, all at once; the
 /// components are positional, as in an anonymous tuple. The empty word is
@@ -207,4 +209,50 @@ pub trait Boundary {
 
     /// The codomain: the tuple of the morphism's outputs.
     fn cod(&self) -> Mono<Self::Gen>;
+}
+
+// The structural morphisms of a single base type `x`, each a morphism with a monomial
+// boundary: they create, keep, rate and drop a value of `x`, and compute nothing.
+// None is total: a type need not have them, and then the constructor fails, with the
+// error of its trait; a constructor that never fails takes `std::convert::Infallible`.
+
+/// The initial value of `x`: a morphism `I -> x`, reading nothing.
+pub trait Init: Boundary + Sized {
+    /// The failure of [`init`](Self::init).
+    type Error;
+
+    /// The initial value of `x`, or an error if `x` has none.
+    fn init(x: Self::Gen) -> Result<Self, Self::Error>;
+}
+
+/// The identity of `x`: a morphism `x -> x`, keeping the value it reads.
+pub trait Skip: Boundary + Sized {
+    /// The failure of [`skip`](Self::skip).
+    type Error;
+
+    /// The identity of `x`, or an error if `x` has none.
+    fn skip(x: Self::Gen) -> Result<Self, Self::Error>;
+}
+
+/// The rate of `x` at rest: a morphism `I -> T(x)`, reading nothing and writing the rate
+/// of change of a value of `x` that nothing drives.
+pub trait Rest: Boundary + Sized
+where
+    Self::Gen: Differentiable<Tangent = Self::Gen>,
+{
+    /// The failure of [`rest`](Self::rest).
+    type Error;
+
+    /// The rate at rest of `x`, or an error if `x` has none.
+    fn rest(x: Self::Gen) -> Result<Self, Self::Error>;
+}
+
+/// The dropping of `x`: a morphism `x -> I`, reading a value and writing nothing. It
+/// shadows `std::ops::Drop` where it is imported: name it `mono::Drop` there.
+pub trait Drop: Boundary + Sized {
+    /// The failure of [`drop`](Self::drop).
+    type Error;
+
+    /// The dropping of `x`, or an error if `x` has none.
+    fn drop(x: Self::Gen) -> Result<Self, Self::Error>;
 }
