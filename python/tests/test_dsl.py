@@ -477,7 +477,7 @@ class Switch(sugar.Module):
         return False
 
     def update(self, s, press):
-        return ite(X(press) != press, ~s, s)
+        return ite(press.rx, ~s, s)
 
 
 class Button(sugar.Module):
@@ -489,7 +489,7 @@ class Button(sugar.Module):
 
     def update(self, press, up):
         # shifted by its phase, the event is sent whenever the phase is up
-        return press ^ up, ~up
+        return press.tx(up), ~up
 
 
 def test_a_light_switches_when_its_button_is_pressed():
@@ -546,6 +546,58 @@ def test_an_event_happens_when_its_next_value_differs_from_its_latched_one():
     assert trace == [False, True, False, True, False]
 
 
+class Received(sugar.Module):
+    def init(self, press):
+        return False
+
+    def update(self, pressed, press):
+        return press.rx
+
+
+def test_rx_is_whether_an_event_happens():
+    pressed, press, up = var(Bool([1, 1])), Event(), var(Bool([1, 1]))
+    m = Module.compose(Button(ctrl=(press, up)), Received(ctrl=(pressed,), extl=(press,)))
+    state, trace = _init(m), []
+    for _ in range(5):
+        state = _update(m, state)
+        trace.append(bool(state[pressed.id]))
+    assert trace == [False, True, False, True, False]
+
+
+def test_rx_is_only_of_an_event():
+    assert not hasattr(var(Bool([1, 1])), "rx")
+
+
+def test_tx_sends_an_event():
+    class Always(sugar.Module):
+        def init(self):
+            return Havoc
+
+        def update(self, e):
+            return e.tx()
+
+    e = Event()
+    assert _happens(Always(ctrl=(e,)), 3, e) == [True, True, True]
+
+
+def test_tx_of_a_condition_sends_an_event_when_it_holds():
+    class Every(sugar.Module):
+        def init(self):
+            return ..., False
+
+        def update(self, e, up):
+            return e.tx(up), ~up
+
+    e, up = Event(), var(Bool([1, 1]))
+    assert _happens(Every(ctrl=(e, up)), 4, e) == [False, True, False, True]
+
+
+def test_tx_of_an_event_is_rejected():
+    e, f = Event(), Event()
+    with pytest.raises(TypeError, match="boolean"):
+        e.tx(f)
+
+
 def test_an_event_is_never_sent_by_a_module_with_no_update():
     class Never(sugar.Module):
         def init(self):
@@ -586,11 +638,11 @@ class Train(sugar.Module):
         return TRAIN.far, Havoc, Havoc
 
     def update(self, train, approach, leave, go):
-        arrives = (train == TRAIN.far) & (X(go) != go)
-        enters = (train == TRAIN.near) & (X(go) != go)
-        exits = (train == TRAIN.crossing) & (X(go) != go)
+        arrives = (train == TRAIN.far) & go.rx
+        enters = (train == TRAIN.near) & go.rx
+        exits = (train == TRAIN.crossing) & go.rx
         moved = ite(arrives, TRAIN.near, ite(enters, TRAIN.crossing, ite(exits, TRAIN.far, train)))
-        return moved, approach ^ arrives, leave ^ exits
+        return moved, approach.tx(arrives), leave.tx(exits)
 
 
 class Controller(sugar.Module):
@@ -600,7 +652,7 @@ class Controller(sugar.Module):
         return Havoc, Havoc
 
     def update(self, lower, lift, approach, leave):
-        return lower ^ (X(approach) != approach), lift ^ (X(leave) != leave)
+        return lower.tx(approach.rx), lift.tx(leave.rx)
 
 
 class FaultyController(sugar.Module):
@@ -610,7 +662,7 @@ class FaultyController(sugar.Module):
         return Havoc, Havoc
 
     def update(self, lower, lift, approach, leave):
-        return lower, lift ^ (X(leave) != leave)
+        return lower, lift.tx(leave.rx)
 
 
 class CrossingGate(sugar.Module):
@@ -620,7 +672,7 @@ class CrossingGate(sugar.Module):
         return GATE.up
 
     def update(self, gate, lower, lift):
-        return ite(X(lower) != lower, GATE.down, ite(X(lift) != lift, GATE.up, gate))
+        return ite(lower.rx, GATE.down, ite(lift.rx, GATE.up, gate))
 
 
 def _railroad(controller):
