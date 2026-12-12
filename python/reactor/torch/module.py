@@ -1,11 +1,28 @@
 import inspect
 import torch.nn as nn
 
-from ..reactor import Module as _BaseModule, X
+from ..reactor import Module as _BaseModule, Wire, Block
 from ..real import Real
 from ..int import Int
 from ..builder import builder_for
 from ..analyzer import convert_method, resolve_wire
+
+
+# The wires of the variables: minted here, a (latched, next) pair for each, over which
+# `forward` is converted and the atom is built.
+_PAIRS = {}
+
+
+def _pair(v):
+    """The (latched, next) wires of the variable `v`, minted on first use."""
+    if v not in _PAIRS:
+        _PAIRS[v] = (Wire(v.dtype), Wire(v.dtype))
+    return _PAIRS[v]
+
+
+def X(v):
+    """The wire of the next value of the variable `v`."""
+    return _pair(v)[1]
 
 
 def _numeric_sort(number_sort, n):
@@ -92,19 +109,30 @@ def _extract_nn_module(nn_instance, number_sort=Real, combinatorial=False, **kwa
         # `forward` reads its input as the variable's *latched* slot (index 0). Put the
         # next wire there (read_next=True) to read s'; put the latched wire there
         # (read_next=False) to read s. The output is always the next intf wire.
-        in_wire, other = (X(extl), extl) if read_next else (extl, X(extl))
+        latched, nxt = _pair(extl)
+        in_wire, other = (nxt, latched) if read_next else (latched, nxt)
         return convert_method(
             nn_cls.forward, {obs_param: [in_wire, other]}, [X(ctrl)], cls=nn_cls,
             layers=layer_out_features, live_layers=live_layers, builder=builder_for(number_sort),
         )
 
+    # The blocks are over the ports of the interfaces: `init` reads the next values of
+    # `wait`, `update` the latched values of `read` and then the next values of `wait`;
+    # both write the next value of `ctrl`.
     if combinatorial:
         # V(s'): memoryless, reads the awaited next input.
         assign = _forward_terms(True)
-        return dict(init=assign, update=assign, vars=[ctrl, extl])
+        return dict(
+            ctrl=[ctrl], read=[ctrl], wait=[extl],
+            init=Block([X(extl)], [X(ctrl)], assign),
+            update=Block([_pair(ctrl)[0], X(extl)], [X(ctrl)], assign),
+        )
     else:
         # V(s): init havocs; update reads the latched input.
-        return dict(update=_forward_terms(False), vars=[ctrl, extl])
+        return dict(
+            ctrl=[ctrl], read=[ctrl, extl], wait=[],
+            update=Block([_pair(ctrl)[0], _pair(extl)[0]], [X(ctrl)], _forward_terms(False)),
+        )
 
 
 class Module(_BaseModule, nn.Module):

@@ -1,12 +1,125 @@
 use crate::atom::Atom;
 use crate::topological_order;
-use crate::var::{Interface, Var};
-use dataflow::diagram::Wire;
+use crate::var::Var;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::fmt::Debug;
 use theory::{Combinatorial, Differential, Sequential};
+
+//============================================================
+// Interface
+//============================================================
+
+#[derive(Clone)]
+pub struct Interface<S> {
+    vars: Vec<Var<S>>,
+    //wires: Vec<(Wire<S>, Var<S>)>,
+}
+
+impl<S> Interface<S> {
+    pub fn empty() -> Self {
+        Self {
+            vars: Vec::new(),
+            //wires: Vec::new(),
+        }
+    }
+
+    /// Returns true if the variables of self are disjoint from the variables of other
+    /// This function runs in place, in O(self.len() * log(other.len())) time
+    pub fn is_disjoint(&self, other: &Interface<S>) -> bool {
+        for a in self.vars.iter() {
+            if other.vars.binary_search(a).is_ok() {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn len(&self) -> usize {
+        self.vars.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.vars.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Var<S>> {
+        self.vars.iter()
+    }
+
+    // pub fn var(&self, wire: &Wire<S>) -> Option<&Var<S>> {
+    //     let res = self.wires.binary_search_by_key(&wire, |(w, _)| w);
+    //     res.map(|idx| &self.wires[idx].1).ok()
+    // }
+
+    pub fn nth(&self, index: usize) -> Option<&Var<S>> {
+        self.vars.get(index)
+    }
+
+    pub fn contains(&self, var: &Var<S>) -> bool {
+        self.vars.binary_search(var).is_ok()
+    }
+}
+
+impl<S: Debug + Clone> Interface<S> {
+    pub(crate) fn from_iter_unchecked<I>(iter: I) -> Self
+    where
+        I: IntoIterator<Item = Var<S>>,
+    {
+        let vars: Vec<Var<S>> = iter.into_iter().collect();
+        Self::from_exact_iter_unchecked(vars)
+    }
+
+    pub(crate) fn from_exact_iter_unchecked<I>(iter: I) -> Self
+    where
+        I: IntoIterator<Item = Var<S>>,
+        I::IntoIter: ExactSizeIterator,
+    {
+        let iter = iter.into_iter();
+        let mut vars = Vec::with_capacity(iter.len());
+        vars.extend(iter);
+
+        // let mut wires: Vec<(Wire<S>, Var<S>)> = Vec::with_capacity(3 * vars.len());
+        // wires.extend(vars.iter().map(|v: &Var<S>| (v.ltc().clone(), v.clone())));
+        // wires.extend(vars.iter().map(|v: &Var<S>| (v.nxt().clone(), v.clone())));
+        // wires.extend(vars.iter().map(|v: &Var<S>| (v.der().clone(), v.clone())));
+        // wires.sort_unstable();
+
+        // variables must be unique and sorted
+        debug_assert!(
+            vars.is_sorted_by(|a, b| a < b),
+            "duplicate or unsorted {:?}",
+            vars
+        );
+
+        Self { vars }
+    }
+}
+
+impl<S> IntoIterator for Interface<S> {
+    type Item = Var<S>;
+    type IntoIter = std::vec::IntoIter<Var<S>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.vars.into_iter()
+    }
+}
+
+impl<'a, S> IntoIterator for &'a Interface<S> {
+    type Item = &'a Var<S>;
+    type IntoIter = std::slice::Iter<'a, Var<S>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.vars.iter()
+    }
+}
+
+impl<S: Debug> Debug for Interface<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Interface {{ vars: {:?} }}", self.vars)
+    }
+}
 
 //============================================================
 // Module
@@ -40,11 +153,6 @@ where
     /// The atoms must be stored in a *consistent* linear order
     /// according to their await relation.
     atoms: Vec<Atom<I, J, F, S>>,
-
-    /// cache of all wires local to blocks
-    local: Vec<Wire<S>>,
-    /// cache of all wires used in blocks
-    used: Vec<Wire<S>>,
 }
 
 impl<I, J, F, S> Module<I, J, F, S>
@@ -93,8 +201,6 @@ where
             obs: Interface::empty(),
             ctrl: Interface::empty(),
             atoms: Vec::new(),
-            used: Vec::new(),
-            local: Vec::new(),
         }
     }
 }
@@ -154,7 +260,6 @@ where
     /// - [`Atom::sequential`], [`Atom::combinatorial`] for creating individual atoms.
     /// - [`Module::partially_observable`], [`Module::observable`] for checked,
     ///   automated module construction
-    #[allow(clippy::too_many_arguments)]
     fn new_unchecked(
         extl: Interface<S>,
         intf: Interface<S>,
@@ -162,8 +267,6 @@ where
         obs: Interface<S>,
         ctrl: Interface<S>,
         atoms: Vec<Atom<I, J, F, S>>,
-        used: Vec<Wire<S>>,
-        local: Vec<Wire<S>>,
     ) -> Self {
         #[cfg(debug_assertions)]
         {
@@ -199,9 +302,6 @@ where
                     debug_assert!(module_vars.contains(var));
                     debug_assert!(written.insert(var));
                 }
-
-                debug_assert!(atom.used().iter().all(|w| used.binary_search(w).is_ok()));
-                debug_assert!(atom.local().iter().all(|w| local.binary_search(w).is_ok()));
             }
 
             // check that all module control vars are written/controlled by an atom
@@ -215,36 +315,6 @@ where
             atom_decl_vars.extend(atoms.iter().flat_map(Atom::ctrl));
             atom_decl_vars.extend(atoms.iter().flat_map(Atom::wait));
             debug_assert_eq!(atom_decl_vars, module_vars);
-
-            // check wires consistency
-            debug_assert!(used.is_sorted());
-            debug_assert!(local.is_sorted());
-            debug_assert!(used.windows(2).all(|w| w[0] < w[1]));
-            debug_assert!(local.windows(2).all(|w| w[0] < w[1]));
-
-            let mut atom_used_wires = HashSet::new();
-            atom_used_wires.extend(atoms.iter().flat_map(Atom::used));
-
-            let atom_decl_wires: HashSet<_> =
-                atom_decl_vars.into_iter().flat_map(Var::wires).collect();
-            let atom_local_wires: HashSet<_> = atom_used_wires
-                .difference(&atom_decl_wires)
-                .cloned()
-                .collect();
-
-            // used == atom_used_wires and local == atom_local_wires
-            debug_assert!(used.iter().all(|w| atom_used_wires.contains(w)));
-            debug_assert!(
-                atom_used_wires
-                    .iter()
-                    .all(|w| used.binary_search(w).is_ok())
-            );
-            debug_assert!(local.iter().all(|w| atom_local_wires.contains(w)));
-            debug_assert!(
-                atom_local_wires
-                    .iter()
-                    .all(|w| local.binary_search(w).is_ok())
-            );
         }
 
         Module {
@@ -254,8 +324,6 @@ where
             obs,
             ctrl,
             atoms,
-            used,
-            local,
         }
     }
 }
@@ -337,9 +405,6 @@ where
         A: IntoIterator<Item = Atom<I, J, F, S>> + Sized,
         H: Fn(&Var<S>) -> bool,
     {
-        let mut used: BTreeSet<Wire<S>> = BTreeSet::new();
-        let mut local: BTreeSet<Wire<S>> = BTreeSet::new();
-
         let mut obs: BTreeSet<Var<S>> = BTreeSet::new();
         let mut ctrl: BTreeSet<Var<S>> = BTreeSet::new();
         let atoms = atoms.into_iter();
@@ -361,23 +426,6 @@ where
                     return Err(format!("Variable {:?} is doubly controlled", var));
                 }
             }
-
-            //============================================================
-            // Check coupling
-            //============================================================
-            for lc in atom.local() {
-                if used.contains(lc) {
-                    return Err(format!("Local wire {:?} is coupled", lc));
-                }
-            }
-            for ud in atom.used() {
-                if local.contains(ud) {
-                    return Err(format!("Local wire {:?} is coupled", ud));
-                }
-            }
-
-            local.extend(atom.local().iter().cloned());
-            used.extend(atom.used().iter().cloned());
 
             //============================================================
             // Check await order
@@ -408,12 +456,8 @@ where
         let prvt = Interface::from_exact_iter_unchecked(prvt);
         let obs = Interface::from_exact_iter_unchecked(obs);
         let ctrl = Interface::from_exact_iter_unchecked(ctrl);
-        let used = used.into_iter().collect();
-        let local = local.into_iter().collect();
 
-        Ok(Self::new_unchecked(
-            extl, intf, prvt, obs, ctrl, past_atoms, used, local,
-        ))
+        Ok(Self::new_unchecked(extl, intf, prvt, obs, ctrl, past_atoms))
     }
 
     /// Constructs the **pure parallel composition** of several modules.
@@ -511,9 +555,6 @@ where
         M: IntoIterator<Item = Self>,
         H: Fn(&Var<S>) -> bool,
     {
-        let mut used: BTreeSet<Wire<S>> = BTreeSet::new();
-        let mut local: BTreeSet<Wire<S>> = BTreeSet::new();
-
         let mut prvt_pre_hiding: HashSet<usize> = HashSet::new();
 
         let mut extl: BTreeSet<Var<S>> = BTreeSet::new();
@@ -556,29 +597,11 @@ where
                     return Err(format!("Coupling private variable {:?}", var));
                 }
 
-                for wire in var.wires() {
-                    debug_assert!(!prvt_pre_hiding.contains(&wire.id()));
-                    prvt_pre_hiding.insert(wire.id());
-                }
+                debug_assert!(!prvt_pre_hiding.contains(&var.id()));
+                prvt_pre_hiding.insert(var.id());
 
                 prvt.insert(var);
             }
-
-            // Check that locals are uncoupled and restrict them
-            for lc in module.local.iter() {
-                if used.contains(lc) {
-                    return Err(format!("Local wire {:?} is coupled", lc));
-                }
-            }
-
-            for ud in module.used.iter() {
-                if local.contains(ud) {
-                    return Err(format!("Local wire {:?} is coupled", ud));
-                }
-            }
-
-            local.extend(module.local);
-            used.extend(module.used);
 
             //============================================================
             // Couple external and interface variables
@@ -657,12 +680,8 @@ where
         let prvt = Interface::from_exact_iter_unchecked(prvt);
         let obs = Interface::from_exact_iter_unchecked(obs);
         let ctrl = Interface::from_exact_iter_unchecked(ctrl);
-        let used = used.into_iter().collect();
-        let local = local.into_iter().collect();
 
-        Ok(Module::new_unchecked(
-            extl, intf, prvt, obs, ctrl, atoms, used, local,
-        ))
+        Ok(Module::new_unchecked(extl, intf, prvt, obs, ctrl, atoms))
     }
 }
 

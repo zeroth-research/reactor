@@ -5,7 +5,7 @@ multi-step execution of hand-built modules.
 """
 import pytest
 import torch
-from reactor import Wire, Term, Module, T, Var, X
+from reactor import Wire, Term, Block, Module, T, Var
 import reactor as rr
 from reactor.zero import Zero
 from reactor.bool import Bool
@@ -14,6 +14,26 @@ from reactor.int import Int
 from reactor.word import Word
 from reactor import real, word, Skip, Havoc
 from reactor.eval import eval_itype, execute_init, execute_update
+
+
+# The wires of the variables, minted here on first use: the latched and the next wire of
+# each.
+_LTCS = {}
+_NEXTS = {}
+
+
+def ltc(v):
+    """The wire of the latched value of the variable `v`."""
+    if v not in _LTCS:
+        _LTCS[v] = Wire(v.dtype)
+    return _LTCS[v]
+
+
+def X(v):
+    """The wire of the next value of the variable `v`."""
+    if v not in _NEXTS:
+        _NEXTS[v] = Wire(v.dtype)
+    return _NEXTS[v]
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -29,7 +49,7 @@ def _run_module(module, n_steps, env_inputs_fn=None):
     execute_init(state, module.atoms)
     for var in module.ctrl:
         if X(var) in state:
-            state[var] = state[X(var)].clone()
+            state[ltc(var)] = state[X(var)].clone()
 
     history = [dict(state)]
 
@@ -43,15 +63,15 @@ def _run_module(module, n_steps, env_inputs_fn=None):
         execute_update(state, module.atoms)
         for var in module.ctrl:
             if X(var) in state:
-                state[var] = state[X(var)].clone()
+                state[ltc(var)] = state[X(var)].clone()
         history.append(dict(state))
 
     return state, history
 
 
-def _get(state, wire):
-    """Read a wire value from state."""
-    return state[wire]
+def _get(state, var):
+    """Read the latched value of a variable from state."""
+    return state[ltc(var)]
 
 
 # ── counter ──────────────────────────────────────────────────────────────────
@@ -64,9 +84,9 @@ def _make_counter():
     one = Wire(Int([1, 1]))
     update = [
         Term(rr.int.Num(torch.tensor([[1]], dtype=torch.int64), Int([1, 1])), [one]),
-        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [X(x)], [x, one]),
+        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [X(x)], [ltc(x), one]),
     ]
-    m = Module.sequential([x], init, update)
+    m = Module.sequential([x], [x], [], Block([], [X(x)], init), Block([ltc(x)], [X(x)], update))
     return m, x
 
 
@@ -89,7 +109,7 @@ def test_basic_eval_counter():
     for t in (t for a in m.atoms for t in a.init):
         state.update(zip(t.write, eval_itype(t.itype, [state[w] for w in t.read])))
 
-    state = {var: state[X(var)] for var in m.ctrl}
+    state = {ltc(var): state[X(var)] for var in m.ctrl}
     for t in (t for a in m.atoms for t in a.update):
         state.update(zip(t.write, eval_itype(t.itype, [state[w] for w in t.read])))
 
@@ -110,11 +130,13 @@ def test_boolean_logic():
         Term(rr.bool.Not(Bool([1, 1])), [X(c)], [X(a)]),
     ]
     update = [
-        Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [X(a)], [a, b]),
-        Term(rr.bool.Or([Bool([1, 1]), Bool([1, 1])]), [X(b)], [a, b]),
-        Term(rr.bool.Not(Bool([1, 1])), [X(c)], [c]),
+        Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [X(a)], [ltc(a), ltc(b)]),
+        Term(rr.bool.Or([Bool([1, 1]), Bool([1, 1])]), [X(b)], [ltc(a), ltc(b)]),
+        Term(rr.bool.Not(Bool([1, 1])), [X(c)], [ltc(c)]),
     ]
-    m = Module.sequential([a, b, c], init, update)
+    init = Block([], [X(a), X(b), X(c)], init)
+    update = Block([ltc(a), ltc(b), ltc(c)], [X(a), X(b), X(c)], update)
+    m = Module.sequential([a, b, c], [a, b, c], [], init, update)
     state, history = _run_module(m, 2)
 
     # After init: a=True, b=False, c=not(True)=False
@@ -151,14 +173,16 @@ def test_ite():
     tmp2 = Wire(Int([1, 1]))
 
     update = [
-        Term(rr.bool.Not(Bool([1, 1])), [X(cond)], [cond]),
+        Term(rr.bool.Not(Bool([1, 1])), [X(cond)], [ltc(cond)]),
         Term(rr.int.Num(torch.tensor([[1]], dtype=torch.int64), Int([1, 1])), [one]),
         Term(rr.int.Num(torch.tensor([[2]], dtype=torch.int64), Int([1, 1])), [two]),
-        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [tmp1], [x, one]),
-        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [tmp2], [x, two]),
-        Term(rr.int.Ite([Bool([1, 1]), Int([1, 1]), Int([1, 1])]), [X(x)], [cond, tmp1, tmp2]),
+        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [tmp1], [ltc(x), one]),
+        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [tmp2], [ltc(x), two]),
+        Term(rr.int.Ite([Bool([1, 1]), Int([1, 1]), Int([1, 1])]), [X(x)], [ltc(cond), tmp1, tmp2]),
     ]
-    m = Module.sequential([cond, x], init, update)
+    init = Block([], [X(cond), X(x)], init)
+    update = Block([ltc(cond), ltc(x)], [X(cond), X(x)], update)
+    m = Module.sequential([cond, x], [cond, x], [], init, update)
     state, history = _run_module(m, 2)
 
     # After init: cond=True, x=0
@@ -184,9 +208,9 @@ def test_tensor_ops():
         Term(rr.int.Num(torch.tensor([[-1, 2, 3, -4]], dtype=torch.int64), Int([1, 4])), [X(data)]),
     ]
     update = [
-        Term(rr.int.ReLU(Int([1, 4])), [X(data)], [data]),
+        Term(rr.int.ReLU(Int([1, 4])), [X(data)], [ltc(data)]),
     ]
-    m = Module.sequential([data], init, update)
+    m = Module.sequential([data], [data], [], Block([], [X(data)], init), Block([ltc(data)], [X(data)], update))
     state, history = _run_module(m, 2)
 
     # Wire data is stored as 2-D `(1, N)`; reshape to match.
@@ -257,12 +281,14 @@ def test_comparisons():
     lt_wire2 = Wire(Bool([1, 1]))
     update = [
         Term(rr.int.Num(torch.tensor([[1]], dtype=torch.int64), Int([1, 1])), [one]),
-        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [X(a)], [a, one]),
-        Term(Skip(Int([1, 1])), [X(b)], [b]),
-        Term(rr.int.Eq([Int([1, 1]), Int([1, 1])]), [eq_wire2], [a, b]),
-        Term(rr.int.Lt([Int([1, 1]), Int([1, 1])]), [lt_wire2], [a, b]),
+        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [X(a)], [ltc(a), one]),
+        Term(Skip(Int([1, 1])), [X(b)], [ltc(b)]),
+        Term(rr.int.Eq([Int([1, 1]), Int([1, 1])]), [eq_wire2], [ltc(a), ltc(b)]),
+        Term(rr.int.Lt([Int([1, 1]), Int([1, 1])]), [lt_wire2], [ltc(a), ltc(b)]),
     ]
-    m = Module.sequential([a, b], init, update)
+    init = Block([], [X(a), X(b)], init)
+    update = Block([ltc(a), ltc(b)], [X(a), X(b)], update)
+    m = Module.sequential([a, b], [a, b], [], init, update)
     state, history = _run_module(m, 3)
 
     # After init: a=3, b=5, eq(3,5)=F, lt(3,5)=T
@@ -296,9 +322,11 @@ def test_env_inputs():
         Term(rr.int.Num(torch.tensor([[0]], dtype=torch.int64), Int([1, 1])), [X(x)]),
     ]
     update = [
-        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [X(x)], [x, X(env)]),
+        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [X(x)], [ltc(x), X(env)]),
     ]
-    m = Module.sequential([x, env], init, update)
+    init = Block([X(env)], [X(x)], init)
+    update = Block([ltc(x), X(env)], [X(x)], update)
+    m = Module.sequential([x], [x], [env], init, update)
 
     inputs_seq = [
         {X(env): torch.tensor([[5]], dtype=torch.int64)},
@@ -328,19 +356,21 @@ def _make_twobitcounter():
     b0_and_enable = Wire(Bool([1, 1]))
 
     update = [
-        Term(rr.bool.Not(Bool([1, 1])), [not_b0], [b0]),
-        Term(rr.bool.Ite([Bool([1, 1])] * 3), [X(b0)], [X(enable), not_b0, b0]),
-        Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [b0_and_enable], [b0, X(enable)]),
-        Term(rr.bool.Not(Bool([1, 1])), [not_b1], [b1]),
-        Term(rr.bool.Ite([Bool([1, 1])] * 3), [X(b1)], [b0_and_enable, not_b1, b1]),
+        Term(rr.bool.Not(Bool([1, 1])), [not_b0], [ltc(b0)]),
+        Term(rr.bool.Ite([Bool([1, 1])] * 3), [X(b0)], [X(enable), not_b0, ltc(b0)]),
+        Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [b0_and_enable], [ltc(b0), X(enable)]),
+        Term(rr.bool.Not(Bool([1, 1])), [not_b1], [ltc(b1)]),
+        Term(rr.bool.Ite([Bool([1, 1])] * 3), [X(b1)], [b0_and_enable, not_b1, ltc(b1)]),
     ]
 
-    m = Module.sequential([b0, b1, enable], init, update)
+    init = Block([X(enable)], [X(b0), X(b1)], init)
+    update = Block([ltc(b0), ltc(b1), X(enable)], [X(b0), X(b1)], update)
+    m = Module.sequential([b0, b1], [b0, b1], [enable], init, update)
     return m, b0, b1, enable
 
 
 def _bits(state, b0, b1):
-    return (bool(state[b1].item()), bool(state[b0].item()))
+    return (bool(state[ltc(b1)].item()), bool(state[ltc(b0)].item()))
 
 
 def test_twobitcounter_initial_state():
@@ -456,17 +486,11 @@ def test_extract_and_extend():
     assert eval_itype(word.unsigned.Extend(8, Word(8, [1, 1])), [_w(0xFB)])[0].tolist() == [[0xFB]]
 
 
-def test_real_constants_of_integer_tensors_evaluate_as_reals():
-    # a real constant may hold an integer tensor; it still combines with floating-point ones
-    (c,) = eval_itype(real.Num(torch.tensor([[1], [2]])), [])
-    (out,) = eval_itype(real.Linear(torch.eye(2), Real([2, 1])), [c])
-    assert torch.equal(out, torch.tensor([[1.0], [2.0]]))
-    (out,) = eval_itype(real.MatMul([Real([2, 2]), Real([2, 1])]), [torch.eye(2), c])
-    assert torch.equal(out, torch.tensor([[1.0], [2.0]]))
-    # nor do they wrap around, as integers do
-    (big,) = eval_itype(real.Num(torch.tensor([[2**62]])), [])
-    (out,) = eval_itype(real.Add([Real([1, 1])] * 2), [big, big])
-    assert out.item() == 2.0**63
+def test_real_constants_of_integer_tensors_are_rejected():
+    # a real constant is of floating-point elements, as the other operations of real
+    # arithmetic carrying tensors
+    with pytest.raises(ValueError, match="floating-point"):
+        real.Num(torch.tensor([[1], [2]]))
 
 
 def test_structural_ops():
@@ -480,6 +504,22 @@ def test_structural_ops():
         eval_itype(Zero(), [])
     # and the zero rate of change of a real is the zero matrix
     assert eval_itype(real.Zero(T(Real([1, 2]))), [])[0].tolist() == [[0., 0.]]
+
+
+def test_a_member_is_its_position_in_its_enumeration():
+    e = rr.enum.Enum("idle", "busy", "done")
+    # in the order of their declaration, not of their names
+    assert [eval_itype(m, [])[0].tolist() for m in e] == [[[0]], [[1]], [[2]]]
+    # an arbitrary value is its first member
+    assert eval_itype(Havoc(e), [])[0].tolist() == [[0]]
+    busy, done = torch.tensor([[1]]), torch.tensor([[2]])
+    assert eval_itype(rr.enum.Eq([e, e]), [busy, busy])[0].tolist() == [[True]]
+    assert eval_itype(rr.enum.Eq([e, e]), [busy, done])[0].tolist() == [[False]]
+    assert eval_itype(rr.enum.Ne([e, e]), [busy, done])[0].tolist() == [[True]]
+    # the choice between two of them, by a scalar boolean
+    choice = rr.enum.Ite([Bool([1, 1]), e, e])
+    assert eval_itype(choice, [torch.tensor([[True]]), busy, done])[0].tolist() == [[1]]
+    assert eval_itype(choice, [torch.tensor([[False]]), busy, done])[0].tolist() == [[2]]
 
 
 @pytest.mark.parametrize("x,y,q,r", [

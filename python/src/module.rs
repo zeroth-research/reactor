@@ -28,6 +28,17 @@ impl Module {
             .and_then(|()| module.map(Into::into).map_err(PyException::new_err))
     }
 
+    /// The module of the single atom `atom`, hiding the `hide` variables
+    /// when given.
+    fn atomic(atom: Atom, hide: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        let atom = atom.base().clone();
+        if let Some(hide) = hide {
+            Self::partially_observable([atom], hide)
+        } else {
+            Self::observable([atom])
+        }
+    }
+
     fn observable<A>(atoms: A) -> PyResult<Self>
     where
         A: IntoIterator<Item = reactive::Atom<Op, Op, Op, Any>>,
@@ -39,251 +50,164 @@ impl Module {
 
 #[pymethods]
 impl Module {
+    /// Positional atoms build a single module of them, positional modules
+    /// compose in parallel, and with `ctrl` the module is atomic, of the atom
+    /// `Atom(ctrl, read, wait, init, update, delay)`; with nothing, the
+    /// module is empty. The `hide` variables are hidden when given.
     #[new]
-    #[pyo3(signature = (*args, init = None, delay = None, update = None, vars = None, hide = None, **_kwargs))]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (*args, ctrl = None, read = None, wait = None, init = None, update = None, delay = None, hide = None, **_kwargs))]
     fn new(
         args: &Bound<'_, PyTuple>,
-        init: Option<&Bound<'_, PyAny>>,
-        delay: Option<&Bound<'_, PyAny>>,
-        update: Option<&Bound<'_, PyAny>>,
-        vars: Option<&Bound<'_, PyAny>>,
+        ctrl: Option<&Bound<'_, PyAny>>,
+        read: Option<&Bound<'_, PyAny>>,
+        wait: Option<&Bound<'_, PyAny>>,
+        init: Option<&Bound<'_, Block>>,
+        update: Option<&Bound<'_, Block>>,
+        delay: Option<&Bound<'_, Block>>,
         hide: Option<&Bound<'_, PyAny>>,
         // accepted but unused: subclasses extending Module pass their own
         // keyword arguments through this constructor
         _kwargs: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
-        if args.len() > 0 {
-            if init.is_some() || delay.is_some() || update.is_some() || vars.is_some() {
-                Err(PyTypeError::new_err(
-                    "positional arguments take atoms or modules",
-                ))
-            } else if args.get_item(0)?.cast::<Atom>().is_ok() {
-                // a sequence of atoms builds a single module
-                let atoms: Vec<_> = try_iter_borrow::<Atom>(args)?.collect::<PyResult<_>>()?;
-                let atoms = atoms.iter().map(|a| a.base().clone());
-                if let Some(hide) = hide {
-                    Self::partially_observable(atoms, hide)
-                } else {
-                    Self::observable(atoms)
-                }
+        let atomic = ctrl.is_some()
+            || read.is_some()
+            || wait.is_some()
+            || init.is_some()
+            || update.is_some()
+            || delay.is_some();
+        if !args.is_empty() && !atomic && args.get_item(0)?.cast::<Module>().is_ok() {
+            // a sequence of modules composes in parallel
+            Self::compose(args, hide)
+        } else if !args.is_empty() && !atomic && args.get_item(0)?.cast::<Atom>().is_ok() {
+            // a sequence of atoms builds a single module
+            let atoms: Vec<_> = try_iter_borrow::<Atom>(args)?.collect::<PyResult<_>>()?;
+            let atoms = atoms.iter().map(|a| a.base().clone());
+            if let Some(hide) = hide {
+                Self::partially_observable(atoms, hide)
             } else {
-                // sequence of modules composes in parallel
-                Self::compose(args, hide)
+                Self::observable(atoms)
             }
-        } else if let Some(vars) = vars {
-            Self::atomic(vars, init, delay, update, hide)
-        } else if init.is_some() || delay.is_some() || update.is_some() {
+        } else if !args.is_empty() {
             Err(PyTypeError::new_err(
-                "missing `vars`? An atomic module needs some",
+                "positional arguments take atoms or modules",
             ))
+        } else if atomic {
+            if let Some(ctrl) = ctrl {
+                Self::atomic(Atom::new(ctrl, read, wait, init, update, delay)?, hide)
+            } else {
+                Err(PyTypeError::new_err(
+                    "missing `ctrl`? An atomic module needs some",
+                ))
+            }
         } else {
             Ok(reactive::Module::empty().into())
         }
     }
 
-    /// Builds an atomic module over `vars`, dispatching on the given blocks:
-    /// each combination of `init`, `delay`, and `update` selects the
-    /// corresponding constructor, hiding the `hide` variables when given.
     #[staticmethod]
-    #[pyo3(signature = (vars, init = None, delay = None, update = None, *, hide = None))]
-    fn atomic(
-        vars: &Bound<'_, PyAny>,
-        init: Option<&Bound<'_, PyAny>>,
-        delay: Option<&Bound<'_, PyAny>>,
-        update: Option<&Bound<'_, PyAny>>,
-        hide: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Self> {
-        match (init, delay, update) {
-            (Some(init), None, Some(update)) => {
-                if init.is(update) {
-                    Self::combinatorial(vars, init, hide)
-                } else {
-                    Self::sequential(vars, init, update, hide)
-                }
-            }
-            (Some(init), Some(delay), None) => Self::differential(vars, init, delay, hide),
-            (Some(init), Some(delay), Some(update)) => {
-                Self::hybrid(vars, init, update, delay, hide)
-            }
-            (None, None, Some(update)) => Self::jump(vars, update, hide),
-            (None, Some(delay), Some(update)) => Self::uninitialized(vars, update, delay, hide),
-            (None, Some(delay), None) => Self::flow(vars, delay, hide),
-            (Some(init), None, None) => Self::constant(vars, init, hide),
-            (None, None, None) => Self::hold(vars, hide),
-        }
-    }
-
-    #[staticmethod]
-    #[pyo3(signature = (vars,init, update, *, hide = None))]
+    #[pyo3(signature = (ctrl, read, wait, init, update, *, hide = None))]
     fn sequential(
-        vars: &Bound<'_, PyAny>,
-        init: &Bound<'_, PyAny>,
-        update: &Bound<'_, PyAny>,
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        init: &Bound<'_, Block>,
+        update: &Bound<'_, Block>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let init = try_term_iter_cloned(init)?;
-        let update = try_term_iter_cloned(update)?;
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-
-        if let Some(hide) = hide {
-            let atom = reactive::Atom::sequential(vars.iter(), init, update)
-                .map_err(PyException::new_err)?;
-            Self::partially_observable([atom], hide)
-        } else {
-            let module = reactive::Module::sequential(vars.iter(), init, update);
-            module.map(Into::into).map_err(PyException::new_err)
-        }
+        Self::atomic(Atom::sequential(ctrl, read, wait, init, update)?, hide)
     }
 
     #[staticmethod]
-    #[pyo3(signature = (vars, assign, *, hide = None))]
-    fn combinatorial(
-        vars: &Bound<'_, PyAny>,
-        assign: &Bound<'_, PyAny>,
-        hide: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Self> {
-        let assign = try_term_iter_cloned::<Op>(assign)?;
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        if let Some(hide) = hide {
-            let atom =
-                reactive::Atom::combinatorial(vars.iter(), assign).map_err(PyException::new_err)?;
-            Self::partially_observable([atom], hide)
-        } else {
-            let module = reactive::Module::combinatorial(vars.iter(), assign);
-            module.map(Into::into).map_err(PyException::new_err)
-        }
-    }
-
-    #[staticmethod]
-    #[pyo3(signature = (vars, init, delay, *, hide = None))]
+    #[pyo3(signature = (ctrl, read, wait, init, delay, *, hide = None))]
     fn differential(
-        vars: &Bound<'_, PyAny>,
-        init: &Bound<'_, PyAny>,
-        delay: &Bound<'_, PyAny>,
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        init: &Bound<'_, Block>,
+        delay: &Bound<'_, Block>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let init = try_term_iter_cloned(init)?;
-        let delay = try_term_iter_cloned(delay)?;
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        if let Some(hide) = hide {
-            let atom = reactive::Atom::differential(vars.iter(), init, delay)
-                .map_err(PyException::new_err)?;
-            Self::partially_observable([atom], hide)
-        } else {
-            let module = reactive::Module::differential(vars.iter(), init, delay);
-            module.map(Into::into).map_err(PyException::new_err)
-        }
+        Self::atomic(Atom::differential(ctrl, read, wait, init, delay)?, hide)
     }
 
     #[staticmethod]
-    #[pyo3(signature = (vars, init, update, delay, *, hide = None))]
+    #[pyo3(signature = (ctrl, read, wait, init, update, delay, *, hide = None))]
     fn hybrid(
-        vars: &Bound<'_, PyAny>,
-        init: &Bound<'_, PyAny>,
-        update: &Bound<'_, PyAny>,
-        delay: &Bound<'_, PyAny>,
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        init: &Bound<'_, Block>,
+        update: &Bound<'_, Block>,
+        delay: &Bound<'_, Block>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let init = try_term_iter_cloned(init)?;
-        let update = try_term_iter_cloned(update)?;
-        let delay = try_term_iter_cloned(delay)?;
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        if let Some(hide) = hide {
-            let atom = reactive::Atom::hybrid(vars.iter(), init, update, delay)
-                .map_err(PyException::new_err)?;
-            Self::partially_observable([atom], hide)
-        } else {
-            let module = reactive::Module::hybrid(vars.iter(), init, update, delay);
-            module.map(Into::into).map_err(PyException::new_err)
-        }
+        Self::atomic(Atom::hybrid(ctrl, read, wait, init, update, delay)?, hide)
     }
 
     #[staticmethod]
-    #[pyo3(signature = (vars, update, *, hide = None))]
+    #[pyo3(signature = (ctrl, read, wait, update, *, hide = None))]
     fn jump(
-        vars: &Bound<'_, PyAny>,
-        update: &Bound<'_, PyAny>,
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        update: &Bound<'_, Block>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let update = try_term_iter_cloned(update)?;
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        if let Some(hide) = hide {
-            let atom = reactive::Atom::jump(vars.iter(), update).map_err(PyException::new_err)?;
-            Self::partially_observable([atom], hide)
-        } else {
-            let module = reactive::Module::jump(vars.iter(), update);
-            module.map(Into::into).map_err(PyException::new_err)
-        }
+        Self::atomic(Atom::jump(ctrl, read, wait, update)?, hide)
     }
 
     #[staticmethod]
-    #[pyo3(signature = (vars, update, delay, *, hide = None))]
+    #[pyo3(signature = (ctrl, read, wait, update, delay, *, hide = None))]
     fn uninitialized(
-        vars: &Bound<'_, PyAny>,
-        update: &Bound<'_, PyAny>,
-        delay: &Bound<'_, PyAny>,
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        update: &Bound<'_, Block>,
+        delay: &Bound<'_, Block>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let update = try_term_iter_cloned(update)?;
-        let delay = try_term_iter_cloned(delay)?;
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        if let Some(hide) = hide {
-            let atom = reactive::Atom::uninitialized(vars.iter(), update, delay)
-                .map_err(PyException::new_err)?;
-            Self::partially_observable([atom], hide)
-        } else {
-            let module = reactive::Module::uninitialized(vars.iter(), update, delay);
-            module.map(Into::into).map_err(PyException::new_err)
-        }
+        Self::atomic(Atom::uninitialized(ctrl, read, wait, update, delay)?, hide)
     }
 
     #[staticmethod]
-    #[pyo3(signature = (vars, *, hide = None))]
-    fn hold(vars: &Bound<'_, PyAny>, hide: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        if let Some(hide) = hide {
-            let atom = reactive::Atom::hold(vars.iter()).map_err(PyException::new_err)?;
-            Self::partially_observable([atom], hide)
-        } else {
-            let module = reactive::Module::hold(vars.iter());
-            module.map(Into::into).map_err(PyException::new_err)
-        }
-    }
-
-    #[staticmethod]
-    #[pyo3(signature = (vars, delay, *, hide = None))]
+    #[pyo3(signature = (ctrl, read, wait, delay, *, hide = None))]
     fn flow(
-        vars: &Bound<'_, PyAny>,
-        delay: &Bound<'_, PyAny>,
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        delay: &Bound<'_, Block>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let delay = try_term_iter_cloned(delay)?;
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        if let Some(hide) = hide {
-            let atom = reactive::Atom::flow(vars.iter(), delay).map_err(PyException::new_err)?;
-            Self::partially_observable([atom], hide)
-        } else {
-            let module = reactive::Module::flow(vars.iter(), delay);
-            module.map(Into::into).map_err(PyException::new_err)
-        }
+        Self::atomic(Atom::flow(ctrl, read, wait, delay)?, hide)
     }
 
     #[staticmethod]
-    #[pyo3(signature = (vars, init, *, hide = None))]
+    #[pyo3(signature = (ctrl, wait, init, *, hide = None))]
     fn constant(
-        vars: &Bound<'_, PyAny>,
-        init: &Bound<'_, PyAny>,
+        ctrl: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        init: &Bound<'_, Block>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let init = try_term_iter_cloned(init)?;
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        if let Some(hide) = hide {
-            let atom = reactive::Atom::constant(vars.iter(), init).map_err(PyException::new_err)?;
-            Self::partially_observable([atom], hide)
-        } else {
-            let module = reactive::Module::constant(vars.iter(), init);
-            module.map(Into::into).map_err(PyException::new_err)
-        }
+        Self::atomic(Atom::constant(ctrl, wait, init)?, hide)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (ctrl, wait, assign, *, hide = None))]
+    fn combinatorial(
+        ctrl: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        assign: &Bound<'_, Block>,
+        hide: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::atomic(Atom::combinatorial(ctrl, wait, assign)?, hide)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (ctrl, *, hide = None))]
+    fn hold(ctrl: &Bound<'_, PyAny>, hide: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        Self::atomic(Atom::hold(ctrl)?, hide)
     }
 
     /// The parallel composition of a sequence of modules: all shared
@@ -346,12 +270,12 @@ impl Module {
     }
 
     /// Renders the module with variables named by `names`; variables
-    /// without an entry print as an untyped wire.
+    /// without an entry print as `#{id}`.
     fn with_varnames(&self, names: HashMap<Var, String>) -> String {
         self.base
             .with_varnames(|v| match names.get(v) {
                 Some(name) => Cow::Borrowed(name.as_str()),
-                None => Cow::Owned(format!("{}", v.untyped())), //
+                None => Cow::Owned(format!("#{}", v.id())),
             })
             .to_string()
     }
@@ -362,7 +286,7 @@ impl Module {
 
     fn __str__(&self) -> String {
         self.base
-            .with_varnames(|v| Cow::Owned(format!("{}", v.untyped())))
+            .with_varnames(|v| Cow::Owned(format!("#{}", v.id())))
             .to_string()
     }
 
@@ -411,7 +335,7 @@ struct ModuleInterface {
 }
 
 impl ModuleInterface {
-    fn base(&self) -> &reactive::Interface<Any> {
+    fn base(&self) -> &reactive::module::Interface<Any> {
         let module = &self.module.get().base;
         match self.interface {
             ModuleInterfaceType::Extl => module.extl(),
@@ -425,7 +349,7 @@ impl ModuleInterface {
 #[pymethods]
 impl ModuleInterface {
     fn __repr__(&self) -> String {
-        wires_untyped_to_repr(self.base())
+        format!("{:?}", self.base().iter().collect::<Vec<_>>())
     }
 
     fn __getitem__(&self, index: usize) -> PyResult<Var> {
@@ -461,14 +385,10 @@ impl ModuleInterface {
     }
 
     fn __contains__(&self, item: &Bound<'_, PyAny>) -> bool {
-        if let Ok(var) = item.extract::<PyRef<Var>>() {
-            return self.base().contains(var.base());
+        match item.extract::<PyRef<Var>>() {
+            Ok(var) => self.base().contains(var.base()),
+            Err(_) => false,
         }
-        //also checking containment of any wire (latched, next, derived)
-        if let Ok(wire) = item.extract::<PyRef<Wire>>() {
-            return self.base().var(wire.base()).is_some();
-        }
-        false
     }
 }
 

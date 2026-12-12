@@ -11,6 +11,17 @@ Note that this module is a matrix wrapper around SMT, not an SMT encoding of mat
 Matrices exist on the Python side only, where each operation on them is interpreted as
 scalar operations on their entries. The resulting formulas contain scalar terms alone,
 and use no SMT-LIB2 theory of arrays.
+
+An enumeration is a Z3 enumeration sort, a datatype whose constants are its members,
+declared once for each enumeration, and a value of it a `[1, 1]` matrix of one entry.
+The sort and its members are named as they are written, `Enum3` and `Enum3.idle`: plain
+SMT-LIB2 symbols, distinct for the members of two enumerations of the same names.
+
+``Havoc`` and the distributions of ``reactor.random`` have no encoding, and raise an
+error. Encoding one as the choice of any value (in its support) would introduce, in a quantifier-free
+formula, a variable that acquires whatever quantifier is applied afterwards, without
+committing to which question is asked about the outcome: whether it is sure or never,
+or their negations.
 """
 
 import z3 as _z3
@@ -19,6 +30,7 @@ from ..real import Real
 from ..int import Int
 from ..bool import Bool
 from ..word import Word
+from ..enum import Enum
 from .. import real as _rl
 from ..real import broadcast as _rb
 from .. import int as _ii
@@ -31,26 +43,47 @@ from ..word import broadcast as _wb
 from ..word import signed as _ws
 from ..word import unsigned as _wu
 from .. import zero as _zz
+from .. import enum as _en
+from .. import random as _rd
 import numpy as _np
 import operator
 
 
-__all__ = ["fresh", "interpret", "eval"]
+__all__ = ["sort", "eval"]
 
 
-def fresh(dtype, prefix):
+# the Z3 sort of each enumeration, with its members, declared on first use
+_enum_sorts = {}
+
+
+def _enum_sort(sort):
+    """The Z3 sort of the enumeration `sort`, a sort of its own, named as it is written,
+    `Enum3`, and the constants of it of its members, each by its member, named as it is
+    written, `Enum3.idle`."""
+    if sort not in _enum_sorts:
+        z3_sort, members = _z3.EnumSort(str(sort), [str(m) for m in sort])
+        _enum_sorts[sort] = z3_sort, dict(zip(sort, members))
+    return _enum_sorts[sort]
+
+
+def sort(dtype):
+    """The Z3 sort of the entries of a value of `dtype`, whatever its shape, as the encoding
+    is element-wise: the caller declares the variables of it, `z3.Const("x", sort(dtype))`,
+    and arranges them in a matrix of the shape of `dtype`."""
     match dtype:
-        case Real([n, m]):
-            return _np.array([[_z3.FreshReal(f'{prefix}[{i},{j}]') for j in range(m)] for i in range(n)], dtype=object)
-        case Bool([n, m]):
-            return _np.array([[_z3.FreshBool(f'{prefix}[{i},{j}]') for j in range(m)] for i in range(n)], dtype=object)
-        case Int([n, m]):
-            return _np.array([[_z3.FreshInt(f'{prefix}[{i},{j}]') for j in range(m)] for i in range(n)], dtype=object)
-        case Word(w, [n, m]):
-            sort = _z3.BitVecSort(w)
-            return _np.array([[_z3.FreshConst(sort, f'{prefix}[{i},{j}]') for j in range(m)] for i in range(n)], dtype=object)
+        case Real():
+            return _z3.RealSort()
+        case Bool():
+            return _z3.BoolSort()
+        case Int():
+            return _z3.IntSort()
+        case Word(w, _):
+            return _z3.BitVecSort(w)
+        case Enum():
+            z3_sort, _ = _enum_sort(dtype)
+            return z3_sort
         case _:
-            raise NotImplementedError(f"fresh not implemented for dtype {dtype}")
+            raise NotImplementedError(f"{dtype} has no Z3 sort")
 
 
 def _zeros(dtype):
@@ -82,19 +115,24 @@ def _abs(x):
     return _z3.If(x < 0, -x, x)
 
 
-def interpret(itype):
+def _interpret(itype):
     match itype:
         # structural
         case Skip():
             return lambda x: x
-        case Havoc([dtype]):
-            return lambda: fresh(dtype, "HAVOC")
+        case Havoc():
+            # no encoding, see the module docstring
+            raise NotImplementedError(f"{itype} has no Z3 encoding")
         case _zz.Zero():
             # the singleton sort is the rate of change of discrete values, which are
             # never integrated: nothing encodes it
             raise RuntimeError("Zero writes the singleton sort, which is never encoded")
         case _rl.Zero([Real(shape)]):
             return lambda: _zeros(Real(shape))
+
+        # distributions: no encoding, see the module docstring
+        case _rd.Bernoulli() | _rd.Exponential() | _rd.Normal() | _rd.Poisson() | _rd.Categorical():
+            raise NotImplementedError(f"the distribution {itype} has no Z3 encoding")
 
         # constants
         case _bl.Truth(t):
@@ -105,6 +143,9 @@ def interpret(itype):
             return lambda: _np.vectorize(_z3.IntVal, otypes=[object])(t.detach().numpy())
         case _ww.Num(t, [Word(w)]):
             return lambda: _np.vectorize(lambda v: _z3.BitVecVal(int(v), w), otypes=[object])(t.detach().numpy())
+        case _en.Member(_, [sort]) as m:
+            _, members = _enum_sort(sort)
+            return lambda: _np.array([[members[m]]], dtype=object)
 
         # arithmetic
         case _rl.Sub() | _ii.Sub():
@@ -127,9 +168,9 @@ def interpret(itype):
             return lambda x: c.detach().numpy() * x
 
         # comparisons (produce Bool)
-        case _rl.Eq() | _ii.Eq() | _bl.Eq():
+        case _rl.Eq() | _ii.Eq() | _bl.Eq() | _en.Eq():
             return _np.frompyfunc(operator.eq, 2, 1)
-        case _rl.Ne() | _ii.Ne() | _bl.Ne():
+        case _rl.Ne() | _ii.Ne() | _bl.Ne() | _en.Ne():
             return _np.frompyfunc(operator.ne, 2, 1)
         case _rl.Lt() | _ii.Lt():
             return _np.frompyfunc(operator.lt, 2, 1)
@@ -165,6 +206,7 @@ def interpret(itype):
             | _ib.Ite()
             | _bb.Ite()
             | _wb.Ite()
+            | _en.Ite()
         ):
             # pointwise, or by a scalar condition, broadcast to the whole matrix
             return _np.frompyfunc(lambda c, tt, ff: _z3.If(c, tt, ff), 3, 1)
@@ -287,5 +329,5 @@ def eval(itype, read):
             "their [n,m] sorts; a 1-D operand broadcasts incorrectly in matrix ops"
         )
 
-    result = interpret(itype)(*read)
+    result = _interpret(itype)(*read)
     return [result]

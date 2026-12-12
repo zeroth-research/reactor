@@ -6,15 +6,19 @@ theory: [`real`] and [`int`] for arithmetic, [`bool`](mod@bool) for
 propositional logic, and [`word`] for fixed-size bit-vectors, whose
 operations act on matrices; and [`event`] for the events, booleans whose change
 signals them, each its own sort, whose operations act on values of no shape and read and write
-the booleans of the shape `[1, 1]`. Each module defines the sort of its
+the booleans of the shape `[1, 1]`. [`random`] holds the probability distributions,
+[`random::Bernoulli`], [`random::Exponential`], [`random::Normal`],
+[`random::Poisson`] and [`random::Categorical`], which sample booleans, reals,
+integers and the members of enumerations from parameters they read as reals. Each module defines the sort of its
 theory, with its operations, which read and write the sorts of [`Any`] and
 compute their own boundary.
 
 The operations are organised in two levels. Each theory module gathers its
 operations in an enum named after the logic of that theory alone:
-[`real::NRA`], [`int::NIA`], [`bool::Prop`] and [`word::BV`],
-while the events have their one operation, [`event::Xor`]. The arithmetic ones mark their linear operations with a
-subenum named after the linear logic: [`real::LRA`] and [`int::LIA`].
+[`real::NRA`], [`int::NIA`], [`bool::Prop`], [`word::BV`],
+[`enum::Op`](r#enum::Op) and [`random::Op`], while the events have their one
+operation, [`event::Xor`]. The arithmetic ones mark their linear operations
+with a subenum named after the linear logic: [`real::LRA`] and [`int::LIA`].
 Here, [`Op`] holds the operations of all theories, one variant per
 theory, and each logic picks the theories it combines, restricting
 arithmetic to its linear operations where the logic is linear:
@@ -29,7 +33,8 @@ arithmetic to its linear operations where the logic is linear:
 | [`BV`] | [`word::BV`], [`bool::Prop`] | `QF_BV` |
 
 The structural operations, [`Havoc`], [`Skip`] and [`zero::Zero`], belong
-to no theory and so to no logic.
+to no theory and so to no logic. The distributions of [`random::Op`] belong
+to no logic either, as SMT-LIB2 has no randomness.
 
 The operations that carry data, the constants and the coefficients of the
 affine maps, hold it in matrices of a type `T` implementing [`Matrix`], over
@@ -64,6 +69,8 @@ plural the sorts of a theory:
 | [`Ints`] | [`Int`], [`Bool`], [`Real0`] | `Ints` |
 | [`Nums`] | [`Real`], [`Int`], [`Bool`], [`Real0`] | `Reals_Ints` |
 | [`Words`] | [`Word`], [`Bool`], [`Real0`] | `FixedSizeBitVectors` |
+| [`Enums`] | [`Enum`], [`Bool`], [`Event`], [`Real0`] | none: an enumeration a datatype of constants, an event a `Bool` |
+| [`EReals`] | [`Real`], [`Enum`], [`Bool`], [`Event`], [`Real0`] | none: the reals extended with [`Enums`] |
 
 [`Nums`], the sorts of both kinds of numbers, shortens `Reals_Ints`, and
 [`Words`] follows our sort [`Word`] rather than SMT-LIB2's longer name.
@@ -81,8 +88,9 @@ the trivial tangent of the discrete sorts [`Bool`], [`Int`] and [`Word`],
 and its own tangent. With it, each subset holds the tangents of its sorts,
 and so is closed under taking tangents, as [`Any`] is.
 
-The subsets hold sorts that are `Copy`, and so are `Copy` too; [`Any`] is
-only `Clone`, so that it may hold sorts that are not.
+The subsets hold sorts that are `Copy`, and so are `Copy` too, but for
+[`Enums`]: it is only `Clone`, as [`Any`] is, as an [`Enum`] shares the names
+of its members with its copies.
 */
 
 /// Implements the monomial [`Boundary`](base::mono::Boundary) of an
@@ -134,9 +142,11 @@ macro_rules! impl_boundary {
 }
 
 pub mod bool;
+pub mod r#enum;
 pub mod event;
 pub mod int;
 pub mod matrix;
+pub mod random;
 pub mod real;
 #[cfg(feature = "torch")]
 pub mod torch;
@@ -145,7 +155,7 @@ pub mod zero;
 
 pub use matrix::Matrix;
 
-use self::{bool::Bool, event::Event, int::Int, real::Real, word::Word};
+use self::{bool::Bool, r#enum::Enum, event::Event, int::Int, real::Real, word::Word};
 use base::differentiable::Differentiable;
 use base::mono::Mono;
 use derive_more::{Display, From};
@@ -162,21 +172,25 @@ use zero::Real0;
     Reals(derive(Copy)),
     Ints(derive(Copy)),
     Nums(derive(Copy)),
-    Words(derive(Copy))
+    Words(derive(Copy)),
+    Enums,
+    EReals
 )]
 #[derive(Clone, PartialEq, Debug, Eq, From, Display)]
 pub enum Any {
-    #[subenum(Reals, Nums)]
+    #[subenum(Reals, Nums, EReals)]
     Real(Real),
     #[subenum(Ints, Nums)]
     Int(Int),
-    #[subenum(Bools, Reals, Ints, Nums, Words)]
+    #[subenum(Bools, Reals, Ints, Nums, Words, Enums, EReals)]
     Bool(Bool),
     #[subenum(Words)]
     Word(Word),
-    #[subenum(Bools)]
+    #[subenum(Enums, EReals)]
+    Enum(Enum),
+    #[subenum(Bools, Enums, EReals)]
     Event(Event),
-    #[subenum(Bools, Reals, Ints, Nums, Words)]
+    #[subenum(Bools, Reals, Ints, Nums, Words, Enums, EReals)]
     Zero(Real0),
 }
 
@@ -191,6 +205,7 @@ impl Differentiable for Any {
             Any::Int(i) => i.tangent().into(),
             Any::Bool(b) => b.tangent().into(),
             Any::Word(w) => w.tangent().into(),
+            Any::Enum(e) => e.tangent().into(),
             Any::Event(e) => e.tangent().into(),
             Any::Zero(z) => z.tangent().into(),
         }
@@ -225,6 +240,9 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Any {
         if let Ok(s) = ob.extract::<Word>() {
             return Ok(Any::Word(s));
         }
+        if let Ok(s) = ob.extract::<Enum>() {
+            return Ok(Any::Enum(s));
+        }
         if let Ok(s) = ob.extract::<Event>() {
             return Ok(Any::Event(s));
         }
@@ -232,7 +250,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Any {
             return Ok(Any::Zero(s));
         }
         Err(PyTypeError::new_err(format!(
-            "expected a sort: Real, Int, Bool, Word, Event or Real0, got {}",
+            "expected a sort: Real, Int, Bool, Word, Enum, Event or Real0, got {}",
             ob.get_type()
         )))
     }
@@ -240,7 +258,8 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Any {
 
 /// Extracts a sort of the theories of each subset from an instance of its
 /// class, as a sort of [`Any`] that the subset holds: the Python constructor
-/// of `Ite`, of the matrix theories, and of `event::Xor` read them. Converts
+/// of `Ite`, of the matrix theories, of `event::Xor` and of the comparisons
+/// of enumerations read them. Converts
 /// it back into its class, as [`Any`] does: the getters `dom` and `cod` of the
 /// operations give the sorts of the subset of their theory.
 #[cfg(feature = "pyo3")]
@@ -273,7 +292,7 @@ macro_rules! py_subset {
 }
 
 #[cfg(feature = "pyo3")]
-py_subset!(Bools, Reals, Ints, Words);
+py_subset!(Bools, Reals, Ints, Nums, Words, Enums, EReals);
 
 /// Converts a sort into an instance of its class.
 #[cfg(feature = "pyo3")]
@@ -288,6 +307,7 @@ impl<'py> IntoPyObject<'py> for Any {
             Any::Int(s) => s.into_pyobject(py).map(Bound::into_any),
             Any::Bool(s) => s.into_pyobject(py).map(Bound::into_any),
             Any::Word(s) => s.into_pyobject(py).map(Bound::into_any),
+            Any::Enum(s) => s.into_pyobject(py).map(Bound::into_any),
             Any::Event(s) => s.into_pyobject(py).map(Bound::into_any),
             Any::Zero(s) => s.into_pyobject(py).map(Bound::into_any),
         }
@@ -326,7 +346,9 @@ pub enum Op<T> {
     Bool(bool::Prop<T>),
     #[subenum(BV)]
     Word(word::BV<T>),
+    Enum(r#enum::Op),
     Event(event::Xor),
+    Random(random::Op),
     Havoc(Havoc),
     Skip(Skip),
     Zero(zero::Zero),
@@ -554,13 +576,14 @@ impl<T: Matrix> Differential<Any> for Op<T> {
 }
 
 // The boundary of each operation, lifted into the sorts of all theories.
-impl_boundary!(Op<T: Matrix>, Any; Real, Int, Bool, Word, Event, Havoc, Skip, Zero);
+impl_boundary!(Op<T: Matrix>, Any; Real, Int, Bool, Word, Enum, Event, Random, Havoc, Skip, Zero);
 
 /// Extracts an operation from a Python object, trying each theory in turn
-/// through its own extraction: real, integer, boolean, bit-vector
-/// and event operations, and then the structural ones. The operations of each theory
-/// are distinct Python classes, so at most one theory accepts a given
-/// object.
+/// through its own extraction: real, integer, boolean, bit-vector,
+/// enumeration and event operations, and distributions, and then the
+/// structural ones.
+/// The operations of each theory are distinct Python classes, so at most
+/// one theory accepts a given object.
 #[cfg(feature = "pyo3")]
 impl<'a, 'py, T> FromPyObject<'a, 'py> for Op<T>
 where
@@ -584,8 +607,14 @@ where
         if let Ok(op) = ob.extract::<word::BV<T>>() {
             return Ok(Op::Word(op));
         }
+        if let Ok(op) = ob.extract::<r#enum::Op>() {
+            return Ok(Op::Enum(op));
+        }
         if let Ok(op) = ob.extract::<event::Xor>() {
             return Ok(Op::Event(op));
+        }
+        if let Ok(op) = ob.extract::<random::Op>() {
+            return Ok(Op::Random(op));
         }
         if let Ok(op) = ob.extract::<Havoc>() {
             return Ok(Op::Havoc(op));
@@ -647,6 +676,19 @@ impl<T> TryFrom<Op<T>> for LIA<T> {
                 .map_err(|_| "LIA holds the linear integer operations only".to_string()),
             Op::Bool(op) => Ok(LIA::Bool(op)),
             _ => Err("LIA holds integer and boolean operations only".to_string()),
+        }
+    }
+}
+
+/// The sorts of the reals embedded into those of both kinds of numbers,
+/// which `subenum` cannot express: it casts between `Any` and each subset,
+/// but not between two of them.
+impl From<Reals> for Nums {
+    fn from(sort: Reals) -> Self {
+        match sort {
+            Reals::Real(s) => Nums::Real(s),
+            Reals::Bool(s) => Nums::Bool(s),
+            Reals::Zero(s) => Nums::Zero(s),
         }
     }
 }

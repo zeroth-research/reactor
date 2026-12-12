@@ -80,8 +80,9 @@ fn constants_are_built_from_tensors_of_their_theory_only() {
         let words = sort(py, Word::new_unchecked(8, [2, 3]));
 
         assert!(real.call1((&floats, &reals)).is_ok());
-        // integers are reals too, kept as given
-        assert!(real.call1((&ints, &reals)).is_ok());
+        // reals are of floating-point elements only, as for the other operations of real
+        // arithmetic carrying tensors
+        assert!(real.call1((&ints, &reals)).is_err());
         assert!(real.call1((&bools, &reals)).is_err());
         assert!(int.call1((&ints, &integers)).is_ok());
         assert!(int.call1((&bools, &integers)).is_err());

@@ -8,12 +8,14 @@ use std::fmt::Debug;
 use std::fmt::Write;
 
 mod atom;
+mod block;
 mod module;
 mod term;
 mod var;
 mod wire;
 
 use crate::atom::Atom;
+use crate::block::Block;
 use crate::module::Module;
 use crate::term::Term;
 use crate::var::Var;
@@ -29,10 +31,9 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Var>()?;
     m.add_class::<Atom>()?;
     m.add_class::<Term>()?;
+    m.add_class::<Block>()?;
     m.add_class::<Module>()?;
 
-    m.add_function(wrap_pyfunction!(var::x, m)?)?;
-    m.add_function(wrap_pyfunction!(var::d, m)?)?;
     m.add_function(wrap_pyfunction!(tangent, m)?)?;
 
     // The structural operations, which belong to no theory, at the top
@@ -43,9 +44,10 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     // The sorts and the other operations, in namespaces mirroring the
     // `theory` crate: `zero` holds the singleton sort `Real0`, shared by all
     // theories, and the operation `Zero`, writing its only value; `real`,
-    // `int`, `bool`, `word` and `event` each hold the sort of their
-    // theory and its operations. The operations carrying tensors come from `theory::torch`,
-    // the others from the module of their theory.
+    // `int`, `bool`, `word`, `event` and `enum` each hold the sort of their
+    // theory and its operations, and `random` the probability distributions.
+    // The operations carrying tensors come from `theory::torch`, the others
+    // from the module of their theory.
     let mut namespaces = Vec::new();
     {
         let zero = PyModule::new(py, "zero")?;
@@ -221,6 +223,26 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("event", &event)?;
         namespaces.push(("event", event));
     }
+    {
+        let r#enum = PyModule::new(py, "enum")?;
+        r#enum.add_class::<theory::r#enum::Enum>()?;
+        r#enum.add_class::<theory::r#enum::Member>()?;
+        r#enum.add_class::<theory::r#enum::Eq>()?;
+        r#enum.add_class::<theory::r#enum::Ne>()?;
+        r#enum.add_class::<theory::r#enum::Ite>()?;
+        m.add("enum", &r#enum)?;
+        namespaces.push(("enum", r#enum));
+    }
+    {
+        let random = PyModule::new(py, "random")?;
+        random.add_class::<theory::random::Bernoulli>()?;
+        random.add_class::<theory::random::Exponential>()?;
+        random.add_class::<theory::random::Normal>()?;
+        random.add_class::<theory::random::Poisson>()?;
+        random.add_class::<theory::random::Categorical>()?;
+        m.add("random", &random)?;
+        namespaces.push(("random", random));
+    }
 
     // Each namespace takes its dotted name in the package that holds this
     // extension, `reactor.real` for the extension `reactor.reactor`,
@@ -293,13 +315,7 @@ fn try_wire_iter_cloned(
         if let Ok(wire) = i.extract::<PyRef<Wire>>() {
             return Ok(wire.base().clone());
         }
-        // a variable stands for its latched wire in a wire position
-        if let Ok(var) = i.extract::<PyRef<Var>>() {
-            return Ok(dataflow::diagram::Wire::from(var.base().clone()));
-        }
-        Err(pyo3::exceptions::PyTypeError::new_err(
-            "expected a Wire or a Variable",
-        ))
+        Err(pyo3::exceptions::PyTypeError::new_err("expected a Wire"))
     });
     let seq = seq.map(Result::unwrap);
     Ok(seq)

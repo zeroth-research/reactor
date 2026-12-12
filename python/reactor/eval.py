@@ -12,11 +12,21 @@ Values are tensors, of the shape of their sort:
 - a word of width `w` is an `int64` holding its unsigned value, in `[0, 2^w)`: the
   signed operations read it in two's complement, and every word result is reduced
   modulo `2^w`;
+- a value of an enumeration is the position of its member, in the order in which the
+  enumeration iterates over them, as an `int64` of the shape `[1, 1]`. This is the
+  evaluator's own encoding, not a property of the members: the theory crate exposes no
+  position, so it is computed here, and means nothing outside the evaluator;
 - an event is a `torch.bool` of the shape `[1, 1]` that flips when it happens.
 
 Division by zero never raises an error: a real gives an infinity or NaN, as floating
 point does; an integer gives the quotient 0 and the remainder `x`; a word gives the
 quotient of all ones, or of -1 or 1 by the sign of `x` when signed, and the remainder `x`.
+
+The distributions of `reactor.random` are sampled by those of
+`torch.distributions`, from torch's global generator. It checks the range of
+their parameters by default, but not under `python -O`, nor after
+`Distribution.set_default_validate_args(False)`. In the latter case, an
+out-of-range parameter may give a meaningless sample.
 
 Disclaimer: the evaluator is not faithful to the semantics of the theories, which is
 that of SMT-LIB2, and so it is potentially unsound: a run it computes may be no run of
@@ -41,6 +51,7 @@ from .real import Real
 from .int import Int
 from .bool import Bool
 from .word import Word
+from .enum import Enum
 from .event import Event
 from . import real as _rl
 from .real import broadcast as _rb
@@ -54,7 +65,9 @@ from .word import broadcast as _wb
 from .word import signed as _ws
 from .word import unsigned as _wu
 from . import zero as _zz
+from . import enum as _en
 from . import event as _ev
+from . import random as _rd
 
 __all__ = ["eval_itype", "execute_init", "execute_update", "read_wire", "getattr_wire"]
 
@@ -77,6 +90,9 @@ def _zeros(sort):
             return torch.zeros(s, dtype=torch.float32)
         case Int(s) | Word(_, s):
             return torch.zeros(s, dtype=torch.int64)
+        case Enum():
+            # its first member
+            return torch.zeros([1, 1], dtype=torch.int64)
         case Event():
             # an arbitrary state: its state alone means nothing
             return torch.zeros([1, 1], dtype=torch.bool)
@@ -162,7 +178,7 @@ def eval_itype(itype, read, out_sort=None):
         case Skip():
             return [r[0].clone()]
         case Havoc([sort]):
-            # an arbitrary value: zeros
+            # an arbitrary value, for which zeros are only a placeholder
             return [_zeros(sort)]
         case _zz.Zero():
             # the singleton sort is the rate of change of discrete values, which are
@@ -196,6 +212,7 @@ def eval_itype(itype, read, out_sort=None):
             | _ib.Ite()
             | _bb.Ite()
             | _wb.Ite()
+            | _en.Ite()
         ):
             # pointwise, or by a scalar condition, broadcast to the whole matrix
             return [torch.where(r[0], r[1], r[2])]
@@ -326,10 +343,38 @@ def eval_itype(itype, read, out_sort=None):
         case _ws.Extend(i, [Word(w)], [Word(v)]):
             return [_wrap(_signed(r[0], w), v)]
 
+        # --- enumerations: a member is encoded as its position in the iteration of its
+        # enumeration, the evaluator's own encoding (see the module docstring) ---
+        case _en.Member(_, [sort]) as m:
+            return [torch.tensor([[list(sort).index(m)]], dtype=torch.int64)]
+        case _en.Eq():
+            return [r[0] == r[1]]
+        case _en.Ne():
+            return [r[0] != r[1]]
+
         # --- events: flipped when they happen; the shift of an event by a boolean, and the
         # difference of two values of it, are both the exclusive or of their booleans ---
         case _ev.Xor():
             return [r[0] ^ r[1]]
+
+        # --- distributions: sampled pointwise, each entry independently, by those of
+        # `torch.distributions`, which raise a `ValueError` for a parameter out of its
+        # range only while argument validation is on (see the module docstring); they
+        # sample booleans and counts as floating point, converted here ---
+        case _rd.Bernoulli():
+            return [torch.distributions.Bernoulli(probs=r[0]).sample().bool()]
+        case _rd.Exponential():
+            return [torch.distributions.Exponential(r[0]).sample()]
+        case _rd.Normal():
+            return [torch.distributions.Normal(r[0], r[1]).sample()]
+        case _rd.Poisson():
+            return [torch.distributions.Poisson(r[0]).sample().to(torch.int64)]
+        case _rd.Categorical():
+            # one probability per member, in the order of their declaration, which is
+            # that of the iteration of the enumeration: the sample is the position of a
+            # member, the evaluator's encoding of a value of an enumeration
+            probs = torch.cat([p.reshape(1) for p in r])
+            return [torch.distributions.Categorical(probs=probs).sample().reshape(1, 1)]
 
     raise RuntimeError(f"cannot evaluate op: {itype}")
 

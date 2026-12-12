@@ -3,10 +3,14 @@
 
 mod common;
 
-use common::{Atom, Module, Ops, Sort, example_counter, example_peterson1, mk_op};
-use dataflow::diagram::Term;
+use base::mono::Mono;
+use common::{
+    Atom, Module, Ops, Sort, X, d, delay_block, example_counter, example_peterson1, init_block,
+    latched, mk_op, update_block,
+};
 use dataflow::diagram::Wire;
-use reactive::var::{Var, X, d};
+use dataflow::diagram::{Block, Term};
+use reactive::var::Var;
 
 #[test]
 fn can_instantiate_and_print_sequential_module() {
@@ -36,13 +40,19 @@ fn module_write_all_ctrl() {
 
     let update: Vec<Term<Ops, Sort>> = [term!(mk_op("ID"), [X(x)], [x]).unwrap()].to_vec();
 
-    let obs = &[x, y, x0];
+    // x and y are controlled and read latched; init awaits x0
+    let module = |init: Vec<Term<Ops, Sort>>, update: Vec<Term<Ops, Sort>>| {
+        let (read, wait, ctrl) = ([x, y], [x0], [x, y]);
+        let init = init_block(&wait, &ctrl, init)?;
+        let update = update_block(&read, &wait, &ctrl, update)?;
+        Module::sequential(ctrl, read, wait, init, update)
+    };
 
-    let m = Module::sequential(obs, vec![], update.clone());
+    let m = module(vec![], update.clone());
     assert!(m.is_err());
 
     let init: Vec<Term<Ops, Sort>> = [term!(mk_op("ID"), [X(x0)], [X(x)]).unwrap()].to_vec();
-    let m = Module::sequential(obs, init, update.clone());
+    let m = module(init, update.clone());
     assert!(m.is_err());
 
     let init: Vec<Term<Ops, Sort>> = [
@@ -51,7 +61,7 @@ fn module_write_all_ctrl() {
     ]
     .to_vec();
 
-    let m = Module::sequential(obs, init.clone(), update);
+    let m = module(init.clone(), update);
     assert!(m.is_err());
 
     let update: Vec<Term<Ops, Sort>> = [
@@ -60,7 +70,7 @@ fn module_write_all_ctrl() {
     ]
     .to_vec();
 
-    let m = Module::sequential(obs, init, update);
+    let m = module(init, update);
     assert!(m.is_ok());
 }
 
@@ -72,9 +82,14 @@ fn atom_with_invalid_read() {
     let p = Wire::new(Sort("P"));
 
     let init = term!(mk_op("i"), [X(y), X(z)], [p, X(x)]).unwrap();
-    let update = term!(mk_op("u"), [X(y), X(z)], [p, X(x), *y, *z]).unwrap();
+    let update = term!(mk_op("u"), [X(y), X(z)], [p, X(x), latched(y), latched(z)]).unwrap();
 
-    let a = Atom::sequential(&[x, y, z], [init], [update]);
+    // the wire `p` is no input of either block
+    let (read, wait, ctrl) = ([y, z], [x], [y, z]);
+    let a = init_block(&wait, &ctrl, [init]).and_then(|init| {
+        let update = update_block(&read, &wait, &ctrl, [update])?;
+        Atom::sequential(ctrl, read, wait, init, update)
+    });
     println!("{:?}", a);
     assert!(a.is_err());
     // the failure carries over: an invalid atom cannot be promoted to a module
@@ -90,7 +105,7 @@ fn atom_with_invalid_read() {
 /// ```
 ///
 /// where `t` is an *input*: the module does not control it, so it is
-/// inferred external and the module is open. The clocks `x` and `y` drift at
+/// external and the module is open. The clocks `x` and `y` drift at
 /// rates 2 and 1 relative to `t`, expressed by delay terms that *await* the
 /// input's derivative `d(t)`: `d(x) = d(t) + d(t)` and `d(y) = Id(d(t))`.
 /// Since the rates are relative to the input clock rather than constant in
@@ -119,11 +134,12 @@ fn differential_drifting_clocks() {
         term!(mk_op("HAVOC"), [X(y)]).unwrap(),
     ];
 
-    // The atom writes only d(x) and d(y), so `t` is inferred external.
-    let obs = &[x, y, t];
-
-    let module =
-        Module::differential(obs, init, delay).expect("differential module should be well-formed");
+    // The atom controls x and y and awaits t: the delay reads `d(t)`.
+    let (read, wait, ctrl) = ([x, y], [t], [x, y]);
+    let init = init_block(&wait, &ctrl, init).unwrap();
+    let delay = delay_block(&read, &wait, &ctrl, delay).unwrap();
+    let module = Module::differential(ctrl, read, wait, init, delay)
+        .expect("differential module should be well-formed");
 
     // An open module: the input clock is external.
     assert!(module.is_open());
@@ -156,6 +172,24 @@ fn differential_drifting_clocks() {
     assert_eq!(module.obs().len(), 3);
 }
 
+/// The synthesised SKIP update of differential and flow atoms reads the
+/// controlled variables, so they must be read: an unread one is rejected.
+#[test]
+fn skip_requires_ctrl_read() {
+    let x = Var::new(Sort("real"));
+
+    let init = || init_block(&[], &[x], [term!(mk_op("CONST(0)"), [X(x)]).unwrap()]).unwrap();
+    let delay = |read: &[Var<Sort>]| {
+        delay_block(read, &[], &[x], [term!(mk_op("ONE"), [d(x)]).unwrap()]).unwrap()
+    };
+
+    assert!(Atom::differential([x], [], [], init(), delay(&[])).is_err());
+    assert!(Atom::differential([x], [x], [], init(), delay(&[x])).is_ok());
+
+    assert!(Atom::flow([x], [], [], delay(&[])).is_err());
+    assert!(Atom::flow([x], [x], [], delay(&[x])).is_ok());
+}
+
 /// A jump module: only the update is given, the initial state is
 /// havoced and the delay is zero, both synthesised by the constructor.
 #[test]
@@ -163,9 +197,10 @@ fn uninitialized_module_ok() {
     let x = Var::new(Sort("real"));
     let y = Var::new(Sort("real"));
 
-    // x' = y: x is controlled, y is inferred external.
+    // x' = y: x is controlled, y is external.
     let update = [term!(mk_op("ID"), [X(x)], [y]).unwrap()];
-    let m = Module::jump(&[x, y], update).unwrap();
+    let update = update_block(&[y, x], &[], &[x], update).unwrap();
+    let m = Module::jump([x], [y, x], [], update).unwrap();
 
     assert!(m.is_open());
     assert_eq!(m.atoms().len(), 1);
@@ -186,8 +221,10 @@ fn uninitialized_module_rejects_latched_write() {
     let y = Var::new(Sort("real"));
 
     // writes the latched wire `x` instead of the next wire `X(x)`
-    let update = [term!(mk_op("ID"), [*x], [y]).unwrap()];
-    assert!(Module::jump(&[x, y], update).is_err());
+    let update = [term!(mk_op("ID"), [x], [y]).unwrap()];
+    let m = update_block(&[y, x], &[], &[x], update)
+        .and_then(|update| Module::jump([x], [y, x], [], update));
+    assert!(m.is_err());
 }
 
 /// A constant module: only the init is given, the variable is held by a
@@ -197,7 +234,8 @@ fn constant_module_ok() {
     let x = Var::new(Sort("real"));
 
     let init = [term!(mk_op("CONST(0)"), [X(x)]).unwrap()];
-    let m = Module::constant(&[x], init).unwrap();
+    let init = init_block(&[], &[x], init).unwrap();
+    let m = Module::constant([x], [], init).unwrap();
 
     assert!(m.is_closed());
     assert_eq!(m.atoms().len(), 1);
@@ -217,8 +255,9 @@ fn constant_module_rejects_latched_write() {
     let x = Var::new(Sort("real"));
 
     // writes the latched wire `x` instead of the next wire `X(x)`
-    let init = [term!(mk_op("CONST(0)"), [*x]).unwrap()];
-    assert!(Module::constant(&[x], init).is_err());
+    let init = [term!(mk_op("CONST(0)"), [x]).unwrap()];
+    let m = init_block(&[], &[x], init).and_then(|init| Module::constant([x], [], init));
+    assert!(m.is_err());
 }
 
 /// A hybrid module encoding a simple timed automaton: a switch with one
@@ -251,8 +290,8 @@ fn simple_timed_automaton() {
     let guard = Wire::new(Sort("bool"));
     let update = [
         term!(mk_op("GEQ(1)"), [guard], [x]).unwrap(),
-        term!(mk_op("TOGGLE_IF"), [X(loc)], [guard, *loc]).unwrap(),
-        term!(mk_op("RESET_IF"), [X(x)], [guard, *x]).unwrap(),
+        term!(mk_op("TOGGLE_IF"), [X(loc)], [guard, latched(loc)]).unwrap(),
+        term!(mk_op("RESET_IF"), [X(x)], [guard, latched(x)]).unwrap(),
     ];
 
     // flow: dx = 1, dloc = 0
@@ -261,7 +300,11 @@ fn simple_timed_automaton() {
         term!(mk_op("ZERO"), [d(loc)]).unwrap(),
     ];
 
-    let m = Module::hybrid(&[x, loc], init, update, delay).unwrap();
+    let (read, ctrl) = ([x, loc], [x, loc]);
+    let init = init_block(&[], &ctrl, init).unwrap();
+    let update = update_block(&read, &[], &ctrl, update).unwrap();
+    let delay = delay_block(&read, &[], &ctrl, delay).unwrap();
+    let m = Module::hybrid(ctrl, read, [], init, update, delay).unwrap();
 
     // A closed module controlling both the clock and the location.
     assert!(m.is_closed());
@@ -293,14 +336,18 @@ fn hybrid_rejects_missing_flow() {
     let guard = Wire::new(Sort("bool"));
     let update = [
         term!(mk_op("GEQ(1)"), [guard], [x]).unwrap(),
-        term!(mk_op("TOGGLE_IF"), [X(loc)], [guard, *loc]).unwrap(),
-        term!(mk_op("RESET_IF"), [X(x)], [guard, *x]).unwrap(),
+        term!(mk_op("TOGGLE_IF"), [X(loc)], [guard, latched(loc)]).unwrap(),
+        term!(mk_op("RESET_IF"), [X(x)], [guard, latched(x)]).unwrap(),
     ];
 
     // flow: dx = 1, but no dloc = 0
     let delay = [term!(mk_op("ONE"), [d(x)]).unwrap()];
 
-    let m = Module::hybrid(&[x, loc], init, update, delay);
+    let (read, ctrl) = ([x, loc], [x, loc]);
+    let init = init_block(&[], &ctrl, init).unwrap();
+    let update = update_block(&read, &[], &ctrl, update).unwrap();
+    let m = delay_block(&read, &[], &ctrl, delay)
+        .and_then(|delay| Module::hybrid(ctrl, read, [], init, update, delay));
     assert!(m.is_err());
 }
 
@@ -311,11 +358,287 @@ fn coupled_atoms_can_construct_module() {
     let z = Var::new(Sort("real"));
 
     let u1 = term!(mk_op("u1"), [X(y)], [x]).unwrap();
-    let a1 = Atom::jump(&[x, y], [u1]).unwrap();
+    let u1 = update_block(&[x], &[], &[y], [u1]).unwrap();
+    let a1 = Atom::jump([y], [x], [], u1).unwrap();
 
     let u2 = term!(mk_op("u2"), [X(z)], [y]).unwrap();
-    let a2 = Atom::jump(&[y, z], [u2]).unwrap();
+    let u2 = update_block(&[y], &[], &[z], [u2]).unwrap();
+    let a2 = Atom::jump([z], [y], [], u2).unwrap();
 
     let m = Module::observable([a1, a2]);
     assert!(m.is_ok());
+}
+
+/// An atom interface keeps the declaration order, not the creation order of
+/// its variables, and still answers membership.
+#[test]
+fn interface_keeps_declaration_order() {
+    let x = Var::new(Sort("real"));
+    let y = Var::new(Sort("real"));
+    let z = Var::new(Sort("real"));
+
+    let i = reactive::atom::Interface::from_iter([z, x, y]);
+
+    assert_eq!(i.iter().copied().collect::<Vec<_>>(), vec![z, x, y]);
+    assert_eq!(i.get(0), Some(&z));
+    assert_eq!(i.get(1), Some(&x));
+    assert_eq!(i.get(3), None);
+    assert!(i.contains(&z));
+    assert_eq!(i.into_iter().collect::<Vec<_>>(), vec![z, x, y]);
+}
+
+/// An atom interface keeps repeated variables, each at its declared
+/// position.
+#[test]
+fn interface_keeps_duplicates() {
+    let x = Var::new(Sort("real"));
+    let y = Var::new(Sort("real"));
+
+    let i: reactive::atom::Interface<_> = [y, x, y, x].into_iter().collect();
+    assert_eq!(i.len(), 4);
+    assert_eq!(i.iter().copied().collect::<Vec<_>>(), vec![y, x, y, x]);
+    assert_eq!(i.get(2), Some(&y));
+    assert!(i.contains(&x));
+}
+
+/// Membership and disjointness do not depend on the declaration order.
+#[test]
+fn interface_membership_and_disjointness() {
+    let x = Var::new(Sort("real"));
+    let y = Var::new(Sort("real"));
+    let z = Var::new(Sort("real"));
+
+    let xy = reactive::atom::Interface::from_iter([y, x]);
+    let zy = reactive::atom::Interface::from_iter([z, y]);
+    let z_ = reactive::atom::Interface::from_iter([z]);
+    let empty = reactive::atom::Interface::<Sort>::empty();
+
+    assert!(!xy.contains(&z) & zy.contains(&y));
+    assert!(!xy.is_disjoint(&zy) & !zy.is_disjoint(&xy));
+    assert!(xy.is_disjoint(&z_) & z_.is_disjoint(&xy));
+    assert!(empty.is_empty() & empty.is_disjoint(&xy) & xy.is_disjoint(&empty));
+    assert!(!empty.contains(&x));
+}
+
+/// Builds a block of the test theory with the declared inputs and outputs.
+fn block(
+    read: Vec<Wire<Sort>>,
+    write: Vec<Wire<Sort>>,
+    terms: Vec<Term<Ops, Sort>>,
+) -> Block<Ops, Sort> {
+    Block::new(read, write, terms.into_iter().map(Ok)).unwrap()
+}
+
+/// `new` takes the interfaces as declared, in declaration order: `r`
+/// steps by the read input `b` and the awaited input `t`. The blocks'
+/// ports line up with the declaration: init `t → r`, update `b * t → r`,
+/// delay `b * T(t) → T(r)`.
+#[test]
+fn new_keeps_declared_interfaces() {
+    let b = Var::new(Sort("bool"));
+    let t = Var::new(Sort("int"));
+    let r = Var::new(Sort("real"));
+
+    let init = block(
+        vec![X(t)],
+        vec![X(r)],
+        vec![term!(mk_op("INIT"), [X(r)], [X(t)]).unwrap()],
+    );
+    let update = block(
+        vec![latched(b), X(t)],
+        vec![X(r)],
+        vec![term!(mk_op("STEP"), [X(r)], [latched(b), X(t)]).unwrap()],
+    );
+    let delay = block(
+        vec![latched(b), d(t)],
+        vec![d(r)],
+        vec![term!(mk_op("FLOW"), [d(r)], [latched(b), d(t)]).unwrap()],
+    );
+
+    let atom = Atom::hybrid([r], [b], [t], init, update, delay).unwrap();
+
+    assert_eq!(atom.read().iter().copied().collect::<Vec<_>>(), vec![b]);
+    assert_eq!(atom.wait().iter().copied().collect::<Vec<_>>(), vec![t]);
+    assert_eq!(atom.ctrl().iter().copied().collect::<Vec<_>>(), vec![r]);
+}
+
+/// The declaration order must match the declared order of the blocks'
+/// ports, whatever the creation order of the variables.
+#[test]
+fn new_checks_declaration_order() {
+    let b = Var::new(Sort("bool"));
+    let r = Var::new(Sort("real"));
+
+    let init = || {
+        block(
+            vec![],
+            vec![X(r)],
+            vec![term!(mk_op("INIT"), [X(r)]).unwrap()],
+        )
+    };
+    let step = || term!(mk_op("STEP"), [X(r)], [b, r]).unwrap();
+    let flow = || term!(mk_op("FLOW"), [d(r)], [b, r]).unwrap();
+
+    // the blocks take `r` then `b`, against the creation order
+    let update = || block(vec![latched(r), latched(b)], vec![X(r)], vec![step()]);
+    let delay = || block(vec![latched(r), latched(b)], vec![d(r)], vec![flow()]);
+
+    assert!(Atom::hybrid([r], [r, b], [], init(), update(), delay()).is_ok());
+    assert!(Atom::hybrid([r], [b, r], [], init(), update(), delay()).is_err());
+}
+
+/// Each block's domain is exactly the declared inputs: an awaited variable
+/// is an input of every block, a read variable of update and delay.
+#[test]
+fn new_rejects_domain_mismatch() {
+    let b = Var::new(Sort("bool"));
+    let t = Var::new(Sort("int"));
+    let r = Var::new(Sort("real"));
+
+    let init_term = || term!(mk_op("INIT"), [X(r)], [X(t)]).unwrap();
+    let step = || term!(mk_op("STEP"), [X(r)], [latched(b), X(t)]).unwrap();
+    let flow = || term!(mk_op("FLOW"), [d(r)], [latched(b), d(t)]).unwrap();
+
+    let init = || block(vec![X(t)], vec![X(r)], vec![init_term()]);
+    let update = || block(vec![latched(b), X(t)], vec![X(r)], vec![step()]);
+    let delay = || block(vec![latched(b), d(t)], vec![d(r)], vec![flow()]);
+
+    // init does not take the awaited `t`
+    let konst = term!(mk_op("INIT"), [X(r)]).unwrap();
+    let bad = block(vec![], vec![X(r)], vec![konst]);
+    assert!(Atom::hybrid([r], [b], [t], bad, update(), delay()).is_err());
+
+    // update does not take the read `b`
+    let bad = block(
+        vec![X(t)],
+        vec![X(r)],
+        vec![term!(mk_op("STEP"), [X(r)], [X(t)]).unwrap()],
+    );
+    assert!(Atom::hybrid([r], [b], [t], init(), bad, delay()).is_err());
+
+    // delay takes an undeclared input
+    let bad = block(vec![latched(b), d(t), latched(r)], vec![d(r)], vec![flow()]);
+    assert!(Atom::hybrid([r], [b], [t], init(), update(), bad).is_err());
+
+    // all declared: accepted
+    assert!(Atom::hybrid([r], [b], [t], init(), update(), delay()).is_ok());
+
+    // an input need not be read: init takes `t` without reading it
+    let konst = term!(mk_op("INIT"), [X(r)]).unwrap();
+    let unread = block(vec![X(t)], vec![X(r)], vec![konst]);
+    assert!(Atom::hybrid([r], [b], [t], unread, update(), delay()).is_ok());
+}
+
+/// Each block's codomain is exactly the controlled variables: an
+/// unwritten one, or an extra output, is rejected; local temporaries that
+/// are not outputs are fine.
+#[test]
+fn new_rejects_codomain_mismatch() {
+    let x = Var::new(Sort("real"));
+    let tmp = Wire::new(Sort("real"));
+
+    let konst = |w: Wire<Sort>| term!(mk_op("CONST(0)"), [w]).unwrap();
+    let init = || block(vec![], vec![X(x)], vec![konst(X(x))]);
+    let update = || block(vec![], vec![X(x)], vec![konst(X(x))]);
+    let delay = || {
+        block(
+            vec![],
+            vec![d(x)],
+            vec![term!(mk_op("ZERO"), [d(x)]).unwrap()],
+        )
+    };
+
+    // a controlled variable not written
+    let none = || block(vec![], vec![], vec![]);
+    assert!(Atom::hybrid([x], [], [], none(), update(), delay()).is_err());
+    assert!(Atom::hybrid([x], [], [], init(), none(), delay()).is_err());
+    assert!(Atom::hybrid([x], [], [], init(), update(), none()).is_err());
+
+    // through a local temporary: accepted
+    let via_tmp = || vec![konst(tmp), term!(mk_op("ID"), [X(x)], [tmp]).unwrap()];
+    let local = block(vec![], vec![X(x)], via_tmp());
+    assert!(Atom::hybrid([x], [], [], init(), local, delay()).is_ok());
+
+    // the temporary declared an output: an extra output
+    let extra = block(vec![], vec![tmp, X(x)], via_tmp());
+    assert!(Atom::hybrid([x], [], [], init(), extra, delay()).is_err());
+}
+
+/// A variable is not both awaited and controlled; it may be both read and
+/// controlled, the usual case.
+#[test]
+fn new_rejects_awaited_and_controlled() {
+    let x = Var::new(Sort("real"));
+
+    let init = || {
+        block(
+            vec![],
+            vec![X(x)],
+            vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()],
+        )
+    };
+    let update = || {
+        block(
+            vec![latched(x)],
+            vec![X(x)],
+            vec![term!(mk_op("STEP"), [X(x)], [x]).unwrap()],
+        )
+    };
+    let delay = || {
+        block(
+            vec![latched(x)],
+            vec![d(x)],
+            vec![term!(mk_op("FLOW"), [d(x)], [x]).unwrap()],
+        )
+    };
+
+    // rejected on the interfaces, before the blocks are looked at
+    assert!(Atom::hybrid([x], [], [x], init(), update(), delay()).is_err());
+    assert!(Atom::hybrid([x], [x], [], init(), update(), delay()).is_ok());
+}
+
+/// A controlled variable is declared once: it has a single writer.
+#[test]
+fn new_rejects_duplicate_ctrl() {
+    let x = Var::new(Sort("real"));
+
+    let init = || {
+        block(
+            vec![],
+            vec![X(x)],
+            vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()],
+        )
+    };
+    let update = || {
+        block(
+            vec![],
+            vec![X(x)],
+            vec![term!(mk_op("CONST(0)"), [X(x)]).unwrap()],
+        )
+    };
+    let delay = || {
+        block(
+            vec![],
+            vec![d(x)],
+            vec![term!(mk_op("ZERO"), [d(x)]).unwrap()],
+        )
+    };
+
+    assert!(Atom::hybrid([x, x], [], [], init(), update(), delay()).is_err());
+}
+
+/// The tuple type of an interface is the sorts of its variables, in
+/// declaration order.
+#[test]
+fn interface_dtype() {
+    let b = Var::new(Sort("bool"));
+    let r = Var::new(Sort("real"));
+
+    let i: reactive::atom::Interface<_> = [r, b, r].into_iter().collect();
+    let expected: Mono<_> = Mono::from_iter([Sort("real"), Sort("bool"), Sort("real")]);
+    assert_eq!(i.dtype(), expected);
+    assert_eq!(
+        reactive::atom::Interface::<Sort>::empty().dtype(),
+        Mono::from_iter([])
+    );
 }

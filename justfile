@@ -58,6 +58,9 @@ build: rs-build-all py-build
 # Run the whole test suite (Rust + Python)
 test: rs-test py-test
 
+# Check formatting and lints without modifying files (Rust fmt and clippy + Python ruff)
+fmt: rs-fmt rs-clippy py-ruff
+
 # `cargo clean` needs no torch, and running it under `uv run` would trigger a
 # sync that can fail — cleaning the repo works fine outside the virtual env.
 
