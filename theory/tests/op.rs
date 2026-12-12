@@ -5,7 +5,7 @@ use base::differentiable::T;
 use base::mono;
 use base::poly::{Boundary, Poly};
 use theory::zero::Real0;
-use theory::{Any, Bools, Combinatorial, Differential, Matrix, Reals, Sequential};
+use theory::{Any, Bools, Differential, Havoc, Matrix, Reals, Sequential};
 use theory::{bool::Bool, event, event::Event, int::Int, real, real::Real};
 
 /// A matrix carrying its shape only, enough to compute boundaries.
@@ -110,7 +110,7 @@ fn sorts() -> [Any; 3] {
 #[test]
 fn havoc_writes_a_value_of_any_sort_reading_nothing() {
     for s in sorts() {
-        let op = Op::havoc(&s);
+        let op = Op::Havoc(Havoc::with_cod([s.clone()]).unwrap());
         assert!(matches!(op, Op::Havoc(_)));
         assert_eq!(op.dom(), Poly::unit());
         assert_eq!(op.cod(), mono![s].into());

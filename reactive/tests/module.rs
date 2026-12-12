@@ -12,7 +12,7 @@ use dataflow::diagram::Term;
 use dataflow::diagram::Wire;
 use reactive::var::Var;
 use std::fmt;
-use theory::{Combinatorial, Differential, Sequential};
+use theory::{Differential, Sequential};
 
 #[test]
 fn can_instantiate_partially_observable_module() {
@@ -362,12 +362,6 @@ impl Sequential<Sort> for SeqOps {
     }
 }
 
-impl Combinatorial<Sort> for SeqOps {
-    fn havoc(range: &Sort) -> Self {
-        Self(Ops::havoc(range))
-    }
-}
-
 impl Boundary for SeqOps {
     type Gen = Sort;
 
@@ -523,13 +517,13 @@ fn heterogeneous_composition() {
     let y = Var::new(Sort("B"));
     let z = Var::new(Sort("C"));
 
-    let init = Term::constant(SeqOps::havoc(&Sort("A")), [X(x)]).unwrap();
+    let init = Term::constant(SeqOps(Ops::new("HAVOC", vec![], vec![Sort("A")])), [X(x)]).unwrap();
     let jump = Term::function(SeqOps::skip(&Sort("A")), [X(x)], [latched(x)]).unwrap();
     let init = init_block(&[], &[x], [init]).unwrap();
     let jump = update_block(&[x], &[], &[x], [jump]).unwrap();
     let P = reactive::Module::sequential([x], [x], [], init, jump).unwrap();
 
-    let init = Term::constant(SeqOps::havoc(&Sort("B")), [X(y)]).unwrap();
+    let init = Term::constant(SeqOps(Ops::new("HAVOC", vec![], vec![Sort("B")])), [X(y)]).unwrap();
     let flow = Term::constant(DifOps::zero(&Sort("B")), [d(y)]).unwrap();
     let init = init_block(&[], &[y], [init]).unwrap();
     let flow = delay_block(&[y], &[], &[y], [flow]).unwrap();
