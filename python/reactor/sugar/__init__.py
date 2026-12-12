@@ -22,7 +22,8 @@ of them — arities are checked). A parameter reads as the variable's latched va
 ``X(v)`` is its next and ``d(v)`` its derivative expression. Each method returns a tuple
 aligned with ``ctrl`` (a single value for a single variable): entry *i* drives
 ``ctrl[i]``'s next wire (``init`` / ``update``) or its derivative wire (``delay``); a
-discrete variable's derivative is ``0``, the only value of its sort Real0.
+discrete variable's derivative is ``0``, the only value of its sort Real0. An event has no
+constants. For an event, ``init`` must return ``...``, which automatically assigns the initial value of the event.
 
 Every variable is read, and a variable of ``extl`` is **awaited** when a method uses its
 ``X(v)`` or ``d(v)``: the atom reads it in the same round. ``init`` reads no latched value,
