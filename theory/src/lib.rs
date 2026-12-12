@@ -16,8 +16,7 @@ compute their own boundary.
 The operations are organised in two levels. Each theory module gathers its
 operations in an enum named after the logic of that theory alone:
 [`real::NRA`], [`int::NIA`], [`bool::Prop`], [`word::BV`],
-[`enum::Op`](r#enum::Op) and [`random::Op`], while the events have their one
-operation, [`event::Xor`]. The arithmetic ones mark their linear operations
+[`enum::Op`](r#enum::Op), [`event::Op`] and [`random::Op`]. The arithmetic ones mark their linear operations
 with a subenum named after the linear logic: [`real::LRA`] and [`int::LIA`].
 Here, [`Op`] holds the operations of all theories, one variant per
 theory, and each logic picks the theories it combines, restricting
@@ -81,7 +80,7 @@ propositional logic, [`Prop`], is taken by its operations.
 Every subset includes [`Bool`], because every SMT-LIB2 theory includes the
 Core theory, whose booleans are the sort that comparisons write. [`Bools`]
 holds the events too, as SMT-LIB2 encodes an event as a `Bool`, so that
-their operation, [`event::Xor`], reads and writes the sorts of [`Bools`].
+their operations, [`event::Op`], read and write the sorts of [`Bools`].
 
 Every subset also includes [`Real0`], which is not an SMT-LIB2 sort, but
 the trivial tangent of the discrete sorts [`Bool`], [`Int`] and [`Word`],
@@ -347,7 +346,7 @@ pub enum Op<T> {
     #[subenum(BV)]
     Word(word::BV<T>),
     Enum(r#enum::Op),
-    Event(event::Xor),
+    Event(event::Op),
     Random(random::Op),
     Havoc(Havoc),
     Skip(Skip),
@@ -610,7 +609,7 @@ where
         if let Ok(op) = ob.extract::<r#enum::Op>() {
             return Ok(Op::Enum(op));
         }
-        if let Ok(op) = ob.extract::<event::Xor>() {
+        if let Ok(op) = ob.extract::<event::Op>() {
             return Ok(Op::Event(op));
         }
         if let Ok(op) = ob.extract::<random::Op>() {

@@ -1,8 +1,8 @@
 /*!
 # Events
 
-Defines the sorts [`Event`] of events, and their one operation, [`Xor`]. An
-event is encoded as a boolean that flips when the event happens: a step
+Defines the sorts [`Event`] of events, and their operations, [`Xor`] and
+[`Init`]. An event is encoded as a boolean that flips when the event happens: a step
 happens the event when it changes its value, and does not when it keeps it.
 Its state alone, the parity of the number of times it happened, means nothing.
 
@@ -32,7 +32,15 @@ chosen against or copied into another event, so that its state, which would
 carry the parity of its past, is never observed but through its own change,
 `X(e) ⊕ e`, and no event is flipped but by the step that owns it.
 
-In SMT-LIB2, an event is a `Bool`, and [`Xor`] is `xor`.
+## The initial value
+
+[`Init`] writes the initial value of an event, reading nothing: the one value
+of an event made of nothing. As the state of an event is never observed, any
+initial value would do, and [`Init`] fixes one. It belongs in an initial
+action only: in an update, `X(e) = Init` would send the event exactly when its
+latched value is not the initial one, observing the parity of its past.
+
+In SMT-LIB2, an event is a `Bool`, [`Xor`] is `xor`, and [`Init`] is `false`.
 */
 
 use crate::Bools;
@@ -41,7 +49,7 @@ use crate::zero::Real0;
 use base::differentiable::Differentiable;
 use base::mono;
 use base::mono::Mono;
-use derive_more::Display;
+use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
 use std::fmt;
@@ -171,3 +179,100 @@ impl Xor {
 }
 
 impl_boundary!(Xor, Bools);
+
+/// The initial value of an event, reading nothing; it belongs in an initial
+/// action only.
+///
+/// SMT-LIB2: `false`.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Init")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.event")
+)]
+pub struct Init {
+    sort: Event,
+}
+
+impl Init {
+    /// The initial value of the event `cod`.
+    pub fn with_cod(cod: [Event; 1]) -> Self {
+        let [sort] = cod;
+        Init { sort }
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Init {
+    /// Python builds it from its codomain `cod`, an event.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (cod))]
+    fn py_new(cod: Event) -> Self {
+        Self::with_cod([cod])
+    }
+
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str,) {
+        ("cod",)
+    }
+
+    /// The sorts it reads, as a tuple: none.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Bools> {
+        Mono::unit()
+    }
+
+    /// The sorts it writes, as a tuple: its event.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Bools> {
+        mono![self.sort.into()]
+    }
+}
+
+impl_boundary!(Init, Bools);
+
+/// The operations of the theory of events, with their boundary in [`Bools`].
+#[derive(Clone, Copy, PartialEq, Debug, Eq, From, Display)]
+pub enum Op {
+    Xor(Xor),
+    Init(Init),
+}
+
+impl_boundary!(Op, Bools; Xor, Init);
+
+/// Extracts an operation of the theory of events from a Python object,
+/// trying each operation in turn, through its own class.
+#[cfg(feature = "pyo3")]
+impl<'a, 'py> FromPyObject<'a, 'py> for Op {
+    type Error = PyErr;
+
+    fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(op) = ob.extract::<Xor>() {
+            return Ok(Op::Xor(op));
+        }
+        if let Ok(op) = ob.extract::<Init>() {
+            return Ok(Op::Init(op));
+        }
+        Err(pyo3::exceptions::PyTypeError::new_err(format!(
+            "expected an operation of the theory of events, got {}",
+            ob.get_type()
+        )))
+    }
+}
+
+/// Converts an operation of the theory of events into its Python class.
+#[cfg(feature = "pyo3")]
+impl<'py> IntoPyObject<'py> for Op {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        match self {
+            Op::Xor(op) => op.into_pyobject(py).map(Bound::into_any),
+            Op::Init(op) => op.into_pyobject(py).map(Bound::into_any),
+        }
+    }
+}
