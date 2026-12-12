@@ -2,8 +2,8 @@
 
 Subclass ``sugar.Module``, pass the ``ctrl`` (and optional ``extl``)
 variables — ``IVar``, ``RVar``, ``BVar``, ``SVar``, ``UVar``, ``NVar`` or ``EVar``, each an
-Expr of its class and a ``reactor.Var`` — and override any of ``init`` / ``update`` /
-``delay``.
+Expr of its class and a ``reactor.Var`` — and override ``init``, and any of ``update`` /
+``delay``. Every module must have ``init``.
 **Instantiating the subclass *is* a base Module** — the methods run symbolically and the
 module is built in the constructor:
 
@@ -31,8 +31,7 @@ only the awaited ones: it uses ``X(v)``, and a latched value there is an error.
 
 The **combination of overridden methods selects the module kind**, mirroring the base
 constructors: ``init``+``update`` is sequential, ``init``+``delay`` differential, all
-three hybrid, ``update`` alone jump, ``update``+``delay`` uninitialized, ``delay`` alone
-flow, ``init`` alone constant, and none hold. For example, an open hybrid clock:
+three hybrid, and ``init`` alone constant. For example, an open hybrid clock:
 
     class Clock(Module):
         def init(self, t):        return 0.0

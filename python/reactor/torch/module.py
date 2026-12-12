@@ -1,7 +1,7 @@
 import inspect
 import torch.nn as nn
 
-from ..reactor import Module as _BaseModule, Wire, Block
+from ..reactor import Module as _BaseModule, Wire, Block, Term, Havoc
 from ..real import Real
 from ..int import Int
 from ..builder import builder_for
@@ -131,6 +131,7 @@ def _extract_nn_module(nn_instance, number_sort=Real, combinatorial=False, **kwa
         # V(s): init havocs; update reads the latched input.
         return dict(
             ctrl=[ctrl], read=[ctrl, extl], wait=[],
+            init=Block([], [X(ctrl)], [Term(Havoc(ctrl.dtype), [X(ctrl)], [])]),
             update=Block([_pair(ctrl)[0], _pair(extl)[0]], [X(ctrl)], _forward_terms(False)),
         )
 

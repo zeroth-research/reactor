@@ -61,6 +61,8 @@ class Module(_rr.Module):
         ctrl, extl = tuple(ctrl), tuple(extl)
 
         init = _run(cls, "init", [X(v) for v in ctrl], extl)
+        if init is None:
+            raise TypeError(f"{cls.__name__} has no init")
         update = _run(cls, "update", [X(v) for v in ctrl], ctrl + extl)
         delay = _run(cls, "delay", [d(v) for v in ctrl], ctrl + extl)
 
@@ -75,19 +77,15 @@ class Module(_rr.Module):
         # the blocks, over the ports of the interfaces: `init` reads the next values of
         # `wait`, `update` the latched values of `read` and the next values of `wait`,
         # and `delay` the latched values of `read` and the derivatives of `wait`
-        if init is not None:
-            init = _rr.Block([X(v)._emit() for v in wait], [X(v)._emit() for v in ctrl], init)
+        init = _rr.Block([X(v)._emit() for v in wait], [X(v)._emit() for v in ctrl], init)
         if update is not None:
             update = _rr.Block([v._emit() for v in read] + [X(v)._emit() for v in wait], [X(v)._emit() for v in ctrl], update)
         if delay is not None:
             delay = _rr.Block([v._emit() for v in read] + [d(v)._emit() for v in wait], [d(v)._emit() for v in ctrl], delay)
 
-        # as the atom constructors take them: a constant atom reads nothing, and a hold
-        # atom neither reads nor awaits
+        # as the atom constructors take them: a constant atom reads nothing
         if update is None and delay is None:
             read = None
-            if init is None:
-                wait = None
         return super().__new__(
             cls, ctrl=ctrl, read=read, wait=wait, init=init, update=update, delay=delay, hide=hide
         )

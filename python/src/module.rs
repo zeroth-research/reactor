@@ -146,43 +146,6 @@ impl Module {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (ctrl, read, wait, update, *, hide = None))]
-    fn jump(
-        ctrl: &Bound<'_, PyAny>,
-        read: &Bound<'_, PyAny>,
-        wait: &Bound<'_, PyAny>,
-        update: &Bound<'_, Block>,
-        hide: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Self> {
-        Self::atomic(Atom::jump(ctrl, read, wait, update)?, hide)
-    }
-
-    #[staticmethod]
-    #[pyo3(signature = (ctrl, read, wait, update, delay, *, hide = None))]
-    fn uninitialized(
-        ctrl: &Bound<'_, PyAny>,
-        read: &Bound<'_, PyAny>,
-        wait: &Bound<'_, PyAny>,
-        update: &Bound<'_, Block>,
-        delay: &Bound<'_, Block>,
-        hide: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Self> {
-        Self::atomic(Atom::uninitialized(ctrl, read, wait, update, delay)?, hide)
-    }
-
-    #[staticmethod]
-    #[pyo3(signature = (ctrl, read, wait, delay, *, hide = None))]
-    fn flow(
-        ctrl: &Bound<'_, PyAny>,
-        read: &Bound<'_, PyAny>,
-        wait: &Bound<'_, PyAny>,
-        delay: &Bound<'_, Block>,
-        hide: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Self> {
-        Self::atomic(Atom::flow(ctrl, read, wait, delay)?, hide)
-    }
-
-    #[staticmethod]
     #[pyo3(signature = (ctrl, wait, init, *, hide = None))]
     fn constant(
         ctrl: &Bound<'_, PyAny>,
@@ -204,15 +167,6 @@ impl Module {
         Self::atomic(Atom::combinatorial(ctrl, wait, assign)?, hide)
     }
 
-    #[staticmethod]
-    #[pyo3(signature = (ctrl, *, hide = None))]
-    fn hold(ctrl: &Bound<'_, PyAny>, hide: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
-        Self::atomic(Atom::hold(ctrl)?, hide)
-    }
-
-    /// The parallel composition of a sequence of modules: all shared
-    /// observable variables are coupled and the `hide` variables are hidden
-    /// when provided.
     #[staticmethod]
     #[pyo3(signature = (*modules, hide = None))]
     fn compose(modules: &Bound<'_, PyTuple>, hide: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {

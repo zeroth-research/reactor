@@ -190,10 +190,9 @@ def test_module_new_dispatches_on_blocks():
     sequential = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, update=update)
     differential = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, delay=delay)
     hybrid = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, update=update, delay=delay)
-    jump = Module(ctrl=[x, p], read=[x, p], wait=[], update=update)
     constant = Module(ctrl=[x, p], wait=[], init=init)
 
-    for m in (sequential, differential, hybrid, jump, constant):
+    for m in (sequential, differential, hybrid, constant):
         assert m.closed()
         assert m.intf == [x, p]
 
@@ -209,8 +208,6 @@ def test_module_new_partially_observable():
             dict(read=[x, p], wait=[], init=init, update=update),
             dict(read=[x, p], wait=[], init=init, delay=delay),
             dict(read=[x, p], wait=[], init=init, update=update, delay=delay),
-            dict(read=[x, p], wait=[], update=update),
-            dict(read=[x, p], wait=[], update=update, delay=delay),
     ):
         m = Module(ctrl=[x, p], **kwargs, hide=[p])
         assert m.intf == [x]
@@ -341,10 +338,14 @@ def test_module_new_rejects_bad_declarations():
     with pytest.raises(TypeError, match="ctrl"):
         Module(read=[x, p], wait=[], init=init, update=update)
 
-    # constant and hold modules can be partially observable too
+    # every atomic module needs init
+    with pytest.raises(TypeError, match="init"):
+        Module(ctrl=[x, p], read=[x, p], wait=[], update=update)
+    with pytest.raises(TypeError, match="init"):
+        Module(ctrl=[x, p])
+
+    # constant modules can be partially observable too
     m = Module(ctrl=[x, p], wait=[], init=init, hide=[p])
-    assert m.intf == [x] and m.prvt == [p]
-    m = Module(ctrl=[x, p], hide=[p])
     assert m.intf == [x] and m.prvt == [p]
 
 
@@ -356,11 +357,7 @@ def test_atom_constructors():
             Atom.sequential([x, p], [x, p], [], init, update),
             Atom.differential([x, p], [x, p], [], init, delay),
             Atom.hybrid([x, p], [x, p], [], init, update, delay),
-            Atom.jump([x, p], [x, p], [], update),
-            Atom.uninitialized([x, p], [x, p], [], update, delay),
-            Atom.flow([x, p], [x, p], [], delay),
             Atom.constant([x, p], [], init),
-            Atom.hold([x, p]),
     ):
         assert len(atom.ctrl) == 2
         assert atom.ctrl == [x, p]
@@ -384,44 +381,26 @@ def test_atom_new_dispatches_on_blocks():
     assert len(atom.delay) == 2
     atom = Atom([x, p], read=[x, p], wait=[], init=init, delay=delay)  # differential: update is skip
     assert len(atom.update) == 2
-    atom = Atom([x, p], read=[x, p], wait=[], update=update)  # jump: init is havoc
-    assert len(atom.init) == 2
-    atom = Atom([x, p], read=[x, p], wait=[], update=update, delay=delay)  # uninitialized: init is havoc
-    assert len(atom.init) == 2 and len(atom.delay) == 2
     atom = Atom([x, p], wait=[], init=init)  # constant: update skip, delay zero
     assert len(atom.update) == 2 and len(atom.delay) == 2
-    atom = Atom([x, p], read=[x, p], wait=[], delay=delay)  # flow: init havoc, update skip
-    assert len(atom.init) == 2 and len(atom.update) == 2
-    atom = Atom([x, p])  # hold: everything synthesised
-    assert len(atom.init) == 2 and len(atom.update) == 2 and len(atom.delay) == 2
 
     # the same block as init and as update: combinatorial
     atom = Atom([x, p], wait=[], init=init, update=init)
     assert len(atom.init) == len(atom.update) == 2
 
+    # every atom needs init
+    for kwargs in (
+            dict(read=[x, p], wait=[], update=update),
+            dict(read=[x, p], wait=[], update=update, delay=delay),
+            dict(read=[x, p], wait=[], delay=delay),
+            dict(),
+    ):
+        with pytest.raises(TypeError, match="needs `init`"):
+            Atom([x, p], **kwargs)
+
     # any other combination is rejected
     with pytest.raises(TypeError, match="No atom constructor"):
         Atom([x, p], read=[x, p], init=init)
-
-
-def test_module_hold_and_flow():
-    x, p, init, update, delay = _stateful_blocks()
-
-    # hold: no blocks, every variable a symbolic constant
-    m = Module(ctrl=[x, p])
-    assert m.closed() and m.intf == [x, p]
-    m = Module.hold([x, p])
-    assert m.intf == [x, p] and len(m.prvt) == 0
-    m = Module.hold([x, p], hide=[p])
-    assert m.intf == [x] and m.prvt == [p]
-
-    # flow: only the continuous dynamics, initial state havoced
-    m = Module(ctrl=[x, p], read=[x, p], wait=[], delay=delay)
-    assert m.closed()
-    atom = m.atoms[0]
-    assert len(atom.init) == 2 and len(atom.delay) == 2
-    m = Module.flow([x, p], [x, p], [], delay, hide=[p])
-    assert m.intf == [x] and m.prvt == [p]
 
 
 def test_atom_awaits_declared_variables():
