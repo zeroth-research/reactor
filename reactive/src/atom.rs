@@ -2,7 +2,7 @@ use crate::Module;
 use dataflow::diagram::{Block, Term};
 use std::borrow::Cow;
 use std::fmt;
-use theory::{Combinatorial, Differential, Sequential};
+use theory::{Differential, Sequential};
 
 use crate::var::Var;
 use base::differentiable::{Differentiable, T};
@@ -128,7 +128,6 @@ impl<S: Debug> Debug for Interface<S> {
 #[derive(Debug, Clone)]
 pub struct Atom<I, J, F, S>
 where
-    I: Combinatorial<S>,
     J: Sequential<S>,
     F: Differential<S>,
 {
@@ -148,7 +147,6 @@ where
 
 impl<I, J, F, S> Atom<I, J, F, S>
 where
-    I: Combinatorial<S>,
     J: Sequential<S>,
     F: Differential<S>,
 {
@@ -201,7 +199,6 @@ where
 
 impl<I, J, F, S> Default for Atom<I, J, F, S>
 where
-    I: Combinatorial<S>,
     J: Sequential<S>,
     F: Differential<S>,
 {
@@ -212,7 +209,6 @@ where
 
 impl<I, J, F, S> Atom<I, J, F, S>
 where
-    I: Combinatorial<S>,
     J: Sequential<S>,
     F: Differential<S>,
     S: Clone + Debug + Eq + Differentiable<Tangent = S>,
@@ -581,7 +577,6 @@ where
 
 pub struct Display<'a, I, J, F, S, N>
 where
-    I: Combinatorial<S>,
     J: Sequential<S>,
     F: Differential<S>,
     N: Fn(&Var<S>) -> Cow<'a, str>,
@@ -593,7 +588,7 @@ where
 
 impl<'a, I, J, F, S, N> Display<'a, I, J, F, S, N>
 where
-    I: Combinatorial<S> + fmt::Display,
+    I: fmt::Display,
     J: Sequential<S> + fmt::Display,
     F: Differential<S> + fmt::Display,
     S: fmt::Display,
@@ -665,7 +660,7 @@ where
 
 impl<'a, I, J, F, S, N> fmt::Display for Display<'a, I, J, F, S, N>
 where
-    I: Combinatorial<S> + fmt::Display,
+    I: fmt::Display,
     J: Sequential<S> + fmt::Display,
     F: Differential<S> + fmt::Display,
     S: fmt::Display,
@@ -678,7 +673,7 @@ where
 
 impl<I, J, D, S> Atom<I, J, D, S>
 where
-    I: Combinatorial<S> + fmt::Display,
+    I: fmt::Display,
     J: Sequential<S> + fmt::Display,
     D: Differential<S> + fmt::Display,
     S: fmt::Display,
@@ -720,7 +715,6 @@ where
 
 impl<I, J, F, S> Module<I, J, F, S>
 where
-    I: Combinatorial<S>,
     J: Sequential<S>,
     F: Differential<S>,
     S: Clone + Debug + Eq + Differentiable<Tangent = S>,
