@@ -4,7 +4,7 @@ their domain, and optionally their codomain."""
 
 import pytest
 import reactor
-from reactor import Havoc, Skip, T, Term, Wire
+from reactor import Skip, T, Term, Wire
 from reactor.bool import Bool
 from reactor.zero import Real0
 from reactor.event import Event, Xor
@@ -68,7 +68,6 @@ def test_the_scalar_sort_and_operations_go_through_terms():
     for op, read, write in [
         (Xor([ev, COND]), [Wire(ev), Wire(COND)], [Wire(ev)]),
         (Xor([ev, ev]), [Wire(ev), Wire(ev)], [Wire(COND)]),
-        (Havoc(ev), [], [Wire(ev)]),
         (Skip(ev), [Wire(ev)], [Wire(ev)]),
     ]:
         term = Term(op, write, read) if read else Term(op, write)

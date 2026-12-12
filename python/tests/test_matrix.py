@@ -7,7 +7,7 @@ import pytest
 import torch
 import reactor
 from reactor.zero import Zero, Real0
-from reactor import Havoc, Skip, real, word
+from reactor import Skip, real, word
 import reactor as rr
 from reactor.real import Real
 from reactor.int import Int
@@ -139,7 +139,6 @@ def test_nullary_operations_take_and_match_their_codomain_only_and_read_nothing(
         rr.int.Num(torch.ones(1, 2, dtype=torch.int64), Int([1, 2])),
         rr.bool.Truth(torch.ones(1, 2, dtype=torch.bool), Bool([1, 2])),
         word.Num(torch.ones(1, 2, dtype=torch.int64), Word(4, [1, 2])),
-        Havoc(Int([1, 2])),
         Zero(),
     ]:
         assert type(op).__match_args__[-1] == "cod"
@@ -147,7 +146,6 @@ def test_nullary_operations_take_and_match_their_codomain_only_and_read_nothing(
         assert op.dom == ()
     assert real.Num(torch.ones(1, 2), T(Real([1, 2]))).cod == (T(Real([1, 2])),)
     assert word.Num(torch.ones(1, 2, dtype=torch.int64), Word(4, [1, 2])).cod == (Word(4, [1, 2]),)
-    assert Havoc(Int([1, 2])).cod == (Int([1, 2]),)
     assert Zero().cod == (Real0(),)
     with pytest.raises(ValueError):
         real.Num(torch.ones(1, 2), Real([2, 1]))
@@ -198,7 +196,7 @@ def test_the_singleton_sort_and_its_operation_belong_to_no_theory():
     # the namespaces of sorts, and of the matrix theories, are gone: each sort is in the
     # namespace of its theory, and the structural operations are at the top level
     assert not any(hasattr(reactor, n) for n in ["sort", "matrix", "scalar"])
-    assert Havoc.__module__ == Skip.__module__ == "reactor"
+    assert Skip.__module__ == "reactor"
     # the sorts are reached through their namespaces, not at the top level
     assert not any(hasattr(reactor, s) for s in ["Real", "Int", "Bool", "Word"])
     for theory, sort in [(real, Real), (rr.int, Int), (rr.bool, Bool), (word, Word)]:
