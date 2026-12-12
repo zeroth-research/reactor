@@ -181,7 +181,7 @@ class Expr:
 
     @override
     def __str__(self) -> str:
-        """The expression, written recursively as ``Add(Havoc, Num)``; an input by its wire,
+        """The expression, written recursively as ``Add(Num, Num)``; an input by its wire,
         ``#3``, or ``#?`` before it is emitted."""
         if self._op is None:
             return f"#{self._wire.id if self._wire is not None else '?'}"
@@ -873,18 +873,6 @@ class ZExpr(Expr):
 # ---------------------------------------------------------------------------
 # _expr() — the constructor of constants
 # ---------------------------------------------------------------------------
-
-
-class _Havoc:
-    """The value `Havoc`: an arbitrary value of the sort it is built of, written by the operation `reactor.Havoc` of that sort, as the variables of
-    a module with no init start from. Returned by `init`, it leaves a variable
-    uninitialised, as an event, whose initial state is never observed, may be."""
-
-    def __repr__(self) -> str:
-        return "Havoc"
-
-
-Havoc = _Havoc()
 
 
 def _expr(value) -> Expr:

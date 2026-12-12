@@ -245,12 +245,6 @@ def test_the_sort_of_the_entries_of_a_value():
         smt.sort(Real0())
 
 
-def test_havoc_has_no_z3_encoding():
-    for sort in [Real([1, 1]), Int([2, 1]), Bool([1, 1]), E]:
-        with pytest.raises(NotImplementedError, match="no Z3 encoding"):
-            smt.eval(rr.Havoc(sort), [])
-
-
 def test_the_initial_value_of_an_event_is_false():
     assert z3.is_false(smt.eval(rr.event.Init(rr.event.Event()), [])[0][0, 0])
 

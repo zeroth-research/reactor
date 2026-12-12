@@ -24,7 +24,7 @@ def test_mul_multiplies_pointwise(sort, dtype, n):
     term = builder.mul(const, x)
 
     vals = torch.arange(1, n + 1, dtype=dtype).reshape(n, 1)
-    out = eval_itype(term.itype, [torch.full((n, 1), 3, dtype=dtype), vals], term.write[0].dtype)[0]
+    out = eval_itype(term.itype, [torch.full((n, 1), 3, dtype=dtype), vals])[0]
     assert out.flatten().tolist() == [3 * v for v in range(1, n + 1)]
 
 
@@ -121,7 +121,7 @@ def test_mul_scales_a_column_vector(sort, dtype, n):
 
     env = {x: torch.arange(1, n + 1, dtype=dtype).reshape(1, n)}
     for t in terms:
-        outs = eval_itype(t.itype, [env[w] for w in t.read], t.write[0].dtype)
+        outs = eval_itype(t.itype, [env[w] for w in t.read])
         env.update(zip(t.write, outs))
     out = env[terms[-1].write[0]]
     assert out.flatten().tolist() == [3 * v for v in range(1, n + 1)]

@@ -4,7 +4,7 @@ use base::mono::{Boundary, Mono};
 use std::collections::BTreeSet;
 use std::fmt::Debug;
 use std::vec;
-use theory::{Combinatorial, Differential, Sequential};
+use theory::{Differential, Sequential};
 
 #[derive(Debug, Clone)]
 pub struct Block<T, S> {
@@ -226,22 +226,5 @@ where
             write.push(w);
         }
         Block::new(read, write, terms)
-    }
-}
-
-impl<I, S> Block<I, S>
-where
-    I: Combinatorial<S>,
-    S: Clone + Debug + Eq,
-{
-    /// Builds a block `dom -> cod` of one `HAVOC` term per output, on fresh
-    /// wires: the inputs are taken but not read, as in [`Block::new`].
-    pub fn havoc(dom: Mono<S>, cod: Mono<S>) -> Result<Self, String> {
-        let read: Vec<Wire<S>> = dom.into_iter().map(Wire::new).collect();
-        let write: Vec<Wire<S>> = cod.into_iter().map(Wire::new).collect();
-        let terms = write
-            .iter()
-            .map(|w| Term::constant(I::havoc(w.dtype()), [w.clone()]));
-        Block::new(read, write.clone(), terms)
     }
 }

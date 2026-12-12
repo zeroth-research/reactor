@@ -172,7 +172,7 @@ fn differential_drifting_clocks() {
     assert_eq!(module.obs().len(), 3);
 }
 
-/// The synthesised SKIP update of differential and flow atoms reads the
+/// The synthesised SKIP update of differential atoms reads the
 /// controlled variables, so they must be read: an unread one is rejected.
 #[test]
 fn skip_requires_ctrl_read() {
@@ -185,45 +185,20 @@ fn skip_requires_ctrl_read() {
 
     assert!(Atom::differential([x], [], [], init(), delay(&[])).is_err());
     assert!(Atom::differential([x], [x], [], init(), delay(&[x])).is_ok());
-
-    assert!(Atom::flow([x], [], [], delay(&[])).is_err());
-    assert!(Atom::flow([x], [x], [], delay(&[x])).is_ok());
 }
 
-/// A jump module: only the update is given, the initial state is
-/// havoced and the delay is zero, both synthesised by the constructor.
-#[test]
-fn uninitialized_module_ok() {
-    let x = Var::new(Sort("real"));
-    let y = Var::new(Sort("real"));
-
-    // x' = y: x is controlled, y is external.
-    let update = [term!(mk_op("ID"), [X(x)], [y]).unwrap()];
-    let update = update_block(&[y, x], &[], &[x], update).unwrap();
-    let m = Module::jump([x], [y, x], [], update).unwrap();
-
-    assert!(m.is_open());
-    assert_eq!(m.atoms().len(), 1);
-    let atom = &m.atoms()[0];
-
-    // One synthesised HAVOC init and one synthesised ZERO delay for the
-    // single controlled variable, next to the explicit update.
-    assert_eq!(atom.init().len(), 1);
-    assert_eq!(atom.update().len(), 1);
-    assert_eq!(atom.delay().len(), 1);
-}
-
-/// The update of an jump module must drive next wires; writing a
+/// The update of a sequential module must drive next wires; writing a
 /// latched wire is rejected.
 #[test]
-fn uninitialized_module_rejects_latched_write() {
+fn sequential_module_rejects_latched_write() {
     let x = Var::new(Sort("real"));
     let y = Var::new(Sort("real"));
 
+    let init = init_block(&[], &[x], [term!(mk_op("CONST(0)"), [X(x)]).unwrap()]).unwrap();
     // writes the latched wire `x` instead of the next wire `X(x)`
     let update = [term!(mk_op("ID"), [x], [y]).unwrap()];
     let m = update_block(&[y, x], &[], &[x], update)
-        .and_then(|update| Module::jump([x], [y, x], [], update));
+        .and_then(|update| Module::sequential([x], [y, x], [], init, update));
     assert!(m.is_err());
 }
 
@@ -359,11 +334,13 @@ fn coupled_atoms_can_construct_module() {
 
     let u1 = term!(mk_op("u1"), [X(y)], [x]).unwrap();
     let u1 = update_block(&[x], &[], &[y], [u1]).unwrap();
-    let a1 = Atom::jump([y], [x], [], u1).unwrap();
+    let i1 = init_block(&[], &[y], [term!(mk_op("CONST(0)"), [X(y)]).unwrap()]).unwrap();
+    let a1 = Atom::sequential([y], [x], [], i1, u1).unwrap();
 
     let u2 = term!(mk_op("u2"), [X(z)], [y]).unwrap();
     let u2 = update_block(&[y], &[], &[z], [u2]).unwrap();
-    let a2 = Atom::jump([z], [y], [], u2).unwrap();
+    let i2 = init_block(&[], &[z], [term!(mk_op("CONST(0)"), [X(z)]).unwrap()]).unwrap();
+    let a2 = Atom::sequential([z], [y], [], i2, u2).unwrap();
 
     let m = Module::observable([a1, a2]);
     assert!(m.is_ok());

@@ -13,7 +13,6 @@ from gymnasium import spaces
 from reactor.gym import Env
 from reactor import TheoryError
 from reactor.real import Real
-from reactor import Havoc
 
 
 # ── boilerplate ───────────────────────────────────────────────────
@@ -313,6 +312,21 @@ def test_bool_cast():
     assert e.x == 100.0  # bool(2 > 1.5) → True branch
 
 
+class _UnsetInReset(_MinEnv):
+    def __init__(self):
+        super().__init__()
+        self.x = 0.0
+
+    def step(self, action):
+        self.x = self.x + 1.0
+        return self.x, 0.0, False, False
+
+
+def test_reset_must_write_every_variable():
+    with pytest.raises(ValueError, match="reset leaves x unwritten"):
+        _wrap(_UnsetInReset())
+
+
 def _external_double(x):
     """Top-level helper the analyzer can't trace."""
     return x * 2.0
@@ -333,13 +347,9 @@ class _Untraced(_MinEnv):
         return self.x, 0.0, False, False
 
 
-def test_untraced_call():
-    e = _wrap(_Untraced())  # real env runs the function via delegation
-    havocs = [t for atom in e.atoms for t in list(atom.update) if isinstance(t.itype, Havoc)]
-    assert havocs, "expected a Havoc term for the untraced call"
-    e.reset()
-    e.step(0)
-    assert e.x == 2.0
+def test_untraced_call_raises():
+    with pytest.raises(NotImplementedError, match="cannot trace"):
+        _wrap(_Untraced())
 
 
 class _ListLiteral(_MinEnv):
@@ -397,10 +407,6 @@ def test_static_attrs():
     assert e.x == 2.0  # both static comparisons resolve True at compile time
 
 
-def _external_pair():
-    return 1.0, 2.0
-
-
 class _TupleUnpack(_MinEnv):
     def __init__(self):
         super().__init__()
@@ -413,16 +419,15 @@ class _TupleUnpack(_MinEnv):
 
     def step(self, action):
         a, b = (3.0, 4.0)  # tuple literal unpacking
-        c, d = _external_pair()  # untraced call returning a tuple
-        self.x = a + b + c + d
+        self.x = a + b
         return self.x, 0.0, False, False
 
 
 def test_tuple_unpacking():
-    e = _wrap(_TupleUnpack())  # real env (untraced call)
+    e = _wrap(_TupleUnpack())
     e.reset()
     e.step(0)
-    assert e.x == 10.0  # 3 + 4 + 1 + 2
+    assert e.x == 7.0  # 3 + 4
 
 
 class _Reassign(_MinEnv):

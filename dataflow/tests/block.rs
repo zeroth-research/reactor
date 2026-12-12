@@ -182,11 +182,10 @@ fn rejects_writing_a_wire_twice() {
     assert!(Block::<Gate, Sort>::new([x, b], [y], terms).is_err());
 }
 
-/// The instructions synthesised by `havoc`, `skip`, and `zero`, of their
-/// fixed arities: one output, and for `SKIP` one input of the same sort.
+/// The instructions synthesised by `skip` and `zero`, of their fixed
+/// arities: one output, and for `SKIP` one input of the same sort.
 #[derive(Clone, Copy)]
 enum Synth {
-    Havoc(Sort),
     Skip(Sort),
     Zero(Sort),
 }
@@ -197,20 +196,14 @@ impl Boundary for Synth {
     fn dom(&self) -> Poly<Sort> {
         match *self {
             Synth::Skip(s) => Mono::from_iter([s]).into(),
-            Synth::Havoc(_) | Synth::Zero(_) => Mono::from_iter([]).into(),
+            Synth::Zero(_) => Mono::from_iter([]).into(),
         }
     }
 
     fn cod(&self) -> Poly<Sort> {
         match *self {
-            Synth::Havoc(s) | Synth::Skip(s) | Synth::Zero(s) => Mono::from_iter([s]).into(),
+            Synth::Skip(s) | Synth::Zero(s) => Mono::from_iter([s]).into(),
         }
-    }
-}
-
-impl theory::Combinatorial<Sort> for Synth {
-    fn havoc(range: &Sort) -> Self {
-        Synth::Havoc(*range)
     }
 }
 
@@ -227,14 +220,9 @@ impl theory::Differential<Sort> for Synth {
 }
 
 #[test]
-fn havoc_and_zero_take_their_inputs_unread() {
+fn zero_takes_its_inputs_unread() {
     let dom = Mono::from_iter([Sort::Int, Sort::Bool]);
     let cod = Mono::from_iter([Sort::Bool, Sort::Int, Sort::Bool]);
-
-    let block = Block::<Synth, Sort>::havoc(dom.clone(), cod.clone()).unwrap();
-    assert_eq!(block.dom(), dom.clone().into());
-    assert_eq!(block.cod(), cod.clone().into());
-    assert_eq!(block.len(), 3);
 
     let block = Block::<Synth, Sort>::zero(dom.clone(), cod.clone()).unwrap();
     assert_eq!(block.dom(), dom.into());

@@ -31,7 +31,7 @@ arithmetic to its linear operations where the logic is linear:
 | [`LIA`] | [`int::LIA`], [`bool::Prop`] | `QF_LIA` |
 | [`BV`] | [`word::BV`], [`bool::Prop`] | `QF_BV` |
 
-The structural operations, [`Havoc`], [`Skip`] and [`zero::Zero`], belong
+The structural operations, [`Skip`] and [`zero::Zero`], belong
 to no theory and so to no logic. The distributions of [`random::Op`] belong
 to no logic either, as SMT-LIB2 has no randomness.
 
@@ -316,7 +316,7 @@ impl<'py> IntoPyObject<'py> for Any {
 /// The operations of all theories: a value of `Op` is an operation of one
 /// of them, on the sorts in [`Any`], with the data of the matrix theories
 /// held in matrices of type `T`; or one of the structural operations
-/// [`Havoc`], [`Skip`] and [`zero::Zero`], which belong to no theory and so
+/// [`Skip`] and [`zero::Zero`], which belong to no theory and so
 /// to no logic.
 ///
 /// `subenum` defines the logics that take whole theories: [`Prop`],
@@ -348,7 +348,6 @@ pub enum Op<T> {
     Enum(r#enum::Op),
     Event(event::Op),
     Random(random::Op),
-    Havoc(Havoc),
     Skip(Skip),
     Zero(zero::Zero),
 }
@@ -367,18 +366,6 @@ pub enum LRA<T> {
 pub enum LIA<T> {
     Int(int::LIA<T>),
     Bool(bool::Prop<T>),
-}
-
-/// Writes an arbitrary value of the given sort, of any theory, reading
-/// nothing: the nondeterministic choice of a value.
-#[derive(Clone, PartialEq, Debug, Eq, Display)]
-#[display("Havoc")]
-#[cfg_attr(
-    feature = "pyo3",
-    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor")
-)]
-pub struct Havoc {
-    sort: Any,
 }
 
 /// Writes the value it reads, of the given sort, of any theory: the identity.
@@ -446,14 +433,6 @@ where
     Ok(op)
 }
 
-impl Havoc {
-    /// The choice of a value of the sort of `cod`.
-    pub fn with_cod(cod: [Any; 1]) -> Result<Self, Error> {
-        let [s] = cod;
-        Ok(Havoc { sort: s })
-    }
-}
-
 impl Skip {
     /// The identity reading the sort of `dom`.
     pub fn with_dom(dom: [Any; 1]) -> Result<Self, Error> {
@@ -467,40 +446,6 @@ impl Skip {
         Ok(Skip { sort: s })
     }
 }
-
-#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
-impl Havoc {
-    /// Python builds it from the parameters that its boundary does not determine,
-    /// and its codomain `cod`.
-    #[cfg(feature = "pyo3")]
-    #[new]
-    #[pyo3(signature = (cod))]
-    fn py_new(cod: Any) -> Result<Self, Error> {
-        Self::with_cod([cod])
-    }
-
-    /// The parameters that its boundary does not determine, then its domain, when it
-    /// reads anything, and its codomain.
-    #[cfg(feature = "pyo3")]
-    #[classattr]
-    fn __match_args__() -> (&'static str,) {
-        ("cod",)
-    }
-
-    /// The sorts it reads, as a tuple: none.
-    #[cfg_attr(feature = "pyo3", getter)]
-    fn dom(&self) -> Mono<Any> {
-        Mono::unit()
-    }
-
-    /// The sorts it writes, as a tuple.
-    #[cfg_attr(feature = "pyo3", getter)]
-    fn cod(&self) -> Mono<Any> {
-        base::mono![self.sort.clone()]
-    }
-}
-
-impl_boundary!(Havoc, Any);
 
 #[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
 impl Skip {
@@ -537,15 +482,6 @@ impl Skip {
 
 impl_boundary!(Skip, Any);
 
-/// The nondeterministic choice of a value of any sort.
-impl<T: Matrix> Combinatorial<Any> for Op<T> {
-    fn havoc(range: &Any) -> Self {
-        Op::Havoc(Havoc {
-            sort: range.clone(),
-        })
-    }
-}
-
 /// The identity of any sort.
 impl<T: Matrix> Sequential<Any> for Op<T> {
     fn skip(range: &Any) -> Self {
@@ -575,7 +511,7 @@ impl<T: Matrix> Differential<Any> for Op<T> {
 }
 
 // The boundary of each operation, lifted into the sorts of all theories.
-impl_boundary!(Op<T: Matrix>, Any; Real, Int, Bool, Word, Enum, Event, Random, Havoc, Skip, Zero);
+impl_boundary!(Op<T: Matrix>, Any; Real, Int, Bool, Word, Enum, Event, Random, Skip, Zero);
 
 /// Extracts an operation from a Python object, trying each theory in turn
 /// through its own extraction: real, integer, boolean, bit-vector,
@@ -614,9 +550,6 @@ where
         }
         if let Ok(op) = ob.extract::<random::Op>() {
             return Ok(Op::Random(op));
-        }
-        if let Ok(op) = ob.extract::<Havoc>() {
-            return Ok(Op::Havoc(op));
         }
         if let Ok(op) = ob.extract::<Skip>() {
             return Ok(Op::Skip(op));
@@ -762,15 +695,6 @@ impl From<Error> for pyo3::PyErr {
     fn from(e: Error) -> Self {
         pyo3::exceptions::PyValueError::new_err(e.0)
     }
-}
-
-/// The instructions of a theory that choose a value; as the other traits of
-/// the structural instructions, it carries their boundary, which the terms
-/// built of them check against their wires.
-pub trait Combinatorial<S>: base::poly::Boundary<Gen = S> {
-    /// The itype that chooses an element within the range: reading nothing,
-    /// and writing one value of `range`.
-    fn havoc(range: &S) -> Self;
 }
 
 pub trait Sequential<S>: base::poly::Boundary<Gen = S> {

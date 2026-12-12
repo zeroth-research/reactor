@@ -73,7 +73,7 @@ def test_int_weights_under_real_raise():
         Module(_to_int_weights(Net()), number_sort=Real)
 
 
-# --- combinatorial (V(s')) vs sequential (V(s)) ------------------------------
+# --- combinatorial (V(s')) --------------------------------------------------
 
 
 def _read_ids(m):
@@ -84,24 +84,21 @@ def _wait_ids(m):
     return {w.id for w in m.atoms[0].wait}
 
 
-def test_default_is_sequential_reads_latched_input():
-    # V(s): the sequential atom reads the latched input.
-    m = Module(Net())
-    extl = list(m.extl)[0]
-    assert extl.id in _read_ids(m)
-    assert extl.id not in _wait_ids(m)
-
-
-def test_combinatorial_reads_next_only():
+def test_reads_next_only():
     # V(s'): memoryless — does not read the latched input, only awaits the next one.
-    m = Module(Net(), combinatorial=True)
+    m = Module(Net())
     extl = list(m.extl)[0]
     assert extl.id not in _read_ids(m)
     assert extl.id in _wait_ids(m)
 
 
-def test_sequential_with_int_builds():
+def test_combinatorial_is_the_only_kind():
+    with pytest.raises(TypeError, match="combinatorial"):
+        Module(Net(), combinatorial=False)
+
+
+def test_int_builds():
     m = Module(_to_int_weights(Net()), number_sort=Int)
     extl = list(m.extl)[0]
     assert isinstance(extl.dtype, Int)
-    assert extl.id in _read_ids(m)
+    assert extl.id in _wait_ids(m)

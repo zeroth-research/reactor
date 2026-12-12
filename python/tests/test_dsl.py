@@ -43,8 +43,7 @@ def _eval_block(block, inputs):
     env = {w.id: v for w, v in zip(block.read, inputs)}
     for t in block:
         read = [env[w.id] for w in t.read]
-        out_sort = t.write[0].dtype if len(t.write) else None
-        env.update(zip([w.id for w in t.write], eval_itype(t.itype, read, out_sort)))
+        env.update(zip([w.id for w in t.write], eval_itype(t.itype, read)))
     return [env[w.id] for w in block.write]
 
 
@@ -149,6 +148,9 @@ B4 = -A4 - 1
 
 
 class Choose(sugar.Module):
+    def init(self, x, y):
+        return B4
+
     def update(self, m, x, y):
         return ite(x < y, num(A4, over="R"), B4)
 
@@ -168,6 +170,9 @@ Q4 = ~P4
 
 
 class ChooseBool(sugar.Module):
+    def init(self, c):
+        return Q4
+
     def update(self, m, c):
         return ite(c.any(), P4, Q4)
 
@@ -201,10 +206,13 @@ def test_builds_from_wire_pairs_passed_directly():
 
 def test_missing_config_raises():
     class Bad(sugar.Module):
+        def init(self):
+            return 0
+
         def update(self, ctrl):
             return ctrl
 
-    with pytest.raises(ValueError, match="update expects"):
+    with pytest.raises(ValueError, match="init expects"):
         Bad()  # no ctrl
 
 
@@ -213,12 +221,9 @@ def test_missing_init_raises():
         def update(self, ctrl):
             return ctrl + 1
 
-    # init is required — every ctrl variable needs an initial value
-    # not true anymore - this is a jump module
-    # with pytest.raises(TypeError):
-
-    m = NoInit(ctrl=(_pair(),))
-    assert m.closed()
+    # init is required: every ctrl variable needs an initial value
+    with pytest.raises(TypeError, match="no init"):
+        NoInit(ctrl=(_pair(),))
 
 
 def test_subexpression_shared_across_returns():
@@ -357,6 +362,9 @@ def test_a_real_is_not_written_by_an_integer():
             return 0
 
     class Rate(sugar.Module):
+        def init(self, t):
+            return 0.0
+
         def delay(self, x, t):
             return 1 * d(t)
 
@@ -396,6 +404,9 @@ def test_useless_module():
 
 def test_private():
     class DigitalDelay(sugar.Module):
+        def init(self, i):
+            return 0.0, 0.0
+
         def update(self, x, _o, i):
             return (i, x)
 
@@ -528,6 +539,9 @@ def test_a_light_follows_the_button_it_is_composed_with():
 class Pressed(sugar.Module):
     """Whether the button is pressed in a step: whether its event changes, its next value
     compared with its latched one."""
+
+    def init(self, press):
+        return False
 
     def update(self, pressed, press):
         return X(press) != press

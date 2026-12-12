@@ -12,7 +12,7 @@ from reactor.bool import Bool
 from reactor.real import Real
 from reactor.int import Int
 from reactor.word import Word
-from reactor import real, word, Skip, Havoc
+from reactor import real, word, Skip
 from reactor.eval import eval_itype, execute_init, execute_update
 
 
@@ -250,7 +250,7 @@ def test_words_of_64_bits_or_more_are_rejected(width):
         eval_itype(word.unsigned.Lt([sort, sort]), [x, y])
     # a constant reads nothing, and writes the word
     with pytest.raises(AssertionError, match="64 bits or more"):
-        eval_itype(Havoc(sort), [])
+        eval_itype(word.Num(torch.tensor([[0]]), sort), [])
 
 
 def test_words_of_63_bits_are_evaluated():
@@ -497,8 +497,6 @@ def test_structural_ops():
     s = Real([1, 2])
     x = torch.tensor([[1., 2.]])
     assert torch.equal(eval_itype(Skip(s), [x])[0], x)
-    # Havoc writes an arbitrary value: zeros
-    assert eval_itype(Havoc(s), [])[0].tolist() == [[0., 0.]]
     # Zero writes the singleton sort, which is never evaluated
     with pytest.raises(RuntimeError, match="singleton"):
         eval_itype(Zero(), [])
@@ -514,8 +512,6 @@ def test_a_member_is_its_position_in_its_enumeration():
     e = rr.enum.Enum("idle", "busy", "done")
     # in the order of their declaration, not of their names
     assert [eval_itype(m, [])[0].tolist() for m in e] == [[[0]], [[1]], [[2]]]
-    # an arbitrary value is its first member
-    assert eval_itype(Havoc(e), [])[0].tolist() == [[0]]
     busy, done = torch.tensor([[1]]), torch.tensor([[2]])
     assert eval_itype(rr.enum.Eq([e, e]), [busy, busy])[0].tolist() == [[True]]
     assert eval_itype(rr.enum.Eq([e, e]), [busy, done])[0].tolist() == [[False]]

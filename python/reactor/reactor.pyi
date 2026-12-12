@@ -6,7 +6,7 @@ https://pyo3.rs/v0.29.0/python-typing-hints).
 
 The extension holds the structural layer `Wire` / `Var` / `Term` / `Block` / `Atom` /
 `Module`;
-the structural operations `Havoc` and `Skip`, which belong to no theory; and the
+the structural operation `Skip`, which belongs to no theory; and the
 namespaces of the sorts and the other operations, mirroring the `theory` crate: `zero`
 holds the singleton sort `Real0`, shared by all theories, and the operation `Zero`
 writing its only value; `real`, `int`, `bool` and `word` (with `word.signed` and
@@ -23,7 +23,7 @@ parameters as reals (`random.Bernoulli(p)`, `random.Exponential(rate)`,
 which determines its probabilities, one real scalar per member). Each operation is built from the parameters its sorts do not
 determine, then its domain, a single sort bare and several as a list, and optionally its
 codomain, which must agree (`real.Add([x, y])`, `word.Extract(i, j, x)`); an operation that reads nothing is
-built from its codomain (`real.Zero(x)`, `Havoc(x)`, `enum.Member("idle", e)`), except `zero.Zero()`, whose
+built from its codomain (`real.Zero(x)`, `enum.Member("idle", e)`), except `zero.Zero()`, whose
 codomain, the singleton sort, carries no information. Its getters `dom` and `cod` give
 the sorts of its domain and codomain as tuples, `(x,)` for one and `()` for none, and
 match the same way:
@@ -46,7 +46,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence, override
 # variables, or any iterable of them (preferably a set); None hides nothing.
 type Hide = Callable[[Var], builtins.bool] | Iterable[Var] | None
 
-# A sort, of one of the namespaces, and an operation, `Havoc`, `Skip` or of one of the
+# A sort, of one of the namespaces, and an operation, `Skip` or of one of the
 # namespaces.
 type Sort = Any
 type Op = Any
@@ -61,18 +61,6 @@ word: ModuleType
 event: ModuleType
 enum: ModuleType
 random: ModuleType
-
-
-class Havoc:
-    """The nondeterministic choice of a value of the sort `cod`, reading nothing."""
-
-    def __init__(self, cod: Sort) -> None: ...
-
-    @property
-    def dom(self) -> tuple[()]: ...
-
-    @property
-    def cod(self) -> tuple[Sort]: ...
 
 
 class Skip:
@@ -247,11 +235,10 @@ class Atom:
     ) -> None:
         """The atom of the constructor whose arguments are exactly those given, besides
         `ctrl`: `hybrid` (`read`, `wait`, `init`, `update`, `delay`), `sequential` (`read`,
-        `wait`, `init`, `update`), `differential` (`read`, `wait`, `init`, `delay`), `jump`
-        (`read`, `wait`, `update`), `uninitialized` (`read`, `wait`, `update`, `delay`),
-        `flow` (`read`, `wait`, `delay`), `constant` (`wait`, `init`), `combinatorial`
-        (`wait`, and the same block as `init` and `update`), or `hold` (none). Raises
-        TypeError on any other combination."""
+        `wait`, `init`, `update`), `differential` (`read`, `wait`, `init`, `delay`),
+        `constant` (`wait`, `init`), or `combinatorial` (`wait`, and the same block as
+        `init` and `update`). Every atom has `init`. Raises TypeError on any other
+        combination."""
         ...
 
     @staticmethod
@@ -283,29 +270,7 @@ class Atom:
     ) -> Atom: ...
 
     @staticmethod
-    def jump(
-            ctrl: Iterable[Var], read: Iterable[Var], wait: Iterable[Var], update: Block
-    ) -> Atom: ...
-
-    @staticmethod
-    def uninitialized(
-            ctrl: Iterable[Var],
-            read: Iterable[Var],
-            wait: Iterable[Var],
-            update: Block,
-            delay: Block,
-    ) -> Atom: ...
-
-    @staticmethod
     def constant(ctrl: Iterable[Var], wait: Iterable[Var], init: Block) -> Atom: ...
-
-    @staticmethod
-    def hold(ctrl: Iterable[Var]) -> Atom: ...
-
-    @staticmethod
-    def flow(
-            ctrl: Iterable[Var], read: Iterable[Var], wait: Iterable[Var], delay: Block
-    ) -> Atom: ...
 
     @staticmethod
     def combinatorial(ctrl: Iterable[Var], wait: Iterable[Var], assign: Block) -> Atom: ...
@@ -392,40 +357,6 @@ class Module:
             wait: Iterable[Var],
             init: Block,
             update: Block,
-            delay: Block,
-            *,
-            hide: Hide = None,
-    ) -> Module: ...
-
-    @staticmethod
-    def jump(
-            ctrl: Iterable[Var],
-            read: Iterable[Var],
-            wait: Iterable[Var],
-            update: Block,
-            *,
-            hide: Hide = None,
-    ) -> Module: ...
-
-    @staticmethod
-    def uninitialized(
-            ctrl: Iterable[Var],
-            read: Iterable[Var],
-            wait: Iterable[Var],
-            update: Block,
-            delay: Block,
-            *,
-            hide: Hide = None,
-    ) -> Module: ...
-
-    @staticmethod
-    def hold(ctrl: Iterable[Var], *, hide: Hide = None) -> Module: ...
-
-    @staticmethod
-    def flow(
-            ctrl: Iterable[Var],
-            read: Iterable[Var],
-            wait: Iterable[Var],
             delay: Block,
             *,
             hide: Hide = None,

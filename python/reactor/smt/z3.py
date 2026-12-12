@@ -17,7 +17,7 @@ declared once for each enumeration, and a value of it a `[1, 1]` matrix of one e
 The sort and its members are named as they are written, `Enum3` and `Enum3.idle`: plain
 SMT-LIB2 symbols, distinct for the members of two enumerations of the same names.
 
-``Havoc`` and the distributions of ``reactor.random`` have no encoding, and raise an
+The distributions of ``reactor.random`` have no encoding, and raise an
 error. Encoding one as the choice of any value (in its support) would introduce, in a quantifier-free
 formula, a variable that acquires whatever quantifier is applied afterwards, without
 committing to which question is asked about the outcome: whether it is sure or never,
@@ -25,7 +25,7 @@ or their negations.
 """
 
 import z3 as _z3
-from ..reactor import Havoc, Skip
+from ..reactor import Skip
 from ..real import Real
 from ..int import Int
 from ..bool import Bool
@@ -122,9 +122,6 @@ def _interpret(itype):
         # structural
         case Skip():
             return lambda x: x
-        case Havoc():
-            # no encoding, see the module docstring
-            raise NotImplementedError(f"{itype} has no Z3 encoding")
         case _zz.Zero():
             # the singleton sort is the rate of change of discrete values, which are
             # never integrated: nothing encodes it
