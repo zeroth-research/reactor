@@ -218,7 +218,7 @@ def test_word_constants_add_modulo_their_width():
     assert any(isinstance(t.itype, word.Add) and t.itype.cod == (Word(8, [1, 1]),) for t in terms)
     state = {}
     for t in terms:
-        state.update(zip(t.write, eval_itype(t.itype, [state[w] for w in t.read], t.write[0].dtype)))
+        state.update(zip(t.write, eval_itype(t.itype, [state[w] for w in t.read])))
     assert state[terms[-1].write[0]].item() == (200 + 100) % 256
 
 

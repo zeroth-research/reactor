@@ -46,13 +46,9 @@ represent exactly. Use an SMT solver, such as through `reactor.smt`, for exact a
 
 import torch
 
-from .reactor import Havoc, Skip
+from .reactor import Skip
 from .real import Real
-from .int import Int
-from .bool import Bool
 from .word import Word
-from .enum import Enum
-from .event import Event
 from . import real as _rl
 from .real import broadcast as _rb
 from . import int as _ii
@@ -80,23 +76,6 @@ def _wrap(t, w):
 def _signed(t, w):
     """The words `t` of width `w` read in two's complement."""
     return torch.where(t >= (1 << (w - 1)), t - (1 << w), t)
-
-
-def _zeros(sort):
-    match sort:
-        case Bool(s):
-            return torch.zeros(s, dtype=torch.bool)
-        case Real(s):
-            return torch.zeros(s, dtype=torch.float32)
-        case Int(s) | Word(_, s):
-            return torch.zeros(s, dtype=torch.int64)
-        case Enum():
-            # its first member
-            return torch.zeros([1, 1], dtype=torch.int64)
-        case Event():
-            # an arbitrary state: its state alone means nothing
-            return torch.zeros([1, 1], dtype=torch.bool)
-    raise RuntimeError(f"no value of sort {sort}")
 
 
 def _euclid(x, y):
@@ -161,12 +140,8 @@ def _repeat(x, i, w):
     return out
 
 
-def eval_itype(itype, read, out_sort=None):
-    """Evaluate a single op with the given input tensors.
-
-    `out_sort` is the write wire's sort, needed by the structural operations that
-    write a value of it from nothing (`Havoc`).
-    """
+def eval_itype(itype, read):
+    """Evaluate a single op with the given input tensors."""
     # words are stored as `int64`, and computed wrongly from 64 bits on
     assert not any(isinstance(s, Word) and s.width >= 64 for s in (*itype.dom, *itype.cod)), (
         f"cannot evaluate words of 64 bits or more: {itype}"
@@ -177,9 +152,6 @@ def eval_itype(itype, read, out_sort=None):
         # --- structural ---
         case Skip():
             return [r[0].clone()]
-        case Havoc([sort]):
-            # an arbitrary value, for which zeros are only a placeholder
-            return [_zeros(sort)]
         case _zz.Zero():
             # the singleton sort is the rate of change of discrete values, which are
             # never integrated: nothing evaluates it
@@ -386,8 +358,7 @@ def _execute_block(state, atoms, get_block):
     for atom in atoms:
         for term in get_block(atom):
             read = [state[w] for w in term.read]
-            out_sort = term.write[0].dtype if len(term.write) else None
-            results = eval_itype(term.itype, read, out_sort)
+            results = eval_itype(term.itype, read)
             for w, val in zip(term.write, results):
                 state[w] = val
 

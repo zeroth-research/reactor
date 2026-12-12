@@ -1,7 +1,8 @@
 import gymnasium as gym
+import torch
 from reactor import Module, Wire, Term, Block, Var
 from reactor.real import Real
-from reactor import Havoc
+from reactor import real
 from gymnasium import spaces
 
 
@@ -26,11 +27,11 @@ def X(v):
 
 
 def convert_method(method, read: dict[str, Wire], write: dict[str, Wire], result: list[Wire]):
-    # The method is opaque: each wire it writes is an arbitrary value (a Havoc);
-    # the wires it reads need no term.
+    # The method is opaque: each wire it writes is a zero placeholder; the wires it
+    # reads need no term.
     terms = []
     for w in list(write.values()) + list(result):
-        terms.append(Term.constant(Havoc(w.dtype), [w]))
+        terms.append(Term.constant(real.Num(torch.zeros(w.dtype.shape), w.dtype), [w]))
     return terms
 
 

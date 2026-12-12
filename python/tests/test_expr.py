@@ -38,8 +38,7 @@ def _run(terms, state):
     env = dict(state)
     for t in terms:
         read = [env[w.id] for w in t.read]
-        out_sort = t.write[0].dtype if len(t.write) else None
-        env.update(zip([w.id for w in t.write], eval_itype(t.itype, read, out_sort)))
+        env.update(zip([w.id for w in t.write], eval_itype(t.itype, read)))
     return env
 
 
