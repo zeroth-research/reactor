@@ -247,11 +247,10 @@ class Atom:
     ) -> None:
         """The atom of the constructor whose arguments are exactly those given, besides
         `ctrl`: `hybrid` (`read`, `wait`, `init`, `update`, `delay`), `sequential` (`read`,
-        `wait`, `init`, `update`), `differential` (`read`, `wait`, `init`, `delay`), `jump`
-        (`read`, `wait`, `update`), `uninitialized` (`read`, `wait`, `update`, `delay`),
-        `flow` (`read`, `wait`, `delay`), `constant` (`wait`, `init`), `combinatorial`
-        (`wait`, and the same block as `init` and `update`), or `hold` (none). Raises
-        TypeError on any other combination."""
+        `wait`, `init`, `update`), `differential` (`read`, `wait`, `init`, `delay`),
+        `constant` (`wait`, `init`), or `combinatorial` (`wait`, and the same block as
+        `init` and `update`). Every atom has `init`. Raises TypeError on any other
+        combination."""
         ...
 
     @staticmethod
@@ -283,29 +282,7 @@ class Atom:
     ) -> Atom: ...
 
     @staticmethod
-    def jump(
-            ctrl: Iterable[Var], read: Iterable[Var], wait: Iterable[Var], update: Block
-    ) -> Atom: ...
-
-    @staticmethod
-    def uninitialized(
-            ctrl: Iterable[Var],
-            read: Iterable[Var],
-            wait: Iterable[Var],
-            update: Block,
-            delay: Block,
-    ) -> Atom: ...
-
-    @staticmethod
     def constant(ctrl: Iterable[Var], wait: Iterable[Var], init: Block) -> Atom: ...
-
-    @staticmethod
-    def hold(ctrl: Iterable[Var]) -> Atom: ...
-
-    @staticmethod
-    def flow(
-            ctrl: Iterable[Var], read: Iterable[Var], wait: Iterable[Var], delay: Block
-    ) -> Atom: ...
 
     @staticmethod
     def combinatorial(ctrl: Iterable[Var], wait: Iterable[Var], assign: Block) -> Atom: ...
@@ -392,40 +369,6 @@ class Module:
             wait: Iterable[Var],
             init: Block,
             update: Block,
-            delay: Block,
-            *,
-            hide: Hide = None,
-    ) -> Module: ...
-
-    @staticmethod
-    def jump(
-            ctrl: Iterable[Var],
-            read: Iterable[Var],
-            wait: Iterable[Var],
-            update: Block,
-            *,
-            hide: Hide = None,
-    ) -> Module: ...
-
-    @staticmethod
-    def uninitialized(
-            ctrl: Iterable[Var],
-            read: Iterable[Var],
-            wait: Iterable[Var],
-            update: Block,
-            delay: Block,
-            *,
-            hide: Hide = None,
-    ) -> Module: ...
-
-    @staticmethod
-    def hold(ctrl: Iterable[Var], *, hide: Hide = None) -> Module: ...
-
-    @staticmethod
-    def flow(
-            ctrl: Iterable[Var],
-            read: Iterable[Var],
-            wait: Iterable[Var],
             delay: Block,
             *,
             hide: Hide = None,
