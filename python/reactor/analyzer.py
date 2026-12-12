@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Any, Dict, List, Set, Tuple, Union, Callable
 
-from .reactor import Wire, Term, Var, Havoc
+from .reactor import Wire, Term, Var
 from .real import Real
 from .int import Int
 from .bool import Bool
@@ -1719,15 +1719,8 @@ class MethodVisitor(ast.NodeVisitor):
             return self._untraced_call(ast.unparse(call), target_dtype)
 
     def _untraced_call(self, label, target_dtype=None):
-        """Emit a Havoc, an arbitrary value, for calls we can't trace symbolically.
-
-        The wire is produced symbolically but never evaluated at runtime in the
-        gym.Env case — the real env overwrites the state via delegation.
-        """
-        sort = target_dtype if target_dtype is not None else self.builder.python_type_to_dtype(float, [1, 1])
-        term = Term.constant(Havoc(sort), [Wire(sort)])
-        self.terms.append(term)
-        return term
+        """Raise for a call that cannot be traced symbolically."""
+        raise NotImplementedError(f"cannot trace the call {label}")
 
     def _convert_minmax(self, args, func_name):
         """Convert min/max to conditional: min(a,b) -> Ite(Lt(a,b), a, b)"""

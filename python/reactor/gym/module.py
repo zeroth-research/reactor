@@ -3,7 +3,7 @@ import torch
 import inspect
 import gymnasium as gym
 
-from ..reactor import Module, Wire, Var, Term, Block, Skip, Havoc
+from ..reactor import Module, Wire, Var, Term, Block, Skip
 from ..real import Real
 from ..int import Int
 from ..bool import Bool
@@ -269,8 +269,8 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
     # One atom: it controls the observable signals but the action, which it reads, and
     # the private state. Its blocks are over the ports of its interfaces: `init` reads
     # nothing, `update` the latched values of `read`; both write the next values of
-    # `ctrl`. A variable a method leaves unwritten is arbitrary initially, as with no
-    # init, and kept in an update.
+    # `ctrl`. `reset` must write every variable; a variable `step` leaves unwritten is
+    # kept.
     ctrl = [observation, reward, terminated, truncated, *prvt_wires.values()]
     read = ctrl + [action]
     for terms, keep in [(reset_terms, False), (step_terms, True)]:
@@ -280,7 +280,7 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
                 if keep:
                     terms.append(Term(Skip(v.dtype), [X(v)], [_pair(v)[0]]))
                 else:
-                    terms.append(Term(Havoc(v.dtype), [X(v)], []))
+                    raise ValueError(f"reset leaves {next(n for n, w in wire_names.items() if w == v)} unwritten")
     init = Block([], [X(v) for v in ctrl], reset_terms)
     update = Block([_pair(v)[0] for v in read], [X(v) for v in ctrl], step_terms)
 
