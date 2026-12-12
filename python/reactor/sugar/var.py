@@ -169,6 +169,19 @@ class EVar(EExpr):
         self._nxt = EExpr(dtype=var.dtype)
         self._der = ZExpr(dtype=_rr.T(var.dtype))
 
+    @property
+    def rx(self) -> BExpr:
+        """Whether the event happens in this step: whether its next value differs from its
+        latched one, ``X(e) != e``."""
+        return self._nxt != self
+
+    def tx(self, c=True) -> EExpr:
+        """The event sent when the boolean ``c`` holds, ``e ^ c``: always, by default.
+        Returned for the event, it happens in this step when ``c`` holds."""
+        if isinstance(c, EExpr):
+            raise TypeError("tx() sends an event when a boolean holds, got an event")
+        return self ^ c
+
 
 def X(v) -> Expr:
     """The next value of the variable `v`, an input of its class of Expr."""
