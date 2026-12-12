@@ -251,6 +251,22 @@ def test_havoc_has_no_z3_encoding():
             smt.eval(rr.Havoc(sort), [])
 
 
+def test_the_initial_value_of_an_event_is_false():
+    assert z3.is_false(smt.eval(rr.event.Init(rr.event.Event()), [])[0][0, 0])
+
+
+def test_an_event_is_a_boolean_and_its_xor_is_xor():
+    e = rr.event.Event()
+    assert smt.sort(e) == z3.BoolSort()
+    x, y = z3.Bools("x y")
+    for op in [rr.event.Xor([e, e]), rr.event.Xor([e, Bool([1, 1])]), rr.event.Xor([Bool([1, 1]), e])]:
+        out = smt.eval(op, [np.array([[x]], dtype=object), np.array([[y]], dtype=object)])[0]
+        assert out.shape == (1, 1)
+        solver = z3.Solver()
+        solver.add(out[0, 0] != z3.Xor(x, y))
+        assert solver.check() == z3.unsat
+
+
 def test_a_value_of_an_enumeration_is_one_of_its_members():
     # an arbitrary value is some member, and no other value
     x = z3.Const("x", smt.sort(E))
