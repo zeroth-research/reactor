@@ -494,8 +494,7 @@ class Env(Module, gym.Wrapper):
         env = {w.id: val for w, val in zip(block.read, inputs)}
         for term in block:
             read = [env[w.id] for w in term.read]
-            out_sort = term.write[0].dtype if len(term.write) else None
-            env.update(zip([w.id for w in term.write], eval_itype(term.itype, read, out_sort)))
+            env.update(zip([w.id for w in term.write], eval_itype(term.itype, read)))
         for v, w in zip(atom.ctrl, block.write):
             self._state[X(v)] = env[w.id]
 
