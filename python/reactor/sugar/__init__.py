@@ -23,7 +23,9 @@ the module and not the variable itself, which reads as the variable's latched va
 ``X(v)`` is its next and ``d(v)`` its derivative expression. Each method returns a tuple
 aligned with ``ctrl`` (a single value for a single variable): entry *i* drives
 ``ctrl[i]``'s next wire (``init`` / ``update``) or its derivative wire (``delay``); a
-discrete variable's derivative is ``0``, the only value of its sort Real0.
+discrete variable's derivative is ``0``, the only value of its sort Real0. An event has
+one constant, ``Even``, its initial value: it has happened an even number of times; only
+``init`` returns it.
 
 Every variable is read, and a variable of ``extl`` is **awaited** when a method uses its
 ``X(v)`` or ``d(v)``: the atom reads it in the same round. ``init`` reads no latched value,
@@ -58,7 +60,7 @@ Two base-class constraints force this (both flagged for design review):
     ``ctrl``/``extl`` getters, so those names can't be reused declaratively.
 """
 
-from .expr import ite, num, word, relu, argmax, bernoulli, exponential, normal, poisson, categorical, Havoc
+from .expr import ite, num, word, relu, argmax, bernoulli, exponential, normal, poisson, categorical, Havoc, Even
 from .var import Int, Real, Bool, Signed, Unsigned, Variant, Event, X, d
 from .module import Module
 # the enumerations, the sorts of the variables `Variant(e)`, whose members are its attributes
@@ -66,5 +68,5 @@ from ..enum import Enum
 
 __all__ = [
     "Module", "Int", "Real", "Bool", "Signed", "Unsigned", "Variant", "Event", "Enum", "X", "d",
-    "ite", "num", "word", "relu", "argmax", "bernoulli", "exponential", "normal", "poisson", "categorical", "Havoc",
+    "ite", "num", "word", "relu", "argmax", "bernoulli", "exponential", "normal", "poisson", "categorical", "Havoc", "Even",
 ]
