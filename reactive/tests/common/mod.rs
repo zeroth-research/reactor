@@ -260,8 +260,10 @@ pub fn flow_block<T>(
     Block::new(read, ctrl.iter().map(d), terms.into_iter().map(Ok))
 }
 
-pub type Module = reactive::Module<Ops, Ops, Ops, Sort>;
-pub type Atom = reactive::Atom<Ops, Ops, Ops, Sort>;
+/// The blocks of the tests, of `Ops` over `Sort`.
+pub type B = Block<Ops, Sort>;
+pub type Module = reactive::Module<B, B, B, Sort>;
+pub type Atom = reactive::Atom<B, B, B, Sort>;
 
 /// An instruction of the given name, of the sorts of the wires of the term
 /// that [`term!`] builds of it.
