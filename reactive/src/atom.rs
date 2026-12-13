@@ -1,5 +1,5 @@
 use crate::Module;
-use dataflow::diagram::{Block, Term};
+use dataflow::diagram::Block;
 use std::borrow::Cow;
 use std::fmt;
 
@@ -737,19 +737,15 @@ where
         Ok(())
     }
 
-    fn fmt_terms<T: 'a + fmt::Display, U: Iterator<Item = &'a Term<T, S>>>(
+    /// The lines of `block`, each after `pad`.
+    fn fmt_block(
         &self,
         f: &mut fmt::Formatter<'_>,
-        iter: U,
+        block: &impl fmt::Display,
         pad: &str,
     ) -> fmt::Result {
-        // the argument annotation makes the closure higher-ranked over the
-        // wire's lifetime, as `with_wirenames`'s `Fn` bound requires
-        let name = |w: &dataflow::diagram::Wire<S>| w.untyped().to_string();
-
-        for term in iter {
-            let display = term.with_wirenames(name);
-            writeln!(f, "{pad}{}", display)?;
+        for line in block.to_string().lines() {
+            writeln!(f, "{pad}{line}")?;
         }
         Ok(())
     }
@@ -773,11 +769,11 @@ where
         }
         let tpad = format!("{pad}{INDENT}");
         writeln!(f, "\n{pad}{BOLD}init{RESET}")?;
-        self.fmt_terms(f, a.init.iter(), tpad.as_str())?;
+        self.fmt_block(f, &a.init, tpad.as_str())?;
         writeln!(f, "{pad}{BOLD}flow{RESET}")?;
-        self.fmt_terms(f, a.flow.iter(), tpad.as_str())?;
+        self.fmt_block(f, &a.flow, tpad.as_str())?;
         writeln!(f, "{pad}{BOLD}next{RESET}")?;
-        self.fmt_terms(f, a.next.iter(), tpad.as_str())?;
+        self.fmt_block(f, &a.next, tpad.as_str())?;
 
         Ok(())
     }
