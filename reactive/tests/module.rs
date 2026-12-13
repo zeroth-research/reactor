@@ -5,8 +5,8 @@ mod common;
 
 use base::poly::{Boundary, Poly};
 use common::{
-    Atom, Module, Ops, Sort, Typed, X, d, delay_block, example_counter, example_peterson1,
-    example_tiny1, init_block, latched, mk_op, update_block,
+    Atom, Module, Ops, Sort, Typed, X, d, example_counter, example_peterson1, example_tiny1,
+    flow_block, init_block, latched, mk_op, update_block,
 };
 use dataflow::diagram::Term;
 use dataflow::diagram::Wire;
@@ -524,9 +524,9 @@ fn heterogeneous_composition() {
     let P = reactive::Module::sequential([x], [x], [], init, jump).unwrap();
 
     let init = Term::constant(SeqOps(Ops::new("HAVOC", vec![], vec![Sort("B")])), [X(y)]).unwrap();
-    let flow = Term::constant(DifOps::zero(&Sort("B")), [d(y)]).unwrap();
+    let rate = Term::constant(DifOps::zero(&Sort("B")), [d(y)]).unwrap();
     let init = init_block(&[], &[y], [init]).unwrap();
-    let flow = delay_block(&[y], &[], &[y], [flow]).unwrap();
+    let flow = flow_block(&[y], &[], &[y], [rate]).unwrap();
     let Q = reactive::Module::differential([y], [y], [], init, flow).unwrap();
 
     let comb = term!(SeqOps(mk_op("+")), [X(z)], [X(x), X(y)]).unwrap();
