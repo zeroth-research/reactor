@@ -6,7 +6,6 @@ use base::mono::{Boundary, Init, Mono, Rest, Skip};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Debug;
 use std::vec;
-use theory::{Differential, Sequential};
 
 #[derive(Debug, Clone)]
 pub struct Block<T, S> {
@@ -231,59 +230,6 @@ where
             read: block.read,
             write: block.write,
         }
-    }
-}
-
-impl<F, S> Block<F, S>
-where
-    F: Differential<S>,
-    S: Clone + Debug + Eq,
-{
-    /// Builds a block `dom -> cod` of one `ZERO` term per output, on fresh
-    /// wires: the inputs are taken but not read, as in [`Block::new`], and
-    /// theories can keep `ZERO` at a fixed arity, each term a single-wire
-    /// node in the compute graph.
-    pub fn zero(dom: Mono<S>, cod: Mono<S>) -> Result<Self, String> {
-        let read: Vec<Wire<S>> = dom.into_iter().map(Wire::new).collect();
-        let write: Vec<Wire<S>> = cod.into_iter().map(Wire::new).collect();
-        let terms = write
-            .iter()
-            .map(|w| Term::constant(F::zero(w.dtype()), [w.clone()]));
-        Block::new(read, write.clone(), terms)
-    }
-}
-
-impl<J, S> Block<J, S>
-where
-    J: Sequential<S>,
-    S: Clone + Debug + Eq,
-{
-    /// Builds a block over `dom`, on fresh wires, of one `SKIP` term per
-    /// position in `from`: each copies the input at that position to a new
-    /// output of its sort, in the order of `from`. Inputs no position names
-    /// are taken but not read, as in [`Block::new`]. Theories can keep `SKIP`
-    /// at a fixed arity, and each copy is an independent edge in the compute
-    /// graph (no spurious dependency of one output on all the inputs).
-    ///
-    /// # Returns
-    /// A `Result` containing the block, or an error string if a position is
-    /// out of `dom`.
-    pub fn skip<X>(dom: Mono<S>, from: X) -> Result<Self, String>
-    where
-        X: IntoIterator<Item = usize>,
-    {
-        let read: Vec<Wire<S>> = dom.into_iter().map(Wire::new).collect();
-        let mut write: Vec<Wire<S>> = Vec::new();
-        let mut terms = Vec::new();
-        for n in from {
-            let Some(r) = read.get(n) else {
-                return Err(format!("Skip from input {:?} of {:?}", n, read.len()));
-            };
-            let w = Wire::new(r.dtype().clone());
-            terms.push(Term::function(J::skip(w.dtype()), [w.clone()], [r.clone()]));
-            write.push(w);
-        }
-        Block::new(read, write, terms)
     }
 }
 
