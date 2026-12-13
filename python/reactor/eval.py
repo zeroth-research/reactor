@@ -65,7 +65,7 @@ from . import enum as _en
 from . import event as _ev
 from . import random as _rd
 
-__all__ = ["eval_itype", "execute_init", "execute_update", "read_wire", "getattr_wire"]
+__all__ = ["eval_itype", "execute_init", "execute_next", "read_wire", "getattr_wire"]
 
 
 def _wrap(t, w):
@@ -371,13 +371,13 @@ def execute_init(nexts, atoms):
         nexts.update(zip(atom.ctrl, outputs))
 
 
-def execute_update(latched, nexts, atoms):
-    """Evaluate the update block of each atom, in order, from the latched values of the
+def execute_next(latched, nexts, atoms):
+    """Evaluate the next block of each atom, in order, from the latched values of the
     variables it reads, in `latched`, and the next values of those it awaits, in `nexts`,
     adding the next values of its controlled variables to `nexts`."""
     for atom in atoms:
         inputs = [latched[v] for v in atom.read] + [nexts[v] for v in atom.wait]
-        nexts.update(zip(atom.ctrl, _execute_block(atom.update, inputs)))
+        nexts.update(zip(atom.ctrl, _execute_block(atom.next, inputs)))
 
 
 def read_wire(state, wire):

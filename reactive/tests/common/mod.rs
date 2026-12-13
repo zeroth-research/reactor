@@ -196,7 +196,7 @@ pub fn init_block<T>(
 /// The block of `terms` over the ports of an update, `read * wait -> ctrl`:
 /// the latched wires of `read` and the next wires of `wait` to the next
 /// wires of `ctrl`.
-pub fn update_block<T>(
+pub fn next_block<T>(
     read: &[Var<Sort>],
     wait: &[Var<Sort>],
     ctrl: &[Var<Sort>],
@@ -262,30 +262,30 @@ pub fn example_counter() -> Result<(Module, HashMap<Var<Sort>, String>), String>
     init.push(term!(mk_op("ABS"), [tmp3], [X(z0)])?);
     init.push(term!(mk_op("ID"), [X(z)], [tmp3])?);
 
-    let mut update: Vec<Term<Ops, Sort>> = Vec::new();
+    let mut next: Vec<Term<Ops, Sort>> = Vec::new();
 
     let tmp4 = Wire::new(Sort("bool"));
     let tmp5 = Wire::new(Sort("bool"));
     let tmp6 = Wire::new(Sort("bool"));
-    update.push(term!(mk_op("ZERO"), [tmp1])?);
-    update.push(term!(mk_op("LEQ"), [tmp4], [x, y])?);
-    update.push(term!(mk_op("LEQ"), [tmp5], [x, z])?);
-    update.push(term!(mk_op("OR"), [tmp6], [tmp4, tmp5])?);
+    next.push(term!(mk_op("ZERO"), [tmp1])?);
+    next.push(term!(mk_op("LEQ"), [tmp4], [x, y])?);
+    next.push(term!(mk_op("LEQ"), [tmp5], [x, z])?);
+    next.push(term!(mk_op("OR"), [tmp6], [tmp4, tmp5])?);
 
     let tmp7 = Wire::new(Sort("real"));
     let tmp8 = Wire::new(Sort("real"));
-    update.push(term!(mk_op("ONE"), [tmp7])?);
-    update.push(term!(mk_op("ADD"), [tmp8], [latched(x), tmp7])?);
+    next.push(term!(mk_op("ONE"), [tmp7])?);
+    next.push(term!(mk_op("ADD"), [tmp8], [latched(x), tmp7])?);
 
-    update.push(term!(mk_op("ITE"), [X(x)], [tmp6, tmp8, tmp1])?);
-    update.push(term!(mk_op("ID"), [X(y)], [y0])?);
-    update.push(term!(mk_op("ID"), [X(z)], [z0])?);
+    next.push(term!(mk_op("ITE"), [X(x)], [tmp6, tmp8, tmp1])?);
+    next.push(term!(mk_op("ID"), [X(y)], [y0])?);
+    next.push(term!(mk_op("ID"), [X(z)], [z0])?);
 
     // init awaits the inputs y0 and z0
     let (read, wait, ctrl) = ([x, y, z, y0, z0], [y0, z0], [x, y, z]);
     let init = init_block(&wait, &ctrl, init)?;
-    let update = update_block(&read, &wait, &ctrl, update)?;
-    let module = Module::sequential(ctrl, read, wait, init, update)?;
+    let next = next_block(&read, &wait, &ctrl, next)?;
+    let module = Module::sequential(ctrl, read, wait, init, next)?;
     // every module variable needs a name: the display indexes them all
     let varnames = [(x, "x"), (y, "y"), (z, "z"), (y0, "y0"), (z0, "z0")]
         .into_iter()
@@ -307,35 +307,35 @@ pub fn example_peterson1() -> Result<Module, String> {
     init.push(term!(mk_op("CONST(outCS)"), [X(pc1)]).unwrap());
     init.push(term!(mk_op("CONST(true)"), [X(x1)]).unwrap());
 
-    let mut update: Vec<Term<Ops, Sort>> = Vec::new();
+    let mut next: Vec<Term<Ops, Sort>> = Vec::new();
     let out_cs = Wire::new(stype);
     let cond1 = Wire::new(Sort("bool"));
-    update.push(term!(mk_op("CONST(outCS)"), [out_cs]).unwrap());
-    update.push(term!(mk_op("EQ"), [cond1], [out_cs, latched(pc1)]).unwrap());
+    next.push(term!(mk_op("CONST(outCS)"), [out_cs]).unwrap());
+    next.push(term!(mk_op("EQ"), [cond1], [out_cs, latched(pc1)]).unwrap());
 
     let req_cs = Wire::new(stype);
     let cond2 = Wire::new(Sort("bool"));
-    update.push(term!(mk_op("CONST(reqCS)"), [req_cs]).unwrap());
+    next.push(term!(mk_op("CONST(reqCS)"), [req_cs]).unwrap());
     let tmp11 = Wire::new(Sort("bool"));
-    update.push(term!(mk_op("EQ"), [tmp11], [req_cs, latched(pc1)]).unwrap());
+    next.push(term!(mk_op("EQ"), [tmp11], [req_cs, latched(pc1)]).unwrap());
 
     let tmp12 = Wire::new(Sort("bool"));
     let tmp13 = Wire::new(Sort("bool"));
     let tmp14 = Wire::new(Sort("bool"));
-    update.push(term!(mk_op("EQ"), [tmp12], [out_cs, latched(pc2)]).unwrap());
-    update.push(term!(mk_op("NEQ"), [tmp13], [x1, x2]).unwrap());
-    update.push(term!(mk_op("OR"), [tmp14], [tmp12, tmp13]).unwrap());
-    update.push(term!(mk_op("AND"), [cond2], [tmp14, tmp11]).unwrap());
+    next.push(term!(mk_op("EQ"), [tmp12], [out_cs, latched(pc2)]).unwrap());
+    next.push(term!(mk_op("NEQ"), [tmp13], [x1, x2]).unwrap());
+    next.push(term!(mk_op("OR"), [tmp14], [tmp12, tmp13]).unwrap());
+    next.push(term!(mk_op("AND"), [cond2], [tmp14, tmp11]).unwrap());
 
     let in_cs = Wire::new(stype);
     let cond3 = Wire::new(Sort("bool"));
-    update.push(term!(mk_op("CONST(inCS)"), [in_cs]).unwrap());
-    update.push(term!(mk_op("EQ"), [cond3], [in_cs, latched(pc1)]).unwrap());
+    next.push(term!(mk_op("CONST(inCS)"), [in_cs]).unwrap());
+    next.push(term!(mk_op("EQ"), [cond3], [in_cs, latched(pc1)]).unwrap());
 
     let const_true = Wire::new(Sort("bool"));
-    update.push(term!(mk_op("CONST(true)"), [const_true]).unwrap());
+    next.push(term!(mk_op("CONST(true)"), [const_true]).unwrap());
 
-    update.push(
+    next.push(
         term!(
             mk_op("CASE"),
             [X(pc1), X(x1)],
@@ -359,8 +359,8 @@ pub fn example_peterson1() -> Result<Module, String> {
 
     let (read, ctrl) = ([pc2, x2, pc1, x1], [pc1, x1]);
     let init = init_block(&[], &ctrl, init)?;
-    let update = update_block(&read, &[], &ctrl, update)?;
-    Module::sequential(ctrl, read, [], init, update)
+    let next = next_block(&read, &[], &ctrl, next)?;
+    Module::sequential(ctrl, read, [], init, next)
 }
 
 pub fn example_tiny1(
@@ -373,7 +373,7 @@ pub fn example_tiny1(
 
     let cons = term!(mk_op("CONST"), [temp]).unwrap();
 
-    let update = if wait {
+    let next = if wait {
         term!(
             mk_op("AWAIT"),
             [X(interface), X(private)],
@@ -400,7 +400,7 @@ pub fn example_tiny1(
         (vec![external, private], vec![])
     };
     let init = init_block(&wait, &ctrl, [init])?;
-    let update = update_block(&read, &wait, &ctrl, [cons, update])?;
-    let atom = Atom::sequential(ctrl, read, wait, init, update)?;
+    let next = next_block(&read, &wait, &ctrl, [cons, next])?;
+    let atom = Atom::sequential(ctrl, read, wait, init, next)?;
     Module::partially_observable([atom], |v| prvt.contains(v))
 }

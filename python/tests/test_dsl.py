@@ -1,7 +1,7 @@
 """Tests for `sugar.Module` — the subclass-a-Module DSL front-end.
 
 A `sugar.Module` subclass *is* a base Module: pass the `ctrl`(/`extl`) variables and
-override `init`/`update`, and the sequential module is built in the constructor.
+override `init`/`next`, and the sequential module is built in the constructor.
 These tests build small modules and step them through `reactor.eval` (mirroring test_eval),
 plus check the ctrl/extl partition and the config surface.
 """
@@ -27,7 +27,7 @@ def _pair():
 #
 # A state maps the id of each variable to its value. A block is evaluated by its ports,
 # not by its wires, which the atom constructors mint for the blocks they synthesise: `init`
-# reads the next values of the awaited variables, `update` the latched values of the read
+# reads the next values of the awaited variables, `next` the latched values of the read
 # ones and then the next values of the awaited ones, and both write the next values of the
 # controlled variables, in order.
 
@@ -56,7 +56,7 @@ def _update(m, lat, ext=None):
     and the next values `ext` of the external variables it awaits."""
     nxt = dict(ext or {})
     for a in m.atoms:
-        outs = _eval_block(a.update, [lat[v.id] for v in a.read] + [nxt[v.id] for v in a.wait])
+        outs = _eval_block(a.next, [lat[v.id] for v in a.read] + [nxt[v.id] for v in a.wait])
         nxt.update(zip([v.id for v in a.ctrl], outs))
     return nxt
 
@@ -78,7 +78,7 @@ class Counter(sugar.Module):
     def init(self):
         return 0
 
-    def update(self, cnt):
+    def next(self, cnt):
         return cnt + 1
 
 
@@ -103,7 +103,7 @@ class Bounded(sugar.Module):
     def init(self):
         return 0, 3
 
-    def update(self, x, cap):
+    def next(self, x, cap):
         return ite(x < cap, x + 1, x), cap  # x climbs to cap, cap unchanged
 
 
@@ -122,7 +122,7 @@ class Gate(sugar.Module):
     def init(self, _y):
         return 0
 
-    def update(self, x, y):
+    def next(self, x, y):
         return ite(x < y, x + 1, y)
 
 
@@ -145,7 +145,7 @@ class Choose(sugar.Module):
     def init(self, x, y):
         return B4
 
-    def update(self, m, x, y):
+    def next(self, m, x, y):
         return ite(x < y, num(A4, over="R"), B4)
 
 
@@ -167,7 +167,7 @@ class ChooseBool(sugar.Module):
     def init(self, c):
         return Q4
 
-    def update(self, m, c):
+    def next(self, m, c):
         return ite(c.any(), P4, Q4)
 
 
@@ -191,7 +191,7 @@ def test_builds_from_wire_pairs_passed_directly():
         def init(self):
             return 0
 
-        def update(self, ctrl):
+        def next(self, ctrl):
             return ctrl + 1
 
     m = C(ctrl=(_pair(),))
@@ -203,7 +203,7 @@ def test_missing_config_raises():
         def init(self):
             return 0
 
-        def update(self, ctrl):
+        def next(self, ctrl):
             return ctrl
 
     with pytest.raises(ValueError, match="init expects"):
@@ -212,7 +212,7 @@ def test_missing_config_raises():
 
 def test_missing_init_raises():
     class NoInit(sugar.Module):
-        def update(self, ctrl):
+        def next(self, ctrl):
             return ctrl + 1
 
     # init is required: every ctrl variable needs an initial value
@@ -227,7 +227,7 @@ def test_subexpression_shared_across_returns():
         def init(self):
             return 0, 0
 
-        def update(self, x, y):
+        def next(self, x, y):
             loop = x < y
             return ite(loop, x + 1, x), ite(loop, y, y - 1)
 
@@ -240,7 +240,7 @@ def test_simple_clock():
         def init(self, t):
             return 0.0
 
-        def update(self, x, t):
+        def next(self, x, t):
             return ite(X(t) == 1.0, 0.0, x)
 
         def flow(self, x, t):
@@ -275,8 +275,8 @@ def test_differential_sugar_module():
     # the flow drives the derivative of x; the synthesised skip update drives the next
     # value of x, each on a wire of its own
     assert [w.dtype for w in a.flow.write] == [T(x.dtype)]
-    assert [w.dtype for w in a.update.write] == [x.dtype]
-    assert len(a.update) == 1
+    assert [w.dtype for w in a.next.write] == [x.dtype]
+    assert len(a.next) == 1
 
 
 def test_hybrid_sugar_module():
@@ -287,7 +287,7 @@ def test_hybrid_sugar_module():
         def init(self, t):
             return 0.0
 
-        def update(self, x, t):
+        def next(self, x, t):
             return ite(X(t) == 1.0, 0.0, x)  # discrete reset when t' hits 1
 
         def flow(self, x, t):
@@ -305,15 +305,15 @@ def test_hybrid_sugar_module():
     a = m.atoms[0]
     # every block is explicit and drives a wire of its own, of the sort of x or of its
     # derivative, written by one of its terms
-    for block, sort in [(a.init, x.dtype), (a.update, x.dtype), (a.flow, T(x.dtype))]:
+    for block, sort in [(a.init, x.dtype), (a.next, x.dtype), (a.flow, T(x.dtype))]:
         assert [w.dtype for w in block.write] == [sort]
         assert block.write[0].id in {w.id for t in block for w in t.write}
     # the update awaits t, and reads the reset guard from its next value: the last input
     # of the block, after the latched x, the wire that init reads too
     assert a.wait == [t]
-    update = a.update
-    assert update.read[-1].id == a.init.read[0].id
-    assert update.read[-1].id in {w.id for term in update for w in term.read}
+    nxt = a.next
+    assert nxt.read[-1].id == a.init.read[0].id
+    assert nxt.read[-1].id in {w.id for term in nxt for w in term.read}
 
 
 class _Mixed(sugar.Module):
@@ -322,7 +322,7 @@ class _Mixed(sugar.Module):
     def init(self, t):
         return 0.0, 0
 
-    def update(self, x, n, t):
+    def next(self, x, n, t):
         return x, n + 1
 
     def flow(self, x, n, t):
@@ -395,7 +395,7 @@ def test_useless_module():
         def init(self, i):
             return ()
 
-        def update(self, i):
+        def next(self, i):
             return ()
 
     i = Real()
@@ -409,7 +409,7 @@ def test_private():
         def init(self, i):
             return 0.0, 0.0
 
-        def update(self, x, _o, i):
+        def next(self, x, _o, i):
             return (i, x)
 
     i = Real()
@@ -427,14 +427,14 @@ def test_compose_hiding_coupled_variables():
         def init(self, _w):
             return (0, 0)
 
-        def update(self, x, y, w):
+        def next(self, x, y, w):
             return (w, y + 1)
 
     class Consumer(sugar.Module):
         def init(self, _y, _w):
             return 0
 
-        def update(self, _z, y, w):
+        def next(self, _z, y, w):
             return y + w
 
     x, y, z, w = (Int() for _ in range(4))
@@ -488,7 +488,7 @@ class Switch(sugar.Module):
     def init(self, _press):
         return False
 
-    def update(self, s, press):
+    def next(self, s, press):
         return ite(press.rx, ~s, s)
 
 
@@ -498,7 +498,7 @@ class Button(sugar.Module):
     def init(self):
         return Even, False
 
-    def update(self, press, up):
+    def next(self, press, up):
         # shifted by its phase, the event is sent whenever the phase is up
         return press.tx(up), ~up
 
@@ -544,7 +544,7 @@ class Pressed(sugar.Module):
     def init(self, press):
         return False
 
-    def update(self, pressed, press):
+    def next(self, pressed, press):
         return X(press) != press
 
 
@@ -564,7 +564,7 @@ class Received(sugar.Module):
     def init(self, press):
         return False
 
-    def update(self, pressed, press):
+    def next(self, pressed, press):
         return press.rx
 
 
@@ -583,7 +583,7 @@ def test_rx_is_only_of_an_event():
         def init(self):
             return False
 
-        def update(self, b):
+        def next(self, b):
             return b.rx
 
     with pytest.raises(AttributeError, match="rx"):
@@ -595,7 +595,7 @@ def test_tx_sends_an_event():
         def init(self):
             return Even
 
-        def update(self, e):
+        def next(self, e):
             return e.tx()
 
     e = Event()
@@ -607,7 +607,7 @@ def test_tx_of_a_condition_sends_an_event_when_it_holds():
         def init(self):
             return Even, False
 
-        def update(self, e, up):
+        def next(self, e, up):
             return e.tx(up), ~up
 
     e, up = Event(), Bool()
@@ -619,7 +619,7 @@ def test_tx_of_an_event_is_rejected():
         def init(self, f):
             return Even
 
-        def update(self, e, f):
+        def next(self, e, f):
             return e.tx(f)
 
     with pytest.raises(TypeError, match="boolean"):
@@ -661,7 +661,7 @@ def test_even_is_not_an_update():
         def init(self):
             return Even
 
-        def update(self, e):
+        def next(self, e):
             return Even
 
     with pytest.raises(TypeError, match="only init writes"):
@@ -685,7 +685,7 @@ class Train(sugar.Module):
     def init(self, go):
         return TRAIN.far, Even, Even
 
-    def update(self, train, approach, leave, go):
+    def next(self, train, approach, leave, go):
         arrives = (train == TRAIN.far) & go.rx
         enters = (train == TRAIN.near) & go.rx
         exits = (train == TRAIN.crossing) & go.rx
@@ -699,7 +699,7 @@ class Controller(sugar.Module):
     def init(self, approach, leave):
         return Even, Even
 
-    def update(self, lower, lift, approach, leave):
+    def next(self, lower, lift, approach, leave):
         return lower.tx(approach.rx), lift.tx(leave.rx)
 
 
@@ -709,7 +709,7 @@ class FaultyController(sugar.Module):
     def init(self, approach, leave):
         return Even, Even
 
-    def update(self, lower, lift, approach, leave):
+    def next(self, lower, lift, approach, leave):
         return lower, lift.tx(leave.rx)
 
 
@@ -719,7 +719,7 @@ class CrossingGate(sugar.Module):
     def init(self, lower, lift):
         return GATE.up
 
-    def update(self, gate, lower, lift):
+    def next(self, gate, lower, lift):
         return ite(lower.rx, GATE.down, ite(lift.rx, GATE.up, gate))
 
 
