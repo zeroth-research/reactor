@@ -102,14 +102,14 @@ def _extract_nn_module(nn_instance, number_sort=Real, **kwargs):
     layer_out_features = {name: out for name, (_, out) in layers.items()}
 
     # `forward` reads its input as the variable's *latched* slot (index 0): the next wire
-    # goes there, to read s'. The output is the next intf wire.
+    # goes there, to read s'. Its result, of the sort of `ctrl`, is the output.
     latched, nxt = _pair(extl)
-    assign = convert_method(
-        nn_cls.forward, {obs_param: [nxt, latched]}, [X(ctrl)], cls=nn_cls,
+    terms, _, write = convert_method(
+        nn_cls.forward, {obs_param: [nxt, latched]}, [ctrl.dtype], cls=nn_cls,
         layers=layer_out_features, live_layers=live_layers, builder=builder_for(number_sort),
     )
     # one block, over the next values of `wait`, serves as init and as update
-    assign = Block([X(extl)], [X(ctrl)], assign)
+    assign = Block([X(extl)], write, terms)
     return dict(ctrl=[ctrl], wait=[extl], init=assign, next=assign)
 
 

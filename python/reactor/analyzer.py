@@ -1375,7 +1375,7 @@ class MethodVisitor(ast.NodeVisitor):
     def __init__(
             self,
             wire_pairs: dict[str, tuple[Wire, Wire]],
-            result_wires: list[Wire],
+            result_sorts: list,
             cls=None,
             layers: dict[str, int] | None = None,
             params: dict[str, Wire] | None = None,
@@ -1384,7 +1384,7 @@ class MethodVisitor(ast.NodeVisitor):
             static_attrs: dict[str, Any] | None = None,
     ):
         self.wire_pairs = wire_pairs
-        self.result_wires = result_wires
+        self.result_sorts = result_sorts
         self.cls = cls
         self.layers = layers or {}
         self.params = params or {}
@@ -1393,7 +1393,9 @@ class MethodVisitor(ast.NodeVisitor):
         self.terms = []
         self.temp_vars = {}
         self.scopes = []
-        self.written_wires = set()
+        # the state variables assigned at top level, in order: their final values in
+        # `temp_vars` are their next values
+        self.written = {}
         self.builder = builder or builder_for()
 
     @staticmethod
@@ -1476,34 +1478,20 @@ class MethodVisitor(ast.NodeVisitor):
                 self.terms.append(ite_term)
                 self.temp_vars[var] = ite_term
 
-                # If this is a state wire and we're at top level, write the merged
-                # value to the output wire — replacing any earlier Id term, since
-                # this if-branch supersedes whatever was assigned before it.
+                # a state variable merged at top level is written: the merged value
+                # supersedes whatever was assigned before it
                 if var in self.wire_pairs and len(self.scopes) == 0:
-                    output_wire = self.wire_pairs[var][1]
-                    if var in self.written_wires:
-                        for i in range(len(self.terms) - 1, -1, -1):
-                            t = self.terms[i]
-                            if len(t.write) == 1 and t.write[0] == output_wire:
-                                del self.terms[i]
-                                break
-                    term = self.builder.id_(ite_term, output_wire=output_wire)
-                    self.terms.append(term)
-                    self.written_wires.add(var)
+                    self.written[var] = None
             elif if_wire is not None:
                 self.temp_vars[var] = if_wire
 
-                # Write only if top-level, not yet written, and newly assigned in this branch
+                # written if top-level and newly assigned in this branch
                 if (
                         var in self.wire_pairs
                         and len(self.scopes) == 0
                         and var not in parent_scope
-                        and var not in self.written_wires
                 ):
-                    output_wire = self.wire_pairs[var][1]
-                    term = self.builder.id_(if_wire, output_wire=output_wire)
-                    self.terms.append(term)
-                    self.written_wires.add(var)
+                    self.written[var] = None
 
     def visit_Assign(self, node):
         """Handle variable assignment"""
@@ -1545,17 +1533,7 @@ class MethodVisitor(ast.NodeVisitor):
             self.temp_vars[wire_name] = result_val
 
             if len(self.scopes) == 0:
-                output_wire = self.wire_pairs[wire_name][1]
-                if wire_name in self.written_wires:
-                    # Re-assignment: drop the previous Id term for this output wire
-                    for i in range(len(self.terms) - 1, -1, -1):
-                        t = self.terms[i]
-                        if len(t.write) == 1 and t.write[0] == output_wire:
-                            del self.terms[i]
-                            break
-                term = self.builder.id_(result_val, output_wire=output_wire)
-                self.terms.append(term)
-                self.written_wires.add(wire_name)
+                self.written[wire_name] = None
 
     def visit_AugAssign(self, node):
         """Handle augmented assignment (+=, -=, *=, /=). Desugar to regular assignment
@@ -1582,7 +1560,7 @@ class MethodVisitor(ast.NodeVisitor):
         pass
 
     def visit_Return(self, node):
-        """Handle return statement: zip return values positionally with result_wires"""
+        """Handle return statement: zip return values positionally with result_sorts"""
         if node.value is None:
             return
 
@@ -1590,18 +1568,18 @@ class MethodVisitor(ast.NodeVisitor):
             node.value.elts if isinstance(node.value, ast.Tuple) else [node.value]
         )
 
-        if len(value_nodes) < len(self.result_wires):
+        if len(value_nodes) < len(self.result_sorts):
             raise ValueError(
                 f"Return has {len(value_nodes)} value(s) but "
-                f"{len(self.result_wires)} result wire(s) were declared"
+                f"{len(self.result_sorts)} result(s) were declared"
             )
         # Truncate extra return values (e.g. gym's trailing info dict)
-        value_nodes = value_nodes[: len(self.result_wires)]
+        value_nodes = value_nodes[: len(self.result_sorts)]
 
-        for i, (result_wire, value_node) in enumerate(
-                zip(self.result_wires, value_nodes)
+        for i, (result_sort, value_node) in enumerate(
+                zip(self.result_sorts, value_nodes)
         ):
-            src_wire = self._convert_expr(value_node, target_dtype=result_wire.dtype)
+            src_wire = self._convert_expr(value_node, target_dtype=result_sort)
             self.temp_vars[f"_ret_{i}"] = src_wire
 
     def _convert_expr(self, expr, target_dtype=None):
@@ -2128,7 +2106,7 @@ class MethodVisitor(ast.NodeVisitor):
 def convert_method(
         method,
         wires: dict[str, tuple[Wire, Wire]],
-        result: list[Wire],
+        result: list,
         cls=None,
         layers: dict[str, int] | None = None,
         params: dict[str, Wire] | None = None,
@@ -2136,15 +2114,17 @@ def convert_method(
         builder: TermBuilder | None = None,
         number_sort=Real,
         static_attrs: dict[str, Any] | None = None,
-) -> list[Term]:
-    """Convert a Python method to a list of Terms.
+) -> tuple[list[Term], dict[str, Wire], list[Wire]]:
+    """Convert a Python method to a list of Terms, with the wires of its next values.
 
     Args:
         method: Unbound method to convert (e.g. cls.reset, cls.step, cls.forward)
         wires: All named (latched, next) wire pairs available to the method - both
                method parameters (by parameter name) and self.* attributes (by attr
-               name); a read is of the latched wire, an assignment writes the next one
-        result: Ordered list of next-wires matched positionally to the return tuple
+               name); a read is of the latched wire, and an assignment gives the next
+               value, written to a wire of its own
+        result: Ordered list of the sorts of the return values, matched positionally to
+                the return tuple
         cls: Class owning the method, needed only for inlining self.helper() calls
         params: Read-only parameter wires (single wires, not pairs) for self.* constants
         live_layers: Optional dict of {layer_name: nn.Linear} for live tensor references
@@ -2154,7 +2134,10 @@ def convert_method(
                      (ignored if builder is provided)
 
     Returns:
-        List of Terms representing the method as a reactive diagram
+        The Terms representing the method as a reactive diagram; the wires of the next
+        values of the variables it assigns, by name, in the order of their assignment;
+        and the wires of its return values, in order. Each is written by a Term of its
+        own, which the method's Terms end with.
     """
     if builder is None:
         builder = builder_for(number_sort)
@@ -2185,10 +2168,19 @@ def convert_method(
     for stmt in func_def.body:
         visitor.visit(stmt)
 
-    for i, result_wire in enumerate(result):
+    writes = {}
+    for name in visitor.written:
+        term = visitor.builder.id_(visitor.temp_vars[name])
+        visitor.terms.append(term)
+        writes[name] = term.write[0]
+
+    results = []
+    for i in range(len(result)):
         src = visitor.temp_vars.get(f"_ret_{i}")
         if src is None:
             raise ValueError(f"Method has no return value for result {i}")
-        visitor.terms.append(visitor.builder.id_(src, output_wire=result_wire))
+        term = visitor.builder.id_(src)
+        visitor.terms.append(term)
+        results.append(term.write[0])
 
-    return visitor.terms
+    return visitor.terms, writes, results

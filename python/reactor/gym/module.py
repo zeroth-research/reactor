@@ -119,11 +119,11 @@ def _resolve_attr_wire(name, spec):
     )
 
 
-def _value_to_const_term(value, wire, builder):
-    """Create a constant Term that writes a Python value to a wire."""
+def _value_to_const_term(value, dtype, builder):
+    """The constant Term of a Python value, of the sort `dtype`, writing a new wire."""
     if isinstance(value, torch.Tensor):
-        return builder.const(value.clone(), output_wire=wire)
-    return builder.const_for_value(value, output_wire=wire)
+        return builder.const(value.clone(), dtype)
+    return builder.const_for_value(value, dtype)
 
 
 def _ensure_1d(t: torch.Tensor) -> torch.Tensor:
@@ -193,11 +193,10 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
         )
     prvt_wires = {name: _resolve_attr_wire(name, attr_overrides[name]) for name in prvt}
 
-    # Bake parameters as constant terms (written to temp wires, no param interface
-    # needed). Primitives that can't be wire-typed (str, None) become static_attrs
-    # for compile-time use.
-    const_wires = {}
-    const_terms = []
+    # Bake parameters as constant terms, of the sorts in `const_sorts`, emitted in each
+    # block that reads them (no param interface needed). Primitives that can't be
+    # wire-typed (str, None) become static_attrs for compile-time use.
+    const_sorts = {}
     static_attrs = {}
     for name in params:
         value = getattr(raw, name)
@@ -209,14 +208,12 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
         except ValueError:
             static_attrs[name] = value
             continue
-        wire = Wire(dtype)
-        const_wires[name] = wire  # a read-only constant: a single wire
-        const_terms.append(_value_to_const_term(value, wire, _builder))
+        const_sorts[name] = dtype  # a read-only constant: a single wire
 
     # Also expose any other primitive instance attributes as static values.
     # Useful when classify_attrs couldn't trace them (e.g. inside untraceable branches).
     for name, value in raw.__dict__.items():
-        if name in static_attrs or name in const_wires or name in prvt_wires:
+        if name in static_attrs or name in const_sorts or name in prvt_wires:
             continue
         if value is None or isinstance(value, (str, bool, int, float)):
             static_attrs[name] = value
@@ -231,32 +228,32 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
 
     wires = {name: _pair(v) for name, v in {action_param: action, **prvt_wires}.items()}
 
-    # gym reset returns (obs, info) → 1 result wire; step returns 4
-    reset_result = [X(observation)]
-    step_result = [X(observation), X(reward), X(terminated), X(truncated)]
+    # the constant terms of the parameters, one for each block: first, so that their
+    # wires have values before they're read
+    reset_consts = {n: _value_to_const_term(getattr(raw, n), s, _builder) for n, s in const_sorts.items()}
+    step_consts = {n: _value_to_const_term(getattr(raw, n), s, _builder) for n, s in const_sorts.items()}
 
-    reset_terms = convert_method(
-        env_cls.reset, wires, reset_result, cls=env_cls,
-        params=const_wires, builder=_builder, static_attrs=static_attrs,
+    # gym reset returns (obs, info) → 1 result; step returns 4
+    reset_terms, reset_writes, reset_results = convert_method(
+        env_cls.reset, wires, [observation.dtype], cls=env_cls,
+        params={n: t.write[0] for n, t in reset_consts.items()}, builder=_builder,
+        static_attrs=static_attrs,
     )
-    step_terms = convert_method(
-        env_cls.step, wires, step_result, cls=env_cls,
-        params=const_wires, builder=_builder, static_attrs=static_attrs,
+    step_terms, step_writes, step_results = convert_method(
+        env_cls.step, wires, [observation.dtype, reward.dtype, terminated.dtype, truncated.dtype],
+        cls=env_cls, params={n: t.write[0] for n, t in step_consts.items()}, builder=_builder,
+        static_attrs=static_attrs,
     )
+    reset_terms = list(reset_consts.values()) + reset_terms
+    step_terms = list(step_consts.values()) + step_terms
 
-    # Add defaults for reward/terminated/truncated in init block
-    reset_terms += [
-        _value_to_const_term(0.0, X(reward), _builder),
-        _value_to_const_term(False, X(terminated), _builder),
-        _value_to_const_term(False, X(truncated), _builder),
+    # the defaults of reward, terminated and truncated in the init block
+    defaults = [
+        _value_to_const_term(0.0, reward.dtype, _builder),
+        _value_to_const_term(False, terminated.dtype, _builder),
+        _value_to_const_term(False, truncated.dtype, _builder),
     ]
-
-    # Prepend constant terms so wires have values before they're read
-    reset_terms = const_terms + reset_terms
-    step_terms = [
-                     _value_to_const_term(getattr(raw, n), const_wires[n], _builder)
-                     for n in const_wires
-                 ] + step_terms
+    reset_terms += defaults
 
     # Build name → (latched, next) wire mapping
     wire_names = {name: pair for name, pair in prvt_wires.items()}
@@ -269,20 +266,24 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
     # One atom: it controls the observable signals but the action, which it reads, and
     # the private state. Its blocks are over the ports of its interfaces: `init` reads
     # nothing, `next` the latched values of `read`; both write the next values of
-    # `ctrl`. `reset` must write every variable; a variable `step` leaves unwritten is
-    # kept.
+    # `ctrl`, in order. `reset` must write every private variable; one `step` leaves
+    # unwritten is kept.
     ctrl = [observation, reward, terminated, truncated, *prvt_wires.values()]
     read = ctrl + [action]
-    for terms, keep in [(reset_terms, False), (step_terms, True)]:
-        written = {w for t in terms for w in t.write}
-        for v in ctrl:
-            if X(v) not in written:
-                if keep:
-                    terms.append(Term(Skip(v.dtype), [X(v)], [_pair(v)[0]]))
-                else:
-                    raise ValueError(f"reset leaves {next(n for n, w in wire_names.items() if w == v)} unwritten")
-    init = Block([], [X(v) for v in ctrl], reset_terms)
-    nxt = Block([_pair(v)[0] for v in read], [X(v) for v in ctrl], step_terms)
+    init_write = reset_results + [t.write[0] for t in defaults]
+    next_write = list(step_results)
+    for name in prvt_wires:
+        if name not in reset_writes:
+            raise ValueError(f"reset leaves {name} unwritten")
+        init_write.append(reset_writes[name])
+        if name in step_writes:
+            next_write.append(step_writes[name])
+        else:
+            keep = Term(Skip(prvt_wires[name].dtype), [_pair(prvt_wires[name])[0]])
+            step_terms.append(keep)
+            next_write.append(keep.write[0])
+    init = Block([], init_write, reset_terms)
+    nxt = Block([_pair(v)[0] for v in read], next_write, step_terms)
 
     return dict(
         ctrl=ctrl,

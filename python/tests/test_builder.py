@@ -42,15 +42,15 @@ def test_word_constants_must_fit_in_their_width():
     with pytest.raises(ValueError):
         builder.const(torch.tensor([[1e30]]))
     # of the width of the codomain, in its unsigned or two's complement reading
-    byte = Wire(Word(8, [1, 1]))
+    byte = Word(8, [1, 1])
     for value in [255, -128]:
-        assert builder.const(torch.tensor([[value]]), output_wire=byte).itype.tensor.item() == value
+        assert builder.const(torch.tensor([[value]]), byte).itype.tensor.item() == value
     for value in [256, -129]:
         with pytest.raises(ValueError):
-            builder.const(torch.tensor([[value]]), output_wire=byte)
+            builder.const(torch.tensor([[value]]), byte)
     # and of no codomain past 64 bits
     with pytest.raises(ValueError):
-        builder.const(torch.tensor([[5]]), output_wire=Wire(Word(65, [1, 1])))
+        builder.const(torch.tensor([[5]]), Word(65, [1, 1]))
 
 
 def test_the_width_of_a_word_builder_is_at_most_64():

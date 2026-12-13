@@ -5,8 +5,8 @@ structural ones and those on ``Bool`` values (``_rr.bool``), and raises
 ``TheoryError`` for the operations its numeric sort does not provide. Its subclasses,
 ``RealTermBuilder``, ``IntTermBuilder`` and ``WordTermBuilder``, provide the operations of
 ``reactor.real``, ``.int`` and ``.word``, sized by their operands' sort. Constants
-are ``Bool`` for booleans, and otherwise of the builder's numeric sort, unless an output wire
-gives their sort. ``builder_for`` makes the builder of a numeric sort family.
+are ``Bool`` for booleans, and otherwise of the builder's numeric sort, unless a sort is
+given. Every term mints the wires it writes. ``builder_for`` makes the builder of a numeric sort family.
 """
 
 
@@ -69,10 +69,10 @@ class TermBuilder:
 
     # --- low-level helpers ---
 
-    def _apply(self, op, *args, output_wire=None) -> Term:
-        """The term of the operation `op` reading `args`, writing `output_wire`, or a wire
-        of its codomain."""
-        return Term(op, [output_wire] if output_wire else [Wire(s) for s in op.cod], [_wire(a) for a in args])
+    def _apply(self, op, *args) -> Term:
+        """The term of the operation `op` reading `args`, writing new wires of its
+        codomain."""
+        return Term(op, [_wire(a) for a in args])
 
     def _unary(self, op, a) -> Term:
         """The term of the operation class `op`, built from the sort of `a`, its domain."""
@@ -87,18 +87,18 @@ class TermBuilder:
         """The term of the comparison `op` of `a` and `b`, writing booleans of their shape."""
         return self._binary(op, a, b)
 
-    def _ite(self, op, cond, a, b, output_wire) -> Term:
+    def _ite(self, op, cond, a, b) -> Term:
         op = op([_dtype(cond), _dtype(a), _dtype(b)])
-        return self._apply(op, cond, a, b, output_wire=output_wire)
+        return self._apply(op, cond, a, b)
 
     def _unsupported(self, method):
         raise TheoryError(f"{method.__name__} is not supported by {type(self).__name__}")
 
     # --- structural ops ---
 
-    def id_(self, src, output_wire=None) -> Term:
-        w = output_wire or Wire(_dtype(src))
-        return Term(Skip(_dtype(src)), [w], [_wire(src)])
+    def id_(self, src) -> Term:
+        """The copy of `src`, writing a new wire of its sort."""
+        return Term(Skip(_dtype(src)), [_wire(src)])
 
     def linear(self, x, weight, bias = None) -> list:
         """Emit [Transpose-in, Linear, Transpose-out]. Last write[0] is the output wire."""
@@ -113,9 +113,8 @@ class TermBuilder:
             bias = torch.zeros(out_features, 1, dtype=weight.dtype)
         linear = self._linear(weight, bias.reshape(out_features, 1), input_col_wire.dtype)
         # the column `[out_features, 1]` that the affine map writes
-        (cod,) = linear.cod
-        linear_out_wire = Wire(cod)
-        t_lin = Term(linear, [linear_out_wire], [input_col_wire])
+        t_lin = Term(linear, [input_col_wire])
+        linear_out_wire = t_lin.write[0]
 
         t_out = self.transpose(linear_out_wire)
         return [t_in, t_lin, t_out]
@@ -134,9 +133,9 @@ class TermBuilder:
 
     # --- ops on booleans, shared by every numeric sort ---
 
-    def ite(self, cond, a, b, output_wire=None) -> Term:
+    def ite(self, cond, a, b) -> Term:
         if _is_bool(a):
-            return self._ite(_bl.Ite, cond, a, b, output_wire)
+            return self._ite(_bl.Ite, cond, a, b)
         self._unsupported(self.ite)
 
     def not_(self, a) -> Term:
@@ -218,22 +217,21 @@ class TermBuilder:
             return Bool(shape)
         return self.number(shape)
 
-    def const_bool(self, value: bool, output_wire=None) -> Term:
-        return self.const(torch.tensor([[bool(value)]], dtype=torch.bool), output_wire=output_wire)
+    def const_bool(self, value: bool, cod=None) -> Term:
+        return self.const(torch.tensor([[bool(value)]], dtype=torch.bool), cod)
 
-    def const_for_value(self, value, output_wire=None) -> Term:
-        return self.const(torch.tensor([value]), output_wire=output_wire)
+    def const_for_value(self, value, cod=None) -> Term:
+        return self.const(torch.tensor([value]), cod)
 
-    def const(self, tensor, output_wire=None) -> Term:
-        """The constant `tensor`, writing `output_wire`, whose sort the constant checks, or a
-        wire of the sort the constant takes from the tensor."""
+    def const(self, tensor, cod=None) -> Term:
+        """The constant `tensor`, of the sort `cod`, which the constant checks, or of the
+        sort it takes from the tensor, writing a new wire."""
         tensor = torch.atleast_2d(tensor)  # theory const ops require a 2-D initializer
-        cod = output_wire.dtype if output_wire is not None else None
         if isinstance(cod, Bool) or (cod is None and tensor.dtype == torch.bool):
             op = _bl.Truth(tensor.to(torch.bool), cod)
         else:
             op = self._const(tensor, cod)
-        return Term.constant(op, [output_wire] if output_wire else [Wire(s) for s in op.cod])
+        return Term.constant(op)
 
     def _const(self, tensor, cod):
         """The constant `tensor`, of the numeric sort `cod`, or of the one it takes from the
@@ -270,10 +268,10 @@ class RealTermBuilder(TermBuilder):
     def number(self, shape: list) -> Real:
         return Real(shape)
 
-    def ite(self, cond, a, b, output_wire=None) -> Term:
+    def ite(self, cond, a, b) -> Term:
         if _is_bool(a):
-            return super().ite(cond, a, b, output_wire)
-        return self._ite(_rl.Ite, cond, a, b, output_wire)
+            return super().ite(cond, a, b)
+        return self._ite(_rl.Ite, cond, a, b)
 
     def add(self, a, b) -> Term:
         return self._binary(_rl.Add, a, b)
@@ -345,10 +343,10 @@ class IntTermBuilder(TermBuilder):
     def number(self, shape: list) -> Int:
         return Int(shape)
 
-    def ite(self, cond, a, b, output_wire=None) -> Term:
+    def ite(self, cond, a, b) -> Term:
         if _is_bool(a):
-            return super().ite(cond, a, b, output_wire)
-        return self._ite(_ii.Ite, cond, a, b, output_wire)
+            return super().ite(cond, a, b)
+        return self._ite(_ii.Ite, cond, a, b)
 
     def add(self, a, b) -> Term:
         return self._binary(_ii.Add, a, b)
@@ -424,10 +422,10 @@ class WordTermBuilder(TermBuilder):
     def number(self, shape: list) -> Word:
         return Word(self.width, shape)
 
-    def ite(self, cond, a, b, output_wire=None) -> Term:
+    def ite(self, cond, a, b) -> Term:
         if _is_bool(a):
-            return super().ite(cond, a, b, output_wire)
-        return self._ite(_ww.Ite, cond, a, b, output_wire)
+            return super().ite(cond, a, b)
+        return self._ite(_ww.Ite, cond, a, b)
 
     def not_(self, a) -> Term:
         return super().not_(a) if _is_bool(a) else self._unary(_ww.Not, a)
