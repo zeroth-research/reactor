@@ -27,16 +27,19 @@ impl From<reactive::Atom<Op, Op, Op, Any>> for Atom {
 
 #[pymethods]
 impl Atom {
-    /// The atom controlling `ctrl`, by the constructor whose arguments
-    /// are exactly those given, besides `ctrl`:
+    /// The atom controlling `ctrl`, by the constructor of the blocks given:
     ///
-    /// - `read`, `wait`, `init`, `next`, `flow`: [`Atom::hybrid`]
-    /// - `read`, `wait`, `init`, `next`: [`Atom::sequential`]
-    /// - `read`, `wait`, `init`, `flow`: [`Atom::differential`]
-    /// - `wait`, `init`: [`Atom::constant`]
-    /// - `wait`, `init`, `next`, the same block: [`Atom::combinatorial`]
+    /// - `init`, `next`, `flow`: [`Atom::hybrid`]
+    /// - `init`, `next`: [`Atom::sequential`]
+    /// - `init`, `flow`: [`Atom::differential`]
+    /// - `init`: [`Atom::constant`]
+    /// - `init`, and the same block as `next`: [`Atom::combinatorial`]
     ///
-    /// Every atom has `init`. Fails on any other combination.
+    /// and without `init`, by the constructor of the same name with an implicit
+    /// init, [`Atom::hybrid_implicit`] and the others. A missing `read` or
+    /// `wait` is empty. A constant atom reads its controlled variables only:
+    /// its `read` is empty or `ctrl`; an implicit one awaits nothing, and a
+    /// combinatorial one reads nothing.
     #[new]
     #[pyo3(signature = (ctrl, read = None, wait = None, init = None, next = None, flow = None))]
     pub(crate) fn new(
@@ -47,26 +50,62 @@ impl Atom {
         next: Option<&Bound<'_, Block>>,
         flow: Option<&Bound<'_, Block>>,
     ) -> PyResult<Self> {
-        match (read, wait, init, next, flow) {
-            (Some(read), Some(wait), Some(init), Some(next), Some(flow)) => {
-                Self::hybrid(ctrl, read, wait, init, next, flow)
-            }
-            (Some(read), Some(wait), Some(init), Some(next), None) => {
-                Self::sequential(ctrl, read, wait, init, next)
-            }
-            (Some(read), Some(wait), Some(init), None, Some(flow)) => {
-                Self::differential(ctrl, read, wait, init, flow)
-            }
-            (None, Some(wait), Some(init), None, None) => Self::constant(ctrl, wait, init),
+        let ctrl: Vec<_> = try_var_iter_cloned(ctrl)?.collect();
+        let read: Vec<_> = match read {
+            Some(read) => try_var_iter_cloned(read)?.collect(),
+            None => Vec::new(),
+        };
+        let wait: Vec<_> = match wait {
+            Some(wait) => try_var_iter_cloned(wait)?.collect(),
+            None => Vec::new(),
+        };
+        let block = |b: &Bound<'_, Block>| b.get().base().clone();
+
+        let atom = match (init, next, flow) {
             // the same block, by identity, as init and as next
-            (None, Some(wait), Some(init), Some(next), None) if init.is(next) => {
-                Self::combinatorial(ctrl, wait, init)
+            (Some(init), Some(next), None) if init.is(next) => {
+                if !read.is_empty() {
+                    return Err(PyTypeError::new_err("A combinatorial atom reads nothing"));
+                }
+                reactive::Atom::combinatorial(ctrl, wait, block(init))
             }
-            (_, _, None, _, _) => Err(PyTypeError::new_err("An atom needs `init`")),
-            _ => Err(PyTypeError::new_err(
-                "No atom constructor takes these arguments",
-            )),
-        }
+            (Some(init), Some(next), Some(flow)) => {
+                reactive::Atom::hybrid(ctrl, read, wait, block(init), block(next), block(flow))
+            }
+            (Some(init), Some(next), None) => {
+                reactive::Atom::sequential(ctrl, read, wait, block(init), block(next))
+            }
+            (Some(init), None, Some(flow)) => {
+                reactive::Atom::differential(ctrl, read, wait, block(init), block(flow))
+            }
+            (Some(init), None, None) => {
+                if !read.is_empty() && read != ctrl {
+                    return Err(PyTypeError::new_err(
+                        "A constant atom reads its controlled variables only",
+                    ));
+                }
+                reactive::Atom::constant(ctrl, wait, block(init))
+            }
+            (None, Some(next), Some(flow)) => {
+                reactive::Atom::implicit(ctrl, read, wait, block(next), block(flow))
+            }
+            (None, Some(next), None) => reactive::Atom::reset(ctrl, read, wait, block(next)),
+            (None, None, Some(flow)) => reactive::Atom::relaxed(ctrl, read, wait, block(flow)),
+            (None, None, None) => {
+                if !read.is_empty() && read != ctrl {
+                    return Err(PyTypeError::new_err(
+                        "A constant atom reads its controlled variables only",
+                    ));
+                }
+                if !wait.is_empty() {
+                    return Err(PyTypeError::new_err(
+                        "An atom with an implicit init and no update awaits nothing",
+                    ));
+                }
+                reactive::Atom::initial(ctrl)
+            }
+        };
+        atom.map(Into::into).map_err(PyException::new_err)
     }
 
     #[staticmethod]
@@ -158,6 +197,76 @@ impl Atom {
         let assign = assign.get().base().clone();
 
         match reactive::Atom::combinatorial(ctrl, wait, assign) {
+            Ok(base) => Ok(base.into()),
+            Err(msg) => Err(PyException::new_err(msg)),
+        }
+    }
+
+    /// [`reactive::Atom::implicit`]
+    #[staticmethod]
+    pub(crate) fn hybrid_implicit(
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        next: &Bound<'_, Block>,
+        flow: &Bound<'_, Block>,
+    ) -> PyResult<Self> {
+        let ctrl = try_var_iter_cloned(ctrl)?;
+        let read = try_var_iter_cloned(read)?;
+        let wait = try_var_iter_cloned(wait)?;
+        let next = next.get().base().clone();
+        let flow = flow.get().base().clone();
+
+        match reactive::Atom::implicit(ctrl, read, wait, next, flow) {
+            Ok(base) => Ok(base.into()),
+            Err(msg) => Err(PyException::new_err(msg)),
+        }
+    }
+
+    /// [`reactive::Atom::reset`]
+    #[staticmethod]
+    pub(crate) fn sequential_implicit(
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        next: &Bound<'_, Block>,
+    ) -> PyResult<Self> {
+        let ctrl = try_var_iter_cloned(ctrl)?;
+        let read = try_var_iter_cloned(read)?;
+        let wait = try_var_iter_cloned(wait)?;
+        let next = next.get().base().clone();
+
+        match reactive::Atom::reset(ctrl, read, wait, next) {
+            Ok(base) => Ok(base.into()),
+            Err(msg) => Err(PyException::new_err(msg)),
+        }
+    }
+
+    /// [`reactive::Atom::relaxed`]
+    #[staticmethod]
+    pub(crate) fn differential_implicit(
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        flow: &Bound<'_, Block>,
+    ) -> PyResult<Self> {
+        let ctrl = try_var_iter_cloned(ctrl)?;
+        let read = try_var_iter_cloned(read)?;
+        let wait = try_var_iter_cloned(wait)?;
+        let flow = flow.get().base().clone();
+
+        match reactive::Atom::relaxed(ctrl, read, wait, flow) {
+            Ok(base) => Ok(base.into()),
+            Err(msg) => Err(PyException::new_err(msg)),
+        }
+    }
+
+    /// [`reactive::Atom::initial`]
+    #[staticmethod]
+    pub(crate) fn constant_implicit(ctrl: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let ctrl = try_var_iter_cloned(ctrl)?;
+
+        match reactive::Atom::initial(ctrl) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }

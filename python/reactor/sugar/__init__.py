@@ -2,8 +2,10 @@
 
 Subclass ``sugar.Module``, pass the ``ctrl`` (and optional ``extl``)
 variables — each a ``reactor.Var``, made by ``Int``, ``Real``, ``Bool``, ``Signed``,
-``Unsigned``, ``Variant`` (of an ``Enum``) or ``Event`` — and override ``init``, and any of
-``next`` / ``flow``. Every module must have ``init``.
+``Unsigned``, ``Variant`` (of an ``Enum``) or ``Event`` — and override any of ``init``,
+``next`` and ``flow``. Without ``init``, the init is implicit: each controlled variable
+starts at the initial value of its sort, which only an event has, so the module fails for
+any other.
 **Instantiating the subclass *is* a base Module** — the methods run symbolically and the
 module is built in the constructor:
 
@@ -33,7 +35,8 @@ only the awaited ones: it uses ``X(v)``, and a latched value there is an error.
 
 The **combination of overridden methods selects the module kind**, mirroring the base
 constructors: ``init``+``next`` is sequential, ``init``+``flow`` differential, all
-three hybrid, and ``init`` alone constant. For example, an open hybrid clock:
+three hybrid, and ``init`` alone constant; without ``init``, the same with an implicit init,
+and no method at all an implicit constant. For example, an open hybrid clock:
 
     class Clock(Module):
         def init(self, t):        return 0.0

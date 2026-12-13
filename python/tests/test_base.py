@@ -338,10 +338,10 @@ def test_module_new_rejects_bad_declarations():
     with pytest.raises(TypeError, match="ctrl"):
         Module(read=[x, p], wait=[], init=init, next=nxt)
 
-    # every atomic module needs init
-    with pytest.raises(TypeError, match="init"):
+    # without init, the init is implicit, which a real and an integer cannot have
+    with pytest.raises(Exception, match="has no initial value"):
         Module(ctrl=[x, p], read=[x, p], wait=[], next=nxt)
-    with pytest.raises(TypeError, match="init"):
+    with pytest.raises(Exception, match="has no initial value"):
         Module(ctrl=[x, p])
 
     # constant modules can be partially observable too
@@ -389,20 +389,41 @@ def test_atom_new_dispatches_on_blocks():
     atom = Atom([x, p], wait=[], init=init, next=init)
     assert len(atom.init) == len(atom.next) == 2
 
-    # every atom needs init
+    # without init, the init is implicit: the initial value of each controlled variable,
+    # which a real and an integer do not have
     for kwargs in (
             dict(read=[x, p], wait=[], next=nxt),
             dict(read=[x, p], wait=[], next=nxt, flow=flow),
             dict(read=[x, p], wait=[], flow=flow),
             dict(),
     ):
-        with pytest.raises(TypeError, match="needs `init`"):
+        with pytest.raises(Exception, match="has no initial value"):
             Atom([x, p], **kwargs)
 
-    # any other combination is rejected
-    with pytest.raises(TypeError, match="No atom constructor"):
-        Atom([x, p], read=[x, p], init=init)
+    # a constant atom reads its controlled variables: given as read, or not at all
+    assert Atom([x, p], read=[x, p], wait=[], init=init).read == [x, p]
+    with pytest.raises(TypeError, match="controlled variables only"):
+        Atom([x, p], read=[x], init=init)
+    # a combinatorial atom reads nothing, and an implicit constant one awaits nothing
+    with pytest.raises(TypeError, match="reads nothing"):
+        Atom([x, p], read=[x, p], init=init, next=init)
+    with pytest.raises(TypeError, match="awaits nothing"):
+        Atom([x], wait=[p])
 
+
+
+def test_implicit_constructors_initialise_an_event():
+    # an event has an initial value: a constant event is initialised, kept and at rest
+    e = Var(rr.event.Event())
+    for atom in (
+            Atom([e]),
+            Atom.constant_implicit([e]),
+            Module(ctrl=[e]).atoms[0],
+            Module.constant_implicit([e]).atoms[0],
+    ):
+        assert atom.ctrl == [e] and len(atom.wait) == 0
+        assert len(atom.init) == 1 and len(atom.next) == 1 and len(atom.flow) == 2
+    assert Module.constant_implicit([e], hide=[e]).closed()
 
 def test_atom_awaits_declared_variables():
     zero = torch.tensor([[0.0]])
