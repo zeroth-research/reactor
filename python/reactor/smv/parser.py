@@ -415,9 +415,9 @@ class _Lowerer:
         if name == "int_lit":
             return self._emit_const(int(str(tree.children[0])), target, hint)
         if name in ("true_lit", "false_lit"):
-            w = self._fresh(target, Bool(_SCALAR))
-            self.terms.append(Term(_const_op(name == "true_lit", w.dtype), [w]))
-            return self._enforce(w, target)
+            term = Term(_const_op(name == "true_lit", Bool(_SCALAR)))
+            self.terms.append(term)
+            return self._enforce(term.write[0], target)
 
         # Fallback: descend into single child
         if tree.children:
@@ -435,9 +435,9 @@ class _Lowerer:
     # --- operations, for booleans and for words -----------------------------
 
     def _emit(self, op, sort, inputs, target=None) -> Wire:
-        w = self._fresh(target, sort)
-        self.terms.append(Term(op, [w], inputs))
-        return w
+        term = Term(op, inputs)
+        self.terms.append(term)
+        return self._enforce(term.write[0], target)
 
     def _binary_op(self, name: str, left: Wire, right: Wire, target=None) -> Wire:
         sort = left.dtype
@@ -652,9 +652,10 @@ class _Lowerer:
         value = int(rest[upos + 1:])
 
         dtype = Word(width, _SCALAR)
-        w = Wire(dtype)
+        term = Term(_const_op(value, dtype))
+        self.terms.append(term)
+        w = term.write[0]
         self._wire_types[id(w)] = _SMVType(dtype, signed=signed)
-        self.terms.append(Term(_const_op(value, dtype), [w]))
         return self._maybe_bit_select(tree, w, 1, target)
 
     # --- paren_expr ---------------------------------------------------------
@@ -705,25 +706,17 @@ class _Lowerer:
         if signed or any(self._smv_type(w) is not None for w in inputs):
             self._wire_types[id(result)] = _SMVType(result.dtype, signed=signed)
 
-    def _fresh(self, target: Wire | None, dtype=None) -> Wire:
-        if target is not None:
-            return target
-        return Wire(dtype if dtype is not None else Word(_DEFAULT_INT_BW, _SCALAR))
-
     def _emit_const(self, value: int, target: Wire | None, hint=None) -> Wire:
         """A number literal, of the sort of the target, or else of the hint, or else an
         integer, as SMV's integer constants are."""
-        w = self._fresh(target, hint if hint is not None else Int(_SCALAR))
-        self.terms.append(Term(_const_op(value, w.dtype), [w]))
-        return self._enforce(w, target)
+        dtype = target.dtype if target is not None else hint if hint is not None else Int(_SCALAR)
+        term = Term(_const_op(value, dtype))
+        self.terms.append(term)
+        return self._enforce(term.write[0], target)
 
     def _enforce(self, wire: Wire, target: Wire | None) -> Wire:
-        if target is not None and target != wire:
-            self.terms.append(Term(Skip(wire.dtype), [target], [wire]))
-            t = self._smv_type(wire)
-            if t is not None:
-                self._wire_types[id(target)] = t
-            return target
+        # terms mint the wires they write: no wire is written into a given one
+        assert target is None, "terms mint the wires they write"
         return wire
 
     def _maybe_bit_select(
@@ -737,9 +730,9 @@ class _Lowerer:
             bs = tree.children[idx]
             high, low = int(str(bs.children[0])), int(str(bs.children[1]))
             op = _ww.Extract(high, low, base_w.dtype)
-            w = self._fresh(target, Word(high - low + 1, _SCALAR))
-            self.terms.append(Term(op, [w], [base_w]))
-            return self._enforce(w, target)
+            term = Term(op, [base_w])
+            self.terms.append(term)
+            return self._enforce(term.write[0], target)
         return self._enforce(base_w, target)
 
 
@@ -770,26 +763,33 @@ def _build_module(
         )
         pairs[name] = (Wire(smv_type.dtype), Wire(smv_type.dtype))
 
-    init_low = _Lowerer(pairs, d.define_map, d.enum_values, var_types, is_init=True)
-    next_low = _Lowerer(pairs, d.define_map, d.enum_values, var_types, is_init=False)
+    # each lowerer reads the next value of a state variable from the wire of its
+    # assignment, once lowered, and of an input from its next wire
+    init_low = _Lowerer(dict(pairs), d.define_map, d.enum_values, var_types, is_init=True)
+    next_low = _Lowerer(dict(pairs), d.define_map, d.enum_values, var_types, is_init=False)
+    inputs = [w for pair in pairs.values() for w in pair]
 
+    def assign(low, expr, default, write, sort):
+        """The wire of the value of `expr`, of the sort `sort`, lowered by `low`, or of
+        `default`, or else of zero: a copy of it when it is an input, or written already,
+        so that each output is a wire of its own, written in the block."""
+        w = low.lower(expr, hint=sort) if expr is not None else default
+        if w is None or any(w == i for i in inputs) or any(w == o for o in write):
+            term = Term(Skip(sort), [w]) if w is not None else Term(_const_op(0, sort))
+            low.terms.append(term)
+            w = term.write[0]
+        return w
+
+    init_write, next_write = [], []
     for name, smv_type in all_var_decls:
         var = name_map[name]
-        ltc, nxt = pairs[name]
-
-        # --- INIT ---
-        init_expr = d.init_assigns.get(name)
-        if init_expr is not None:
-            init_low.lower(init_expr, nxt)
-        else:
-            init_low.terms.append(Term(_const_op(0, var.dtype), [nxt]))
-
-        # --- NEXT ---
-        next_expr = d.next_assigns.get(name)
-        if next_expr is not None:
-            next_low.lower(next_expr, nxt)
-        else:
-            next_low.terms.append(Term(Skip(var.dtype), [nxt], [ltc]))
+        ltc, _ = pairs[name]
+        w_init = assign(init_low, d.init_assigns.get(name), None, init_write, var.dtype)
+        w_next = assign(next_low, d.next_assigns.get(name), ltc, next_write, var.dtype)
+        init_write.append(w_init)
+        next_write.append(w_next)
+        init_low.pairs[name] = (ltc, w_init)
+        next_low.pairs[name] = (ltc, w_next)
 
     # The atom controls the state variables; it reads the variables whose latched values
     # `next` reads, and awaits the inputs whose next values are read, as `init` reads
@@ -803,10 +803,10 @@ def _build_module(
 
     # `init` reads the next values of `wait`, `next` the latched values of `read` and
     # then the next values of `wait`; both write the next values of `ctrl`
-    init = Block([pairs[n][1] for n in wait], [pairs[n][1] for n in ctrl], init_low.terms)
+    init = Block([pairs[n][1] for n in wait], init_write, init_low.terms)
     next_block = Block(
         [pairs[n][0] for n in read] + [pairs[n][1] for n in wait],
-        [pairs[n][1] for n in ctrl],
+        next_write,
         next_low.terms,
     )
     module = Module.sequential(
