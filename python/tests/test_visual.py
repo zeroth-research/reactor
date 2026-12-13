@@ -59,9 +59,18 @@ def _snapshot(page):
 
 
 def _unlabelled(atoms):
-    "Serialized atoms without term labels (those of some terms carry object addresses)."
-    return [{k: [{**t, "label": None} for t in v] if k in ("init", "update") else v
-             for k, v in a.items()} for a in atoms]
+    """Serialized atoms without term labels (those of some terms carry object addresses),
+    and with the local wires of each block numbered in order of appearance, so that the
+    comparison does not depend on their ids."""
+    def block(a, terms):
+        ports = {p["id"] for k in ("ctrl", "read", "wait") for p in a[k]}
+        local = {}
+        def wire(w):
+            return w if w in ports else ("local", local.setdefault(w, len(local)))
+        return [{**t, "label": None, "reads": [wire(w) for w in t["reads"]],
+                 "writes": [wire(w) for w in t["writes"]]} for t in terms]
+    return [{k: block(a, v) if k in ("init", "update") else v for k, v in a.items()}
+            for a in atoms]
 
 
 def test_to_html_inlines_the_module_and_needs_no_server(tmp_path):
