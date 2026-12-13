@@ -168,6 +168,52 @@ impl Module {
     }
 
     #[staticmethod]
+    #[pyo3(signature = (ctrl, read, wait, next, flow, *, hide = None))]
+    fn default_hybrid(
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        next: &Bound<'_, Block>,
+        flow: &Bound<'_, Block>,
+        hide: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::atomic(Atom::default_hybrid(ctrl, read, wait, next, flow)?, hide)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (ctrl, read, wait, next, *, hide = None))]
+    fn default_sequential(
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        next: &Bound<'_, Block>,
+        hide: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::atomic(Atom::default_sequential(ctrl, read, wait, next)?, hide)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (ctrl, read, wait, flow, *, hide = None))]
+    fn default_differential(
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        flow: &Bound<'_, Block>,
+        hide: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::atomic(Atom::default_differential(ctrl, read, wait, flow)?, hide)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (ctrl, *, hide = None))]
+    fn default_constant(
+        ctrl: &Bound<'_, PyAny>,
+        hide: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::atomic(Atom::default_constant(ctrl)?, hide)
+    }
+
+    #[staticmethod]
     #[pyo3(signature = (*modules, hide = None))]
     fn compose(modules: &Bound<'_, PyTuple>, hide: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
         let modules: Vec<_> = try_iter_borrow::<Self>(modules)?.collect::<PyResult<_>>()?;

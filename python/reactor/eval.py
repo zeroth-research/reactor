@@ -46,7 +46,7 @@ represent exactly. Use an SMT solver, such as through `reactor.smt`, for exact a
 
 import torch
 
-from .reactor import Skip
+from .reactor import Drop, Skip
 from .real import Real
 from .word import Word
 from . import real as _rl
@@ -152,6 +152,8 @@ def eval_itype(itype, read):
         # --- structural ---
         case Skip():
             return [r[0].clone()]
+        case Drop():
+            return []
         case _zz.Zero():
             # the singleton sort is the rate of change of discrete values, which are
             # never integrated: nothing evaluates it

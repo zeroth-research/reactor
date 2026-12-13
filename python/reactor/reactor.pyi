@@ -6,7 +6,7 @@ https://pyo3.rs/v0.29.0/python-typing-hints).
 
 The extension holds the structural layer `Wire` / `Var` / `Term` / `Block` / `Atom` /
 `Module`;
-the structural operation `Skip`, which belongs to no theory; and the
+the structural operations `Skip` and `Drop`, which belong to no theory; and the
 namespaces of the sorts and the other operations, mirroring the `theory` crate: `zero`
 holds the singleton sort `Real0`, shared by all theories, and the operation `Zero`
 writing its only value; `real`, `int`, `bool` and `word` (with `word.signed` and
@@ -46,7 +46,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence, override
 # variables, or any iterable of them (preferably a set); None hides nothing.
 type Hide = Callable[[Var], builtins.bool] | Iterable[Var] | None
 
-# A sort, of one of the namespaces, and an operation, `Skip` or of one of the
+# A sort, of one of the namespaces, and an operation, `Skip`, `Drop` or of one of the
 # namespaces.
 type Sort = Any
 type Op = Any
@@ -73,6 +73,18 @@ class Skip:
 
     @property
     def cod(self) -> tuple[Sort]: ...
+
+
+class Drop:
+    """The dropping of a value of the sort `dom`: it reads it and writes nothing."""
+
+    def __init__(self, dom: Sort) -> None: ...
+
+    @property
+    def dom(self) -> tuple[Sort]: ...
+
+    @property
+    def cod(self) -> tuple[()]: ...
 
 
 class Wire:
@@ -227,18 +239,19 @@ class Atom:
     def __init__(
             self,
             ctrl: Iterable[Var],
-            read: Iterable[Var] | None = None,
-            wait: Iterable[Var] | None = None,
+            read: Iterable[Var] = (),
+            wait: Iterable[Var] = (),
             init: Block | None = None,
             next: Block | None = None,
             flow: Block | None = None,
     ) -> None:
-        """The atom of the constructor whose arguments are exactly those given, besides
-        `ctrl`: `hybrid` (`read`, `wait`, `init`, `next`, `flow`), `sequential` (`read`,
-        `wait`, `init`, `next`), `differential` (`read`, `wait`, `init`, `flow`),
-        `constant` (`wait`, `init`), or `combinatorial` (`wait`, and the same block as
-        `init` and `next`). Every atom has `init`. Raises TypeError on any other
-        combination."""
+        """The atom of the constructor of the blocks given: `hybrid` (`init`, `next`,
+        `flow`), `sequential` (`init`, `next`), `differential` (`init`, `flow`), `constant`
+        (`init`), or `combinatorial` (`init`, and the same block as `next`); without
+        `init`, the constructor of the same name with the default init, `default_hybrid`
+        and the others. `read` and `wait` default to empty. A constant atom reads its
+        controlled variables only: its `read` is empty or `ctrl`; a default constant one awaits
+        nothing, and a combinatorial one reads nothing. Raises TypeError otherwise."""
         ...
 
     @staticmethod
@@ -275,6 +288,31 @@ class Atom:
     @staticmethod
     def combinatorial(ctrl: Iterable[Var], wait: Iterable[Var], assign: Block) -> Atom: ...
 
+    # The constructors with the default init: the dropping of each awaited variable and the
+    # initial value of each controlled one. They raise for a sort with no initial value.
+
+    @staticmethod
+    def default_hybrid(
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            next: Block,
+            flow: Block,
+    ) -> Atom: ...
+
+    @staticmethod
+    def default_sequential(
+            ctrl: Iterable[Var], read: Iterable[Var], wait: Iterable[Var], next: Block
+    ) -> Atom: ...
+
+    @staticmethod
+    def default_differential(
+            ctrl: Iterable[Var], read: Iterable[Var], wait: Iterable[Var], flow: Block
+    ) -> Atom: ...
+
+    @staticmethod
+    def default_constant(ctrl: Iterable[Var]) -> Atom: ...
+
     @property
     def read(self) -> Sequence[Var]: ...
 
@@ -308,8 +346,8 @@ class Module:
             self,
             *args: Atom | Module,
             ctrl: Iterable[Var] | None = None,
-            read: Iterable[Var] | None = None,
-            wait: Iterable[Var] | None = None,
+            read: Iterable[Var] = (),
+            wait: Iterable[Var] = (),
             init: Block | None = None,
             next: Block | None = None,
             flow: Block | None = None,
@@ -366,6 +404,40 @@ class Module:
     def constant(
             ctrl: Iterable[Var], wait: Iterable[Var], init: Block, *, hide: Hide = None
     ) -> Module: ...
+
+    @staticmethod
+    def default_hybrid(
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            next: Block,
+            flow: Block,
+            *,
+            hide: Hide = None,
+    ) -> Module: ...
+
+    @staticmethod
+    def default_sequential(
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            next: Block,
+            *,
+            hide: Hide = None,
+    ) -> Module: ...
+
+    @staticmethod
+    def default_differential(
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            flow: Block,
+            *,
+            hide: Hide = None,
+    ) -> Module: ...
+
+    @staticmethod
+    def default_constant(ctrl: Iterable[Var], *, hide: Hide = None) -> Module: ...
 
     @staticmethod
     def compose(*modules: Module, hide: Hide = None) -> Module: ...

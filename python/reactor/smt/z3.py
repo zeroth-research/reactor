@@ -28,7 +28,7 @@ match.
 """
 
 import z3 as _z3
-from ..reactor import Skip
+from ..reactor import Drop, Skip
 from ..real import Real
 from ..int import Int
 from ..bool import Bool
@@ -333,5 +333,8 @@ def eval(itype, read):
             "their [n,m] sorts; a 1-D operand broadcasts incorrectly in matrix ops"
         )
 
+    # the dropping of a value writes nothing, and constrains nothing
+    if isinstance(itype, Drop):
+        return []
     result = _interpret(itype)(*read)
     return [result]

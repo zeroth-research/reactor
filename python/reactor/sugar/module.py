@@ -59,8 +59,6 @@ class Module(_rr.Module):
         ctrl, extl = tuple(_expr(v) for v in ctrl), tuple(_expr(v) for v in extl)
 
         init = _run(cls, "init", [X(v) for v in ctrl], extl)
-        if init is None:
-            raise TypeError(f"{cls.__name__} has no init")
         nxt = _run(cls, "next", [X(v) for v in ctrl], ctrl + extl)
         flow = _run(cls, "flow", [d(v) for v in ctrl], ctrl + extl)
 
@@ -75,16 +73,17 @@ class Module(_rr.Module):
         # the blocks, over the ports of the interfaces: `init` reads the next values of
         # `wait`, `next` the latched values of `read` and the next values of `wait`,
         # and `flow` the latched values of `read` and the derivatives of `wait`
-        init = _rr.Block([X(v)._emit() for v in wait], [X(v)._emit() for v in ctrl], init)
+        # with no init, the init is the default: each controlled variable starts at the initial
+        # value of its sort, and the constructor fails for a sort that has none
+        if init is not None:
+            init = _rr.Block([X(v)._emit() for v in wait], [X(v)._emit() for v in ctrl], init)
         if nxt is not None:
             nxt = _rr.Block([v._emit() for v in read] + [X(v)._emit() for v in wait], [X(v)._emit() for v in ctrl], nxt)
         if flow is not None:
             flow = _rr.Block([v._emit() for v in read] + [d(v)._emit() for v in wait], [d(v)._emit() for v in ctrl], flow)
 
-        # the variables, as the atom constructors take them: a constant atom reads nothing
+        # the variables, as the atom constructors take them
         ctrl, read, wait = [v._var for v in ctrl], [v._var for v in read], [v._var for v in wait]
-        if nxt is None and flow is None:
-            read = None
         return super().__new__(
             cls, ctrl=ctrl, read=read, wait=wait, init=init, next=nxt, flow=flow, hide=hide
         )

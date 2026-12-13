@@ -39,6 +39,7 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     // The structural operations, which belong to no theory, at the top
     // level, as in the `theory` crate.
     m.add_class::<theory::Skip>()?;
+    m.add_class::<theory::Drop>()?;
 
     // The sorts and the other operations, in namespaces mirroring the
     // `theory` crate: `zero` holds the singleton sort `Real0`, shared by all

@@ -251,9 +251,25 @@ def test_missing_init_raises():
         def next(self, ctrl):
             return ctrl + 1
 
-    # init is required: every ctrl variable needs an initial value
-    with pytest.raises(TypeError, match="no init"):
+    # without init, the init is the default: the initial value of each ctrl variable, which
+    # an integer does not have
+    with pytest.raises(Exception, match="has no initial value"):
         NoInit(ctrl=(_pair(),))
+
+
+def test_an_event_needs_no_init():
+    # an event has an initial value: the default init gives it, as `Even` would
+    class Held(sugar.Module):
+        def next(self, e):
+            return e
+
+    class Idle(sugar.Module):
+        pass
+
+    for cls in (Held, Idle):
+        m = cls(ctrl=(Event(),))
+        assert m.closed()
+        assert len(m.atoms[0].init) == 1
 
 
 def test_subexpression_shared_across_returns():
