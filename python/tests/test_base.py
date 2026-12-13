@@ -169,7 +169,7 @@ def test_interface():
 
 
 def _stateful_blocks():
-    """Helper: two variables, each controlled and read, with init, update, and delay
+    """Helper: two variables, each controlled and read, with init, update, and flow
     blocks over them."""
     zero = torch.tensor([[0.0]])
     x = Var(Real([1, 1]))
@@ -179,17 +179,17 @@ def _stateful_blocks():
     update = Block([x0, p0], [x1, p1], [Term(Skip(Real([1, 1])), [x1], [x0]), Term(Skip(Real([1, 1])), [p1], [p0])])
     # the zero rate of change of a real: the zero matrix, of degree 1
     rest = real.Zero(T(Real([1, 1])))
-    delay = Block([x0, p0], [d(x), d(p)], [Term(rest, [d(x)]), Term(rest, [d(p)])])
-    return x, p, init, update, delay
+    flow = Block([x0, p0], [d(x), d(p)], [Term(rest, [d(x)]), Term(rest, [d(p)])])
+    return x, p, init, update, flow
 
 
 def test_module_new_dispatches_on_blocks():
-    x, p, init, update, delay = _stateful_blocks()
+    x, p, init, update, flow = _stateful_blocks()
 
     # each block combination selects the corresponding constructor
     sequential = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, update=update)
-    differential = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, delay=delay)
-    hybrid = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, update=update, delay=delay)
+    differential = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, flow=flow)
+    hybrid = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, update=update, flow=flow)
     constant = Module(ctrl=[x, p], wait=[], init=init)
 
     for m in (sequential, differential, hybrid, constant):
@@ -198,16 +198,16 @@ def test_module_new_dispatches_on_blocks():
 
     # the hybrid keeps all three blocks as given, the others synthesise
     atom = hybrid.atoms[0]
-    assert len(atom.init) == 2 and len(atom.update) == 2 and len(atom.delay) == 2
+    assert len(atom.init) == 2 and len(atom.update) == 2 and len(atom.flow) == 2
 
 
 def test_module_new_partially_observable():
-    x, p, init, update, delay = _stateful_blocks()
+    x, p, init, update, flow = _stateful_blocks()
 
     for kwargs in (
             dict(read=[x, p], wait=[], init=init, update=update),
-            dict(read=[x, p], wait=[], init=init, delay=delay),
-            dict(read=[x, p], wait=[], init=init, update=update, delay=delay),
+            dict(read=[x, p], wait=[], init=init, flow=flow),
+            dict(read=[x, p], wait=[], init=init, update=update, flow=flow),
     ):
         m = Module(ctrl=[x, p], **kwargs, hide=[p])
         assert m.intf == [x]
@@ -215,7 +215,7 @@ def test_module_new_partially_observable():
 
 
 def test_module_hide_accepts_predicate_set_and_iterable():
-    x, p, init, update, _delay = _stateful_blocks()
+    x, p, init, update, _flow = _stateful_blocks()
 
     # hide accepts a callable predicate over variables ...
     m = Module.sequential([x, p], [x, p], [], init, update, hide=lambda v: v == p)
@@ -245,7 +245,7 @@ def test_module_hide_accepts_predicate_set_and_iterable():
 
 
 def test_module_hide_predicate_errors_propagate():
-    x, p, init, update, _delay = _stateful_blocks()
+    x, p, init, update, _flow = _stateful_blocks()
 
     def broken(v):
         raise ValueError("boom")
@@ -332,7 +332,7 @@ def test_module_new_positional_atoms():
 
 
 def test_module_new_rejects_bad_declarations():
-    x, p, init, update, delay = _stateful_blocks()
+    x, p, init, update, flow = _stateful_blocks()
 
     # an atomic module needs its controlled variables
     with pytest.raises(TypeError, match="ctrl"):
@@ -350,13 +350,13 @@ def test_module_new_rejects_bad_declarations():
 
 
 def test_atom_constructors():
-    x, p, init, update, delay = _stateful_blocks()
+    x, p, init, update, flow = _stateful_blocks()
 
     # each staticmethod builds an atom controlling both variables
     for atom in (
             Atom.sequential([x, p], [x, p], [], init, update),
-            Atom.differential([x, p], [x, p], [], init, delay),
-            Atom.hybrid([x, p], [x, p], [], init, update, delay),
+            Atom.differential([x, p], [x, p], [], init, flow),
+            Atom.hybrid([x, p], [x, p], [], init, update, flow),
             Atom.constant([x, p], [], init),
     ):
         assert len(atom.ctrl) == 2
@@ -370,19 +370,19 @@ def test_atom_constructors():
 
 
 def test_atom_new_dispatches_on_blocks():
-    x, p, init, update, delay = _stateful_blocks()
+    x, p, init, update, flow = _stateful_blocks()
 
     # the hybrid keeps the three explicit blocks, the others synthesise
-    atom = Atom([x, p], read=[x, p], wait=[], init=init, update=update, delay=delay)
-    assert len(atom.init) == 2 and len(atom.update) == 2 and len(atom.delay) == 2
+    atom = Atom([x, p], read=[x, p], wait=[], init=init, update=update, flow=flow)
+    assert len(atom.init) == 2 and len(atom.update) == 2 and len(atom.flow) == 2
 
     # a synthesised block per controlled variable where a block is implicit
-    atom = Atom([x, p], read=[x, p], wait=[], init=init, update=update)  # sequential: delay is zero
-    assert len(atom.delay) == 2
-    atom = Atom([x, p], read=[x, p], wait=[], init=init, delay=delay)  # differential: update is skip
+    atom = Atom([x, p], read=[x, p], wait=[], init=init, update=update)  # sequential: flow is zero
+    assert len(atom.flow) == 2
+    atom = Atom([x, p], read=[x, p], wait=[], init=init, flow=flow)  # differential: update is skip
     assert len(atom.update) == 2
-    atom = Atom([x, p], wait=[], init=init)  # constant: update skip, delay zero
-    assert len(atom.update) == 2 and len(atom.delay) == 2
+    atom = Atom([x, p], wait=[], init=init)  # constant: update skip, flow zero
+    assert len(atom.update) == 2 and len(atom.flow) == 2
 
     # the same block as init and as update: combinatorial
     atom = Atom([x, p], wait=[], init=init, update=init)
@@ -391,8 +391,8 @@ def test_atom_new_dispatches_on_blocks():
     # every atom needs init
     for kwargs in (
             dict(read=[x, p], wait=[], update=update),
-            dict(read=[x, p], wait=[], update=update, delay=delay),
-            dict(read=[x, p], wait=[], delay=delay),
+            dict(read=[x, p], wait=[], update=update, flow=flow),
+            dict(read=[x, p], wait=[], flow=flow),
             dict(),
     ):
         with pytest.raises(TypeError, match="needs `init`"):
@@ -448,7 +448,7 @@ def test_atoms_compose_into_modules():
 
 
 def test_show_named_rendering():
-    x, p, init, update, delay = _stateful_blocks()
+    x, p, init, update, flow = _stateful_blocks()
     m = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, update=update)
 
     # named variables render by name in the interfaces; the wires of the blocks are

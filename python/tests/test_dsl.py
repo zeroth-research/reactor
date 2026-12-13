@@ -243,7 +243,7 @@ def test_simple_clock():
         def update(self, x, t):
             return ite(X(t) == 1.0, 0.0, x)
 
-        def delay(self, x, t):
+        def flow(self, x, t):
             return 1.0 * d(t)
 
     x = Real()
@@ -252,14 +252,14 @@ def test_simple_clock():
 
 
 def test_differential_sugar_module():
-    """init + delay (no update) builds a differential module: the update is
-    the synthesised skip, and the delay drives the derivative wires."""
+    """init + flow (no update) builds a differential module: the update is
+    the synthesised skip, and the flow drives the derivative wires."""
 
     class Drift(sugar.Module):
         def init(self, t):
             return 0.0
 
-        def delay(self, x, t):
+        def flow(self, x, t):
             return d(t) + d(t)  # dx = 2 dt: a drifting clock
 
     x = Real()
@@ -272,15 +272,15 @@ def test_differential_sugar_module():
     assert m.extl == [t]
 
     a = m.atoms[0]
-    # the delay drives the derivative of x; the synthesised skip update drives the next
+    # the flow drives the derivative of x; the synthesised skip update drives the next
     # value of x, each on a wire of its own
-    assert [w.dtype for w in a.delay.write] == [T(x.dtype)]
+    assert [w.dtype for w in a.flow.write] == [T(x.dtype)]
     assert [w.dtype for w in a.update.write] == [x.dtype]
     assert len(a.update) == 1
 
 
 def test_hybrid_sugar_module():
-    """init + update + delay builds a hybrid module: all three blocks are
+    """init + update + flow builds a hybrid module: all three blocks are
     explicit, mixing a discrete reset with continuous drift."""
 
     class Clock(sugar.Module):
@@ -290,7 +290,7 @@ def test_hybrid_sugar_module():
         def update(self, x, t):
             return ite(X(t) == 1.0, 0.0, x)  # discrete reset when t' hits 1
 
-        def delay(self, x, t):
+        def flow(self, x, t):
             return 1.0 * d(t)  # continuous drift with t
 
     x = Real()
@@ -305,7 +305,7 @@ def test_hybrid_sugar_module():
     a = m.atoms[0]
     # every block is explicit and drives a wire of its own, of the sort of x or of its
     # derivative, written by one of its terms
-    for block, sort in [(a.init, x.dtype), (a.update, x.dtype), (a.delay, T(x.dtype))]:
+    for block, sort in [(a.init, x.dtype), (a.update, x.dtype), (a.flow, T(x.dtype))]:
         assert [w.dtype for w in block.write] == [sort]
         assert block.write[0].id in {w.id for t in block for w in t.write}
     # the update awaits t, and reads the reset guard from its next value: the last input
@@ -325,16 +325,16 @@ class _Mixed(sugar.Module):
     def update(self, x, n, t):
         return x, n + 1
 
-    def delay(self, x, n, t):
+    def flow(self, x, n, t):
         return 1.0 * d(t), 0  # the counter does not change in time: its rate is zero, of Real0
 
 
 def test_delay_of_mixed_real_and_discrete_variables():
     x, n, t = Real(), Int(), Real()
     a = _Mixed(ctrl=(x, n), extl=(t,)).atoms[0]
-    delay = a.delay
-    writer = {w.id: term for term in delay for w in term.write}
-    dx, dn = delay.write
+    flow = a.flow
+    writer = {w.id: term for term in flow for w in term.write}
+    dx, dn = flow.write
     # the counter's rate of change is the singleton: `Zero`, reading nothing, writing the
     # output itself, with no copy
     zero = writer[dn.id]
@@ -342,14 +342,14 @@ def test_delay_of_mixed_real_and_discrete_variables():
     # the real's rate of change is a real of degree 1, the scale of d(t): the last input,
     # after the latched x and n
     scale = writer[dx.id]
-    assert [w.id for w in scale.read] == [delay.read[-1].id]
+    assert [w.id for w in scale.read] == [flow.read[-1].id]
     assert dx.dtype == T(_rl.Real([1, 1]))
 
 
 @pytest.mark.parametrize("rate", [1, -1, 0.5, True])
-def test_delay_of_a_discrete_variable_is_zero_only(rate):
+def test_flow_of_a_discrete_variable_is_zero_only(rate):
     class Bad(_Mixed):
-        def delay(self, x, n, t):
+        def flow(self, x, n, t):
             return 1.0 * d(t), rate
 
     x, n, t = Real(), Int(), Real()
@@ -367,7 +367,7 @@ def test_a_real_is_not_written_by_an_integer():
         def init(self, t):
             return 0.0
 
-        def delay(self, x, t):
+        def flow(self, x, t):
             return 1 * d(t)
 
     with pytest.raises(ValueError, match="floating-point"):
@@ -376,17 +376,17 @@ def test_a_real_is_not_written_by_an_integer():
         Rate(ctrl=(Real(),), extl=(Real(),))
 
 
-def test_delay_literal_takes_the_degree_of_the_rate():
+def test_flow_literal_takes_the_degree_of_the_rate():
     class Steady(sugar.Module):
         def init(self):
             return 0.0
 
-        def delay(self, x):
+        def flow(self, x):
             return 1.0  # x' = 1.0: a constant rate of change, of degree 1
 
     x = Real()
     a = Steady(ctrl=(x,)).atoms[0]
-    sorts = [w.dtype for term in a.delay for w in term.write]
+    sorts = [w.dtype for term in a.flow for w in term.write]
     assert sorts and all(s == T(_rl.Real([1, 1])) for s in sorts)
 
 

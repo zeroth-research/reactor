@@ -35,7 +35,7 @@ to its declared interfaces by position and sort:
 
     init   : wait           -> ctrl
     update : read * wait    -> ctrl
-    delay  : read * T(wait) -> T(ctrl)
+    flow   : read * T(wait) -> T(ctrl)
 """
 
 import builtins
@@ -221,7 +221,7 @@ class Block:
 class Atom:
     """An atom controlling `ctrl`, reading the latched values of `read` and awaiting the
     next values of `wait`, with the blocks `init : wait -> ctrl`, `update : read * wait
-    -> ctrl` and `delay : read * T(wait) -> T(ctrl)`; the blocks not given are
+    -> ctrl` and `flow : read * T(wait) -> T(ctrl)`; the blocks not given are
     synthesised by the constructor."""
 
     def __init__(
@@ -231,11 +231,11 @@ class Atom:
             wait: Iterable[Var] | None = None,
             init: Block | None = None,
             update: Block | None = None,
-            delay: Block | None = None,
+            flow: Block | None = None,
     ) -> None:
         """The atom of the constructor whose arguments are exactly those given, besides
-        `ctrl`: `hybrid` (`read`, `wait`, `init`, `update`, `delay`), `sequential` (`read`,
-        `wait`, `init`, `update`), `differential` (`read`, `wait`, `init`, `delay`),
+        `ctrl`: `hybrid` (`read`, `wait`, `init`, `update`, `flow`), `sequential` (`read`,
+        `wait`, `init`, `update`), `differential` (`read`, `wait`, `init`, `flow`),
         `constant` (`wait`, `init`), or `combinatorial` (`wait`, and the same block as
         `init` and `update`). Every atom has `init`. Raises TypeError on any other
         combination."""
@@ -256,7 +256,7 @@ class Atom:
             read: Iterable[Var],
             wait: Iterable[Var],
             init: Block,
-            delay: Block,
+            flow: Block,
     ) -> Atom: ...
 
     @staticmethod
@@ -266,7 +266,7 @@ class Atom:
             wait: Iterable[Var],
             init: Block,
             update: Block,
-            delay: Block,
+            flow: Block,
     ) -> Atom: ...
 
     @staticmethod
@@ -291,7 +291,7 @@ class Atom:
     def update(self) -> Block: ...
 
     @property
-    def delay(self) -> Block: ...
+    def flow(self) -> Block: ...
 
     def show(self, names: Mapping[Var, str]) -> str: ...
 
@@ -312,13 +312,13 @@ class Module:
             wait: Iterable[Var] | None = None,
             init: Block | None = None,
             update: Block | None = None,
-            delay: Block | None = None,
+            flow: Block | None = None,
             hide: Hide = None,
             **kwargs: Any,
     ) -> None:
         """Positional atoms build a single module of them, positional modules compose
         in parallel, and with `ctrl` the module is atomic, of the atom `Atom(ctrl, read,
-        wait, init, update, delay)`; with nothing, the module is empty. The `hide`
+        wait, init, update, flow)`; with nothing, the module is empty. The `hide`
         variables are hidden when given. Other keyword arguments are accepted and
         ignored, for the subclasses that take their own."""
         ...
@@ -345,7 +345,7 @@ class Module:
             read: Iterable[Var],
             wait: Iterable[Var],
             init: Block,
-            delay: Block,
+            flow: Block,
             *,
             hide: Hide = None,
     ) -> Module: ...
@@ -357,7 +357,7 @@ class Module:
             wait: Iterable[Var],
             init: Block,
             update: Block,
-            delay: Block,
+            flow: Block,
             *,
             hide: Hide = None,
     ) -> Module: ...

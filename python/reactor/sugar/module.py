@@ -61,29 +61,29 @@ class Module(_rr.Module):
         if init is None:
             raise TypeError(f"{cls.__name__} has no init")
         update = _run(cls, "update", [X(v) for v in ctrl], ctrl + extl)
-        delay = _run(cls, "delay", [d(v) for v in ctrl], ctrl + extl)
+        flow = _run(cls, "flow", [d(v) for v in ctrl], ctrl + extl)
 
         # every variable of `ctrl` is read, as the atoms with no update need for the update
         # they synthesise; one of `extl` is read when a method reads its latched value, and
         # awaited when a method reads its next value or its derivative
-        used = {w.id for terms in (init, update, delay) if terms for t in terms for w in t.read}
+        used = {w.id for terms in (init, update, flow) if terms for t in terms for w in t.read}
 
         read = ctrl + tuple(v for v in extl if v._emit().id in used)
         wait = tuple(v for v in extl if X(v)._emit().id in used or d(v)._emit().id in used)
 
         # the blocks, over the ports of the interfaces: `init` reads the next values of
         # `wait`, `update` the latched values of `read` and the next values of `wait`,
-        # and `delay` the latched values of `read` and the derivatives of `wait`
+        # and `flow` the latched values of `read` and the derivatives of `wait`
         init = _rr.Block([X(v)._emit() for v in wait], [X(v)._emit() for v in ctrl], init)
         if update is not None:
             update = _rr.Block([v._emit() for v in read] + [X(v)._emit() for v in wait], [X(v)._emit() for v in ctrl], update)
-        if delay is not None:
-            delay = _rr.Block([v._emit() for v in read] + [d(v)._emit() for v in wait], [d(v)._emit() for v in ctrl], delay)
+        if flow is not None:
+            flow = _rr.Block([v._emit() for v in read] + [d(v)._emit() for v in wait], [d(v)._emit() for v in ctrl], flow)
 
         # the variables, as the atom constructors take them: a constant atom reads nothing
         ctrl, read, wait = [v._var for v in ctrl], [v._var for v in read], [v._var for v in wait]
-        if update is None and delay is None:
+        if update is None and flow is None:
             read = None
         return super().__new__(
-            cls, ctrl=ctrl, read=read, wait=wait, init=init, update=update, delay=delay, hide=hide
+            cls, ctrl=ctrl, read=read, wait=wait, init=init, update=update, flow=flow, hide=hide
         )
