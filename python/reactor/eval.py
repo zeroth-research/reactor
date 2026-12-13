@@ -65,7 +65,7 @@ from . import enum as _en
 from . import event as _ev
 from . import random as _rd
 
-__all__ = ["eval_itype", "execute_init", "execute_update", "read_wire", "getattr_wire"]
+__all__ = ["eval_itype", "execute_init", "execute_next", "read_wire", "getattr_wire"]
 
 
 def _wrap(t, w):
@@ -368,9 +368,9 @@ def execute_init(state, atoms):
     _execute_block(state, atoms, lambda a: a.init)
 
 
-def execute_update(state, atoms):
+def execute_next(state, atoms):
     """Evaluate the update block of all atoms."""
-    _execute_block(state, atoms, lambda a: a.update)
+    _execute_block(state, atoms, lambda a: a.next)
 
 
 def read_wire(state, wire):

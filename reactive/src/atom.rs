@@ -108,23 +108,23 @@ impl<S: Debug> Debug for Interface<S> {
 ///
 /// An atom has three interfaces of variables, in declaration order: the
 /// controlled variables `ctrl`, the outputs of every block; the read
-/// variables `read`, whose latched values are the first inputs of `update`
+/// variables `read`, whose latched values are the first inputs of `next`
 /// and `flow`; and the awaited variables `wait`, whose next values (or
-/// derivatives) are the inputs of `init` and the last inputs of `update`
+/// derivatives) are the inputs of `init` and the last inputs of `next`
 /// (resp. `flow`). The blocks match the interfaces through their
 /// boundaries only, port by port:
 ///
 /// ```text
 ///     init   : wait             -> ctrl
-///     update : read * wait      -> ctrl
+///     next   : read * wait      -> ctrl
 ///     flow   : read * T(wait)   -> T(ctrl)
 /// ```
 ///
 /// where each variable stands for its sort and `T` for the tangent sort.
 #[derive(Debug, Clone)]
-pub struct Atom<I, J, F, S>
+pub struct Atom<I, X, F, S>
 where
-    J: Sequential<S>,
+    X: Sequential<S>,
     F: Differential<S>,
 {
     /// Corresponds to ctr wires.
@@ -136,14 +136,14 @@ where
     /// Corresponds to the initial condition.
     init: Block<I, S>,
     /// Corresponds to the update action.
-    update: Block<J, S>,
+    next: Block<X, S>,
     /// Corresponds to the flow activity.
     flow: Block<F, S>,
 }
 
-impl<I, J, F, S> Atom<I, J, F, S>
+impl<I, X, F, S> Atom<I, X, F, S>
 where
-    J: Sequential<S>,
+    X: Sequential<S>,
     F: Differential<S>,
 {
     /// Returns a reference to the initial action.
@@ -151,8 +151,8 @@ where
         &self.init
     }
     /// Returns a reference to the update action.
-    pub fn update(&self) -> &Block<J, S> {
-        &self.update
+    pub fn next(&self) -> &Block<X, S> {
+        &self.next
     }
 
     /// Returns a reference to the flow activity.
@@ -176,7 +176,7 @@ where
     }
 
     /// Returns true if this atom awaits the other atom.
-    pub fn awaits(&self, other: &Atom<I, J, F, S>) -> bool {
+    pub fn awaits(&self, other: &Atom<I, X, F, S>) -> bool {
         !self.wait.is_disjoint(&other.ctrl)
     }
 
@@ -187,15 +187,15 @@ where
             read: Interface::empty(),
             wait: Interface::empty(),
             init: Block::empty(),
-            update: Block::empty(),
+            next: Block::empty(),
             flow: Block::empty(),
         }
     }
 }
 
-impl<I, J, F, S> Default for Atom<I, J, F, S>
+impl<I, X, F, S> Default for Atom<I, X, F, S>
 where
-    J: Sequential<S>,
+    X: Sequential<S>,
     F: Differential<S>,
 {
     fn default() -> Self {
@@ -203,9 +203,9 @@ where
     }
 }
 
-impl<I, J, F, S> Atom<I, J, F, S>
+impl<I, X, F, S> Atom<I, X, F, S>
 where
-    J: Sequential<S>,
+    X: Sequential<S>,
     F: Differential<S>,
     S: Clone + Debug + Eq + Differentiable<Tangent = S>,
 {
@@ -223,7 +223,7 @@ where
     /// - `ctrl`: The controlled variables, whose next and derivative wires the blocks write.
     /// - `read`: The read variables, whose latched wires the blocks read.
     /// - `wait`: The awaited variables, whose next or derivative wires the blocks read.
-    /// - `init`, `update`, `flow`: The blocks of the atom.
+    /// - `init`, `next`, `flow`: The blocks of the atom.
     ///
     /// # Returns
     /// The constructed atom.
@@ -237,7 +237,7 @@ where
         read: Interface<S>,
         wait: Interface<S>,
         init: Block<I, S>,
-        update: Block<J, S>,
+        next: Block<X, S>,
         flow: Block<F, S>,
     ) -> Self {
         #[cfg(debug_assertions)]
@@ -250,13 +250,13 @@ where
             //================================================================================
             // Check the boundaries of the blocks:
             //   init   : wait             -> ctrl
-            //   update : read * wait      -> ctrl
+            //   next   : read * wait      -> ctrl
             //   flow   : read * T(wait)   -> T(ctrl)
             //================================================================================
             debug_assert_eq!(init.dom(), wait.dtype());
             debug_assert_eq!(init.cod(), ctrl.dtype());
-            debug_assert_eq!(update.dom(), read.dtype() * wait.dtype());
-            debug_assert_eq!(update.cod(), ctrl.dtype());
+            debug_assert_eq!(next.dom(), read.dtype() * wait.dtype());
+            debug_assert_eq!(next.cod(), ctrl.dtype());
             debug_assert_eq!(flow.dom(), read.dtype() * wait.dtype().map(T));
             debug_assert_eq!(flow.cod(), ctrl.dtype().map(T));
         }
@@ -266,7 +266,7 @@ where
             read,
             wait,
             init,
-            update,
+            next,
             flow,
         }
     }
@@ -279,10 +279,10 @@ where
     ///
     /// # Parameters
     /// - `ctrl`: The controlled variables, the outputs of every block.
-    /// - `read`: The read variables, the first inputs of `update` and `flow`.
+    /// - `read`: The read variables, the first inputs of `next` and `flow`.
     /// - `wait`: The awaited variables, the inputs of `init` and the last
-    ///   inputs of `update` and `flow`.
-    /// - `init`, `update`, `flow`: The blocks of the atom.
+    ///   inputs of `next` and `flow`.
+    /// - `init`, `next`, `flow`: The blocks of the atom.
     ///
     /// # Returns
     /// A `Result` containing the constructed atom if successful, or an error
@@ -298,7 +298,7 @@ where
         read: Interface<S>,
         wait: Interface<S>,
         init: Block<I, S>,
-        update: Block<J, S>,
+        next: Block<X, S>,
         flow: Block<F, S>,
     ) -> Result<Self, String> {
         for (n, var) in ctrl.iter().enumerate() {
@@ -313,7 +313,7 @@ where
         //================================================================================
         // Check the boundaries of the blocks, port by port in declaration order:
         //   init   : wait            -> ctrl
-        //   update : read * wait     -> ctrl
+        //   next   : read * wait     -> ctrl
         //   flow   : read * T(wait)  -> T(ctrl)
         //================================================================================
         if init.dom() != wait.dtype() {
@@ -322,11 +322,11 @@ where
         if init.cod() != ctrl.dtype() {
             return Err("Init codomain mismatch".to_string());
         }
-        if update.dom() != read.dtype() * wait.dtype() {
-            return Err("Update domain mismatch".to_string());
+        if next.dom() != read.dtype() * wait.dtype() {
+            return Err("Next domain mismatch".to_string());
         }
-        if update.cod() != ctrl.dtype() {
-            return Err("Update codomain mismatch".to_string());
+        if next.cod() != ctrl.dtype() {
+            return Err("Next codomain mismatch".to_string());
         }
         if flow.dom() != read.dtype() * wait.dtype().map(T) {
             return Err("Flow domain mismatch".to_string());
@@ -335,7 +335,7 @@ where
             return Err("Flow codomain mismatch".to_string());
         }
 
-        Ok(Self::new_unchecked(ctrl, read, wait, init, update, flow))
+        Ok(Self::new_unchecked(ctrl, read, wait, init, next, flow))
     }
 
     //============================================================
@@ -346,7 +346,7 @@ where
     /// time steps.
     ///
     /// A sequential atom specifies an initialisation (`init`) and a discrete
-    /// state update (`update`), relating the latched wires to the next wires
+    /// state update (`next`), relating the latched wires to the next wires
     /// across time steps. The flow is synthesised as `ZERO`, so the atom has
     /// no continuous dynamics.
     ///
@@ -354,7 +354,7 @@ where
     /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables,
     ///   as in [`Atom`].
     /// - `init`: The block of the initial action, `wait -> ctrl`.
-    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
+    /// - `next`: The block of the discrete state update, `read * wait -> ctrl`.
     ///
     /// # Returns
     /// A `Result` containing the constructed sequential atom if successful,
@@ -369,7 +369,7 @@ where
         read: R,
         wait: W,
         init: Block<I, S>,
-        update: Block<J, S>,
+        next: Block<X, S>,
     ) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
@@ -383,7 +383,7 @@ where
         // flow : read * T(wait) -> T(ctrl), synthesised
         let flow = Block::zero(read.dtype() * wait.dtype().map(T), ctrl.dtype().map(T))?;
 
-        Self::new(ctrl, read, wait, init, update, flow)
+        Self::new(ctrl, read, wait, init, next, flow)
     }
 
     /// Constructs a **differential atom**: behaviour that evolves continuously.
@@ -431,21 +431,21 @@ where
             }
         }
 
-        // update : read * wait -> ctrl, synthesised: each controlled variable
+        // next : read * wait -> ctrl, synthesised: each controlled variable
         // is copied from its latched port in `read`
         let from = ctrl.iter().map(|c| {
             let n = read.iter().position(|v| v == c);
             n.expect("controlled variable is read")
         });
-        let update = Block::skip(read.dtype() * wait.dtype(), from)?;
+        let next = Block::skip(read.dtype() * wait.dtype(), from)?;
 
-        Self::new(ctrl, read, wait, init, update, flow)
+        Self::new(ctrl, read, wait, init, next, flow)
     }
 
     /// Constructs a **hybrid atom**, combining discrete and continuous dynamics.
     ///
     /// A hybrid atom specifies all three blocks explicitly: an initialisation
-    /// (`init`), a discrete state update (`update`), and a continuous
+    /// (`init`), a discrete state update (`next`), and a continuous
     /// evolution (`flow`) driving the derivative wires. It is the most
     /// general constructor from terms; [`Atom::sequential`] and
     /// [`Atom::differential`] are the special cases where the flow (resp.
@@ -455,7 +455,7 @@ where
     /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables,
     ///   as in [`Atom`].
     /// - `init`: The block of the initial action, `wait -> ctrl`.
-    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
+    /// - `next`: The block of the discrete state update, `read * wait -> ctrl`.
     /// - `flow`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
     ///
     /// # Returns
@@ -470,7 +470,7 @@ where
         read: R,
         wait: W,
         init: Block<I, S>,
-        update: Block<J, S>,
+        next: Block<X, S>,
         flow: Block<F, S>,
     ) -> Result<Self, String>
     where
@@ -482,7 +482,7 @@ where
         let read: Interface<S> = read.into_iter().collect();
         let wait: Interface<S> = wait.into_iter().collect();
 
-        Self::new(ctrl, read, wait, init, update, flow)
+        Self::new(ctrl, read, wait, init, next, flow)
     }
 
     /// Constructs a **constant atom**: variables that are set once at
@@ -514,17 +514,17 @@ where
         // the synthesised SKIP reads the controlled latched wires
         let read: Interface<S> = ctrl.clone();
 
-        // update : read * wait -> ctrl, synthesised: each controlled variable
+        // next : read * wait -> ctrl, synthesised: each controlled variable
         // is copied from its latched port in `read`
         let from = ctrl.iter().map(|c| {
             let n = read.iter().position(|v| v == c);
             n.expect("controlled variable is read")
         });
-        let update = Block::skip(read.dtype() * wait.dtype(), from)?;
+        let next = Block::skip(read.dtype() * wait.dtype(), from)?;
         // flow : read * T(wait) -> T(ctrl), synthesised
         let flow = Block::zero(read.dtype() * wait.dtype().map(T), ctrl.dtype().map(T))?;
 
-        Self::new(ctrl, read, wait, init, update, flow)
+        Self::new(ctrl, read, wait, init, next, flow)
     }
 
     /// Constructs a **combinatorial atom**: purely reactive behaviour without
@@ -550,7 +550,7 @@ where
     /// - [`Module::combinatorial`], for combinatorial modules.
     pub fn combinatorial<T, C, W>(ctrl: C, wait: W, assign: Block<T, S>) -> Result<Self, String>
     where
-        T: Into<I> + Into<J> + Clone,
+        T: Into<I> + Into<X> + Clone,
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
     {
@@ -559,11 +559,11 @@ where
 
         // assign : wait -> ctrl, as init and as update (no read variables)
         let init: Block<I, S> = Block::convert(assign.clone());
-        let update: Block<J, S> = Block::convert(assign);
+        let next: Block<X, S> = Block::convert(assign);
         // flow : T(wait) -> T(ctrl), synthesised
         let flow: Block<F, S> = Block::zero(wait.dtype().map(T), ctrl.dtype().map(T))?;
 
-        Self::new(ctrl, Interface::empty(), wait, init, update, flow)
+        Self::new(ctrl, Interface::empty(), wait, init, next, flow)
     }
 }
 
@@ -571,21 +571,21 @@ where
 // Display routines
 //============================================================
 
-pub struct Display<'a, I, J, F, S, N>
+pub struct Display<'a, I, X, F, S, N>
 where
-    J: Sequential<S>,
+    X: Sequential<S>,
     F: Differential<S>,
     N: Fn(&Var<S>) -> Cow<'a, str>,
 {
-    atom: &'a Atom<I, J, F, S>,
+    atom: &'a Atom<I, X, F, S>,
     name: N,
     typed: bool,
 }
 
-impl<'a, I, J, F, S, N> Display<'a, I, J, F, S, N>
+impl<'a, I, X, F, S, N> Display<'a, I, X, F, S, N>
 where
     I: fmt::Display,
-    J: Sequential<S> + fmt::Display,
+    X: Sequential<S> + fmt::Display,
     F: Differential<S> + fmt::Display,
     S: fmt::Display,
     N: Fn(&Var<S>) -> Cow<'a, str>,
@@ -647,17 +647,17 @@ where
         self.fmt_terms(f, a.init.iter(), tpad.as_str())?;
         writeln!(f, "{pad}{BOLD}flow{RESET}")?;
         self.fmt_terms(f, a.flow.iter(), tpad.as_str())?;
-        writeln!(f, "{pad}{BOLD}update{RESET}")?;
-        self.fmt_terms(f, a.update.iter(), tpad.as_str())?;
+        writeln!(f, "{pad}{BOLD}next{RESET}")?;
+        self.fmt_terms(f, a.next.iter(), tpad.as_str())?;
 
         Ok(())
     }
 }
 
-impl<'a, I, J, F, S, N> fmt::Display for Display<'a, I, J, F, S, N>
+impl<'a, I, X, F, S, N> fmt::Display for Display<'a, I, X, F, S, N>
 where
     I: fmt::Display,
-    J: Sequential<S> + fmt::Display,
+    X: Sequential<S> + fmt::Display,
     F: Differential<S> + fmt::Display,
     S: fmt::Display,
     N: Fn(&Var<S>) -> Cow<'a, str>,
@@ -667,17 +667,17 @@ where
     }
 }
 
-impl<I, J, D, S> Atom<I, J, D, S>
+impl<I, X, D, S> Atom<I, X, D, S>
 where
     I: fmt::Display,
-    J: Sequential<S> + fmt::Display,
+    X: Sequential<S> + fmt::Display,
     D: Differential<S> + fmt::Display,
     S: fmt::Display,
 {
     pub fn with_varnames<'a, N, R>(
         &'a self,
         name: N,
-    ) -> Display<'a, I, J, D, S, impl Fn(&Var<S>) -> Cow<'a, str>>
+    ) -> Display<'a, I, X, D, S, impl Fn(&Var<S>) -> Cow<'a, str>>
     where
         N: Fn(&Var<S>) -> R,
         R: Into<Cow<'a, str>>,
@@ -692,7 +692,7 @@ where
     pub fn with_varnames_untyped<'a, N, R>(
         &'a self,
         name: N,
-    ) -> Display<'a, I, J, D, S, impl Fn(&Var<S>) -> Cow<'a, str>>
+    ) -> Display<'a, I, X, D, S, impl Fn(&Var<S>) -> Cow<'a, str>>
     where
         N: Fn(&Var<S>) -> R,
         R: Into<Cow<'a, str>>,
@@ -709,9 +709,9 @@ where
 // Atomic modules
 //============================================================
 
-impl<I, J, F, S> Module<I, J, F, S>
+impl<I, X, F, S> Module<I, X, F, S>
 where
-    J: Sequential<S>,
+    X: Sequential<S>,
     F: Differential<S>,
     S: Clone + Debug + Eq + Differentiable<Tangent = S>,
 {
@@ -727,7 +727,7 @@ where
     /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables
     ///   of the module's atom, as in [`Atom::sequential`].
     /// - `init`: The block of the initial action, `wait -> ctrl`.
-    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
+    /// - `next`: The block of the discrete state update, `read * wait -> ctrl`.
     ///
     /// # Returns
     /// A `Result` containing the constructed sequential module if successful,
@@ -743,14 +743,14 @@ where
         read: R,
         wait: W,
         init: Block<I, S>,
-        update: Block<J, S>,
+        next: Block<X, S>,
     ) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
     {
-        let atom = Atom::sequential(ctrl, read, wait, init, update)?;
+        let atom = Atom::sequential(ctrl, read, wait, init, next)?;
         Self::observable(std::iter::once(atom))
     }
 
@@ -804,7 +804,7 @@ where
     /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables
     ///   of the module's atom, as in [`Atom::hybrid`].
     /// - `init`: The block of the initial action, `wait -> ctrl`.
-    /// - `update`: The block of the discrete state update, `read * wait -> ctrl`.
+    /// - `next`: The block of the discrete state update, `read * wait -> ctrl`.
     /// - `flow`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
     ///
     /// # Returns
@@ -820,7 +820,7 @@ where
         read: R,
         wait: W,
         init: Block<I, S>,
-        update: Block<J, S>,
+        next: Block<X, S>,
         flow: Block<F, S>,
     ) -> Result<Self, String>
     where
@@ -828,7 +828,7 @@ where
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
     {
-        let atom = Atom::hybrid(ctrl, read, wait, init, update, flow)?;
+        let atom = Atom::hybrid(ctrl, read, wait, init, next, flow)?;
         Self::observable(std::iter::once(atom))
     }
 
@@ -883,7 +883,7 @@ where
     /// - [`Atom::combinatorial`], for creating individual combinatorial atoms.
     pub fn combinatorial<T, C, W>(ctrl: C, wait: W, assign: Block<T, S>) -> Result<Self, String>
     where
-        T: Into<I> + Into<J> + Clone,
+        T: Into<I> + Into<X> + Clone,
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
     {

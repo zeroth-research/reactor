@@ -127,9 +127,9 @@ impl<S: Debug> Debug for Interface<S> {
 
 /// This data structure corresponds to the module of reactive modules.
 #[derive(Debug, Clone)]
-pub struct Module<I, J, F, S>
+pub struct Module<I, X, F, S>
 where
-    J: Sequential<S>,
+    X: Sequential<S>,
     F: Differential<S>,
 {
     /// Correspond to the wires of the module divided by visibility
@@ -151,15 +151,15 @@ where
     /// The atoms of this module.
     /// The atoms must be stored in a *consistent* linear order
     /// according to their await relation.
-    atoms: Vec<Atom<I, J, F, S>>,
+    atoms: Vec<Atom<I, X, F, S>>,
 }
 
-impl<I, J, F, S> Module<I, J, F, S>
+impl<I, X, F, S> Module<I, X, F, S>
 where
-    J: Sequential<S>,
+    X: Sequential<S>,
     F: Differential<S>,
 {
-    pub fn atoms(&self) -> &[Atom<I, J, F, S>] {
+    pub fn atoms(&self) -> &[Atom<I, X, F, S>] {
         &self.atoms
     }
 
@@ -207,9 +207,9 @@ where
 // Private routines
 //============================================================
 
-impl<I, J, F, S> Module<I, J, F, S>
+impl<I, X, F, S> Module<I, X, F, S>
 where
-    J: Sequential<S>,
+    X: Sequential<S>,
     F: Differential<S>,
     S: Debug,
 {
@@ -263,7 +263,7 @@ where
         prvt: Interface<S>,
         obs: Interface<S>,
         ctrl: Interface<S>,
-        atoms: Vec<Atom<I, J, F, S>>,
+        atoms: Vec<Atom<I, X, F, S>>,
     ) -> Self {
         #[cfg(debug_assertions)]
         {
@@ -329,9 +329,9 @@ where
 // Public constructors
 //============================================================
 
-impl<I, J, F, S> Module<I, J, F, S>
+impl<I, X, F, S> Module<I, X, F, S>
 where
-    J: Sequential<S>,
+    X: Sequential<S>,
     F: Differential<S>,
     S: Clone + Debug,
 {
@@ -363,7 +363,7 @@ where
     /// - [`Atom::sequential`], [`Atom::combinatorial`] for creating individual atoms.
     pub fn observable<A>(atoms: A) -> Result<Self, String>
     where
-        A: IntoIterator<Item = Atom<I, J, F, S>> + Sized,
+        A: IntoIterator<Item = Atom<I, X, F, S>> + Sized,
     {
         Self::partially_observable(atoms, |_| false)
     }
@@ -398,13 +398,13 @@ where
     /// - [`Atom::sequential`], [`Atom::combinatorial`] for creating individual atoms.
     pub fn partially_observable<A, H>(atoms: A, hide: H) -> Result<Self, String>
     where
-        A: IntoIterator<Item = Atom<I, J, F, S>> + Sized,
+        A: IntoIterator<Item = Atom<I, X, F, S>> + Sized,
         H: Fn(&Var<S>) -> bool,
     {
         let mut obs: BTreeSet<Var<S>> = BTreeSet::new();
         let mut ctrl: BTreeSet<Var<S>> = BTreeSet::new();
         let atoms = atoms.into_iter();
-        let mut past_atoms: Vec<Atom<I, J, F, S>> = Vec::with_capacity(atoms.size_hint().0);
+        let mut past_atoms: Vec<Atom<I, X, F, S>> = Vec::with_capacity(atoms.size_hint().0);
 
         for (n, atom) in atoms.enumerate() {
             //============================================================
@@ -559,7 +559,7 @@ where
         let mut obs: BTreeSet<Var<S>> = BTreeSet::new();
         let mut ctrl: BTreeSet<Var<S>> = BTreeSet::new();
 
-        let mut atoms_pre_ordering: Vec<Atom<I, J, F, S>> = Vec::new();
+        let mut atoms_pre_ordering: Vec<Atom<I, X, F, S>> = Vec::new();
         let mut await_graph: Vec<Vec<usize>> = Vec::new();
 
         for module in modules {
@@ -662,7 +662,7 @@ where
         let await_order = topological_order(&await_graph).ok_or("Invalid await dependency")?;
         debug_assert_eq!(await_order.len(), await_graph.len());
 
-        let mut atoms: Vec<Atom<I, J, F, S>> = Vec::with_capacity(await_graph.len());
+        let mut atoms: Vec<Atom<I, X, F, S>> = Vec::with_capacity(await_graph.len());
         for idx in await_order {
             atoms.push(std::mem::take(&mut atoms_pre_ordering[idx]));
         }
@@ -685,19 +685,19 @@ where
 // Display routines
 //============================================================
 
-pub struct Display<'a, I, J, F, S, N>
+pub struct Display<'a, I, X, F, S, N>
 where
-    J: Sequential<S>,
+    X: Sequential<S>,
     F: Differential<S>,
 {
-    module: &'a Module<I, J, F, S>,
+    module: &'a Module<I, X, F, S>,
     name: N,
 }
 
-impl<'a, I, J, F, S, N> Display<'a, I, J, F, S, N>
+impl<'a, I, X, F, S, N> Display<'a, I, X, F, S, N>
 where
     I: fmt::Display,
-    J: Sequential<S> + fmt::Display,
+    X: Sequential<S> + fmt::Display,
     F: Differential<S> + fmt::Display,
     S: fmt::Display,
     N: Fn(&Var<S>) -> Cow<'a, str>,
@@ -737,10 +737,10 @@ where
     }
 }
 
-impl<'a, I, J, F, S, N> fmt::Display for Display<'a, I, J, F, S, N>
+impl<'a, I, X, F, S, N> fmt::Display for Display<'a, I, X, F, S, N>
 where
     I: fmt::Display,
-    J: Sequential<S> + fmt::Display,
+    X: Sequential<S> + fmt::Display,
     F: Differential<S> + fmt::Display,
     S: fmt::Display,
     N: Fn(&Var<S>) -> Cow<'a, str>,
@@ -750,10 +750,10 @@ where
     }
 }
 
-impl<I, J, D, S> Module<I, J, D, S>
+impl<I, X, D, S> Module<I, X, D, S>
 where
     I: fmt::Display,
-    J: Sequential<S> + fmt::Display,
+    X: Sequential<S> + fmt::Display,
     D: Differential<S> + fmt::Display,
     S: fmt::Display,
 {
@@ -764,7 +764,7 @@ where
     pub fn with_varnames<'a, N, R>(
         &'a self,
         name: N,
-    ) -> Display<'a, I, J, D, S, impl Fn(&Var<S>) -> Cow<'a, str>>
+    ) -> Display<'a, I, X, D, S, impl Fn(&Var<S>) -> Cow<'a, str>>
     where
         N: Fn(&Var<S>) -> R,
         R: Into<Cow<'a, str>>,

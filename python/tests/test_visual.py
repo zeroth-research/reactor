@@ -30,11 +30,11 @@ def _counter(v):
     """The counter of `v`: initially 0, then incremented at every step."""
     one = Wire(Int([1, 1]))
     init = Block([], [X(v)], [Term(rr.int.Num(torch.tensor([[0]]), Int([1, 1])), [X(v)])])
-    update = Block([ltc(v)], [X(v)], [
+    nxt = Block([ltc(v)], [X(v)], [
         Term(rr.int.Num(torch.tensor([[1]]), Int([1, 1])), [one]),
         Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [X(v)], [ltc(v), one]),
     ])
-    return Module.sequential([v], [v], [], init, update)
+    return Module.sequential([v], [v], [], init, nxt)
 
 
 def test_serialize_module_links_vars_to_term_wires():
@@ -44,8 +44,8 @@ def test_serialize_module_links_vars_to_term_wires():
     [atom] = out["atoms"]
     ctrl_ids = {c["id"] for c in atom["ctrl"]}
     assert ctrl_ids <= {w for t in atom["init"] for w in t["writes"]}
-    assert ctrl_ids <= {w for t in atom["update"] for w in t["writes"]}
-    assert {c["id"] for c in atom["read"]} <= {r for t in atom["update"] for r in t["reads"]}
+    assert ctrl_ids <= {w for t in atom["next"] for w in t["writes"]}
+    assert {c["id"] for c in atom["read"]} <= {r for t in atom["next"] for r in t["reads"]}
     assert out["extl"] == []
     ltc, nxt = _var_ids(v)
     assert out["intf"] == [{"ltc": ltc, "nxt": nxt, "dtype": str(v.dtype)}]
@@ -60,7 +60,7 @@ def _snapshot(page):
 
 def _unlabelled(atoms):
     "Serialized atoms without term labels (those of some terms carry object addresses)."
-    return [{k: [{**t, "label": None} for t in v] if k in ("init", "update") else v
+    return [{k: [{**t, "label": None} for t in v] if k in ("init", "next") else v
              for k, v in a.items()} for a in atoms]
 
 
