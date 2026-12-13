@@ -5,7 +5,6 @@ mod common;
 
 use base::mono;
 use base::mono::{Mono, Rest};
-use base::poly::{Boundary, Poly};
 use common::{
     Atom, Module, Ops, Sort, Typed, X, d, example_counter, example_peterson1, example_tiny1,
     flow_block, init_block, latched, mk_op, next_block,
@@ -365,15 +364,15 @@ impl Sequential<Sort> for SeqOps {
     }
 }
 
-impl Boundary for SeqOps {
+impl mono::Boundary for SeqOps {
     type Gen = Sort;
 
-    fn dom(&self) -> Poly<Sort> {
-        self.0.dom()
+    fn dom(&self) -> Mono<Sort> {
+        mono::Boundary::dom(&self.0)
     }
 
-    fn cod(&self) -> Poly<Sort> {
-        self.0.cod()
+    fn cod(&self) -> Mono<Sort> {
+        mono::Boundary::cod(&self.0)
     }
 }
 
@@ -386,6 +385,22 @@ impl mono::Boundary for DifOps {
 
     fn cod(&self) -> Mono<Sort> {
         mono::Boundary::cod(&self.0)
+    }
+}
+
+impl mono::Skip for SeqOps {
+    type Error = Infallible;
+
+    fn skip(range: Sort) -> Result<Self, Infallible> {
+        <Ops as mono::Skip>::skip(range).map(Self)
+    }
+}
+
+impl mono::Drop for SeqOps {
+    type Error = Infallible;
+
+    fn drop(range: Sort) -> Result<Self, Infallible> {
+        <Ops as mono::Drop>::drop(range).map(Self)
     }
 }
 

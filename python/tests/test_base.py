@@ -382,7 +382,8 @@ def test_atom_new_dispatches_on_blocks():
     atom = Atom([x, p], read=[x, p], wait=[], init=init, flow=flow)  # differential: update is skip
     assert len(atom.next) == 2
     atom = Atom([x, p], wait=[], init=init)  # constant: update skip, flow zero
-    assert len(atom.next) == 2 and len(atom.flow) == 2
+    assert len(atom.next) == 2  # each of the 2 ctrl kept
+    assert len(atom.flow) == 4  # each of the 2 reads dropped, each of the 2 ctrl at rest
 
     # the same block as init and as update: combinatorial
     atom = Atom([x, p], wait=[], init=init, next=init)

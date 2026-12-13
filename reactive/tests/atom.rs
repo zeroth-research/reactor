@@ -161,12 +161,12 @@ fn differential_drifting_clocks() {
     let wait: HashSet<usize> = atom.wait().iter().map(|v| v.id()).collect();
     assert_eq!(wait, HashSet::from([t.id()]));
 
-    // Block sizes: 2 derivative terms, 2 init terms, and the update is the
-    // implicit `skip` synthesised by the constructor, one term per
-    // controlled variable.
+    // Block sizes: 2 derivative terms, 2 init terms, and the update
+    // synthesised by the constructor: a skip per controlled variable, and a
+    // drop of the awaited input.
     assert_eq!(atom.flow().len(), 2);
     assert_eq!(atom.init().len(), 2);
-    assert_eq!(atom.next().len(), 2);
+    assert_eq!(atom.next().len(), 3);
 
     // All three variables are observable.
     assert_eq!(module.obs().len(), 3);
@@ -185,6 +185,36 @@ fn skip_requires_ctrl_read() {
 
     assert!(Atom::differential([x], [], [], init(), flow(&[])).is_err());
     assert!(Atom::differential([x], [x], [], init(), flow(&[x])).is_ok());
+}
+
+/// The synthesised update of differential atoms keeps the read ports in their
+/// order, so the controlled variables must be read in the order of `ctrl`;
+/// every other read port, a repetition included, is dropped.
+#[test]
+fn skip_requires_ctrl_read_in_order() {
+    let real = Sort("real");
+    let (x, y, z) = (Var::new(real), Var::new(real), Var::new(real));
+
+    let init = || {
+        let terms = [
+            term!(mk_op("CONST(0)"), [X(x)]).unwrap(),
+            term!(mk_op("CONST(0)"), [X(y)]).unwrap(),
+        ];
+        init_block(&[], &[x, y], terms).unwrap()
+    };
+    let flow = |read: &[Var<Sort>]| {
+        let terms = [
+            term!(mk_op("ONE"), [d(x)]).unwrap(),
+            term!(mk_op("ONE"), [d(y)]).unwrap(),
+        ];
+        flow_block(read, &[], &[x, y], terms).unwrap()
+    };
+
+    let ok = |read: &[Var<Sort>]| Atom::differential([x, y], read.to_vec(), [], init(), flow(read));
+    assert!(ok(&[x, y]).is_ok());
+    assert!(ok(&[z, x, z, y]).is_ok());
+    assert_eq!(ok(&[x, x, y]).unwrap().next().len(), 3);
+    assert!(ok(&[y, x]).is_err());
 }
 
 /// The update of a sequential module must drive next wires; writing a

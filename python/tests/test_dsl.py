@@ -276,7 +276,7 @@ def test_differential_sugar_module():
     # value of x, each on a wire of its own
     assert [w.dtype for w in a.flow.write] == [T(x.dtype)]
     assert [w.dtype for w in a.next.write] == [x.dtype]
-    assert len(a.next) == 1
+    assert len(a.next) == 2  # x kept, t dropped
 
 
 def test_hybrid_sugar_module():
