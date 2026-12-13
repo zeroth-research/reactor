@@ -771,7 +771,7 @@ def _build_module(
         pairs[name] = (Wire(smv_type.dtype), Wire(smv_type.dtype))
 
     init_low = _Lowerer(pairs, d.define_map, d.enum_values, var_types, is_init=True)
-    update_low = _Lowerer(pairs, d.define_map, d.enum_values, var_types, is_init=False)
+    next_low = _Lowerer(pairs, d.define_map, d.enum_values, var_types, is_init=False)
 
     for name, smv_type in all_var_decls:
         var = name_map[name]
@@ -784,33 +784,33 @@ def _build_module(
         else:
             init_low.terms.append(Term(_const_op(0, var.dtype), [nxt]))
 
-        # --- UPDATE ---
+        # --- NEXT ---
         next_expr = d.next_assigns.get(name)
         if next_expr is not None:
-            update_low.lower(next_expr, nxt)
+            next_low.lower(next_expr, nxt)
         else:
-            update_low.terms.append(Term(Skip(var.dtype), [nxt], [ltc]))
+            next_low.terms.append(Term(Skip(var.dtype), [nxt], [ltc]))
 
     # The atom controls the state variables; it reads the variables whose latched values
-    # `update` reads, and awaits the inputs whose next values are read, as `init` reads
-    # every name, and `update` every `next(...)`. An input neither read nor awaited is not
+    # `next` reads, and awaits the inputs whose next values are read, as `init` reads
+    # every name, and `next` every `next(...)`. An input neither read nor awaited is not
     # of the module. The next value of a state variable read by another is internal to the
     # block, which writes it.
-    used = {w.id for t in init_low.terms + update_low.terms for w in t.read}
+    used = {w.id for t in init_low.terms + next_low.terms for w in t.read}
     ctrl = [n for n, _ in all_var_decls]
     read = [n for n, _ in all_decls if pairs[n][0].id in used]
     wait = [n for n, _ in d.ivar_decls if pairs[n][1].id in used]
 
-    # `init` reads the next values of `wait`, `update` the latched values of `read` and
+    # `init` reads the next values of `wait`, `next` the latched values of `read` and
     # then the next values of `wait`; both write the next values of `ctrl`
     init = Block([pairs[n][1] for n in wait], [pairs[n][1] for n in ctrl], init_low.terms)
-    update = Block(
+    next_block = Block(
         [pairs[n][0] for n in read] + [pairs[n][1] for n in wait],
         [pairs[n][1] for n in ctrl],
-        update_low.terms,
+        next_low.terms,
     )
     module = Module.sequential(
         [name_map[n] for n in ctrl], [name_map[n] for n in read], [name_map[n] for n in wait],
-        init, update,
+        init, next_block,
     )
     return module, name_map
