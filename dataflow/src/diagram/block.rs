@@ -187,11 +187,12 @@ where
     /// node in the compute graph.
     pub fn zero(dom: Mono<S>, cod: Mono<S>) -> Result<Self, String> {
         let read: Vec<Wire<S>> = dom.into_iter().map(Wire::new).collect();
-        let write: Vec<Wire<S>> = cod.into_iter().map(Wire::new).collect();
-        let terms = write
-            .iter()
-            .map(|w| Term::constant(F::zero(w.dtype()), [w.clone()]));
-        Block::new(read, write.clone(), terms)
+        let terms = cod
+            .into_iter()
+            .map(|s| Term::constant(F::zero(&s)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let write: Vec<Wire<S>> = terms.iter().flat_map(|t| t.write().to_vec()).collect();
+        Block::new(read, write, terms.into_iter().map(Ok))
     }
 }
 
@@ -221,9 +222,9 @@ where
             let Some(r) = read.get(n) else {
                 return Err(format!("Skip from input {:?} of {:?}", n, read.len()));
             };
-            let w = Wire::new(r.dtype().clone());
-            terms.push(Term::function(J::skip(w.dtype()), [w.clone()], [r.clone()]));
-            write.push(w);
+            let term = Term::function(J::skip(r.dtype()), [r.clone()])?;
+            write.extend(term.write().iter().cloned());
+            terms.push(Ok(term));
         }
         Block::new(read, write, terms)
     }

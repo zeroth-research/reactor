@@ -16,43 +16,37 @@ unsafe impl Sync for Term {}
 
 #[pymethods]
 impl Term {
+    /// The term of `itype` reading the wires `read`, and writing new wires, one of each
+    /// sort of the codomain of `itype`, which it gives as `write`.
     #[staticmethod]
-    fn function(
-        itype: &Bound<'_, PyAny>,
-        write: &Bound<'_, PyAny>,
-        read: &Bound<'_, PyAny>,
-    ) -> PyResult<Self> {
+    fn function(itype: &Bound<'_, PyAny>, read: &Bound<'_, PyAny>) -> PyResult<Self> {
         let itype: Op = itype.extract()?;
-        let write = try_wire_iter_cloned(write)?;
         let read = try_wire_iter_cloned(read)?;
 
-        match dataflow::diagram::Term::function(itype, write, read) {
+        match dataflow::diagram::Term::function(itype, read) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
     }
 
+    /// The term of `itype` reading nothing, and writing new wires, as `function`.
     #[staticmethod]
-    fn constant(itype: &Bound<'_, PyAny>, write: &Bound<'_, PyAny>) -> PyResult<Self> {
+    fn constant(itype: &Bound<'_, PyAny>) -> PyResult<Self> {
         let itype: Op = itype.extract()?;
-        let write = try_wire_iter_cloned(write)?;
 
-        match dataflow::diagram::Term::constant(itype, write) {
+        match dataflow::diagram::Term::constant(itype) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
     }
 
+    /// The term of `itype` reading `read`, or nothing, and writing new wires.
     #[new]
-    #[pyo3(signature = (itype, write, read = None))]
-    fn new(
-        itype: &Bound<'_, PyAny>,
-        write: &Bound<'_, PyAny>,
-        read: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Self> {
+    #[pyo3(signature = (itype, read = None))]
+    fn new(itype: &Bound<'_, PyAny>, read: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
         match read {
-            Some(read) => Self::function(itype, write, read),
-            None => Self::constant(itype, write),
+            Some(read) => Self::function(itype, read),
+            None => Self::constant(itype),
         }
     }
 

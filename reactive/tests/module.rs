@@ -5,11 +5,10 @@ mod common;
 
 use base::poly::{Boundary, Poly};
 use common::{
-    Atom, Module, Ops, Sort, Typed, X, d, example_counter, example_peterson1, example_tiny1,
-    flow_block, init_block, latched, mk_op, next_block,
+    Atom, Module, Ops, Sort, X, constant, example_counter, example_peterson1, example_tiny1,
+    flow_block, function, init_block, latched, next_block, wire,
 };
 use dataflow::diagram::Term;
-use dataflow::diagram::Wire;
 use reactive::var::Var;
 use std::fmt;
 use theory::{Differential, Sequential};
@@ -138,11 +137,11 @@ fn compose_seq() {
     let y = Var::new(Sort("real"));
     let z = Var::new(Sort("real"));
 
-    let assign: Vec<Term<Ops, Sort>> = [term!(mk_op("ID"), [X(x)], [X(y)]).unwrap()].to_vec();
-    let m1 = Module::combinatorial([x], [y], init_block(&[y], &[x], assign).unwrap()).unwrap();
+    let t = function("ID", [Sort("real")], [X(y)]).unwrap();
+    let m1 = Module::combinatorial([x], [y], init_block(&[y], [wire(&t)], [t]).unwrap()).unwrap();
 
-    let assign: Vec<Term<Ops, Sort>> = [term!(mk_op("ID"), [X(z)], [X(x)]).unwrap()].to_vec();
-    let m2 = Module::combinatorial([z], [x], init_block(&[x], &[z], assign).unwrap()).unwrap();
+    let t = function("ID", [Sort("real")], [X(x)]).unwrap();
+    let m2 = Module::combinatorial([z], [x], init_block(&[x], [wire(&t)], [t]).unwrap()).unwrap();
 
     Module::compose([m1, m2]).unwrap();
 }
@@ -165,11 +164,13 @@ fn compose_hiding() {
     let y = &Var::new(Sort("real"));
     let z = &Var::new(Sort("real"));
 
-    let assign: Vec<Term<Ops, Sort>> = [term!(mk_op("ID"), [X(x)], [X(y)]).unwrap()].to_vec();
-    let m1 = Module::combinatorial([*x], [*y], init_block(&[*y], &[*x], assign).unwrap()).unwrap();
+    let t = function("ID", [Sort("real")], [X(y)]).unwrap();
+    let m1 =
+        Module::combinatorial([*x], [*y], init_block(&[*y], [wire(&t)], [t]).unwrap()).unwrap();
 
-    let assign: Vec<Term<Ops, Sort>> = [term!(mk_op("ID"), [X(z)], [X(x)]).unwrap()].to_vec();
-    let m2 = Module::combinatorial([*z], [*x], init_block(&[*x], &[*z], assign).unwrap()).unwrap();
+    let t = function("ID", [Sort("real")], [X(x)]).unwrap();
+    let m2 =
+        Module::combinatorial([*z], [*x], init_block(&[*x], [wire(&t)], [t]).unwrap()).unwrap();
 
     // hiding the shared variable privatises it in the composite
     let m = Module::compose_hiding([m1.clone(), m2.clone()], |v| v == x).unwrap();
@@ -204,11 +205,11 @@ fn constructor_then_hiding() {
     let p = &Var::new(Sort("real"));
     let e = &Var::new(Sort("real"));
 
-    let init = term!(mk_op("INIT"), [X(x), X(p)]).unwrap();
-    let next = term!(mk_op("STEP"), [X(x), X(p)], [*p, *e]).unwrap();
+    let init = constant("INIT", [Sort("real"); 2]).unwrap();
+    let next = function("STEP", [Sort("real"); 2], [*p, *e]).unwrap();
     let (read, ctrl) = ([*e, *x, *p], [*x, *p]);
-    let init = init_block(&[], &ctrl, [init]).unwrap();
-    let next = next_block(&read, &[], &ctrl, [next]).unwrap();
+    let init = init_block(&[], init.write().to_vec(), [init]).unwrap();
+    let next = next_block(&read, &[], next.write().to_vec(), [next]).unwrap();
     let m = Module::sequential(ctrl, read, [], init, next).unwrap();
 
     let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
@@ -227,11 +228,11 @@ fn constructor_then_hiding() {
     assert_eq!(ids(m.intf()), vec![x.id()]);
 
     // an external variable cannot be hidden
-    let init = term!(mk_op("INIT"), [X(x), X(p)]).unwrap();
-    let next = term!(mk_op("STEP"), [X(x), X(p)], [*p, *e]).unwrap();
+    let init = constant("INIT", [Sort("real"); 2]).unwrap();
+    let next = function("STEP", [Sort("real"); 2], [*p, *e]).unwrap();
     let (read, ctrl) = ([*e, *x, *p], [*x, *p]);
-    let init = init_block(&[], &ctrl, [init]).unwrap();
-    let next = next_block(&read, &[], &ctrl, [next]).unwrap();
+    let init = init_block(&[], init.write().to_vec(), [init]).unwrap();
+    let next = next_block(&read, &[], next.write().to_vec(), [next]).unwrap();
     let m = Module::sequential(ctrl, read, [], init, next).and_then(|m| m.hide(|v| v == e));
     assert!(m.is_err());
 }
@@ -258,37 +259,28 @@ fn compose_seq_2() {
     //
     //         return xn, y, z
     //
-    let init: Vec<Term<Ops, Sort>> = [
-        term!(mk_op("Const(0)"), [X(x)]).unwrap(),
-        term!(mk_op("Id"), [X(y)], [X(y0)]).unwrap(),
-        term!(mk_op("Id"), [X(z)], [X(z0)]).unwrap(),
-    ]
-    .to_vec();
+    let real = Sort("real");
+    let ix = constant("Const(0)", [real]).unwrap();
+    let iy = function("Id", [real], [X(y0)]).unwrap();
+    let iz = function("Id", [real], [X(z0)]).unwrap();
+    let init_out = [wire(&ix), wire(&iy), wire(&iz)];
+    let init = [ix, iy, iz];
 
-    let tmps = [
-        Wire::new(Sort("real")),
-        Wire::new(Sort("real")),
-        Wire::new(Sort("real")),
-        Wire::new(Sort("real")),
-        Wire::new(Sort("real")),
-        Wire::new(Sort("real")),
-    ];
-    let next: Vec<Term<Ops, Sort>> = [
-        term!(mk_op("Lt"), [tmps[0]], [x, y]).unwrap(),
-        term!(mk_op("Lt"), [tmps[1]], [x, z]).unwrap(),
-        term!(mk_op("Or"), [tmps[2]], [tmps[0], tmps[1]]).unwrap(),
-        term!(mk_op("Const(0)"), [tmps[3]]).unwrap(),
-        term!(mk_op("Const(1)"), [tmps[4]]).unwrap(),
-        term!(mk_op("Add"), [tmps[5]], [latched(x), tmps[4]]).unwrap(),
-        term!(mk_op("Ite"), [X(x)], [tmps[2], tmps[5], tmps[3]]).unwrap(),
-        term!(mk_op("Id"), [X(y)], [y]).unwrap(),
-        term!(mk_op("Id"), [X(z)], [z]).unwrap(),
-    ]
-    .to_vec();
+    let lt_y = function("Lt", [real], [x, y]).unwrap();
+    let lt_z = function("Lt", [real], [x, z]).unwrap();
+    let or = function("Or", [real], [wire(&lt_y), wire(&lt_z)]).unwrap();
+    let zero = constant("Const(0)", [real]).unwrap();
+    let one = constant("Const(1)", [real]).unwrap();
+    let add = function("Add", [real], [latched(x), wire(&one)]).unwrap();
+    let nx = function("Ite", [real], [wire(&or), wire(&add), wire(&zero)]).unwrap();
+    let ny = function("Id", [real], [y]).unwrap();
+    let nz = function("Id", [real], [z]).unwrap();
+    let next_out = [wire(&nx), wire(&ny), wire(&nz)];
+    let next = [lt_y, lt_z, or, zero, one, add, nx, ny, nz];
     // init awaits the inputs y0 and z0
     let (read, wait, ctrl) = ([x, y, z], [y0, z0], [x, y, z]);
-    let init = init_block(&wait, &ctrl, init).unwrap();
-    let next = next_block(&read, &wait, &ctrl, next).unwrap();
+    let init = init_block(&wait, init_out, init).unwrap();
+    let next = next_block(&read, &wait, next_out, next).unwrap();
     let m1 = Module::sequential(ctrl, read, wait, init, next).unwrap();
 
     //
@@ -300,28 +292,27 @@ fn compose_seq_2() {
     //     def update(self, inv, extl) -> None:
     //         x, y, z = extl
     //         return Or(X(x) <= X(y), X(x) <= X(z))
-    let tmps = [
-        Wire::new(Sort("real")),
-        Wire::new(Sort("real")),
-        Wire::new(Sort("real")),
-    ];
-    let assign: Vec<Term<Ops, Sort>> = [
-        term!(mk_op("Le"), [tmps[0]], [X(x), X(y)]).unwrap(),
-        term!(mk_op("Le"), [tmps[1]], [X(x), X(z)]).unwrap(),
-        term!(mk_op("Or"), [tmps[2]], [tmps[0], tmps[1]]).unwrap(),
-        term!(mk_op("Id"), [X(inv)], [tmps[2]]).unwrap(),
-    ]
-    .to_vec();
+    let assign = || {
+        let le_y = function("Le", [real], [X(x), X(y)]).unwrap();
+        let le_z = function("Le", [real], [X(x), X(z)]).unwrap();
+        let or = function("Or", [real], [wire(&le_y), wire(&le_z)]).unwrap();
+        let inv = function("Id", [real], [wire(&or)]).unwrap();
+        let write = [wire(&inv)];
+        (write, [le_y, le_z, or, inv])
+    };
 
     let (wait, ctrl) = ([x, y, z], [inv]);
-    let block = init_block(&wait, &ctrl, assign.clone()).unwrap();
+    let (write, terms) = assign();
+    let block = init_block(&wait, write, terms).unwrap();
     let m2 = Module::combinatorial(ctrl, wait, block).unwrap();
 
     Module::compose([m1.clone(), m2]).unwrap();
 
     // the same assignments as a sequential atom awaiting x, y, z
-    let init = init_block(&wait, &ctrl, assign.clone()).unwrap();
-    let next = next_block(&[], &wait, &ctrl, assign).unwrap();
+    let (write, terms) = assign();
+    let init = init_block(&wait, write, terms).unwrap();
+    let (write, terms) = assign();
+    let next = next_block(&[], &wait, write, terms).unwrap();
     let m2 = Module::sequential(ctrl, [], wait, init, next).unwrap();
     let _m = Module::compose([m1, m2]).unwrap();
     println!("{:?}", _m);
@@ -332,12 +323,13 @@ fn more_controlled_than_external() {
     let y = &Var::new(Sort("B"));
     let z = &Var::new(Sort("C"));
 
-    let init = term!(mk_op("A"), [X(y), X(z)]).unwrap();
-    let next = term!(mk_op("A"), [X(y), X(z)], [*y, *z]).unwrap();
+    let cod = [Sort("B"), Sort("C")];
+    let init = constant("A", cod).unwrap();
+    let next = function("A", cod, [*y, *z]).unwrap();
 
     let (read, ctrl) = ([*y, *z], [*y, *z]);
-    let init = init_block(&[], &ctrl, [init]).unwrap();
-    let next = next_block(&read, &[], &ctrl, [next]).unwrap();
+    let init = init_block(&[], init.write().to_vec(), [init]).unwrap();
+    let next = next_block(&read, &[], next.write().to_vec(), [next]).unwrap();
     let a = Atom::sequential(ctrl, read, [], init, next);
     assert!(a.is_ok());
     let m = Module::partially_observable([a.unwrap()], |v| v == y || v == z);
@@ -386,12 +378,6 @@ impl Boundary for DifOps {
     }
 }
 
-impl Typed for SeqOps {
-    fn typed(self, dom: Vec<Sort>, cod: Vec<Sort>) -> Self {
-        Self(self.0.typed(dom, cod))
-    }
-}
-
 impl fmt::Display for DifOps {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0)
@@ -421,11 +407,11 @@ fn constructor_interfaces_are_exact() {
     let p = &Var::new(Sort("real"));
     let e = &Var::new(Sort("real"));
 
-    let init = term!(mk_op("INIT"), [X(x), X(p)]).unwrap();
-    let next = term!(mk_op("STEP"), [X(x), X(p)], [*p, *e]).unwrap();
+    let init = constant("INIT", [Sort("real"); 2]).unwrap();
+    let next = function("STEP", [Sort("real"); 2], [*p, *e]).unwrap();
     let (read, ctrl) = ([*e, *x, *p], [*x, *p]);
-    let init = init_block(&[], &ctrl, [init]).unwrap();
-    let next = next_block(&read, &[], &ctrl, [next]).unwrap();
+    let init = init_block(&[], init.write().to_vec(), [init]).unwrap();
+    let next = next_block(&read, &[], next.write().to_vec(), [next]).unwrap();
     let m = Module::sequential(ctrl, read, [], init, next).unwrap();
 
     let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
@@ -444,11 +430,11 @@ fn hiding_interfaces_are_exact() {
     let p = &Var::new(Sort("real"));
     let e = &Var::new(Sort("real"));
 
-    let init = term!(mk_op("INIT"), [X(x), X(p)]).unwrap();
-    let next = term!(mk_op("STEP"), [X(x), X(p)], [*p, *e]).unwrap();
+    let init = constant("INIT", [Sort("real"); 2]).unwrap();
+    let next = function("STEP", [Sort("real"); 2], [*p, *e]).unwrap();
     let (read, ctrl) = ([*e, *x, *p], [*x, *p]);
-    let init = init_block(&[], &ctrl, [init]).unwrap();
-    let next = next_block(&read, &[], &ctrl, [next]).unwrap();
+    let init = init_block(&[], init.write().to_vec(), [init]).unwrap();
+    let next = next_block(&read, &[], next.write().to_vec(), [next]).unwrap();
     let m = Module::sequential(ctrl, read, [], init, next)
         .unwrap()
         .hide(|v| v == p)
@@ -471,11 +457,11 @@ fn duplicate_scope_variable_is_collapsed() {
     let p = &Var::new(Sort("real"));
     let e = &Var::new(Sort("real"));
 
-    let init = term!(mk_op("INIT"), [X(x), X(p)]).unwrap();
-    let next = term!(mk_op("STEP"), [X(x), X(p)], [*p, *e]).unwrap();
+    let init = constant("INIT", [Sort("real"); 2]).unwrap();
+    let next = function("STEP", [Sort("real"); 2], [*p, *e]).unwrap();
     let (read, ctrl) = ([*e, *x, *e, *x, *p], [*x, *p]);
-    let init = init_block(&[], &ctrl, [init]).unwrap();
-    let next = next_block(&read, &[], &ctrl, [next]).unwrap();
+    let init = init_block(&[], init.write().to_vec(), [init]).unwrap();
+    let next = next_block(&read, &[], next.write().to_vec(), [next]).unwrap();
     let m = Module::sequential(ctrl, read, [], init, next).unwrap();
 
     let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
@@ -495,11 +481,11 @@ fn unused_external_variable_is_declared() {
     let e = &Var::new(Sort("real"));
     let unused = &Var::new(Sort("real"));
 
-    let init = term!(mk_op("INIT"), [X(x), X(p)]).unwrap();
-    let next = term!(mk_op("STEP"), [X(x), X(p)], [*p, *e]).unwrap();
+    let init = constant("INIT", [Sort("real"); 2]).unwrap();
+    let next = function("STEP", [Sort("real"); 2], [*p, *e]).unwrap();
     let (read, ctrl) = ([*e, *unused, *x, *p], [*x, *p]);
-    let init = init_block(&[], &ctrl, [init]).unwrap();
-    let next = next_block(&read, &[], &ctrl, [next]).unwrap();
+    let init = init_block(&[], init.write().to_vec(), [init]).unwrap();
+    let next = next_block(&read, &[], next.write().to_vec(), [next]).unwrap();
     let m = Module::sequential(ctrl, read, [], init, next).unwrap();
 
     let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
@@ -517,20 +503,22 @@ fn heterogeneous_composition() {
     let y = Var::new(Sort("B"));
     let z = Var::new(Sort("C"));
 
-    let init = Term::constant(SeqOps(Ops::new("HAVOC", vec![], vec![Sort("A")])), [X(x)]).unwrap();
-    let jump = Term::function(SeqOps::skip(&Sort("A")), [X(x)], [latched(x)]).unwrap();
-    let init = init_block(&[], &[x], [init]).unwrap();
-    let jump = next_block(&[x], &[], &[x], [jump]).unwrap();
+    let (a, b, c) = (Sort("A"), Sort("B"), Sort("C"));
+
+    let init = Term::constant(SeqOps(Ops::new("HAVOC", vec![], vec![a]))).unwrap();
+    let init = init_block(&[], [wire(&init)], [init]).unwrap();
+    let jump = Term::function(SeqOps::skip(&a), [latched(x)]).unwrap();
+    let jump = next_block(&[x], &[], [wire(&jump)], [jump]).unwrap();
     let P = reactive::Module::sequential([x], [x], [], init, jump).unwrap();
 
-    let init = Term::constant(SeqOps(Ops::new("HAVOC", vec![], vec![Sort("B")])), [X(y)]).unwrap();
-    let rate = Term::constant(DifOps::zero(&Sort("B")), [d(y)]).unwrap();
-    let init = init_block(&[], &[y], [init]).unwrap();
-    let flow = flow_block(&[y], &[], &[y], [rate]).unwrap();
+    let init = Term::constant(SeqOps(Ops::new("HAVOC", vec![], vec![b]))).unwrap();
+    let init = init_block(&[], [wire(&init)], [init]).unwrap();
+    let rate = Term::constant(DifOps::zero(&b)).unwrap();
+    let flow = flow_block(&[y], &[], [wire(&rate)], [rate]).unwrap();
     let Q = reactive::Module::differential([y], [y], [], init, flow).unwrap();
 
-    let comb = term!(SeqOps(mk_op("+")), [X(z)], [X(x), X(y)]).unwrap();
-    let comb = init_block(&[x, y], &[z], [comb]).unwrap();
+    let comb = Term::function(SeqOps(Ops::new("+", vec![a, b], vec![c])), [X(x), X(y)]).unwrap();
+    let comb = init_block(&[x, y], [wire(&comb)], [comb]).unwrap();
     let R = reactive::Module::combinatorial([z], [x, y], comb).unwrap();
 
     let S = reactive::Module::compose([P, Q, R]);

@@ -13,6 +13,7 @@ enum Sort {
 }
 
 /// The instruction of the tests, `Int ⊗ Bool → Int`.
+#[derive(Clone)]
 struct Gate;
 
 impl Boundary for Gate {
@@ -36,18 +37,13 @@ fn empty_block_is_unit_to_unit() {
 
 #[test]
 fn boundary_is_the_sorts_of_the_declared_interfaces() {
-    let (x, b, y, z) = (
-        Wire::new(Sort::Int),
-        Wire::new(Sort::Bool),
-        Wire::new(Sort::Int),
-        Wire::new(Sort::Int),
-    );
-    // y is written by the first term and read by the second
-    let terms = [
-        Term::function(Gate, [y], [x, b]),
-        Term::function(Gate, [z], [y, b]),
-    ];
-    let block: Block<Gate, Sort> = Block::new([x, b], [y, z], terms).unwrap();
+    let (x, b) = (Wire::new(Sort::Int), Wire::new(Sort::Bool));
+    // the first term writes y, which the second reads
+    let t = Term::function(Gate, [x, b]).unwrap();
+    let y = t.write()[0];
+    let u = Term::function(Gate, [y, b]).unwrap();
+    let z = u.write()[0];
+    let block: Block<Gate, Sort> = Block::new([x, b], [y, z], [Ok(t), Ok(u)]).unwrap();
 
     assert_eq!(block.read(), [x, b]);
     assert_eq!(block.write(), [y, z]);
@@ -58,13 +54,10 @@ fn boundary_is_the_sorts_of_the_declared_interfaces() {
 #[test]
 fn ports_follow_the_declared_order() {
     // b is created after x, but declared first
-    let (x, b, y) = (
-        Wire::new(Sort::Int),
-        Wire::new(Sort::Bool),
-        Wire::new(Sort::Int),
-    );
-    let block: Block<Gate, Sort> =
-        Block::new([b, x], [y], [Term::function(Gate, [y], [x, b])]).unwrap();
+    let (x, b) = (Wire::new(Sort::Int), Wire::new(Sort::Bool));
+    let t = Term::function(Gate, [x, b]).unwrap();
+    let y = t.write()[0];
+    let block: Block<Gate, Sort> = Block::new([b, x], [y], [Ok(t)]).unwrap();
 
     assert_eq!(block.read(), [b, x]);
     assert_eq!(block.dom(), Mono::from_iter([Sort::Bool, Sort::Int]).into());
@@ -72,18 +65,13 @@ fn ports_follow_the_declared_order() {
 
 #[test]
 fn unlisted_writes_are_local() {
-    let (x, b, y, z) = (
-        Wire::new(Sort::Int),
-        Wire::new(Sort::Bool),
-        Wire::new(Sort::Int),
-        Wire::new(Sort::Int),
-    );
+    let (x, b) = (Wire::new(Sort::Int), Wire::new(Sort::Bool));
     // y is a local temporary: written, read, but not an output
-    let terms = [
-        Term::function(Gate, [y], [x, b]),
-        Term::function(Gate, [z], [y, b]),
-    ];
-    let block: Block<Gate, Sort> = Block::new([x, b], [z], terms).unwrap();
+    let t = Term::function(Gate, [x, b]).unwrap();
+    let y = t.write()[0];
+    let u = Term::function(Gate, [y, b]).unwrap();
+    let z = u.write()[0];
+    let block: Block<Gate, Sort> = Block::new([x, b], [z], [Ok(t), Ok(u)]).unwrap();
 
     assert_eq!(block.write(), [z]);
     assert_eq!(block.cod(), Mono::from_iter([Sort::Int]).into());
@@ -91,14 +79,14 @@ fn unlisted_writes_are_local() {
 
 #[test]
 fn inputs_need_not_be_read() {
-    let (x, b, y, u) = (
+    let (x, b, u) = (
         Wire::new(Sort::Int),
         Wire::new(Sort::Bool),
-        Wire::new(Sort::Int),
         Wire::new(Sort::Bool),
     );
-    let block: Block<Gate, Sort> =
-        Block::new([u, x, b], [y], [Term::function(Gate, [y], [x, b])]).unwrap();
+    let t = Term::function(Gate, [x, b]).unwrap();
+    let y = t.write()[0];
+    let block: Block<Gate, Sort> = Block::new([u, x, b], [y], [Ok(t)]).unwrap();
 
     assert_eq!(block.read(), [u, x, b]);
     assert_eq!(
@@ -116,70 +104,59 @@ fn inputs_need_not_be_read() {
 
 #[test]
 fn rejects_reading_an_undeclared_wire() {
-    let (x, b, y) = (
-        Wire::new(Sort::Int),
-        Wire::new(Sort::Bool),
-        Wire::new(Sort::Int),
-    );
-    let terms = [Term::function(Gate, [y], [x, b])];
-    assert!(Block::<Gate, Sort>::new([x], [y], terms).is_err());
+    let (x, b) = (Wire::new(Sort::Int), Wire::new(Sort::Bool));
+    let t = Term::function(Gate, [x, b]).unwrap();
+    let y = t.write()[0];
+    assert!(Block::<Gate, Sort>::new([x], [y], [Ok(t)]).is_err());
 }
 
 #[test]
 fn rejects_writing_an_input() {
-    let (x, b, y) = (
-        Wire::new(Sort::Int),
-        Wire::new(Sort::Bool),
-        Wire::new(Sort::Int),
-    );
-    let terms = [Term::function(Gate, [y], [x, b])];
-    assert!(Block::<Gate, Sort>::new([x, b, y], [y], terms).is_err());
+    let (x, b) = (Wire::new(Sort::Int), Wire::new(Sort::Bool));
+    let t = Term::function(Gate, [x, b]).unwrap();
+    let y = t.write()[0];
+    assert!(Block::<Gate, Sort>::new([x, b, y], [y], [Ok(t)]).is_err());
 }
 
 #[test]
 fn rejects_an_unwritten_output() {
-    let (x, b, y, u) = (
+    let (x, b, u) = (
         Wire::new(Sort::Int),
         Wire::new(Sort::Bool),
         Wire::new(Sort::Int),
-        Wire::new(Sort::Int),
     );
-    let terms = [Term::function(Gate, [y], [x, b])];
-    assert!(Block::<Gate, Sort>::new([x, b], [y, u], terms).is_err());
+    let t = Term::function(Gate, [x, b]).unwrap();
+    let y = t.write()[0];
+    assert!(Block::<Gate, Sort>::new([x, b], [y, u], [Ok(t)]).is_err());
 }
 
 #[test]
 fn inputs_may_repeat_outputs_may_not() {
-    let (x, b, y) = (
-        Wire::new(Sort::Int),
-        Wire::new(Sort::Bool),
-        Wire::new(Sort::Int),
-    );
-    let terms = || [Term::function(Gate, [y], [x, b])];
+    let (x, b) = (Wire::new(Sort::Int), Wire::new(Sort::Bool));
+    let t = Term::function(Gate, [x, b]).unwrap();
+    let y = t.write()[0];
 
     // a repeated input is a port of its own
-    let block = Block::<Gate, Sort>::new([x, b, x], [y], terms()).unwrap();
+    let block = Block::<Gate, Sort>::new([x, b, x], [y], [Ok(t.clone())]).unwrap();
     assert_eq!(block.read(), [x, b, x]);
     assert_eq!(
         block.dom(),
         Mono::from_iter([Sort::Int, Sort::Bool, Sort::Int]).into()
     );
 
-    assert!(Block::<Gate, Sort>::new([x, b], [y, y], terms()).is_err());
+    assert!(Block::<Gate, Sort>::new([x, b], [y, y], [Ok(t)]).is_err());
 }
 
 #[test]
 fn rejects_writing_a_wire_twice() {
-    let (x, b, y) = (
-        Wire::new(Sort::Int),
-        Wire::new(Sort::Bool),
-        Wire::new(Sort::Int),
-    );
-    let terms = [
-        Term::function(Gate, [y], [x, b]),
-        Term::function(Gate, [y], [x, b]),
-    ];
-    assert!(Block::<Gate, Sort>::new([x, b], [y], terms).is_err());
+    // two terms of the same reads write different wires; only a copy of a term
+    // writes the same
+    let (x, b) = (Wire::new(Sort::Int), Wire::new(Sort::Bool));
+    let t = Term::function(Gate, [x, b]).unwrap();
+    let u = Term::function(Gate, [x, b]).unwrap();
+    assert_ne!(t.write(), u.write());
+    let y = t.write()[0];
+    assert!(Block::<Gate, Sort>::new([x, b], [y], [Ok(t.clone()), Ok(t)]).is_err());
 }
 
 /// The instructions synthesised by `skip` and `zero`, of their fixed

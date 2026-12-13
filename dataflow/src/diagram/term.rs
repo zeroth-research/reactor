@@ -49,22 +49,18 @@ where
     T: Boundary<Gen = S>,
     S: Clone + Eq + fmt::Debug,
 {
-    /// Fails if the term reads a wire it also writes, or unless the sorts of
-    /// the wires it reads are the domain of `itype`, and those of the wires
-    /// it writes its codomain, in order.
-    pub fn function<D, U, W, R>(itype: T, write: W, read: R) -> Result<Self, String>
+    /// The term of `itype` reading the wires `read`, and writing new wires,
+    /// one of each sort of the codomain of `itype`, in order: a term mints
+    /// the wires it writes, so no other term writes them.
+    ///
+    /// Fails unless the sorts of `read` are the domain of `itype`, in order,
+    /// and its codomain is a single tuple of sorts.
+    pub fn function<U, R>(itype: T, read: R) -> Result<Self, String>
     where
-        D: Into<Wire<S>>,
         U: Into<Wire<S>>,
-        W: IntoIterator<Item = D>,
         R: IntoIterator<Item = U>,
     {
         let read: Vec<Wire<S>> = read.into_iter().map(Into::into).collect();
-        let write: Vec<Wire<S>> = write.into_iter().map(Into::into).collect();
-
-        if read.iter().any(|i| write.iter().any(|j| i == j)) {
-            return Err("Term reads and writes the same wire".into());
-        }
 
         let dom: Poly<S> = Mono::from_iter(read.iter().map(|w| w.dtype().clone())).into();
         if dom != itype.dom() {
@@ -73,41 +69,33 @@ where
                 itype.dom()
             ));
         }
-        let cod: Poly<S> = Mono::from_iter(write.iter().map(|w| w.dtype().clone())).into();
-        if cod != itype.cod() {
-            return Err(format!(
-                "Term writes wires of sorts {cod:?}, but its instruction has codomain {:?}",
-                itype.cod()
-            ));
-        }
+        let cod = match Mono::try_from(itype.cod()) {
+            Ok(cod) => cod,
+            Err(cod) => {
+                return Err(format!(
+                    "Term writes a tuple of sorts, but its instruction has codomain {:?}",
+                    cod
+                ));
+            }
+        };
+        let write = cod.into_iter().map(Wire::new).collect();
 
         Ok(Self::new_unchecked(itype, write, read))
     }
 
-    /// Fails unless `itype` reads nothing, its domain the unit `I`, and the
-    /// sorts of the wires it writes are its codomain, in order. A term that
-    /// reads nothing cannot read a wire it writes.
-    pub fn constant<D, W>(itype: T, write: W) -> Result<Self, String>
-    where
-        D: Into<Wire<S>>,
-        W: IntoIterator<Item = D>,
-    {
-        let write: Vec<Wire<S>> = write.into_iter().map(Into::into).collect();
-
+    /// The term of `itype` reading nothing, and writing new wires, as
+    /// [`Term::function`].
+    ///
+    /// Fails unless `itype` reads nothing, its domain the unit `I`, and its
+    /// codomain is a single tuple of sorts.
+    pub fn constant(itype: T) -> Result<Self, String> {
         if !itype.dom().is_unit() {
             return Err(format!(
                 "Term reads no wires, but its instruction has domain {:?}",
                 itype.dom()
             ));
         }
-        let cod: Poly<S> = Mono::from_iter(write.iter().map(|w| w.dtype().clone())).into();
-        if cod != itype.cod() {
-            return Err(format!(
-                "Term writes wires of sorts {cod:?}, but its instruction has codomain {:?}",
-                itype.cod()
-            ));
-        }
-        Ok(Self::new_unchecked(itype, write, Vec::new()))
+        Self::function(itype, Vec::<Wire<S>>::new())
     }
 }
 

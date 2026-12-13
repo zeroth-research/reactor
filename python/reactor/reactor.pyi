@@ -143,25 +143,21 @@ def T(sort: Sort) -> Sort:
 
 
 class Term:
-    @staticmethod
-    def function(
-            itype: Op,
-            write: Sequence[Wire],
-            read: Sequence[Wire],
-    ) -> Term: ...
+    """An operation `itype` reading the wires `read`, or nothing, and writing new wires, one
+    of each sort of its codomain, which it mints: no other term writes them."""
 
     @staticmethod
-    def constant(itype: Op, write: Sequence[Wire]) -> Term: ...
+    def function(itype: Op, read: Sequence[Wire]) -> Term: ...
 
-    def __init__(
-            self,
-            itype: Op,
-            write: Sequence[Wire],
-            read: Sequence[Wire] | None = None,
-    ) -> None: ...
+    @staticmethod
+    def constant(itype: Op) -> Term: ...
+
+    def __init__(self, itype: Op, read: Sequence[Wire] | None = None) -> None: ...
 
     @property
-    def write(self) -> Sequence[Wire]: ...
+    def write(self) -> Sequence[Wire]:
+        """The wires the term writes, which it minted."""
+        ...
 
     @property
     def read(self) -> Sequence[Wire]: ...

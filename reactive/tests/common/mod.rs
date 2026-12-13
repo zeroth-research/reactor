@@ -34,7 +34,8 @@ impl Display for Sort {
 }
 
 /// The uninterpreted instructions of the tests: a name, and the sorts it reads
-/// and writes, which [`term!`] takes from the wires of its term.
+/// and writes, which [`function`] takes from the wires it reads and the sorts it
+/// is given.
 #[derive(Clone, Debug)]
 #[allow(unused)]
 pub struct Ops {
@@ -76,18 +77,6 @@ impl Boundary for Ops {
 
     fn cod(&self) -> Poly<Sort> {
         self.cod.iter().copied().collect::<Mono<_>>().into()
-    }
-}
-
-/// An instruction that takes its boundary from the sorts of the wires it
-/// reads, `dom`, and writes, `cod`.
-pub trait Typed {
-    fn typed(self, dom: Vec<Sort>, cod: Vec<Sort>) -> Self;
-}
-
-impl Typed for Ops {
-    fn typed(self, dom: Vec<Sort>, cod: Vec<Sort>) -> Self {
-        Ops { dom, cod, ..self }
     }
 }
 
@@ -157,134 +146,104 @@ fn sorts(wires: &[Wire<Sort>]) -> Vec<Sort> {
     wires.iter().map(|w| *w.dtype()).collect()
 }
 
-/// `Term::function` of `itype` typed by the sorts of its wires.
-pub fn function<T, D, U>(
-    itype: T,
-    write: impl IntoIterator<Item = D>,
-    read: impl IntoIterator<Item = U>,
-) -> Result<Term<T, Sort>, String>
-where
-    T: Typed + Boundary<Gen = Sort>,
-    D: IntoWire,
-    U: IntoWire,
-{
-    let (write, read) = (wires(write), wires(read));
-    Term::function(itype.typed(sorts(&read), sorts(&write)), write, read)
+/// The term of the instruction `name`, reading `read` and writing new wires,
+/// one of each sort of `cod`: its domain is the sorts of `read`.
+pub fn function<D: IntoWire>(
+    name: &'static str,
+    cod: impl IntoIterator<Item = Sort>,
+    read: impl IntoIterator<Item = D>,
+) -> Result<Term<Ops, Sort>, String> {
+    let read = wires(read);
+    let itype = Ops::new(name, sorts(&read), cod.into_iter().collect());
+    Term::function(itype, read)
 }
 
-/// `Term::constant` of `itype` typed by the sorts of its wires.
-pub fn constant<T, D>(itype: T, write: impl IntoIterator<Item = D>) -> Result<Term<T, Sort>, String>
-where
-    T: Typed + Boundary<Gen = Sort>,
-    D: IntoWire,
-{
-    let write = wires(write);
-    Term::constant(itype.typed(vec![], sorts(&write)), write)
+/// The term of the instruction `name`, reading nothing and writing new
+/// wires, one of each sort of `cod`.
+pub fn constant(
+    name: &'static str,
+    cod: impl IntoIterator<Item = Sort>,
+) -> Result<Term<Ops, Sort>, String> {
+    Term::constant(Ops::new(name, vec![], cod.into_iter().collect()))
+}
+
+/// The wire a term of a single output writes.
+pub fn wire<T>(term: &Term<T, Sort>) -> Wire<Sort> {
+    term.write()[0]
 }
 
 /// The block of `terms` over the ports of an init (or of an assignment),
-/// `wait -> ctrl`: the next wires of `wait` to those of `ctrl`.
+/// `wait -> ctrl`: the next wires of `wait` to the outputs `write`.
 pub fn init_block<T>(
     wait: &[Var<Sort>],
-    ctrl: &[Var<Sort>],
+    write: impl IntoIterator<Item = Wire<Sort>>,
     terms: impl IntoIterator<Item = Term<T, Sort>>,
 ) -> Result<Block<T, Sort>, String> {
-    let read = wait.iter().map(X);
-    Block::new(read, ctrl.iter().map(X), terms.into_iter().map(Ok))
+    Block::new(wait.iter().map(X), write, terms.into_iter().map(Ok))
 }
 
-/// The block of `terms` over the ports of an update, `read * wait -> ctrl`:
-/// the latched wires of `read` and the next wires of `wait` to the next
-/// wires of `ctrl`.
+/// The block of `terms` over the ports of a next, `read * wait -> ctrl`:
+/// the latched wires of `read` and the next wires of `wait` to the outputs
+/// `write`.
 pub fn next_block<T>(
     read: &[Var<Sort>],
     wait: &[Var<Sort>],
-    ctrl: &[Var<Sort>],
+    write: impl IntoIterator<Item = Wire<Sort>>,
     terms: impl IntoIterator<Item = Term<T, Sort>>,
 ) -> Result<Block<T, Sort>, String> {
     let read = read.iter().map(latched).chain(wait.iter().map(X));
-    Block::new(read, ctrl.iter().map(X), terms.into_iter().map(Ok))
+    Block::new(read, write, terms.into_iter().map(Ok))
 }
 
 /// The block of `terms` over the ports of a flow, `read * T(wait) ->
 /// T(ctrl)`: the latched wires of `read` and the derivative wires of `wait`
-/// to the derivative wires of `ctrl`.
+/// to the outputs `write`.
 pub fn flow_block<T>(
     read: &[Var<Sort>],
     wait: &[Var<Sort>],
-    ctrl: &[Var<Sort>],
+    write: impl IntoIterator<Item = Wire<Sort>>,
     terms: impl IntoIterator<Item = Term<T, Sort>>,
 ) -> Result<Block<T, Sort>, String> {
     let read = read.iter().map(latched).chain(wait.iter().map(d));
-    Block::new(read, ctrl.iter().map(d), terms.into_iter().map(Ok))
+    Block::new(read, write, terms.into_iter().map(Ok))
 }
 
 pub type Module = reactive::Module<Ops, Ops, Ops, Sort>;
 pub type Atom = reactive::Atom<Ops, Ops, Ops, Sort>;
 
-/// An instruction of the given name, of the sorts of the wires of the term
-/// that [`term!`] builds of it.
-pub fn mk_op(name: &'static str) -> Ops {
-    Ops::new(name, vec![], vec![])
-}
-
-/// The term of an instruction writing `$write`, and reading `$read` when
-/// given, typed by the sorts of these wires.
-#[macro_export]
-macro_rules! term {
-    ($itype:expr, $write:expr $(,)?) => {
-        $crate::common::constant($itype, $write)
-    };
-
-    ($itype:expr, $write:expr, $read:expr $(,)?) => {
-        $crate::common::function($itype, $write, $read)
-    };
-}
-
-#[allow(clippy::vec_init_then_push)]
 pub fn example_counter() -> Result<(Module, HashMap<Var<Sort>, String>), String> {
-    let x = Var::new(Sort("real"));
-    let y = Var::new(Sort("real"));
-    let z = Var::new(Sort("real"));
-    let y0 = Var::new(Sort("real"));
-    let z0 = Var::new(Sort("real"));
+    let (real, bool) = (Sort("real"), Sort("bool"));
+    let x = Var::new(real);
+    let y = Var::new(real);
+    let z = Var::new(real);
+    let y0 = Var::new(real);
+    let z0 = Var::new(real);
 
-    let mut init: Vec<Term<Ops, Sort>> = Vec::new();
+    let zero = constant("ZERO", [real])?;
+    let ix = function("ID", [real], [wire(&zero)])?;
+    let abs_y = function("ABS", [bool], [X(y0)])?;
+    let iy = function("ID", [real], [wire(&abs_y)])?;
+    let abs_z = function("ABS", [bool], [X(z0)])?;
+    let iz = function("ID", [real], [wire(&abs_z)])?;
+    let init_out = [wire(&ix), wire(&iy), wire(&iz)];
+    let init = [zero, ix, abs_y, iy, abs_z, iz];
 
-    let tmp1 = Wire::new(Sort("real"));
-    init.push(term!(mk_op("ZERO"), [tmp1])?);
-
-    let tmp2 = Wire::new(Sort("bool"));
-    let tmp3 = Wire::new(Sort("bool"));
-    init.push(term!(mk_op("ID"), [X(x)], [tmp1])?);
-    init.push(term!(mk_op("ABS"), [tmp2], [X(y0)])?);
-    init.push(term!(mk_op("ID"), [X(y)], [tmp2])?);
-    init.push(term!(mk_op("ABS"), [tmp3], [X(z0)])?);
-    init.push(term!(mk_op("ID"), [X(z)], [tmp3])?);
-
-    let mut next: Vec<Term<Ops, Sort>> = Vec::new();
-
-    let tmp4 = Wire::new(Sort("bool"));
-    let tmp5 = Wire::new(Sort("bool"));
-    let tmp6 = Wire::new(Sort("bool"));
-    next.push(term!(mk_op("ZERO"), [tmp1])?);
-    next.push(term!(mk_op("LEQ"), [tmp4], [x, y])?);
-    next.push(term!(mk_op("LEQ"), [tmp5], [x, z])?);
-    next.push(term!(mk_op("OR"), [tmp6], [tmp4, tmp5])?);
-
-    let tmp7 = Wire::new(Sort("real"));
-    let tmp8 = Wire::new(Sort("real"));
-    next.push(term!(mk_op("ONE"), [tmp7])?);
-    next.push(term!(mk_op("ADD"), [tmp8], [latched(x), tmp7])?);
-
-    next.push(term!(mk_op("ITE"), [X(x)], [tmp6, tmp8, tmp1])?);
-    next.push(term!(mk_op("ID"), [X(y)], [y0])?);
-    next.push(term!(mk_op("ID"), [X(z)], [z0])?);
+    let zero = constant("ZERO", [real])?;
+    let leq_y = function("LEQ", [bool], [x, y])?;
+    let leq_z = function("LEQ", [bool], [x, z])?;
+    let or = function("OR", [bool], [wire(&leq_y), wire(&leq_z)])?;
+    let one = constant("ONE", [real])?;
+    let add = function("ADD", [real], [latched(x), wire(&one)])?;
+    let nx = function("ITE", [real], [wire(&or), wire(&add), wire(&zero)])?;
+    let ny = function("ID", [real], [y0])?;
+    let nz = function("ID", [real], [z0])?;
+    let next_out = [wire(&nx), wire(&ny), wire(&nz)];
+    let next = [zero, leq_y, leq_z, or, one, add, nx, ny, nz];
 
     // init awaits the inputs y0 and z0
     let (read, wait, ctrl) = ([x, y, z, y0, z0], [y0, z0], [x, y, z]);
-    let init = init_block(&wait, &ctrl, init)?;
-    let next = next_block(&read, &wait, &ctrl, next)?;
+    let init = init_block(&wait, init_out, init)?;
+    let next = next_block(&read, &wait, next_out, next)?;
     let module = Module::sequential(ctrl, read, wait, init, next)?;
     // every module variable needs a name: the display indexes them all
     let varnames = [(x, "x"), (y, "y"), (z, "z"), (y0, "y0"), (z0, "z0")]
@@ -295,71 +254,59 @@ pub fn example_counter() -> Result<(Module, HashMap<Var<Sort>, String>), String>
     Ok((module, varnames))
 }
 
-#[allow(clippy::vec_init_then_push)]
 pub fn example_peterson1() -> Result<Module, String> {
-    let stype = Sort("{outCS, reqCS, inCS}");
+    let (stype, bool) = (Sort("{outCS, reqCS, inCS}"), Sort("bool"));
     let pc1 = Var::new(stype);
-    let x1 = Var::new(Sort("bool"));
+    let x1 = Var::new(bool);
     let pc2 = Var::new(stype);
-    let x2 = Var::new(Sort("bool"));
+    let x2 = Var::new(bool);
 
-    let mut init: Vec<Term<Ops, Sort>> = Vec::new();
-    init.push(term!(mk_op("CONST(outCS)"), [X(pc1)]).unwrap());
-    init.push(term!(mk_op("CONST(true)"), [X(x1)]).unwrap());
+    let init_pc1 = constant("CONST(outCS)", [stype])?;
+    let init_x1 = constant("CONST(true)", [bool])?;
+    let init_out = [wire(&init_pc1), wire(&init_x1)];
+    let init = [init_pc1, init_x1];
 
-    let mut next: Vec<Term<Ops, Sort>> = Vec::new();
-    let out_cs = Wire::new(stype);
-    let cond1 = Wire::new(Sort("bool"));
-    next.push(term!(mk_op("CONST(outCS)"), [out_cs]).unwrap());
-    next.push(term!(mk_op("EQ"), [cond1], [out_cs, latched(pc1)]).unwrap());
+    let out_cs = constant("CONST(outCS)", [stype])?;
+    let cond1 = function("EQ", [bool], [wire(&out_cs), latched(pc1)])?;
 
-    let req_cs = Wire::new(stype);
-    let cond2 = Wire::new(Sort("bool"));
-    next.push(term!(mk_op("CONST(reqCS)"), [req_cs]).unwrap());
-    let tmp11 = Wire::new(Sort("bool"));
-    next.push(term!(mk_op("EQ"), [tmp11], [req_cs, latched(pc1)]).unwrap());
+    let req_cs = constant("CONST(reqCS)", [stype])?;
+    let tmp11 = function("EQ", [bool], [wire(&req_cs), latched(pc1)])?;
+    let tmp12 = function("EQ", [bool], [wire(&out_cs), latched(pc2)])?;
+    let tmp13 = function("NEQ", [bool], [x1, x2])?;
+    let tmp14 = function("OR", [bool], [wire(&tmp12), wire(&tmp13)])?;
+    let cond2 = function("AND", [bool], [wire(&tmp14), wire(&tmp11)])?;
 
-    let tmp12 = Wire::new(Sort("bool"));
-    let tmp13 = Wire::new(Sort("bool"));
-    let tmp14 = Wire::new(Sort("bool"));
-    next.push(term!(mk_op("EQ"), [tmp12], [out_cs, latched(pc2)]).unwrap());
-    next.push(term!(mk_op("NEQ"), [tmp13], [x1, x2]).unwrap());
-    next.push(term!(mk_op("OR"), [tmp14], [tmp12, tmp13]).unwrap());
-    next.push(term!(mk_op("AND"), [cond2], [tmp14, tmp11]).unwrap());
+    let in_cs = constant("CONST(inCS)", [stype])?;
+    let cond3 = function("EQ", [bool], [wire(&in_cs), latched(pc1)])?;
 
-    let in_cs = Wire::new(stype);
-    let cond3 = Wire::new(Sort("bool"));
-    next.push(term!(mk_op("CONST(inCS)"), [in_cs]).unwrap());
-    next.push(term!(mk_op("EQ"), [cond3], [in_cs, latched(pc1)]).unwrap());
+    let const_true = constant("CONST(true)", [bool])?;
 
-    let const_true = Wire::new(Sort("bool"));
-    next.push(term!(mk_op("CONST(true)"), [const_true]).unwrap());
-
-    next.push(
-        term!(
-            mk_op("CASE"),
-            [X(pc1), X(x1)],
-            [
-                cond1,
-                req_cs,
-                latched(x2),
-                cond2,
-                in_cs,
-                latched(x1),
-                cond3,
-                out_cs,
-                latched(x1),
-                const_true,
-                latched(pc1),
-                latched(x1),
-            ]
-        )
-        .unwrap(),
-    );
+    let case = function(
+        "CASE",
+        [stype, bool],
+        [
+            wire(&cond1),
+            wire(&req_cs),
+            latched(x2),
+            wire(&cond2),
+            wire(&in_cs),
+            latched(x1),
+            wire(&cond3),
+            wire(&out_cs),
+            latched(x1),
+            wire(&const_true),
+            latched(pc1),
+            latched(x1),
+        ],
+    )?;
+    let next_out = case.write().to_vec();
+    let next = [
+        out_cs, cond1, req_cs, tmp11, tmp12, tmp13, tmp14, cond2, in_cs, cond3, const_true, case,
+    ];
 
     let (read, ctrl) = ([pc2, x2, pc1, x1], [pc1, x1]);
-    let init = init_block(&[], &ctrl, init)?;
-    let next = next_block(&read, &[], &ctrl, next)?;
+    let init = init_block(&[], init_out, init)?;
+    let next = next_block(&read, &[], next_out, next)?;
     Module::sequential(ctrl, read, [], init, next)
 }
 
@@ -368,28 +315,24 @@ pub fn example_tiny1(
     interface: Var<Sort>,
     wait: bool,
 ) -> Result<Module, String> {
-    let private = Var::new(Sort("Tny"));
-    let temp = Wire::new(Sort("Tny"));
+    let tny = Sort("Tny");
+    let private = Var::new(tny);
+    let cod = [*interface.dtype(), *private.dtype()];
 
-    let cons = term!(mk_op("CONST"), [temp]).unwrap();
-
+    let cons = constant("CONST", [tny])?;
     let next = if wait {
-        term!(
-            mk_op("AWAIT"),
-            [X(interface), X(private)],
-            [X(external), latched(private), temp],
-        )
-        .unwrap()
+        function("AWAIT", cod, [X(external), latched(private), wire(&cons)])?
     } else {
-        term!(
-            mk_op("SEQ"),
-            [X(interface), X(private)],
-            [latched(external), latched(private), temp],
-        )
-        .unwrap()
+        function(
+            "SEQ",
+            cod,
+            [latched(external), latched(private), wire(&cons)],
+        )?
     };
+    let next_out = next.write().to_vec();
 
-    let init = term!(mk_op("INIT"), [X(interface), X(private)]).unwrap();
+    let init = constant("INIT", cod)?;
+    let init_out = init.write().to_vec();
 
     let prvt = [private];
     let ctrl = [interface, private];
@@ -399,8 +342,8 @@ pub fn example_tiny1(
     } else {
         (vec![external, private], vec![])
     };
-    let init = init_block(&wait, &ctrl, [init])?;
-    let next = next_block(&read, &wait, &ctrl, [cons, next])?;
+    let init = init_block(&wait, init_out, [init])?;
+    let next = next_block(&read, &wait, next_out, [cons, next])?;
     let atom = Atom::sequential(ctrl, read, wait, init, next)?;
     Module::partially_observable([atom], |v| prvt.contains(v))
 }
