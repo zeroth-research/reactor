@@ -206,10 +206,10 @@ pub fn update_block<T>(
     Block::new(read, ctrl.iter().map(X), terms.into_iter().map(Ok))
 }
 
-/// The block of `terms` over the ports of a delay, `read * T(wait) ->
+/// The block of `terms` over the ports of a flow, `read * T(wait) ->
 /// T(ctrl)`: the latched wires of `read` and the derivative wires of `wait`
 /// to the derivative wires of `ctrl`.
-pub fn delay_block<T>(
+pub fn flow_block<T>(
     read: &[Var<Sort>],
     wait: &[Var<Sort>],
     ctrl: &[Var<Sort>],
