@@ -123,18 +123,19 @@ class Expr:
         self._wire, self._op, self._args = None, op, tuple(args)
         self._dtype = dtype if op is None else op.cod[0]
 
-    def _emit(self, wire=None) -> Wire:
-        """The wire of the expression, emitting it and its arguments first if not yet: to
-        `wire` if given, else to a fresh one. An input is only bound to its wire."""
-        if self._wire is not None and wire is not None:
-            raise ValueError(f"{self} is emitted already, to {self._wire}: it cannot be emitted to {wire}")
+    def _emit(self) -> Wire:
+        """The wire of the expression, emitting it and its arguments first if not yet: an
+        operation is the wire its Term writes, which the Term mints, and an input a fresh
+        wire it is bound to."""
         if self._wire is None and self._op is not None and not _open_collectors:
             raise RuntimeError("build Exprs inside a `with collecting():` block")
         if self._wire is None:
-            read = [a._emit() for a in self._args]
-            self._wire = wire if wire is not None else Wire(self._dtype)
-            if self._op is not None:
-                _open_collectors[-1].append(Term(self._op, [self._wire], read))
+            if self._op is None:
+                self._wire = Wire(self._dtype)
+            else:
+                term = Term(self._op, [a._emit() for a in self._args])
+                _open_collectors[-1].append(term)
+                self._wire = term.write[0]
         return self._wire
 
     # --- accessors ---

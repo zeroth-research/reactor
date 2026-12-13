@@ -278,9 +278,9 @@ def test_differential_sugar_module():
     assert m.extl == [t]
 
     a = m.atoms[0]
-    # the flow drives d(x); the synthesised skip update drives the next value of x, on a
-    # wire of its own
-    assert [w.id for w in a.flow.write] == [d(x)._emit().id]
+    # the flow drives the derivative of x; the synthesised skip update drives the next
+    # value of x, each on a wire of its own
+    assert [w.dtype for w in a.flow.write] == [d(x).dtype]
     assert [w.dtype for w in a.next.write] == [x.dtype]
     assert len(a.next) == 1
 
@@ -309,10 +309,11 @@ def test_hybrid_sugar_module():
     assert m.extl == [t]
 
     a = m.atoms[0]
-    # every block is explicit and drives its wire of x
-    assert [w.id for w in a.init.write] == [X(x)._emit().id]
-    assert [w.id for w in a.next.write] == [X(x)._emit().id]
-    assert [w.id for w in a.flow.write] == [d(x)._emit().id]
+    # every block is explicit and drives a wire of its own, of the sort of x or of its
+    # derivative, written by one of its terms
+    for block, sort in [(a.init, x.dtype), (a.next, x.dtype), (a.flow, d(x).dtype)]:
+        assert [w.dtype for w in block.write] == [sort]
+        assert block.write[0].id in {w.id for t in block for w in t.write}
     # the update reads the reset guard from the input's next value
     assert X(t)._emit().id in [w.id for w in a.next.read]
 
@@ -334,12 +335,13 @@ def test_flow_of_mixed_real_and_discrete_variables():
     x, n, t = var(Real1), var(Int([1, 1])), var(Real1)
     a = _Mixed(ctrl=(x, n), extl=(t,)).atoms[0]
     writer = {w.id: term for term in a.flow for w in term.write}
-    # the counter's rate of change is the singleton: `Zero`, reading nothing, writing d(n)
-    # itself, with no copy
-    zero = writer[d(n)._emit().id]
+    dx, dn = a.flow.write
+    # the counter's rate of change is the singleton: `Zero`, reading nothing, writing the
+    # output itself, with no copy
+    zero = writer[dn.id]
     assert zero.itype == Zero() and len(zero.read) == 0
-    # the real's rate of change is a real of degree 1, the scale of d(t) writing d(x)
-    scale = writer[d(x)._emit().id]
+    # the real's rate of change is a real of degree 1, the scale of d(t)
+    scale = writer[dx.id]
     assert [w.id for w in scale.read] == [d(t)._emit().id]
     assert d(x).dtype == T(Real([1, 1]))
 
