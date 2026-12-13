@@ -368,18 +368,18 @@ mod op {
     }
 
     #[test]
-    fn the_zero_rate_of_change_of_a_real_is_the_zero_matrix_of_its_degree() {
-        use theory::Differential;
-        // a real rate of change: the zero matrix, of its degree
-        let rate: Any = T(real::Real::new_unchecked([2, 3])).into();
-        let op = Op::zero(&rate);
+    fn the_rate_at_rest_of_a_real_is_the_zero_matrix_of_its_tangent() {
+        use base::mono::Rest;
+        // of a real: the zero matrix, of the next degree, a linear operation
+        let r: Any = real::Real::new_unchecked([2, 3]).into();
+        let op = Op::rest(r.clone()).unwrap();
         assert!(matches!(&op, Op::Real(real::NRA::Zero(_))));
-        assert!(LRA::try_from(Op::zero(&rate)).is_ok());
+        assert!(LRA::try_from(Op::rest(r.clone()).unwrap()).is_ok());
         assert_eq!(op.dom(), Poly::unit());
-        assert_eq!(op.cod(), base::mono![rate].into());
-        // the rate of change of a discrete value: the singleton
+        assert_eq!(op.cod(), base::mono![T(r)].into());
+        // of a discrete value: the singleton
         assert!(matches!(
-            Op::zero(&theory::zero::Real0.into()),
+            Op::rest(theory::zero::Real0.into()).unwrap(),
             Op::Zero(theory::zero::Zero)
         ));
     }

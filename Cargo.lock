@@ -200,7 +200,6 @@ name = "dataflow"
 version = "0.1.0"
 dependencies = [
  "base",
- "theory",
 ]
 
 [[package]]
@@ -746,7 +745,6 @@ version = "0.1.0"
 dependencies = [
  "base",
  "dataflow",
- "theory",
 ]
 
 [[package]]

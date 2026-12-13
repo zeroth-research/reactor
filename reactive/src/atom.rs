@@ -2,7 +2,6 @@ use crate::Module;
 use dataflow::diagram::{Block, Term};
 use std::borrow::Cow;
 use std::fmt;
-use theory::{Differential, Sequential};
 
 use crate::var::Var;
 use base::differentiable::{Differentiable, T};
@@ -127,11 +126,7 @@ impl<S: Debug> Debug for Interface<S> {
 ///
 /// where each variable stands for its sort and `T` for the tangent sort.
 #[derive(Debug, Clone)]
-pub struct Atom<I, X, F, S>
-where
-    X: Sequential<S>,
-    F: Differential<S>,
-{
+pub struct Atom<I, X, F, S> {
     /// Corresponds to ctr wires.
     ctrl: Interface<S>,
     /// Corresponds to read wires.
@@ -146,11 +141,7 @@ where
     flow: Block<F, S>,
 }
 
-impl<I, X, F, S> Atom<I, X, F, S>
-where
-    X: Sequential<S>,
-    F: Differential<S>,
-{
+impl<I, X, F, S> Atom<I, X, F, S> {
     /// Returns a reference to the initial action.
     pub fn init(&self) -> &Block<I, S> {
         &self.init
@@ -198,11 +189,7 @@ where
     }
 }
 
-impl<I, X, F, S> Default for Atom<I, X, F, S>
-where
-    X: Sequential<S>,
-    F: Differential<S>,
-{
+impl<I, X, F, S> Default for Atom<I, X, F, S> {
     fn default() -> Self {
         Self::empty()
     }
@@ -210,8 +197,6 @@ where
 
 impl<I, X, F, S> Atom<I, X, F, S>
 where
-    X: Sequential<S>,
-    F: Differential<S>,
     S: Clone + Debug + Eq + Differentiable<Tangent = S>,
 {
     //============================================================
@@ -610,8 +595,6 @@ where
 
 pub struct Display<'a, I, X, F, S, N>
 where
-    X: Sequential<S>,
-    F: Differential<S>,
     N: Fn(&Var<S>) -> Cow<'a, str>,
 {
     atom: &'a Atom<I, X, F, S>,
@@ -622,8 +605,8 @@ where
 impl<'a, I, X, F, S, N> Display<'a, I, X, F, S, N>
 where
     I: fmt::Display,
-    X: Sequential<S> + fmt::Display,
-    F: Differential<S> + fmt::Display,
+    X: fmt::Display,
+    F: fmt::Display,
     S: fmt::Display,
     N: Fn(&Var<S>) -> Cow<'a, str>,
 {
@@ -694,8 +677,8 @@ where
 impl<'a, I, X, F, S, N> fmt::Display for Display<'a, I, X, F, S, N>
 where
     I: fmt::Display,
-    X: Sequential<S> + fmt::Display,
-    F: Differential<S> + fmt::Display,
+    X: fmt::Display,
+    F: fmt::Display,
     S: fmt::Display,
     N: Fn(&Var<S>) -> Cow<'a, str>,
 {
@@ -707,8 +690,8 @@ where
 impl<I, X, D, S> Atom<I, X, D, S>
 where
     I: fmt::Display,
-    X: Sequential<S> + fmt::Display,
-    D: Differential<S> + fmt::Display,
+    X: fmt::Display,
+    D: fmt::Display,
     S: fmt::Display,
 {
     pub fn with_varnames<'a, N, R>(
@@ -748,8 +731,6 @@ where
 
 impl<I, X, F, S> Module<I, X, F, S>
 where
-    X: Sequential<S>,
-    F: Differential<S>,
     S: Clone + Debug + Eq + Differentiable<Tangent = S>,
 {
     /// Constructs a **sequential module**: behaviour that evolves over
