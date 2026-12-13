@@ -3,8 +3,9 @@
 #![allow(dead_code)]
 
 use base::differentiable::{Differentiable, T};
-use base::mono::Mono;
-use base::poly::{Boundary, Poly};
+use base::mono;
+use base::mono::{Mono, Rest};
+use base::poly::Boundary;
 use dataflow::diagram::Wire;
 use dataflow::diagram::{Block, Term};
 use reactive::var::Var;
@@ -67,15 +68,31 @@ impl Ops {
     }
 }
 
-impl Boundary for Ops {
+impl mono::Boundary for Ops {
     type Gen = Sort;
 
-    fn dom(&self) -> Poly<Sort> {
-        self.dom.iter().copied().collect::<Mono<_>>().into()
+    fn dom(&self) -> Mono<Sort> {
+        self.dom.iter().copied().collect()
     }
 
-    fn cod(&self) -> Poly<Sort> {
-        self.cod.iter().copied().collect::<Mono<_>>().into()
+    fn cod(&self) -> Mono<Sort> {
+        self.cod.iter().copied().collect()
+    }
+}
+
+impl Rest for Ops {
+    type Error = std::convert::Infallible;
+
+    fn rest(range: Sort) -> Result<Self, Self::Error> {
+        Ok(Ops::new("REST", vec![], vec![T(range)]))
+    }
+}
+
+impl mono::Drop for Ops {
+    type Error = std::convert::Infallible;
+
+    fn drop(range: Sort) -> Result<Self, Self::Error> {
+        Ok(Ops::new("DROP", vec![range], vec![]))
     }
 }
 
