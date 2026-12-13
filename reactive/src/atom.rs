@@ -1,5 +1,4 @@
 use crate::Module;
-use dataflow::diagram::Block;
 use std::borrow::Cow;
 use std::fmt;
 
@@ -134,25 +133,25 @@ pub struct Atom<I, X, F, S> {
     /// Corresponds to wait wires.
     wait: Interface<S>,
     /// Corresponds to the initial condition.
-    init: Block<I, S>,
+    init: I,
     /// Corresponds to the update action.
-    next: Block<X, S>,
+    next: X,
     /// Corresponds to the flow activity.
-    flow: Block<F, S>,
+    flow: F,
 }
 
 impl<I, X, F, S> Atom<I, X, F, S> {
     /// Returns a reference to the initial action.
-    pub fn init(&self) -> &Block<I, S> {
+    pub fn init(&self) -> &I {
         &self.init
     }
     /// Returns a reference to the update action.
-    pub fn next(&self) -> &Block<X, S> {
+    pub fn next(&self) -> &X {
         &self.next
     }
 
     /// Returns a reference to the flow activity.
-    pub fn flow(&self) -> &Block<F, S> {
+    pub fn flow(&self) -> &F {
         &self.flow
     }
 
@@ -180,6 +179,9 @@ impl<I, X, F, S> Atom<I, X, F, S> {
 impl<I, X, F, S> Atom<I, X, F, S>
 where
     S: Clone + Debug + Eq + Differentiable<Tangent = S>,
+    I: Boundary<Gen = S>,
+    X: Boundary<Gen = S>,
+    F: Boundary<Gen = S>,
 {
     //============================================================
     // Private constructors
@@ -208,9 +210,9 @@ where
         ctrl: Interface<S>,
         read: Interface<S>,
         wait: Interface<S>,
-        init: Block<I, S>,
-        next: Block<X, S>,
-        flow: Block<F, S>,
+        init: I,
+        next: X,
+        flow: F,
     ) -> Self {
         #[cfg(debug_assertions)]
         {
@@ -269,9 +271,9 @@ where
         ctrl: Interface<S>,
         read: Interface<S>,
         wait: Interface<S>,
-        init: Block<I, S>,
-        next: Block<X, S>,
-        flow: Block<F, S>,
+        init: I,
+        next: X,
+        flow: F,
     ) -> Result<Self, String> {
         for (n, var) in ctrl.iter().enumerate() {
             if ctrl.iter().take(n).any(|v| v == var) {
@@ -337,31 +339,25 @@ where
     /// - [`Atom::differential`], the continuous dual: only a flow, implicit skip update.
     /// - [`Atom::hybrid`], when both discrete and continuous dynamics are explicit.
     /// - [`Atom::combinatorial`], for time-independent, purely reactive behaviour.
-    pub fn sequential<C, R, W>(
-        ctrl: C,
-        read: R,
-        wait: W,
-        init: Block<I, S>,
-        next: Block<X, S>,
-    ) -> Result<Self, String>
+    pub fn sequential<C, R, W>(ctrl: C, read: R, wait: W, init: I, next: X) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
+        F: Rest<Error = String> + Drop<Error = String> + Product,
     {
         let ctrl: Interface<S> = ctrl.into_iter().collect();
         let read: Interface<S> = read.into_iter().collect();
         let wait: Interface<S> = wait.into_iter().collect();
 
         // flow : read * T(wait) -> T(ctrl)
-        let drop_read = read.iter().map(Var::dtype).cloned().map(Block::drop);
-        let drop_wait = wait.iter().map(Var::dtype).cloned().map(T).map(Block::drop);
-        let rest_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Block::rest);
+        let drop_read = read.iter().map(Var::dtype).cloned().map(Drop::drop);
+        let drop_wait = wait.iter().map(Var::dtype).cloned().map(T).map(Drop::drop);
+        let rest_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Rest::rest);
         let flow = drop_read
             .chain(drop_wait)
             .chain(rest_ctrl)
-            .product::<Result<Block<F, S>, String>>()?;
+            .product::<Result<F, String>>()?;
 
         Self::new(ctrl, read, wait, init, next, flow)
     }
@@ -394,14 +390,14 @@ where
         ctrl: C,
         read: R,
         wait: W,
-        init: Block<I, S>,
-        flow: Block<F, S>,
+        init: I,
+        flow: F,
     ) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
+        X: Skip<Error = String> + Drop<Error = String> + Product,
     {
         let ctrl: Interface<S> = ctrl.into_iter().collect();
         let read: Interface<S> = read.into_iter().collect();
@@ -426,7 +422,7 @@ where
         let next = skip_or_drop_read
             .into_iter()
             .chain(drop_wait)
-            .product::<Result<Block<X, S>, String>>()?;
+            .product::<Result<X, String>>()?;
 
         Self::new(ctrl, read, wait, init, next, flow)
     }
@@ -458,9 +454,9 @@ where
         ctrl: C,
         read: R,
         wait: W,
-        init: Block<I, S>,
-        next: Block<X, S>,
-        flow: Block<F, S>,
+        init: I,
+        next: X,
+        flow: F,
     ) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
@@ -495,12 +491,12 @@ where
     ///
     /// # See Also
     /// - [`Atom::sequential`], when the variables also evolve over time.
-    pub fn constant<C, W>(ctrl: C, wait: W, init: Block<I, S>) -> Result<Self, String>
+    pub fn constant<C, W>(ctrl: C, wait: W, init: I) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
-        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
+        X: Skip<Error = String> + Drop<Error = String> + Product,
+        F: Rest<Error = String> + Drop<Error = String> + Product,
     {
         let ctrl: Interface<S> = ctrl.into_iter().collect();
         let wait: Interface<S> = wait.into_iter().collect();
@@ -510,17 +506,15 @@ where
         // next : read * wait -> ctrl
         let skip_read = read.iter().map(Var::dtype).cloned().map(Skip::skip);
         let drop_wait = wait.iter().map(Var::dtype).cloned().map(Drop::drop);
-        let next = skip_read
-            .chain(drop_wait)
-            .product::<Result<Block<X, S>, String>>()?;
+        let next = skip_read.chain(drop_wait).product::<Result<X, String>>()?;
         // flow : read * T(wait) -> T(ctrl)
-        let drop_read = read.iter().map(Var::dtype).cloned().map(Block::drop);
-        let drop_wait = wait.iter().map(Var::dtype).cloned().map(T).map(Block::drop);
-        let rest_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Block::rest);
+        let drop_read = read.iter().map(Var::dtype).cloned().map(Drop::drop);
+        let drop_wait = wait.iter().map(Var::dtype).cloned().map(T).map(Drop::drop);
+        let rest_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Rest::rest);
         let flow = drop_read
             .chain(drop_wait)
             .chain(rest_ctrl)
-            .product::<Result<Block<F, S>, String>>()?;
+            .product::<Result<F, String>>()?;
 
         Self::new(ctrl, read, wait, init, next, flow)
     }
@@ -547,25 +541,23 @@ where
     /// # See Also
     /// - [`Atom::sequential`], the stateful dual with explicit time evolution.
     /// - [`Module::combinatorial`], for combinatorial modules.
-    pub fn combinatorial<A, C, W>(ctrl: C, wait: W, assign: Block<A, S>) -> Result<Self, String>
+    pub fn combinatorial<A, C, W>(ctrl: C, wait: W, assign: A) -> Result<Self, String>
     where
-        Block<A, S>: Clone + Into<Block<I, S>> + Into<Block<X, S>>,
+        A: Clone + Into<I> + Into<X>,
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
+        F: Rest<Error = String> + Drop<Error = String> + Product,
     {
         let ctrl: Interface<S> = ctrl.into_iter().collect();
         let wait: Interface<S> = wait.into_iter().collect();
 
         // assign : wait -> ctrl, as init and as update (no read variables)
-        let init: Block<I, S> = assign.clone().into();
-        let next: Block<X, S> = assign.into();
+        let init: I = assign.clone().into();
+        let next: X = assign.into();
         // flow : T(wait) -> T(ctrl)
-        let drop_wait = wait.iter().map(Var::dtype).cloned().map(T).map(Block::drop);
-        let rest_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Block::rest);
-        let flow = drop_wait
-            .chain(rest_ctrl)
-            .product::<Result<Block<F, S>, String>>()?;
+        let drop_wait = wait.iter().map(Var::dtype).cloned().map(T).map(Drop::drop);
+        let rest_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Rest::rest);
+        let flow = drop_wait.chain(rest_ctrl).product::<Result<F, String>>()?;
 
         Self::new(ctrl, Interface::empty(), wait, init, next, flow)
     }
@@ -582,14 +574,14 @@ where
         ctrl: C,
         read: R,
         wait: W,
-        next: Block<X, S>,
-        flow: Block<F, S>,
+        next: X,
+        flow: F,
     ) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String> + Drop<Error = String> + Product,
     {
         let ctrl: Interface<S> = ctrl.into_iter().collect();
         let wait: Interface<S> = wait.into_iter().collect();
@@ -597,27 +589,20 @@ where
         // init : wait -> ctrl, implicit
         let drop_wait = wait.iter().map(Var::dtype).cloned().map(Drop::drop);
         let init_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Init::init);
-        let init = drop_wait
-            .chain(init_ctrl)
-            .product::<Result<Block<I, S>, String>>()?;
+        let init = drop_wait.chain(init_ctrl).product::<Result<I, String>>()?;
 
         Self::hybrid(ctrl, read, wait, init, next, flow)
     }
 
     /// Constructs a sequential atom as [`Atom::sequential`], with an implicit
     /// init as in [`Atom::hybrid_implicit`].
-    pub fn sequential_implicit<C, R, W>(
-        ctrl: C,
-        read: R,
-        wait: W,
-        next: Block<X, S>,
-    ) -> Result<Self, String>
+    pub fn sequential_implicit<C, R, W>(ctrl: C, read: R, wait: W, next: X) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Drop<Error = String> + Product,
-        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String> + Drop<Error = String> + Product,
+        F: Rest<Error = String> + Drop<Error = String> + Product,
     {
         let ctrl: Interface<S> = ctrl.into_iter().collect();
         let wait: Interface<S> = wait.into_iter().collect();
@@ -625,9 +610,7 @@ where
         // init : wait -> ctrl, implicit
         let drop_wait = wait.iter().map(Var::dtype).cloned().map(Drop::drop);
         let init_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Init::init);
-        let init = drop_wait
-            .chain(init_ctrl)
-            .product::<Result<Block<I, S>, String>>()?;
+        let init = drop_wait.chain(init_ctrl).product::<Result<I, String>>()?;
 
         Self::sequential(ctrl, read, wait, init, next)
     }
@@ -638,14 +621,14 @@ where
         ctrl: C,
         read: R,
         wait: W,
-        flow: Block<F, S>,
+        flow: F,
     ) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Drop<Error = String> + Product,
-        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String> + Drop<Error = String> + Product,
+        X: Skip<Error = String> + Drop<Error = String> + Product,
     {
         let ctrl: Interface<S> = ctrl.into_iter().collect();
         let wait: Interface<S> = wait.into_iter().collect();
@@ -653,9 +636,7 @@ where
         // init : wait -> ctrl, implicit
         let drop_wait = wait.iter().map(Var::dtype).cloned().map(Drop::drop);
         let init_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Init::init);
-        let init = drop_wait
-            .chain(init_ctrl)
-            .product::<Result<Block<I, S>, String>>()?;
+        let init = drop_wait.chain(init_ctrl).product::<Result<I, String>>()?;
 
         Self::differential(ctrl, read, wait, init, flow)
     }
@@ -666,15 +647,15 @@ where
     pub fn constant_implicit<C>(ctrl: C) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
-        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Product,
-        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
-        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String> + Product,
+        X: Skip<Error = String> + Drop<Error = String> + Product,
+        F: Rest<Error = String> + Drop<Error = String> + Product,
     {
         let ctrl: Interface<S> = ctrl.into_iter().collect();
 
         // init : I -> ctrl, implicit
         let init_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Init::init);
-        let init = init_ctrl.product::<Result<Block<I, S>, String>>()?;
+        let init = init_ctrl.product::<Result<I, String>>()?;
 
         Self::constant(ctrl, [], init)
     }
@@ -819,6 +800,9 @@ where
 impl<I, X, F, S> Module<I, X, F, S>
 where
     S: Clone + Debug + Eq + Differentiable<Tangent = S>,
+    I: Boundary<Gen = S>,
+    X: Boundary<Gen = S>,
+    F: Boundary<Gen = S>,
 {
     /// Constructs a **sequential module**: behaviour that evolves over
     /// discrete time steps.
@@ -843,18 +827,12 @@ where
     ///   dynamics are involved.
     /// - [`Module::combinatorial`], for stateless, time-independent modules.
     /// - [`Atom::sequential`], for creating individual sequential atoms.
-    pub fn sequential<C, R, W>(
-        ctrl: C,
-        read: R,
-        wait: W,
-        init: Block<I, S>,
-        next: Block<X, S>,
-    ) -> Result<Self, String>
+    pub fn sequential<C, R, W>(ctrl: C, read: R, wait: W, init: I, next: X) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
+        F: Rest<Error = String> + Drop<Error = String> + Product,
     {
         let atom = Atom::sequential(ctrl, read, wait, init, next)?;
         Self::observable(std::iter::once(atom))
@@ -886,14 +864,14 @@ where
         ctrl: C,
         read: R,
         wait: W,
-        init: Block<I, S>,
-        flow: Block<F, S>,
+        init: I,
+        flow: F,
     ) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
+        X: Skip<Error = String> + Drop<Error = String> + Product,
     {
         let atom = Atom::differential(ctrl, read, wait, init, flow)?;
         Self::observable(std::iter::once(atom))
@@ -926,9 +904,9 @@ where
         ctrl: C,
         read: R,
         wait: W,
-        init: Block<I, S>,
-        next: Block<X, S>,
-        flow: Block<F, S>,
+        init: I,
+        next: X,
+        flow: F,
     ) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
@@ -958,12 +936,12 @@ where
     ///
     /// # See Also
     /// - [`Atom::constant`], for creating individual constant atoms.
-    pub fn constant<C, W>(ctrl: C, wait: W, init: Block<I, S>) -> Result<Self, String>
+    pub fn constant<C, W>(ctrl: C, wait: W, init: I) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
-        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
+        X: Skip<Error = String> + Drop<Error = String> + Product,
+        F: Rest<Error = String> + Drop<Error = String> + Product,
     {
         let atom = Atom::constant(ctrl, wait, init)?;
         Self::observable(std::iter::once(atom))
@@ -990,12 +968,12 @@ where
     /// # See Also
     /// - [`Module::sequential`], the stateful dual with explicit time evolution.
     /// - [`Atom::combinatorial`], for creating individual combinatorial atoms.
-    pub fn combinatorial<A, C, W>(ctrl: C, wait: W, assign: Block<A, S>) -> Result<Self, String>
+    pub fn combinatorial<A, C, W>(ctrl: C, wait: W, assign: A) -> Result<Self, String>
     where
-        Block<A, S>: Clone + Into<Block<I, S>> + Into<Block<X, S>>,
+        A: Clone + Into<I> + Into<X>,
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
+        F: Rest<Error = String> + Drop<Error = String> + Product,
     {
         let atom = Atom::combinatorial(ctrl, wait, assign)?;
         Self::observable(std::iter::once(atom))
@@ -1007,14 +985,14 @@ where
         ctrl: C,
         read: R,
         wait: W,
-        next: Block<X, S>,
-        flow: Block<F, S>,
+        next: X,
+        flow: F,
     ) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String> + Drop<Error = String> + Product,
     {
         let atom = Atom::hybrid_implicit(ctrl, read, wait, next, flow)?;
         Self::observable(std::iter::once(atom))
@@ -1022,18 +1000,13 @@ where
 
     /// Constructs a sequential module of a single [`Atom::sequential_implicit`]
     /// atom, **fully observable**.
-    pub fn sequential_implicit<C, R, W>(
-        ctrl: C,
-        read: R,
-        wait: W,
-        next: Block<X, S>,
-    ) -> Result<Self, String>
+    pub fn sequential_implicit<C, R, W>(ctrl: C, read: R, wait: W, next: X) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Drop<Error = String> + Product,
-        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String> + Drop<Error = String> + Product,
+        F: Rest<Error = String> + Drop<Error = String> + Product,
     {
         let atom = Atom::sequential_implicit(ctrl, read, wait, next)?;
         Self::observable(std::iter::once(atom))
@@ -1045,14 +1018,14 @@ where
         ctrl: C,
         read: R,
         wait: W,
-        flow: Block<F, S>,
+        flow: F,
     ) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Drop<Error = String> + Product,
-        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String> + Drop<Error = String> + Product,
+        X: Skip<Error = String> + Drop<Error = String> + Product,
     {
         let atom = Atom::differential_implicit(ctrl, read, wait, flow)?;
         Self::observable(std::iter::once(atom))
@@ -1063,9 +1036,9 @@ where
     pub fn constant_implicit<C>(ctrl: C) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
-        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Product,
-        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
-        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String> + Product,
+        X: Skip<Error = String> + Drop<Error = String> + Product,
+        F: Rest<Error = String> + Drop<Error = String> + Product,
     {
         let atom = Atom::constant_implicit(ctrl)?;
         Self::observable(std::iter::once(atom))
