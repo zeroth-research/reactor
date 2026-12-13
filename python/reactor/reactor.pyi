@@ -34,7 +34,7 @@ with no wires: the blocks of an atom refer to its variables through their ports,
 to its declared interfaces by position and sort:
 
     init   : wait           -> ctrl
-    update : read * wait    -> ctrl
+    next   : read * wait    -> ctrl
     flow   : read * T(wait) -> T(ctrl)
 """
 
@@ -220,7 +220,7 @@ class Block:
 
 class Atom:
     """An atom controlling `ctrl`, reading the latched values of `read` and awaiting the
-    next values of `wait`, with the blocks `init : wait -> ctrl`, `update : read * wait
+    next values of `wait`, with the blocks `init : wait -> ctrl`, `next : read * wait
     -> ctrl` and `flow : read * T(wait) -> T(ctrl)`; the blocks not given are
     synthesised by the constructor."""
 
@@ -230,14 +230,14 @@ class Atom:
             read: Iterable[Var] | None = None,
             wait: Iterable[Var] | None = None,
             init: Block | None = None,
-            update: Block | None = None,
+            next: Block | None = None,
             flow: Block | None = None,
     ) -> None:
         """The atom of the constructor whose arguments are exactly those given, besides
-        `ctrl`: `hybrid` (`read`, `wait`, `init`, `update`, `flow`), `sequential` (`read`,
-        `wait`, `init`, `update`), `differential` (`read`, `wait`, `init`, `flow`),
+        `ctrl`: `hybrid` (`read`, `wait`, `init`, `next`, `flow`), `sequential` (`read`,
+        `wait`, `init`, `next`), `differential` (`read`, `wait`, `init`, `flow`),
         `constant` (`wait`, `init`), or `combinatorial` (`wait`, and the same block as
-        `init` and `update`). Every atom has `init`. Raises TypeError on any other
+        `init` and `next`). Every atom has `init`. Raises TypeError on any other
         combination."""
         ...
 
@@ -247,7 +247,7 @@ class Atom:
             read: Iterable[Var],
             wait: Iterable[Var],
             init: Block,
-            update: Block,
+            next: Block,
     ) -> Atom: ...
 
     @staticmethod
@@ -265,7 +265,7 @@ class Atom:
             read: Iterable[Var],
             wait: Iterable[Var],
             init: Block,
-            update: Block,
+            next: Block,
             flow: Block,
     ) -> Atom: ...
 
@@ -288,7 +288,7 @@ class Atom:
     def init(self) -> Block: ...
 
     @property
-    def update(self) -> Block: ...
+    def next(self) -> Block: ...
 
     @property
     def flow(self) -> Block: ...
@@ -311,14 +311,14 @@ class Module:
             read: Iterable[Var] | None = None,
             wait: Iterable[Var] | None = None,
             init: Block | None = None,
-            update: Block | None = None,
+            next: Block | None = None,
             flow: Block | None = None,
             hide: Hide = None,
             **kwargs: Any,
     ) -> None:
         """Positional atoms build a single module of them, positional modules compose
         in parallel, and with `ctrl` the module is atomic, of the atom `Atom(ctrl, read,
-        wait, init, update, flow)`; with nothing, the module is empty. The `hide`
+        wait, init, next, flow)`; with nothing, the module is empty. The `hide`
         variables are hidden when given. Other keyword arguments are accepted and
         ignored, for the subclasses that take their own."""
         ...
@@ -329,7 +329,7 @@ class Module:
             read: Iterable[Var],
             wait: Iterable[Var],
             init: Block,
-            update: Block,
+            next: Block,
             *,
             hide: Hide = None,
     ) -> Module: ...
@@ -356,7 +356,7 @@ class Module:
             read: Iterable[Var],
             wait: Iterable[Var],
             init: Block,
-            update: Block,
+            next: Block,
             flow: Block,
             *,
             hide: Hide = None,

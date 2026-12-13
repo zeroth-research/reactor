@@ -157,7 +157,7 @@ class EVar(EExpr):
                 def init(self, go):
                     return Even
 
-                def update(self, ping, go):
+                def next(self, ping, go):
                     return ping.tx(go)      # returned for `ping`: it happens when `go` holds
 
             ping, go = Event(), Bool()

@@ -69,14 +69,14 @@ def _serialize_module(module):
         atoms.append({
             "id": atom_idx,
             # ctrl and wait circles carry the ids of the next values, the ones the
-            # init/update terms write and await; reads are latched
+            # init/next terms write and await; reads are latched
             "ctrl": [{"id": i, "dtype": str(v.dtype)} for i, v in zip(ctrl, atom.ctrl)],
             "wait": [{"id": i, "dtype": str(v.dtype)} for i, v in zip(wait, atom.wait)],
             "read": [{"id": i, "dtype": str(v.dtype)} for i, v in zip(ltc, atom.read)],
-            # `init` reads the next values of `wait`, `update` the latched values of
+            # `init` reads the next values of `wait`, `next` the latched values of
             # `read` and then the next values of `wait`; both write those of `ctrl`
             "init": _serialize_terms(atom.init, wait + ctrl, atom_idx, "init", counter),
-            "update": _serialize_terms(atom.update, ltc + wait + ctrl, atom_idx, "update", counter),
+            "next": _serialize_terms(atom.next, ltc + wait + ctrl, atom_idx, "next", counter),
         })
 
     def wire_pairs(iface):

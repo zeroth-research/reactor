@@ -110,7 +110,7 @@ def _extract_nn_module(nn_instance, number_sort=Real, **kwargs):
     )
     # one block, over the next values of `wait`, serves as init and as update
     assign = Block([X(extl)], [X(ctrl)], assign)
-    return dict(ctrl=[ctrl], wait=[extl], init=assign, update=assign)
+    return dict(ctrl=[ctrl], wait=[extl], init=assign, next=assign)
 
 
 class Module(_BaseModule, nn.Module):

@@ -268,7 +268,7 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
 
     # One atom: it controls the observable signals but the action, which it reads, and
     # the private state. Its blocks are over the ports of its interfaces: `init` reads
-    # nothing, `update` the latched values of `read`; both write the next values of
+    # nothing, `next` the latched values of `read`; both write the next values of
     # `ctrl`. `reset` must write every variable; a variable `step` leaves unwritten is
     # kept.
     ctrl = [observation, reward, terminated, truncated, *prvt_wires.values()]
@@ -282,14 +282,14 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
                 else:
                     raise ValueError(f"reset leaves {next(n for n, w in wire_names.items() if w == v)} unwritten")
     init = Block([], [X(v) for v in ctrl], reset_terms)
-    update = Block([_pair(v)[0] for v in read], [X(v) for v in ctrl], step_terms)
+    nxt = Block([_pair(v)[0] for v in read], [X(v) for v in ctrl], step_terms)
 
     return dict(
         ctrl=ctrl,
         read=read,
         wait=[],
         init=init,
-        update=update,
+        next=nxt,
         hide=list(prvt_wires.values()),
         _wire_names=wire_names,
     )
@@ -485,9 +485,9 @@ class Env(Module, gym.Wrapper):
     def _run_block(self, atom, init):
         """Interpret an atom's init block, if `init`, else its update block, by its ports, writing the next values of
         its controlled variables to state: `init` reads the next values of the awaited
-        variables, `update` the latched values of the read ones and then the next values
+        variables, `next` the latched values of the read ones and then the next values
         of the awaited ones."""
-        block = atom.init if init else atom.update
+        block = atom.init if init else atom.next
         inputs = [self._state[X(v)] for v in atom.wait]
         if not init:
             inputs = [self._state[v] for v in atom.read] + inputs
