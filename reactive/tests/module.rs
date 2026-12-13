@@ -4,7 +4,7 @@
 mod common;
 
 use base::mono;
-use base::mono::{Mono, Rest};
+use base::mono::{Mono, Rest, Skip};
 use common::{
     Atom, Module, Ops, Sort, Typed, X, d, example_counter, example_peterson1, example_tiny1,
     flow_block, init_block, latched, mk_op, next_block,
@@ -14,7 +14,6 @@ use dataflow::diagram::Wire;
 use reactive::var::Var;
 use std::convert::Infallible;
 use std::fmt;
-use theory::{Differential, Sequential};
 
 #[test]
 fn can_instantiate_partially_observable_module() {
@@ -353,17 +352,6 @@ struct SeqOps(Ops);
 #[derive(Clone)]
 struct DifOps(Ops);
 
-impl Differential<Sort> for DifOps {
-    fn zero(range: &Sort) -> Self {
-        Self(Ops::zero(range))
-    }
-}
-impl Sequential<Sort> for SeqOps {
-    fn skip(range: &Sort) -> Self {
-        Self(Ops::skip(range))
-    }
-}
-
 impl mono::Boundary for SeqOps {
     type Gen = Sort;
 
@@ -552,13 +540,13 @@ fn heterogeneous_composition() {
     let z = Var::new(Sort("C"));
 
     let init = Term::constant(SeqOps(Ops::new("HAVOC", vec![], vec![Sort("A")])), [X(x)]).unwrap();
-    let jump = Term::function(SeqOps::skip(&Sort("A")), [X(x)], [latched(x)]).unwrap();
+    let jump = Term::function(SeqOps::skip(Sort("A")).unwrap(), [X(x)], [latched(x)]).unwrap();
     let init = init_block(&[], &[x], [init]).unwrap();
     let jump = next_block(&[x], &[], &[x], [jump]).unwrap();
     let P = reactive::Module::sequential([x], [x], [], init, jump).unwrap();
 
     let init = Term::constant(SeqOps(Ops::new("HAVOC", vec![], vec![Sort("B")])), [X(y)]).unwrap();
-    let rate = Term::constant(DifOps::zero(&Sort("B")), [d(y)]).unwrap();
+    let rate = Term::constant(DifOps::rest(Sort("B")).unwrap(), [d(y)]).unwrap();
     let init = init_block(&[], &[y], [init]).unwrap();
     let flow = flow_block(&[y], &[], &[y], [rate]).unwrap();
     let Q = reactive::Module::differential([y], [y], [], init, flow).unwrap();

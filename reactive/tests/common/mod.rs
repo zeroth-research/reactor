@@ -14,7 +14,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::fmt::{Display, Formatter};
-use theory::{Differential, Sequential};
 
 /// The sorts of the tests, named by strings: each its own tangent sort.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -42,18 +41,6 @@ pub struct Ops {
     pub name: &'static str,
     pub dom: Vec<Sort>,
     pub cod: Vec<Sort>,
-}
-
-impl Sequential<Sort> for Ops {
-    fn skip(range: &Sort) -> Self {
-        Ops::new("SKIP", vec![*range], vec![*range])
-    }
-}
-
-impl Differential<Sort> for Ops {
-    fn zero(range: &Sort) -> Self {
-        Ops::new("ZERO", vec![], vec![*range])
-    }
 }
 
 impl Display for Ops {
