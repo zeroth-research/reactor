@@ -3,7 +3,7 @@ use super::Wire;
 use base::differentiable::Differentiable;
 use base::mono;
 use base::mono::{Boundary, Init, Mono, Rest, Skip};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Debug;
 use std::vec;
 use theory::{Differential, Sequential};
@@ -76,6 +76,55 @@ impl<T, S: Clone> Boundary for Block<T, S> {
 
     fn cod(&self) -> Mono<S> {
         self.write.iter().map(|w| w.dtype().clone()).collect()
+    }
+}
+
+/// The tensor product `a ⊗ b` of blocks, side by side: the disjoint union of their
+/// graphs. The inputs, outputs and terms of `a` are followed by those of `b`, so that its
+/// domain is `dom(a) ⊗ dom(b)` and its codomain `cod(a) ⊗ cod(b)`, as for [`Mono`]. Each
+/// wire of `b` that `a` has too is replaced by a new wire of its sort, the same for each
+/// of its occurrences, so that the two factors share no wire.
+impl<T, S: Clone> std::ops::Mul for Block<T, S> {
+    type Output = Self;
+
+    fn mul(mut self, other: Self) -> Self {
+        // the wires of a block are its inputs and the outputs of its terms: collect
+        // those of `self`, against which the wires of `other` may clash
+        let ours: HashSet<&Wire<S>> = self
+            .read
+            .iter()
+            .chain(self.terms.iter().flat_map(|t| t.write()))
+            .collect();
+        // walk the wires of `other` likewise, its inputs then the outputs of its terms, and
+        // map each that `self` has too to a new wire of its sort
+        let clashing: HashMap<Wire<S>, Wire<S>> = other
+            .read
+            .iter()
+            .chain(other.terms.iter().flat_map(|t| t.write()))
+            .filter(|w| ours.contains(w))
+            .map(|w| (w.clone(), Wire::new(w.dtype().clone())))
+            .collect();
+        // a clashing wire is replaced by a clone of its new wire, and any other is moved
+        // as it is
+        let rename = |w: Wire<S>| match clashing.get(&w) {
+            Some(new) => new.clone(),
+            None => w,
+        };
+
+        // append the terms of `other`, each with its wires renamed, then its inputs and
+        // its outputs, renamed alike
+        self.terms
+            .extend(other.terms.into_iter().map(|t| t.rewire(rename)));
+        self.read.extend(other.read.into_iter().map(rename));
+        self.write.extend(other.write.into_iter().map(rename));
+        self
+    }
+}
+
+/// The tensor product of blocks, in order. The empty product is [`Block::empty`].
+impl<T, S: Clone> std::iter::Product for Block<T, S> {
+    fn product<I: Iterator<Item = Self>>(blocks: I) -> Self {
+        blocks.fold(Block::empty(), |a, b| a * b)
     }
 }
 
