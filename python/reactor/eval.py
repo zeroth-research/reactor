@@ -353,24 +353,31 @@ def eval_itype(itype, read):
 # ============================================================================
 
 
-def _execute_block(state, atoms, get_block):
-    """Evaluate a block from each atom."""
+def _execute_block(block, inputs):
+    """The values of the outputs of `block`, in order, from those of its inputs: each
+    block is evaluated over its own wires, by position."""
+    env = {w.id: v for w, v in zip(block.read, inputs)}
+    for term in block:
+        results = eval_itype(term.itype, [env[w.id] for w in term.read])
+        env.update(zip([w.id for w in term.write], results))
+    return [env[w.id] for w in block.write]
+
+
+def execute_init(nexts, atoms):
+    """Evaluate the init block of each atom, in order, adding the next values of its
+    controlled variables to `nexts`, which holds those of the variables it awaits."""
     for atom in atoms:
-        for term in get_block(atom):
-            read = [state[w] for w in term.read]
-            results = eval_itype(term.itype, read)
-            for w, val in zip(term.write, results):
-                state[w] = val
+        outputs = _execute_block(atom.init, [nexts[v] for v in atom.wait])
+        nexts.update(zip(atom.ctrl, outputs))
 
 
-def execute_init(state, atoms):
-    """Evaluate the init block of all atoms."""
-    _execute_block(state, atoms, lambda a: a.init)
-
-
-def execute_next(state, atoms):
-    """Evaluate the update block of all atoms."""
-    _execute_block(state, atoms, lambda a: a.next)
+def execute_next(latched, nexts, atoms):
+    """Evaluate the next block of each atom, in order, from the latched values of the
+    variables it reads, in `latched`, and the next values of those it awaits, in `nexts`,
+    adding the next values of its controlled variables to `nexts`."""
+    for atom in atoms:
+        inputs = [latched[v] for v in atom.read] + [nexts[v] for v in atom.wait]
+        nexts.update(zip(atom.ctrl, _execute_block(atom.next, inputs)))
 
 
 def read_wire(state, wire):

@@ -16,62 +16,40 @@ from reactor import real, word, Skip
 from reactor.eval import eval_itype, execute_init, execute_next
 
 
-# The wires of the variables, minted here on first use: the latched and the next wire of
-# each.
-_LTCS = {}
-_NEXTS = {}
-
-
-def ltc(v):
-    """The wire of the latched value of the variable `v`."""
-    if v not in _LTCS:
-        _LTCS[v] = Wire(v.dtype)
-    return _LTCS[v]
-
-
-def X(v):
-    """The wire of the next value of the variable `v`."""
-    if v not in _NEXTS:
-        _NEXTS[v] = Wire(v.dtype)
-    return _NEXTS[v]
-
-
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 def _run_module(module, n_steps, env_inputs_fn=None):
-    """Run a hand-built module for n_steps, returning state after each step.
+    """Run a hand-built module for n_steps, returning the latched values of the variables
+    after each step.
 
-    env_inputs_fn(step) returns a dict of {wire: tensor} or None.
+    env_inputs_fn(step) returns a dict of {variable: tensor}, the next values of the
+    external variables, or None; those of step 0 serve the init too.
     """
-    state = {}
+    def inputs(step):
+        return dict(env_inputs_fn(step) or {}) if env_inputs_fn else {}
 
-    # Init
-    execute_init(state, module.atoms)
-    for var in module.ctrl:
-        if X(var) in state:
-            state[ltc(var)] = state[X(var)].clone()
+    nexts = inputs(0)
+    execute_init(nexts, module.atoms)
+    latched = dict(nexts)
+    history = [dict(latched)]
 
-    history = [dict(state)]
-
-    # Steps
     for step in range(n_steps):
-        if env_inputs_fn:
-            inputs = env_inputs_fn(step)
-            if inputs:
-                for wire, tensor in inputs.items():
-                    state[wire] = tensor
-        execute_next(state, module.atoms)
-        for var in module.ctrl:
-            if X(var) in state:
-                state[ltc(var)] = state[X(var)].clone()
-        history.append(dict(state))
+        nexts = inputs(step)
+        execute_next(latched, nexts, module.atoms)
+        latched.update(nexts)
+        history.append(dict(latched))
 
-    return state, history
+    return latched, history
 
 
 def _get(state, var):
-    """Read the latched value of a variable from state."""
-    return state[ltc(var)]
+    """The latched value of a variable."""
+    return state[var]
+
+
+def _const(op):
+    """The term of the constant `op`, writing a new wire."""
+    return Term(op)
 
 
 # ── counter ──────────────────────────────────────────────────────────────────
@@ -80,13 +58,15 @@ def _make_counter():
     """Simple counter: init x=0, update x'=x+1."""
     x = Var(Int([1, 1]))
 
-    init = [Term(rr.int.Num(torch.tensor([[0]], dtype=torch.int64), Int([1, 1])), [X(x)])]
-    one = Wire(Int([1, 1]))
-    nxt = [
-        Term(rr.int.Num(torch.tensor([[1]], dtype=torch.int64), Int([1, 1])), [one]),
-        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [X(x)], [ltc(x), one]),
-    ]
-    m = Module.sequential([x], [x], [], Block([], [X(x)], init), Block([ltc(x)], [X(x)], nxt))
+    zero = _const(rr.int.Num(torch.tensor([[0]], dtype=torch.int64), Int([1, 1])))
+    init = Block([], [zero.write[0]], [zero])
+
+    latched = Wire(x.dtype)
+    one = _const(rr.int.Num(torch.tensor([[1]], dtype=torch.int64), Int([1, 1])))
+    add = Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [latched, one.write[0]])
+    nxt = Block([latched], [add.write[0]], [one, add])
+
+    m = Module.sequential([x], [x], [], init, nxt)
     return m, x
 
 
@@ -101,19 +81,22 @@ def test_counter():
 
 
 def test_basic_eval_counter():
-    """Raw term evaluation: run init then one update step manually."""
+    """Raw term evaluation: run init then one update step manually, over the wires of
+    each block."""
     m, x = _make_counter()
     assert m.closed()
+    [atom] = m.atoms
 
-    state = {}
-    for t in (t for a in m.atoms for t in a.init):
-        state.update(zip(t.write, eval_itype(t.itype, [state[w] for w in t.read])))
+    env = {}
+    for t in atom.init:
+        env.update(zip([w.id for w in t.write], eval_itype(t.itype, [env[w.id] for w in t.read])))
+    x0 = env[atom.init.write[0].id]
 
-    state = {ltc(var): state[X(var)] for var in m.ctrl}
-    for t in (t for a in m.atoms for t in a.next):
-        state.update(zip(t.write, eval_itype(t.itype, [state[w] for w in t.read])))
+    env = {atom.next.read[0].id: x0}
+    for t in atom.next:
+        env.update(zip([w.id for w in t.write], eval_itype(t.itype, [env[w.id] for w in t.read])))
 
-    assert state[X(x)] == 1
+    assert env[atom.next.write[0].id] == 1
 
 
 # ── boolean logic ────────────────────────────────────────────────────────────
@@ -123,19 +106,19 @@ def test_boolean_logic():
     a = Var(Bool([1, 1]))
     b = Var(Bool([1, 1]))
     c = Var(Bool([1, 1]))
+    B = Bool([1, 1])
 
-    init = [
-        Term(rr.bool.Truth(torch.tensor([[True]]), Bool([1, 1])), [X(a)]),
-        Term(rr.bool.Truth(torch.tensor([[False]]), Bool([1, 1])), [X(b)]),
-        Term(rr.bool.Not(Bool([1, 1])), [X(c)], [X(a)]),
-    ]
-    nxt = [
-        Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [X(a)], [ltc(a), ltc(b)]),
-        Term(rr.bool.Or([Bool([1, 1]), Bool([1, 1])]), [X(b)], [ltc(a), ltc(b)]),
-        Term(rr.bool.Not(Bool([1, 1])), [X(c)], [ltc(c)]),
-    ]
-    init = Block([], [X(a), X(b), X(c)], init)
-    nxt = Block([ltc(a), ltc(b), ltc(c)], [X(a), X(b), X(c)], nxt)
+    ia = _const(rr.bool.Truth(torch.tensor([[True]]), B))
+    ib = _const(rr.bool.Truth(torch.tensor([[False]]), B))
+    ic = Term(rr.bool.Not(B), [ia.write[0]])
+    init = Block([], [ia.write[0], ib.write[0], ic.write[0]], [ia, ib, ic])
+
+    la, lb, lc = Wire(B), Wire(B), Wire(B)
+    na = Term(rr.bool.And([B, B]), [la, lb])
+    nb = Term(rr.bool.Or([B, B]), [la, lb])
+    nc = Term(rr.bool.Not(B), [lc])
+    nxt = Block([la, lb, lc], [na.write[0], nb.write[0], nc.write[0]], [na, nb, nc])
+
     m = Module.sequential([a, b, c], [a, b, c], [], init, nxt)
     state, history = _run_module(m, 2)
 
@@ -161,27 +144,21 @@ def test_ite():
     """Ite branching: cond toggles, x depends on previous x."""
     cond = Var(Bool([1, 1]))
     x = Var(Int([1, 1]))
+    B, INT = Bool([1, 1]), Int([1, 1])
 
-    init = [
-        Term(rr.bool.Truth(torch.tensor([[True]]), Bool([1, 1])), [X(cond)]),
-        Term(rr.int.Num(torch.tensor([[0]], dtype=torch.int64), Int([1, 1])), [X(x)]),
-    ]
+    icond = _const(rr.bool.Truth(torch.tensor([[True]]), B))
+    ix = _const(rr.int.Num(torch.tensor([[0]], dtype=torch.int64), INT))
+    init = Block([], [icond.write[0], ix.write[0]], [icond, ix])
 
-    one = Wire(Int([1, 1]))
-    two = Wire(Int([1, 1]))
-    tmp1 = Wire(Int([1, 1]))
-    tmp2 = Wire(Int([1, 1]))
+    lcond, lx = Wire(B), Wire(INT)
+    ncond = Term(rr.bool.Not(B), [lcond])
+    one = _const(rr.int.Num(torch.tensor([[1]], dtype=torch.int64), INT))
+    two = _const(rr.int.Num(torch.tensor([[2]], dtype=torch.int64), INT))
+    tmp1 = Term(rr.int.Add([INT, INT]), [lx, one.write[0]])
+    tmp2 = Term(rr.int.Add([INT, INT]), [lx, two.write[0]])
+    nx = Term(rr.int.Ite([B, INT, INT]), [lcond, tmp1.write[0], tmp2.write[0]])
+    nxt = Block([lcond, lx], [ncond.write[0], nx.write[0]], [ncond, one, two, tmp1, tmp2, nx])
 
-    nxt = [
-        Term(rr.bool.Not(Bool([1, 1])), [X(cond)], [ltc(cond)]),
-        Term(rr.int.Num(torch.tensor([[1]], dtype=torch.int64), Int([1, 1])), [one]),
-        Term(rr.int.Num(torch.tensor([[2]], dtype=torch.int64), Int([1, 1])), [two]),
-        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [tmp1], [ltc(x), one]),
-        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [tmp2], [ltc(x), two]),
-        Term(rr.int.Ite([Bool([1, 1]), Int([1, 1]), Int([1, 1])]), [X(x)], [ltc(cond), tmp1, tmp2]),
-    ]
-    init = Block([], [X(cond), X(x)], init)
-    nxt = Block([ltc(cond), ltc(x)], [X(cond), X(x)], nxt)
     m = Module.sequential([cond, x], [cond, x], [], init, nxt)
     state, history = _run_module(m, 2)
 
@@ -204,13 +181,12 @@ def test_tensor_ops():
     """ReLU on an Int vector state."""
     data = Var(Int([1, 4]))
 
-    init = [
-        Term(rr.int.Num(torch.tensor([[-1, 2, 3, -4]], dtype=torch.int64), Int([1, 4])), [X(data)]),
-    ]
-    nxt = [
-        Term(rr.int.ReLU(Int([1, 4])), [X(data)], [ltc(data)]),
-    ]
-    m = Module.sequential([data], [data], [], Block([], [X(data)], init), Block([ltc(data)], [X(data)], nxt))
+    i = _const(rr.int.Num(torch.tensor([[-1, 2, 3, -4]], dtype=torch.int64), Int([1, 4])))
+    latched = Wire(data.dtype)
+    n = Term(rr.int.ReLU(Int([1, 4])), [latched])
+    init = Block([], [i.write[0]], [i])
+    nxt = Block([latched], [n.write[0]], [n])
+    m = Module.sequential([data], [data], [], init, nxt)
     state, history = _run_module(m, 2)
 
     # Wire data is stored as 2-D `(1, N)`; reshape to match.
@@ -232,8 +208,7 @@ def test_tensor_ops():
 ])
 def test_bv_add_masks_to_width(a, b, width, expected):
     """Word results are reduced modulo 2^width, the width carried by the op."""
-    out = Wire(Word(width, [1, 1]))
-    term = Term(word.Add([Word(width, [1, 1]), Word(width, [1, 1])]), [out], [Wire(Word(width, [1, 1])), Wire(Word(width, [1, 1]))])
+    term = Term(word.Add([Word(width, [1, 1]), Word(width, [1, 1])]), [Wire(Word(width, [1, 1])), Wire(Word(width, [1, 1]))])
     got = eval_itype(term.itype, [torch.tensor([[a]]), torch.tensor([[b]])])
     assert got[0].flatten().tolist() == [expected]
 
@@ -263,52 +238,49 @@ def test_words_of_63_bits_are_evaluated():
 # ── comparisons ──────────────────────────────────────────────────────────────
 
 def test_comparisons():
-    """Eq and Lt comparisons over multiple steps."""
+    """Eq and Lt comparisons over multiple steps, of the latched values in `next`, and of
+    the initial ones in `init`."""
     a = Var(Int([1, 1]))
     b = Var(Int([1, 1]))
-    eq_wire = Wire(Bool([1, 1]))
-    lt_wire = Wire(Bool([1, 1]))
+    eq = Var(Bool([1, 1]))
+    lt = Var(Bool([1, 1]))
+    INT = Int([1, 1])
 
-    init = [
-        Term(rr.int.Num(torch.tensor([[3]], dtype=torch.int64), Int([1, 1])), [X(a)]),
-        Term(rr.int.Num(torch.tensor([[5]], dtype=torch.int64), Int([1, 1])), [X(b)]),
-        Term(rr.int.Eq([Int([1, 1]), Int([1, 1])]), [eq_wire], [X(a), X(b)]),
-        Term(rr.int.Lt([Int([1, 1]), Int([1, 1])]), [lt_wire], [X(a), X(b)]),
-    ]
+    ia = _const(rr.int.Num(torch.tensor([[3]], dtype=torch.int64), INT))
+    ib = _const(rr.int.Num(torch.tensor([[5]], dtype=torch.int64), INT))
+    ieq = Term(rr.int.Eq([INT, INT]), [ia.write[0], ib.write[0]])
+    ilt = Term(rr.int.Lt([INT, INT]), [ia.write[0], ib.write[0]])
+    init = Block([], [t.write[0] for t in (ia, ib, ieq, ilt)], [ia, ib, ieq, ilt])
 
-    one = Wire(Int([1, 1]))
-    eq_wire2 = Wire(Bool([1, 1]))
-    lt_wire2 = Wire(Bool([1, 1]))
-    nxt = [
-        Term(rr.int.Num(torch.tensor([[1]], dtype=torch.int64), Int([1, 1])), [one]),
-        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [X(a)], [ltc(a), one]),
-        Term(Skip(Int([1, 1])), [X(b)], [ltc(b)]),
-        Term(rr.int.Eq([Int([1, 1]), Int([1, 1])]), [eq_wire2], [ltc(a), ltc(b)]),
-        Term(rr.int.Lt([Int([1, 1]), Int([1, 1])]), [lt_wire2], [ltc(a), ltc(b)]),
-    ]
-    init = Block([], [X(a), X(b)], init)
-    nxt = Block([ltc(a), ltc(b)], [X(a), X(b)], nxt)
-    m = Module.sequential([a, b], [a, b], [], init, nxt)
+    la, lb = Wire(INT), Wire(INT)
+    one = _const(rr.int.Num(torch.tensor([[1]], dtype=torch.int64), INT))
+    na = Term(rr.int.Add([INT, INT]), [la, one.write[0]])
+    nb = Term(Skip(INT), [lb])
+    neq = Term(rr.int.Eq([INT, INT]), [la, lb])
+    nlt = Term(rr.int.Lt([INT, INT]), [la, lb])
+    nxt = Block([la, lb], [t.write[0] for t in (na, nb, neq, nlt)], [one, na, nb, neq, nlt])
+
+    m = Module.sequential([a, b, eq, lt], [a, b], [], init, nxt)
     state, history = _run_module(m, 3)
 
     # After init: a=3, b=5, eq(3,5)=F, lt(3,5)=T
-    assert bool(history[0][eq_wire].item()) is False
-    assert bool(history[0][lt_wire].item()) is True
+    assert bool(history[0][eq].item()) is False
+    assert bool(history[0][lt].item()) is True
 
     # Step 1: a'=4; eq(3,5)=F, lt(3,5)=T
     assert int(_get(history[1], a).item()) == 4
-    assert bool(history[1][eq_wire2].item()) is False
-    assert bool(history[1][lt_wire2].item()) is True
+    assert bool(history[1][eq].item()) is False
+    assert bool(history[1][lt].item()) is True
 
     # Step 2: a'=5; eq(4,5)=F, lt(4,5)=T
     assert int(_get(history[2], a).item()) == 5
-    assert bool(history[2][eq_wire2].item()) is False
-    assert bool(history[2][lt_wire2].item()) is True
+    assert bool(history[2][eq].item()) is False
+    assert bool(history[2][lt].item()) is True
 
     # Step 3: a'=6; eq(5,5)=T, lt(5,5)=F
     assert int(_get(history[3], a).item()) == 6
-    assert bool(history[3][eq_wire2].item()) is True
-    assert bool(history[3][lt_wire2].item()) is False
+    assert bool(history[3][eq].item()) is True
+    assert bool(history[3][lt].item()) is False
 
 
 # ── env inputs ───────────────────────────────────────────────────────────────
@@ -317,20 +289,18 @@ def test_env_inputs():
     """Module with external inputs: counter that adds env input each step."""
     x = Var(Int([1, 1]))
     env = Var(Int([1, 1]))
+    INT = Int([1, 1])
 
-    init = [
-        Term(rr.int.Num(torch.tensor([[0]], dtype=torch.int64), Int([1, 1])), [X(x)]),
-    ]
-    nxt = [
-        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [X(x)], [ltc(x), X(env)]),
-    ]
-    init = Block([X(env)], [X(x)], init)
-    nxt = Block([ltc(x), X(env)], [X(x)], nxt)
+    zero = _const(rr.int.Num(torch.tensor([[0]], dtype=torch.int64), INT))
+    init = Block([Wire(INT)], [zero.write[0]], [zero])
+    lx, nenv = Wire(INT), Wire(INT)
+    add = Term(rr.int.Add([INT, INT]), [lx, nenv])
+    nxt = Block([lx, nenv], [add.write[0]], [add])
     m = Module.sequential([x], [x], [env], init, nxt)
 
     inputs_seq = [
-        {X(env): torch.tensor([[5]], dtype=torch.int64)},
-        {X(env): torch.tensor([[3]], dtype=torch.int64)},
+        {env: torch.tensor([[5]], dtype=torch.int64)},
+        {env: torch.tensor([[3]], dtype=torch.int64)},
     ]
     state, history = _run_module(m, 2, env_inputs_fn=lambda step: inputs_seq[step])
 
@@ -345,44 +315,41 @@ def _make_twobitcounter():
     b0 = Var(Bool([1, 1]))
     b1 = Var(Bool([1, 1]))
     enable = Var(Bool([1, 1]))
+    B = Bool([1, 1])
 
-    init = [
-        Term(rr.bool.Truth(torch.tensor([[False]]), Bool([1, 1])), [X(b0)]),
-        Term(rr.bool.Truth(torch.tensor([[False]]), Bool([1, 1])), [X(b1)]),
-    ]
+    i0 = _const(rr.bool.Truth(torch.tensor([[False]]), B))
+    i1 = _const(rr.bool.Truth(torch.tensor([[False]]), B))
+    init = Block([Wire(B)], [i0.write[0], i1.write[0]], [i0, i1])
 
-    not_b0 = Wire(Bool([1, 1]))
-    not_b1 = Wire(Bool([1, 1]))
-    b0_and_enable = Wire(Bool([1, 1]))
+    lb0, lb1, nen = Wire(B), Wire(B), Wire(B)
+    not_b0 = Term(rr.bool.Not(B), [lb0])
+    nb0 = Term(rr.bool.Ite([B] * 3), [nen, not_b0.write[0], lb0])
+    b0_and_enable = Term(rr.bool.And([B, B]), [lb0, nen])
+    not_b1 = Term(rr.bool.Not(B), [lb1])
+    nb1 = Term(rr.bool.Ite([B] * 3), [b0_and_enable.write[0], not_b1.write[0], lb1])
+    nxt = Block(
+        [lb0, lb1, nen], [nb0.write[0], nb1.write[0]],
+        [not_b0, nb0, b0_and_enable, not_b1, nb1],
+    )
 
-    nxt = [
-        Term(rr.bool.Not(Bool([1, 1])), [not_b0], [ltc(b0)]),
-        Term(rr.bool.Ite([Bool([1, 1])] * 3), [X(b0)], [X(enable), not_b0, ltc(b0)]),
-        Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [b0_and_enable], [ltc(b0), X(enable)]),
-        Term(rr.bool.Not(Bool([1, 1])), [not_b1], [ltc(b1)]),
-        Term(rr.bool.Ite([Bool([1, 1])] * 3), [X(b1)], [b0_and_enable, not_b1, ltc(b1)]),
-    ]
-
-    init = Block([X(enable)], [X(b0), X(b1)], init)
-    nxt = Block([ltc(b0), ltc(b1), X(enable)], [X(b0), X(b1)], nxt)
     m = Module.sequential([b0, b1], [b0, b1], [enable], init, nxt)
     return m, b0, b1, enable
 
 
 def _bits(state, b0, b1):
-    return (bool(state[ltc(b1)].item()), bool(state[ltc(b0)].item()))
+    return (bool(state[b1].item()), bool(state[b0].item()))
 
 
 def test_twobitcounter_initial_state():
     m, b0, b1, enable = _make_twobitcounter()
-    state, _ = _run_module(m, 0)
+    state, _ = _run_module(m, 0, env_inputs_fn=lambda _: {enable: torch.tensor([[False]])})
     assert _bits(state, b0, b1) == (False, False)
 
 
 def test_twobitcounter_count_sequence():
     """Stepping with enable=True cycles 00->01->10->11->00."""
     m, b0, b1, enable = _make_twobitcounter()
-    EN = {X(enable): torch.tensor([[True]])}
+    EN = {enable: torch.tensor([[True]])}
 
     state, history = _run_module(m, 4, env_inputs_fn=lambda _: EN)
 
@@ -400,8 +367,8 @@ def test_twobitcounter_count_sequence():
 def test_twobitcounter_hold():
     """Enable=False leaves state unchanged."""
     m, b0, b1, enable = _make_twobitcounter()
-    EN = {X(enable): torch.tensor([[True]])}
-    HLD = {X(enable): torch.tensor([[False]])}
+    EN = {enable: torch.tensor([[True]])}
+    HLD = {enable: torch.tensor([[False]])}
 
     # Advance to state 2, then hold 3 steps
     inputs = [EN, EN, HLD, HLD, HLD]
@@ -416,8 +383,8 @@ def test_twobitcounter_hold():
 def test_twobitcounter_mixed():
     """Interleaved enable/hold steps."""
     m, b0, b1, enable = _make_twobitcounter()
-    EN = {X(enable): torch.tensor([[True]])}
-    HLD = {X(enable): torch.tensor([[False]])}
+    EN = {enable: torch.tensor([[True]])}
+    HLD = {enable: torch.tensor([[False]])}
 
     inputs = [EN, HLD, EN, HLD, HLD, EN, EN]
     state, history = _run_module(m, 7, env_inputs_fn=lambda s: inputs[s])
