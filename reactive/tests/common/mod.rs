@@ -80,6 +80,14 @@ impl mono::Boundary for Ops {
     }
 }
 
+impl mono::Skip for Ops {
+    type Error = std::convert::Infallible;
+
+    fn skip(range: Sort) -> Result<Self, Self::Error> {
+        Ok(Ops::new("SKIP", vec![range], vec![range]))
+    }
+}
+
 impl Rest for Ops {
     type Error = std::convert::Infallible;
 
