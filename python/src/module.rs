@@ -7,8 +7,14 @@ use std::collections::HashMap;
 use theory::Any;
 
 #[pyclass(module = "reactor", subclass, frozen)]
+#[allow(clippy::type_complexity)]
 pub(crate) struct Module {
-    pub(crate) base: reactive::Module<Op, Op, Op, Any>,
+    pub(crate) base: reactive::Module<
+        dataflow::diagram::Block<Op, Any>,
+        dataflow::diagram::Block<Op, Any>,
+        dataflow::diagram::Block<Op, Any>,
+        Any,
+    >,
 }
 
 // SAFETY: the operations of the module may hold `tch::Tensor`s, which are not
@@ -20,7 +26,14 @@ unsafe impl Sync for Module {}
 impl Module {
     fn partially_observable<A>(atoms: A, hide: &Bound<'_, PyAny>) -> PyResult<Self>
     where
-        A: IntoIterator<Item = reactive::Atom<Op, Op, Op, Any>>,
+        A: IntoIterator<
+            Item = reactive::Atom<
+                dataflow::diagram::Block<Op, Any>,
+                dataflow::diagram::Block<Op, Any>,
+                dataflow::diagram::Block<Op, Any>,
+                Any,
+            >,
+        >,
     {
         let hide = Hide::try_from(hide)?;
         let module = reactive::Module::partially_observable(atoms, hide.as_fn());
@@ -41,7 +54,14 @@ impl Module {
 
     fn observable<A>(atoms: A) -> PyResult<Self>
     where
-        A: IntoIterator<Item = reactive::Atom<Op, Op, Op, Any>>,
+        A: IntoIterator<
+            Item = reactive::Atom<
+                dataflow::diagram::Block<Op, Any>,
+                dataflow::diagram::Block<Op, Any>,
+                dataflow::diagram::Block<Op, Any>,
+                Any,
+            >,
+        >,
     {
         let module = reactive::Module::observable(atoms);
         module.map(Into::into).map_err(PyException::new_err)
@@ -303,8 +323,24 @@ impl Module {
     }
 }
 
-impl From<reactive::Module<Op, Op, Op, Any>> for Module {
-    fn from(base: reactive::Module<Op, Op, Op, Any>) -> Self {
+impl
+    From<
+        reactive::Module<
+            dataflow::diagram::Block<Op, Any>,
+            dataflow::diagram::Block<Op, Any>,
+            dataflow::diagram::Block<Op, Any>,
+            Any,
+        >,
+    > for Module
+{
+    fn from(
+        base: reactive::Module<
+            dataflow::diagram::Block<Op, Any>,
+            dataflow::diagram::Block<Op, Any>,
+            dataflow::diagram::Block<Op, Any>,
+            Any,
+        >,
+    ) -> Self {
         Self { base }
     }
 }
