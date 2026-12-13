@@ -9,8 +9,14 @@ use std::collections::HashMap;
 use theory::Any;
 
 #[pyclass(module = "reactor", frozen)]
+#[allow(clippy::type_complexity)]
 pub(crate) struct Atom {
-    base: reactive::Atom<Op, Op, Op, Any>,
+    base: reactive::Atom<
+        dataflow::diagram::Block<Op, Any>,
+        dataflow::diagram::Block<Op, Any>,
+        dataflow::diagram::Block<Op, Any>,
+        Any,
+    >,
 }
 
 // SAFETY: the operations of the atom may hold `tch::Tensor`s, which are not
@@ -19,8 +25,24 @@ pub(crate) struct Atom {
 // tensor atomically, as for the classes of `theory::torch`.
 unsafe impl Sync for Atom {}
 
-impl From<reactive::Atom<Op, Op, Op, Any>> for Atom {
-    fn from(base: reactive::Atom<Op, Op, Op, Any>) -> Self {
+impl
+    From<
+        reactive::Atom<
+            dataflow::diagram::Block<Op, Any>,
+            dataflow::diagram::Block<Op, Any>,
+            dataflow::diagram::Block<Op, Any>,
+            Any,
+        >,
+    > for Atom
+{
+    fn from(
+        base: reactive::Atom<
+            dataflow::diagram::Block<Op, Any>,
+            dataflow::diagram::Block<Op, Any>,
+            dataflow::diagram::Block<Op, Any>,
+            Any,
+        >,
+    ) -> Self {
         Self { base }
     }
 }
@@ -319,7 +341,15 @@ impl Atom {
 }
 
 impl Atom {
-    pub(crate) fn base(&self) -> &reactive::Atom<Op, Op, Op, Any> {
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn base(
+        &self,
+    ) -> &reactive::Atom<
+        dataflow::diagram::Block<Op, Any>,
+        dataflow::diagram::Block<Op, Any>,
+        dataflow::diagram::Block<Op, Any>,
+        Any,
+    > {
         &self.base
     }
 
