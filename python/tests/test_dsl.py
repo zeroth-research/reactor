@@ -267,8 +267,8 @@ def test_differential_sugar_module():
     assert m.extl == [t]
 
     a = m.atoms[0]
-    # the delay drives d(x); the synthesised skip update drives the next value of x, on a
-    # wire of its own
+    # the delay drives the derivative of x; the synthesised skip update drives the next
+    # value of x, each on a wire of its own
     assert [w.dtype for w in a.delay.write] == [T(x.dtype)]
     assert [w.dtype for w in a.update.write] == [x.dtype]
     assert len(a.update) == 1
@@ -298,15 +298,17 @@ def test_hybrid_sugar_module():
     assert m.extl == [t]
 
     a = m.atoms[0]
-    # every block is explicit and drives its wire of x: init and update the same, its
-    # next value, and delay its derivative
-    assert [w.id for w in a.init.write] == [w.id for w in a.update.write]
-    assert [w.dtype for w in a.update.write] == [x.dtype]
-    assert [w.dtype for w in a.delay.write] == [T(x.dtype)]
-    # the update reads the reset guard from the input's next value, which it awaits: its
-    # port follows those of the latched values
+    # every block is explicit and drives a wire of its own, of the sort of x or of its
+    # derivative, written by one of its terms
+    for block, sort in [(a.init, x.dtype), (a.update, x.dtype), (a.delay, T(x.dtype))]:
+        assert [w.dtype for w in block.write] == [sort]
+        assert block.write[0].id in {w.id for t in block for w in t.write}
+    # the update awaits t, and reads the reset guard from its next value: the last input
+    # of the block, after the latched x, the wire that init reads too
     assert a.wait == [t]
-    assert a.update.read[-1].id == a.init.read[0].id
+    update = a.update
+    assert update.read[-1].id == a.init.read[0].id
+    assert update.read[-1].id in {w.id for term in update for w in term.read}
 
 
 class _Mixed(sugar.Module):
@@ -325,16 +327,17 @@ class _Mixed(sugar.Module):
 def test_delay_of_mixed_real_and_discrete_variables():
     x, n, t = Real(), Int(), Real()
     a = _Mixed(ctrl=(x, n), extl=(t,)).atoms[0]
-    writer = {w.id: term for term in a.delay for w in term.write}
-    dx, dn = a.delay.write
-    # the counter's rate of change is the singleton: `Zero`, reading nothing, writing d(n)
-    # itself, with no copy
+    delay = a.delay
+    writer = {w.id: term for term in delay for w in term.write}
+    dx, dn = delay.write
+    # the counter's rate of change is the singleton: `Zero`, reading nothing, writing the
+    # output itself, with no copy
     zero = writer[dn.id]
     assert zero.itype == Zero() and len(zero.read) == 0
-    # the real's rate of change is a real of degree 1, the scale of d(t), the awaited port,
-    # writing d(x)
+    # the real's rate of change is a real of degree 1, the scale of d(t): the last input,
+    # after the latched x and n
     scale = writer[dx.id]
-    assert [w.id for w in scale.read] == [a.delay.read[-1].id]
+    assert [w.id for w in scale.read] == [delay.read[-1].id]
     assert dx.dtype == T(_rl.Real([1, 1]))
 
 
