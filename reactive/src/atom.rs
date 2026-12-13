@@ -6,8 +6,9 @@ use theory::{Differential, Sequential};
 
 use crate::var::Var;
 use base::differentiable::{Differentiable, T};
-use base::mono::{Boundary, Mono};
+use base::mono::{Boundary, Drop, Mono, Rest};
 use std::fmt::Debug;
+use std::iter::Product;
 
 //============================================================
 // Interface
@@ -351,8 +352,9 @@ where
     ///
     /// A sequential atom specifies an initialisation (`init`) and a discrete
     /// state update (`next`), relating the latched wires to the next wires
-    /// across time steps. The flow is synthesised as `ZERO`, so the atom has
-    /// no continuous dynamics.
+    /// across time steps. The flow is synthesised as the product of the
+    /// dropping of each input and the rate at rest of each controlled
+    /// variable, so the atom has no continuous dynamics.
     ///
     /// # Parameters
     /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables,
@@ -379,13 +381,20 @@ where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
+        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
     {
         let ctrl = Interface::from_iter(ctrl);
         let read = Interface::from_iter(read);
         let wait = Interface::from_iter(wait);
 
-        // flow : read * T(wait) -> T(ctrl), synthesised
-        let flow = Block::zero(read.dtype() * wait.dtype().map(T), ctrl.dtype().map(T))?;
+        // flow : read * T(wait) -> T(ctrl)
+        let drop_read = read.iter().map(Var::dtype).cloned().map(Block::drop);
+        let drop_wait = wait.iter().map(Var::dtype).cloned().map(T).map(Block::drop);
+        let rest_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Block::rest);
+        let flow = drop_read
+            .chain(drop_wait)
+            .chain(rest_ctrl)
+            .product::<Result<Block<F, S>, String>>()?;
 
         Self::new(ctrl, read, wait, init, next, flow)
     }
@@ -496,7 +505,8 @@ where
     /// The update is synthesised as one `SKIP` term per controlled variable,
     /// copying the latched value to the next wire at every step, so the
     /// controlled variables are the read ones; the flow is synthesised as
-    /// `ZERO`, so the values never drift.
+    /// the product of the dropping of each input and the rate at rest of
+    /// each controlled variable, so the values never drift.
     ///
     /// # Parameters
     /// - `ctrl`, `wait`: The controlled and awaited variables, as in [`Atom`].
@@ -512,6 +522,7 @@ where
     where
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
+        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
     {
         let ctrl = Interface::from_iter(ctrl);
         let wait = Interface::from_iter(wait);
@@ -525,8 +536,14 @@ where
             n.expect("controlled variable is read")
         });
         let next = Block::skip(read.dtype() * wait.dtype(), from)?;
-        // flow : read * T(wait) -> T(ctrl), synthesised
-        let flow = Block::zero(read.dtype() * wait.dtype().map(T), ctrl.dtype().map(T))?;
+        // flow : read * T(wait) -> T(ctrl)
+        let drop_read = read.iter().map(Var::dtype).cloned().map(Block::drop);
+        let drop_wait = wait.iter().map(Var::dtype).cloned().map(T).map(Block::drop);
+        let rest_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Block::rest);
+        let flow = drop_read
+            .chain(drop_wait)
+            .chain(rest_ctrl)
+            .product::<Result<Block<F, S>, String>>()?;
 
         Self::new(ctrl, read, wait, init, next, flow)
     }
@@ -537,8 +554,9 @@ where
     /// A combinatorial atom specifies a single block of assignments (`assign`)
     /// relating next wires *within the same time step*: it reads the awaited
     /// variables only, and reads no latched wire. The same block serves as
-    /// both initialisation and update, and the flow is synthesised as
-    /// `ZERO`, so the atom is time-independent.
+    /// both initialisation and update, and the flow is synthesised as the
+    /// product of the dropping of each input and the rate at rest of each
+    /// controlled variable, so the atom is time-independent.
     ///
     /// # Parameters
     /// - `ctrl`, `wait`: The controlled and awaited variables, as in [`Atom`].
@@ -557,6 +575,7 @@ where
         T: Into<I> + Into<X> + Clone,
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
+        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
     {
         let ctrl = Interface::from_iter(ctrl);
         let wait = Interface::from_iter(wait);
@@ -564,8 +583,12 @@ where
         // assign : wait -> ctrl, as init and as update (no read variables)
         let init: Block<I, S> = Block::convert(assign.clone());
         let next: Block<X, S> = Block::convert(assign);
-        // flow : T(wait) -> T(ctrl), synthesised
-        let flow: Block<F, S> = Block::zero(wait.dtype().map(T), ctrl.dtype().map(T))?;
+        // flow : T(wait) -> T(ctrl)
+        let drop_wait = wait.iter().map(Var::dtype).cloned().map(T).map(Block::drop);
+        let rest_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Block::rest);
+        let flow = drop_wait
+            .chain(rest_ctrl)
+            .product::<Result<Block<F, S>, String>>()?;
 
         Self::new(ctrl, Interface::empty(), wait, init, next, flow)
     }
@@ -753,6 +776,7 @@ where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
+        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
     {
         let atom = Atom::sequential(ctrl, read, wait, init, next)?;
         Self::observable(std::iter::once(atom))
@@ -859,6 +883,7 @@ where
     where
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
+        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
     {
         let atom = Atom::constant(ctrl, wait, init)?;
         Self::observable(std::iter::once(atom))
@@ -890,6 +915,7 @@ where
         T: Into<I> + Into<X> + Clone,
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
+        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
     {
         let atom = Atom::combinatorial(ctrl, wait, assign)?;
         Self::observable(std::iter::once(atom))
