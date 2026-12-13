@@ -1,6 +1,8 @@
 use super::Term;
 use super::Wire;
-use base::mono::{Boundary, Mono};
+use base::differentiable::Differentiable;
+use base::mono;
+use base::mono::{Boundary, Init, Mono, Rest, Skip};
 use std::collections::BTreeSet;
 use std::fmt::Debug;
 use std::vec;
@@ -229,5 +231,82 @@ where
             write.push(w);
         }
         Block::new(read, write, terms)
+    }
+}
+
+// The structural blocks of a single sort `x`: each is the block of one term, the
+// structural operation of `x` of the same name, on fresh wires. A block fails where its
+// operation does, with the operation's error, written by `Debug`.
+//
+// Being on fresh wires, these blocks stand whole, matched to an interface by position:
+// mixing them with user-defined terms within the same block would require rewiring them
+// onto the wires of those terms. No code does that, so no rewiring is provided.
+
+/// The block `I -> x` of the initial value of `x`.
+impl<T, S> Init for Block<T, S>
+where
+    T: Init<Gen = S>,
+    T::Error: Debug,
+    S: Clone + Debug + Eq,
+{
+    type Error = String;
+
+    fn init(x: S) -> Result<Self, String> {
+        let w = Wire::new(x.clone());
+        let op = T::init(x).map_err(|e| format!("{:?}", e))?;
+        let term = Term::constant(op, [w.clone()])?;
+        Block::new([], [w], [Ok(term)])
+    }
+}
+
+/// The block `x -> x` of the identity of `x`.
+impl<T, S> Skip for Block<T, S>
+where
+    T: Skip<Gen = S>,
+    T::Error: Debug,
+    S: Clone + Debug + Eq,
+{
+    type Error = String;
+
+    fn skip(x: S) -> Result<Self, String> {
+        let (r, w) = (Wire::new(x.clone()), Wire::new(x.clone()));
+        let op = T::skip(x).map_err(|e| format!("{:?}", e))?;
+        let term = Term::function(op, [w.clone()], [r.clone()])?;
+        Block::new([r], [w], [Ok(term)])
+    }
+}
+
+/// The block `I -> T(x)` of the rate at rest of `x`.
+impl<T, S> Rest for Block<T, S>
+where
+    T: Rest<Gen = S>,
+    T::Error: Debug,
+    S: Clone + Debug + Eq + Differentiable<Tangent = S>,
+{
+    type Error = String;
+
+    fn rest(x: S) -> Result<Self, String> {
+        let w = Wire::new(x.clone().tangent());
+        let op = T::rest(x).map_err(|e| format!("{:?}", e))?;
+        let term = Term::constant(op, [w.clone()])?;
+        Block::new([], [w], [Ok(term)])
+    }
+}
+
+/// The block `x -> I` of the dropping of `x`.
+impl<T, S> mono::Drop for Block<T, S>
+where
+    T: mono::Drop<Gen = S>,
+    T::Error: Debug,
+    S: Clone + Debug + Eq,
+{
+    type Error = String;
+
+    fn drop(x: S) -> Result<Self, String> {
+        let r = Wire::new(x.clone());
+        let op = T::drop(x).map_err(|e| format!("{:?}", e))?;
+        let no_write: [Wire<S>; 0] = [];
+        let term = Term::function(op, no_write, [r.clone()])?;
+        Block::new([r], [], [Ok(term)])
     }
 }

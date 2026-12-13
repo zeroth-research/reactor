@@ -246,3 +246,141 @@ fn skip_copies_the_named_inputs() {
     // a position out of the domain
     assert!(Block::<Synth, Sort>::skip(dom, [3]).is_err());
 }
+
+/// The structural blocks of a single sort: `Init`, `Skip`, `Rest` and `Drop`, each the
+/// block of one term of the structural operation of the same name.
+mod structural {
+    use base::differentiable::{Differentiable, T};
+    use base::mono;
+    use base::mono::{Boundary, Init, Mono, Rest, Skip};
+    use dataflow::diagram::Block;
+
+    /// The sorts of the tests: a boolean, discrete, whose tangent is `Zero`, and a real,
+    /// whose tangent is `Rate`, its own tangent.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Sort {
+        Bool,
+        Real,
+        Rate,
+        Zero,
+    }
+
+    impl Differentiable for Sort {
+        type Tangent = Sort;
+
+        fn tangent(self) -> Sort {
+            match self {
+                Sort::Bool | Sort::Zero => Sort::Zero,
+                Sort::Real | Sort::Rate => Sort::Rate,
+            }
+        }
+    }
+
+    /// The structural operations of the tests: only a boolean has an initial value.
+    #[derive(Clone, Copy, Debug)]
+    enum Op {
+        Init(Sort),
+        Skip(Sort),
+        Rest(Sort),
+        Drop(Sort),
+    }
+
+    impl Boundary for Op {
+        type Gen = Sort;
+
+        fn dom(&self) -> Mono<Sort> {
+            match *self {
+                Op::Skip(x) | Op::Drop(x) => base::mono![x],
+                Op::Init(_) | Op::Rest(_) => base::mono![],
+            }
+        }
+
+        fn cod(&self) -> Mono<Sort> {
+            match *self {
+                Op::Init(x) | Op::Skip(x) => base::mono![x],
+                Op::Rest(x) => base::mono![T(x)],
+                Op::Drop(_) => base::mono![],
+            }
+        }
+    }
+
+    impl Init for Op {
+        type Error = String;
+
+        fn init(x: Sort) -> Result<Self, String> {
+            match x {
+                Sort::Bool => Ok(Op::Init(x)),
+                _ => Err(format!("{:?} has no initial value", x)),
+            }
+        }
+    }
+
+    impl Skip for Op {
+        type Error = std::convert::Infallible;
+
+        fn skip(x: Sort) -> Result<Self, Self::Error> {
+            Ok(Op::Skip(x))
+        }
+    }
+
+    impl Rest for Op {
+        type Error = std::convert::Infallible;
+
+        fn rest(x: Sort) -> Result<Self, Self::Error> {
+            Ok(Op::Rest(x))
+        }
+    }
+
+    impl mono::Drop for Op {
+        type Error = std::convert::Infallible;
+
+        fn drop(x: Sort) -> Result<Self, Self::Error> {
+            Ok(Op::Drop(x))
+        }
+    }
+
+    type B = Block<Op, Sort>;
+
+    #[test]
+    fn init_writes_the_initial_value_reading_nothing() {
+        let block = <B as Init>::init(Sort::Bool).unwrap();
+        assert_eq!(block.dom(), base::mono![]);
+        assert_eq!(block.cod(), base::mono![Sort::Bool]);
+        assert_eq!(block.len(), 1);
+    }
+
+    #[test]
+    fn init_fails_where_its_operation_does() {
+        let err = <B as Init>::init(Sort::Real).unwrap_err();
+        assert!(err.contains("has no initial value"), "{err}");
+    }
+
+    #[test]
+    fn skip_reads_and_writes_its_sort() {
+        let block = <B as Skip>::skip(Sort::Real).unwrap();
+        assert_eq!(block.dom(), base::mono![Sort::Real]);
+        assert_eq!(block.cod(), base::mono![Sort::Real]);
+        // the term reads the input and writes the output
+        let term = block.get(0).unwrap();
+        assert_eq!(term.read(), block.read());
+        assert_eq!(term.write(), block.write());
+    }
+
+    #[test]
+    fn rest_writes_the_tangent_reading_nothing() {
+        for (x, t) in [(Sort::Real, Sort::Rate), (Sort::Bool, Sort::Zero)] {
+            let block = <B as Rest>::rest(x).unwrap();
+            assert_eq!(block.dom(), base::mono![]);
+            assert_eq!(block.cod(), base::mono![t]);
+        }
+    }
+
+    #[test]
+    fn drop_reads_its_sort_and_writes_nothing() {
+        let block = <B as mono::Drop>::drop(Sort::Real).unwrap();
+        assert_eq!(block.dom(), base::mono![Sort::Real]);
+        assert_eq!(block.cod(), base::mono![]);
+        assert_eq!(block.len(), 1);
+        assert!(block.get(0).unwrap().write().is_empty());
+    }
+}
