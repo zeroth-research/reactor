@@ -3,6 +3,8 @@
 
 mod common;
 
+use base::mono;
+use base::mono::{Mono, Rest};
 use base::poly::{Boundary, Poly};
 use common::{
     Atom, Module, Ops, Sort, Typed, X, d, example_counter, example_peterson1, example_tiny1,
@@ -11,6 +13,7 @@ use common::{
 use dataflow::diagram::Term;
 use dataflow::diagram::Wire;
 use reactive::var::Var;
+use std::convert::Infallible;
 use std::fmt;
 use theory::{Differential, Sequential};
 
@@ -374,15 +377,31 @@ impl Boundary for SeqOps {
     }
 }
 
-impl Boundary for DifOps {
+impl mono::Boundary for DifOps {
     type Gen = Sort;
 
-    fn dom(&self) -> Poly<Sort> {
-        self.0.dom()
+    fn dom(&self) -> Mono<Sort> {
+        mono::Boundary::dom(&self.0)
     }
 
-    fn cod(&self) -> Poly<Sort> {
-        self.0.cod()
+    fn cod(&self) -> Mono<Sort> {
+        mono::Boundary::cod(&self.0)
+    }
+}
+
+impl Rest for DifOps {
+    type Error = Infallible;
+
+    fn rest(range: Sort) -> Result<Self, Infallible> {
+        Ops::rest(range).map(Self)
+    }
+}
+
+impl mono::Drop for DifOps {
+    type Error = Infallible;
+
+    fn drop(range: Sort) -> Result<Self, Infallible> {
+        <Ops as mono::Drop>::drop(range).map(Self)
     }
 }
 

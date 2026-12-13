@@ -203,7 +203,7 @@ fn sequential_module_rejects_latched_write() {
 }
 
 /// A constant module: only the init is given, the variable is held by a
-/// synthesised SKIP update and a synthesised ZERO flow.
+/// synthesised SKIP update and a synthesised flow at rest.
 #[test]
 fn constant_module_ok() {
     let x = Var::new(Sort("real"));
@@ -216,11 +216,12 @@ fn constant_module_ok() {
     assert_eq!(m.atoms().len(), 1);
     let atom = &m.atoms()[0];
 
-    // The explicit init, next to one synthesised SKIP update and one
-    // synthesised ZERO flow for the single controlled variable.
+    // The explicit init, next to one synthesised SKIP update and a
+    // synthesised flow that drops the read variable and rests the
+    // controlled one, the same single variable.
     assert_eq!(atom.init().len(), 1);
     assert_eq!(atom.next().len(), 1);
-    assert_eq!(atom.flow().len(), 1);
+    assert_eq!(atom.flow().len(), 2);
 }
 
 /// The init of a constant module must drive next wires; writing a latched
