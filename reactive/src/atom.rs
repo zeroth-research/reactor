@@ -547,9 +547,9 @@ where
     /// # See Also
     /// - [`Atom::sequential`], the stateful dual with explicit time evolution.
     /// - [`Module::combinatorial`], for combinatorial modules.
-    pub fn combinatorial<T, C, W>(ctrl: C, wait: W, assign: Block<T, S>) -> Result<Self, String>
+    pub fn combinatorial<A, C, W>(ctrl: C, wait: W, assign: Block<A, S>) -> Result<Self, String>
     where
-        T: Into<I> + Into<X> + Clone,
+        Block<A, S>: Clone + Into<Block<I, S>> + Into<Block<X, S>>,
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
         Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
@@ -558,8 +558,8 @@ where
         let wait: Interface<S> = wait.into_iter().collect();
 
         // assign : wait -> ctrl, as init and as update (no read variables)
-        let init: Block<I, S> = Block::convert(assign.clone());
-        let next: Block<X, S> = Block::convert(assign);
+        let init: Block<I, S> = assign.clone().into();
+        let next: Block<X, S> = assign.into();
         // flow : T(wait) -> T(ctrl)
         let drop_wait = wait.iter().map(Var::dtype).cloned().map(T).map(Block::drop);
         let rest_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Block::rest);
@@ -990,9 +990,9 @@ where
     /// # See Also
     /// - [`Module::sequential`], the stateful dual with explicit time evolution.
     /// - [`Atom::combinatorial`], for creating individual combinatorial atoms.
-    pub fn combinatorial<T, C, W>(ctrl: C, wait: W, assign: Block<T, S>) -> Result<Self, String>
+    pub fn combinatorial<A, C, W>(ctrl: C, wait: W, assign: Block<A, S>) -> Result<Self, String>
     where
-        T: Into<I> + Into<X> + Clone,
+        Block<A, S>: Clone + Into<Block<I, S>> + Into<Block<X, S>>,
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
         Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
