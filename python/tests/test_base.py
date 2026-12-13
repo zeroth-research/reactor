@@ -378,7 +378,7 @@ def test_atom_new_dispatches_on_blocks():
 
     # a synthesised block per controlled variable where a block is implicit
     atom = Atom([x, p], read=[x, p], wait=[], init=init, next=nxt)  # sequential: flow is zero
-    assert len(atom.flow) == 2
+    assert len(atom.flow) == 4  # each of the 2 reads dropped, each of the 2 ctrl at rest
     atom = Atom([x, p], read=[x, p], wait=[], init=init, flow=flow)  # differential: update is skip
     assert len(atom.next) == 2
     atom = Atom([x, p], wait=[], init=init)  # constant: update skip, flow zero
