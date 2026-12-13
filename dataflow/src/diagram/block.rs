@@ -4,6 +4,7 @@ use base::differentiable::Differentiable;
 use base::mono;
 use base::mono::{Boundary, Init, Mono, Rest, Skip};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fmt;
 use std::fmt::Debug;
 use std::vec;
 
@@ -124,6 +125,19 @@ impl<T, S: Clone> std::ops::Mul for Block<T, S> {
 impl<T, S: Clone> std::iter::Product for Block<T, S> {
     fn product<I: Iterator<Item = Self>>(blocks: I) -> Self {
         blocks.fold(Block::empty(), |a, b| a * b)
+    }
+}
+
+/// A block shows its terms, one per line, in order, each wire by its id.
+impl<T: fmt::Display, S: fmt::Display> fmt::Display for Block<T, S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // the argument annotation makes the closure higher-ranked over the
+        // wire's lifetime, as `with_wirenames`'s `Fn` bound requires
+        let name = |w: &Wire<S>| w.untyped().to_string();
+        for term in &self.terms {
+            writeln!(f, "{}", term.with_wirenames(name))?;
+        }
+        Ok(())
     }
 }
 
