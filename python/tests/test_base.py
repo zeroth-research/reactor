@@ -8,11 +8,10 @@ from reactor.real import Real
 from reactor import real, Skip
 
 
-# The wires of the variables, minted here on first use: the latched, the next and the
-# derivative wire of each.
+# The wires of the variables, minted here on first use: the latched and the next wire of
+# each, as the inputs of the blocks.
 _LTCS = {}
 _NEXTS = {}
-_DERIVS = {}
 
 
 def ltc(v):
@@ -29,16 +28,15 @@ def X(v):
     return _NEXTS[v]
 
 
-def d(v):
-    """The wire of the derivative of the variable `v`."""
-    if v not in _DERIVS:
-        _DERIVS[v] = Wire(T(v.dtype))
-    return _DERIVS[v]
-
-
 def _bool_t(v):
     """Helper: build a 2-D bool tensor."""
     return torch.tensor([[bool(v)]], dtype=torch.bool)
+
+
+def _block(read, terms):
+    """The block of `terms`, reading `read` and writing the wires its terms write, in
+    order."""
+    return Block(read, [w for t in terms for w in t.write], terms)
 
 
 def test_wire_new():
@@ -50,18 +48,16 @@ def test_wire_new():
 def test_term_new():
     x = Wire(Int([2, 3]))
     y = Wire(Int([2, 3]))
-    xn = Wire(Int([2, 3]))
     w4 = Wire(Int([1, 3]))
-    w5 = Wire(Int([1, 3]))
 
     # test `function` ctor
-    _ = Term.function(rr.int.Add([Int([2, 3]), Int([2, 3])]), [xn], [x, y])
-    _ = Term.function(rr.int.Num(torch.tensor([[3, 4, 5]]), Int([1, 3])), [w4], [])
-    _ = Term.function(rr.int.Num(torch.tensor([[3, 4, 6]]), Int([1, 3])), [w5], [])
+    _ = Term.function(rr.int.Add([Int([2, 3]), Int([2, 3])]), [x, y])
+    _ = Term.function(rr.int.Num(torch.tensor([[3, 4, 5]]), Int([1, 3])), [])
+    _ = Term.function(rr.int.Num(torch.tensor([[3, 4, 6]]), Int([1, 3])), [])
 
     # comparisons are pointwise -> Bool of the operand shape
-    Term(rr.int.Lt([Int([1, 3]), Int([1, 3])]), [Wire(Bool([1, 3]))], [w4, Wire(Int([1, 3]))])
-    Term.constant(rr.int.Num(torch.tensor([[3, 2, 1]]), Int([1, 3])), [Wire(Int([1, 3]))])
+    Term(rr.int.Lt([Int([1, 3]), Int([1, 3])]), [w4, Wire(Int([1, 3]))])
+    Term.constant(rr.int.Num(torch.tensor([[3, 2, 1]]), Int([1, 3])))
 
 
 def test_var_is_an_identity_and_a_sort():
@@ -85,15 +81,15 @@ def test_var_is_an_identity_and_a_sort():
 
 def test_module_sequential():
     x = Var(Bool([1, 1]))
-    init = Block([], [X(x)], [Term.constant(rr.bool.Truth(_bool_t(True), Bool([1, 1])), [X(x)])])
-    nxt = Block([ltc(x)], [X(x)], [Term(Skip(Bool([1, 1])), [X(x)], [ltc(x)])])
+    init = _block([], [Term.constant(rr.bool.Truth(_bool_t(True), Bool([1, 1])))])
+    nxt = _block([ltc(x)], [Term(Skip(Bool([1, 1])), [ltc(x)])])
     _ = Module.sequential([x], [x], [], init, nxt)
 
 
 def test_module_combinatorial():
     x = Var(Bool([1, 1]))
 
-    assign = Block([], [X(x)], [Term.constant(rr.bool.Truth(_bool_t(False), Bool([1, 1])), [X(x)])])
+    assign = _block([], [Term.constant(rr.bool.Truth(_bool_t(False), Bool([1, 1])))])
     _ = Module.combinatorial([x], [], assign)
 
 
@@ -105,26 +101,23 @@ def test_module_parallel():
     v = Var(Bool([1, 1]))
 
     # p controls x, reading x and awaiting y
-    init = Block([X(y)], [X(x)], [Term.constant(rr.bool.Truth(_bool_t(False), Bool([1, 1])), [X(x)])])
-    nxt = Block(
-        [ltc(x), X(y)], [X(x)],
-        [Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [X(x)], [ltc(x), X(y)])],
-    )
+    init = _block([X(y)], [Term.constant(rr.bool.Truth(_bool_t(False), Bool([1, 1])))])
+    nxt = _block([ltc(x), X(y)], [Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [ltc(x), X(y)])])
     p = Module.sequential([x], [x], [y], init, nxt)
 
     # q controls v and y, reading v and x, and hides v
-    init = Block([], [X(v), X(y)], [
-        Term.constant(rr.bool.Truth(_bool_t(False), Bool([1, 1])), [X(v)]),
-        Term.constant(rr.bool.Truth(_bool_t(False), Bool([1, 1])), [X(y)]),
+    init = _block([], [
+        Term.constant(rr.bool.Truth(_bool_t(False), Bool([1, 1]))),
+        Term.constant(rr.bool.Truth(_bool_t(False), Bool([1, 1]))),
     ])
-    nxt = Block([ltc(v), ltc(x)], [X(v), X(y)], [
-        Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [X(v)], [ltc(v), ltc(x)]),
-        Term(Skip(Bool([1, 1])), [X(y)], [ltc(x)]),
+    nxt = _block([ltc(v), ltc(x)], [
+        Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [ltc(v), ltc(x)]),
+        Term(Skip(Bool([1, 1])), [ltc(x)]),
     ])
     q = Module.sequential([v, y], [v, x], [], init, nxt, hide=[v])
 
     # r controls z, awaiting y and w
-    assign = Block([X(y), X(w)], [X(z)], [Term(rr.bool.Or([Bool([1, 1]), Bool([1, 1])]), [X(z)], [X(y), X(w)])])
+    assign = _block([X(y), X(w)], [Term(rr.bool.Or([Bool([1, 1]), Bool([1, 1])]), [X(y), X(w)])])
     r = Module.combinatorial([z], [y, w], assign)
 
     m = Module.compose(p, q, r)
@@ -147,9 +140,8 @@ def test_module_parallel():
 def test_interface():
     x = Wire(Bool([1, 1]))
     y = Wire(Bool([1, 1]))
-    xn = Wire(Bool([1, 1]))
-    f = Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [xn], [x, y])
-    f2 = Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [xn], [x, y])
+    f = Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [x, y])
+    f2 = Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [x, y])
 
     w = f.write
     r = f.read
@@ -174,12 +166,12 @@ def _stateful_blocks():
     zero = torch.tensor([[0.0]])
     x = Var(Real([1, 1]))
     p = Var(Real([1, 1]))
-    x0, x1, p0, p1 = ltc(x), X(x), ltc(p), X(p)
-    init = Block([], [x1, p1], [Term(real.Num(zero, Real([1, 1])), [x1]), Term(real.Num(zero, Real([1, 1])), [p1])])
-    nxt = Block([x0, p0], [x1, p1], [Term(Skip(Real([1, 1])), [x1], [x0]), Term(Skip(Real([1, 1])), [p1], [p0])])
+    x0, p0 = ltc(x), ltc(p)
+    init = _block([], [Term(real.Num(zero, Real([1, 1]))), Term(real.Num(zero, Real([1, 1])))])
+    nxt = _block([x0, p0], [Term(Skip(Real([1, 1])), [x0]), Term(Skip(Real([1, 1])), [p0])])
     # the zero rate of change of a real: the zero matrix, of degree 1
     rest = real.Zero(T(Real([1, 1])))
-    flow = Block([x0, p0], [d(x), d(p)], [Term(rest, [d(x)]), Term(rest, [d(p)])])
+    flow = _block([x0, p0], [Term(rest), Term(rest)])
     return x, p, init, nxt, flow
 
 
@@ -259,7 +251,7 @@ def test_module_new_positional_is_parallel():
     y = Var(Real([1, 1]))
 
     p1 = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, next=nxt)
-    p2 = Module(ctrl=[y], wait=[], init=Block([], [X(y)], [Term(real.Num(torch.tensor([[0.0]]), Real([1, 1])), [X(y)])]))
+    p2 = Module(ctrl=[y], wait=[], init=_block([], [Term(real.Num(torch.tensor([[0.0]]), Real([1, 1])))]))
 
     m = Module(p1, p2)
     assert m.intf == [x, p, y]
@@ -284,12 +276,12 @@ def test_compose_hiding_coupled_variables():
 
     # m1 controls x and y, reading the shared input w; m2 reads y and w and
     # controls z: y couples the two, w is external on both sides
-    init = Block([], [X(x), X(y)], [Term(real.Num(zero, Real([1, 1])), [X(x)]), Term(real.Num(zero, Real([1, 1])), [X(y)])])
-    nxt = Block([y0, w0], [X(x), X(y)], [Term(Skip(Real([1, 1])), [X(x)], [w0]), Term(Skip(Real([1, 1])), [X(y)], [y0])])
+    init = _block([], [Term(real.Num(zero, Real([1, 1]))), Term(real.Num(zero, Real([1, 1])))])
+    nxt = _block([y0, w0], [Term(Skip(Real([1, 1])), [w0]), Term(Skip(Real([1, 1])), [y0])])
     m1 = Module.sequential([x, y], [y, w], [], init, nxt)
 
-    init = Block([], [X(z)], [Term(real.Num(zero, Real([1, 1])), [X(z)])])
-    nxt = Block([y0, w0], [X(z)], [Term(real.Add([Real([1, 1]), Real([1, 1])]), [X(z)], [y0, w0])])
+    init = _block([], [Term(real.Num(zero, Real([1, 1])))])
+    nxt = _block([y0, w0], [Term(real.Add([Real([1, 1]), Real([1, 1])]), [y0, w0])])
     m2 = Module.sequential([z], [y, w], [], init, nxt)
 
     assert y in m1.intf and y in m2.extl
@@ -325,7 +317,7 @@ def test_module_new_positional_atoms():
     # several atoms compose into one module
     y = Var(Real([1, 1]))
     zero = torch.tensor([[0.0]])
-    other = Atom.constant([y], [], Block([], [X(y)], [Term(real.Num(zero, Real([1, 1])), [X(y)])]))
+    other = Atom.constant([y], [], _block([], [Term(real.Num(zero, Real([1, 1])))]))
     m = Module(atom, other)
     assert m.intf == [x, p, y]
     assert len(m.atoms) == 2
@@ -409,8 +401,8 @@ def test_atom_awaits_declared_variables():
     t = Var(Real([1, 1]))
 
     # x' = X(t): the atom awaits t rather than controlling it
-    init = Block([X(t)], [X(x)], [Term(real.Num(zero, Real([1, 1])), [X(x)])])
-    nxt = Block([X(t)], [X(x)], [Term(Skip(Real([1, 1])), [X(x)], [X(t)])])
+    init = _block([X(t)], [Term(real.Num(zero, Real([1, 1])))])
+    nxt = _block([X(t)], [Term(Skip(Real([1, 1])), [X(t)])])
     atom = Atom([x], read=[], wait=[t], init=init, next=nxt)
 
     assert atom.ctrl == [x]
@@ -422,15 +414,15 @@ def test_atom_rejects_ill_formed_blocks():
     x = Var(Real([1, 1]))
     b = Var(Bool([1, 1]))
 
-    init = Block([], [X(x)], [Term(real.Num(zero, Real([1, 1])), [X(x)])])
+    init = _block([], [Term(real.Num(zero, Real([1, 1])))])
 
     # the update reads nothing, but the atom reads x
-    nxt = Block([], [X(x)], [Term(real.Num(zero, Real([1, 1])), [X(x)])])
+    nxt = _block([], [Term(real.Num(zero, Real([1, 1])))])
     with pytest.raises(Exception):
         Atom.sequential([x], [x], [], init, nxt)
 
     # the update reads x, but where the atom reads b, of another sort
-    nxt = Block([ltc(x)], [X(x)], [Term(Skip(Real([1, 1])), [X(x)], [ltc(x)])])
+    nxt = _block([ltc(x)], [Term(Skip(Real([1, 1])), [ltc(x)])])
     with pytest.raises(Exception):
         Atom.sequential([x], [b], [], init, nxt)
 
@@ -475,15 +467,15 @@ def test_heterogeneous_composition():
     z = Var(Real([1, 1]))
 
     zero = torch.tensor([[0.0]])
-    init = Block([], [X(x)], [Term(real.Num(zero, Real([1, 1])), [X(x)])])
-    nxt = Block([ltc(x)], [X(x)], [Term(Skip(Real([1, 1])), [X(x)], [ltc(x)])])
+    init = _block([], [Term(real.Num(zero, Real([1, 1])))])
+    nxt = _block([ltc(x)], [Term(Skip(Real([1, 1])), [ltc(x)])])
     P = Module.sequential([x], [x], [], init, nxt)
 
-    init = Block([], [X(y)], [Term(real.Num(zero, Real([1, 1])), [X(y)])])
-    flow = Block([ltc(y)], [d(y)], [Term(real.Zero(T(Real([1, 1]))), [d(y)])])
+    init = _block([], [Term(real.Num(zero, Real([1, 1])))])
+    flow = _block([ltc(y)], [Term(real.Zero(T(Real([1, 1]))))])
     Q = Module.differential([y], [y], [], init, flow)
 
-    comb = Block([X(x), X(y)], [X(z)], [Term(real.Add([Real([1, 1]), Real([1, 1])]), [X(z)], [X(x), X(y)])])
+    comb = _block([X(x), X(y)], [Term(real.Add([Real([1, 1]), Real([1, 1])]), [X(x), X(y)])])
     R = Module.combinatorial([z], [x, y], comb)
 
     S = Module.compose(P, Q, R)

@@ -6,34 +6,14 @@ from reactor.int import Int
 from reactor.visual.server import _serialize_module, _var_ids
 
 
-# The wires of the variables, minted here on first use: the latched and the next wire of
-# each.
-_LTCS = {}
-_NEXTS = {}
-
-
-def ltc(v):
-    """The wire of the latched value of the variable `v`."""
-    if v not in _LTCS:
-        _LTCS[v] = Wire(v.dtype)
-    return _LTCS[v]
-
-
-def X(v):
-    """The wire of the next value of the variable `v`."""
-    if v not in _NEXTS:
-        _NEXTS[v] = Wire(v.dtype)
-    return _NEXTS[v]
-
-
 def _counter(v):
     """The counter of `v`: initially 0, then incremented at every step."""
-    one = Wire(Int([1, 1]))
-    init = Block([], [X(v)], [Term(rr.int.Num(torch.tensor([[0]]), Int([1, 1])), [X(v)])])
-    nxt = Block([ltc(v)], [X(v)], [
-        Term(rr.int.Num(torch.tensor([[1]]), Int([1, 1])), [one]),
-        Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [X(v)], [ltc(v), one]),
-    ])
+    zero = Term(rr.int.Num(torch.tensor([[0]]), Int([1, 1])))
+    init = Block([], [zero.write[0]], [zero])
+    latched = Wire(v.dtype)
+    one = Term(rr.int.Num(torch.tensor([[1]]), Int([1, 1])))
+    add = Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [latched, one.write[0]])
+    nxt = Block([latched], [add.write[0]], [one, add])
     return Module.sequential([v], [v], [], init, nxt)
 
 

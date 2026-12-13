@@ -148,11 +148,12 @@ def test_the_comparisons_read_two_values_of_one_enumeration():
 
 def test_the_sort_goes_through_terms():
     e = Enum("idle", "busy")
-    for op, read, write in [
-        (Skip(e), [Wire(e)], [Wire(e)]),
+    for op, read, cod in [
+        (Skip(e), [Wire(e)], [e]),
     ]:
-        term = Term(op, write, read) if read else Term(op, write)
+        term = Term(op, read)
         assert term.itype == op
+        assert [w.dtype for w in term.write] == cod
 
 
 def test_an_enumeration_iterates_over_its_members_in_the_order_of_their_declaration():

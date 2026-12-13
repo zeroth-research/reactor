@@ -65,10 +65,11 @@ def test_the_exclusive_or_of_an_event_is_typed_by_its_domain():
 
 def test_the_scalar_sort_and_operations_go_through_terms():
     ev = Event()
-    for op, read, write in [
-        (Xor([ev, COND]), [Wire(ev), Wire(COND)], [Wire(ev)]),
-        (Xor([ev, ev]), [Wire(ev), Wire(ev)], [Wire(COND)]),
-        (Skip(ev), [Wire(ev)], [Wire(ev)]),
+    for op, read, cod in [
+        (Xor([ev, COND]), [Wire(ev), Wire(COND)], [ev]),
+        (Xor([ev, ev]), [Wire(ev), Wire(ev)], [COND]),
+        (Skip(ev), [Wire(ev)], [ev]),
     ]:
-        term = Term(op, write, read) if read else Term(op, write)
+        term = Term(op, read)
         assert term.itype == op
+        assert [w.dtype for w in term.write] == cod

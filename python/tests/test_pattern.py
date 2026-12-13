@@ -6,10 +6,8 @@ from reactor import real
 from gymnasium import spaces
 
 
-# The wires of the variables, minted here on first use: the latched and the next wire of
-# each.
+# The wires of the latched values of the variables, minted here on first use.
 _LTCS = {}
-_NEXTS = {}
 
 
 def ltc(v):
@@ -19,20 +17,11 @@ def ltc(v):
     return _LTCS[v]
 
 
-def X(v):
-    """The wire of the next value of the variable `v`."""
-    if v not in _NEXTS:
-        _NEXTS[v] = Wire(v.dtype)
-    return _NEXTS[v]
-
-
-def convert_method(method, read: dict[str, Wire], write: dict[str, Wire], result: list[Wire]):
-    # The method is opaque: each wire it writes is a zero placeholder; the wires it
-    # reads need no term.
-    terms = []
-    for w in list(write.values()) + list(result):
-        terms.append(Term.constant(real.Num(torch.zeros(w.dtype.shape), w.dtype), [w]))
-    return terms
+def convert_method(method, ctrl):
+    """The method, opaque: a zero placeholder for the next value of each variable of
+    `ctrl`, and the wires the placeholders write, in order."""
+    terms = [Term.constant(real.Num(torch.zeros(v.dtype.shape), v.dtype)) for v in ctrl]
+    return terms, [t.write[0] for t in terms]
 
 
 class SimpleEnv(gym.Env, Module):
@@ -45,17 +34,14 @@ class SimpleEnv(gym.Env, Module):
         truncated = Var(Real([1, 1]))
         state = Var(Real([1, 1]))
 
-        result = (X(observation), X(reward), X(terminated), X(truncated))
-        reset = convert_method(cls.reset, read={}, write={"self.state": X(state)}, result=result)
-        step = convert_method(cls.step, read={"q_value": ltc(q_values), "self.state": ltc(state)},
-                              write={"self.state": X(state)}, result=result)
-
         # the environment controls its observations and its state, and reads the
         # q-values and its state
         ctrl = [observation, reward, terminated, truncated, state]
         read = [q_values, state]
-        init = Block([], [X(v) for v in ctrl], reset)
-        nxt = Block([ltc(v) for v in read], [X(v) for v in ctrl], step)
+        reset, reset_write = convert_method(cls.reset, ctrl)
+        step, step_write = convert_method(cls.step, ctrl)
+        init = Block([], reset_write, reset)
+        nxt = Block([ltc(v) for v in read], step_write, step)
         return super().__new__(cls, ctrl=ctrl, read=read, wait=[], init=init, next=nxt, hide=[state])
 
     def __init__(self):
