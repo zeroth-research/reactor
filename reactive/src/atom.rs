@@ -6,7 +6,7 @@ use theory::{Differential, Sequential};
 
 use crate::var::Var;
 use base::differentiable::{Differentiable, T};
-use base::mono::{Boundary, Drop, Mono, Rest};
+use base::mono::{Boundary, Drop, Mono, Rest, Skip};
 use std::fmt::Debug;
 use std::iter::Product;
 
@@ -403,10 +403,11 @@ where
     ///
     /// A differential atom specifies an initialisation (`init`) and a
     /// continuous evolution (`flow`) driving the derivative wires. The
-    /// discrete update is synthesised as one `SKIP` term per controlled
-    /// variable, copying the latched value to the next wire, so all change
-    /// comes from the continuous dynamics; it reads the controlled
-    /// variables, which must therefore be in `read`.
+    /// discrete update is synthesised as the product of the identity of
+    /// each controlled variable, from its first latched port in `read`, and
+    /// the dropping of every other input, so all change comes from the
+    /// continuous dynamics; the controlled variables must therefore be in
+    /// `read`, in the order of `ctrl`.
     ///
     /// # Parameters
     /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables,
@@ -416,8 +417,8 @@ where
     ///
     /// # Returns
     /// A `Result` containing the constructed differential atom if successful,
-    /// or an error string if a controlled variable is not read, or if the
-    /// blocks do not conform to the interfaces.
+    /// or an error string if the controlled variables are not read in their
+    /// order, or if the blocks do not conform to the interfaces.
     ///
     /// # See Also
     /// - [`Atom::sequential`], the discrete dual: only an update, zero flow.
@@ -433,24 +434,32 @@ where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
+        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
     {
         let ctrl = Interface::from_iter(ctrl);
         let read = Interface::from_iter(read);
         let wait = Interface::from_iter(wait);
-        // the synthesised SKIP reads the controlled latched wires
-        for var in ctrl.iter() {
-            if !read.contains(var) {
-                return Err(format!("Controlled variable {:?} is not read", var));
-            }
+        // next : read * wait -> ctrl, keeping the controlled variables, in order, from
+        // the ports of `read`, and dropping every other port
+        let mut due = ctrl.iter().peekable();
+        let skip_or_drop_read: Vec<_> = read
+            .iter()
+            .map(|v| match due.next_if_eq(&v) {
+                Some(_) => Skip::skip(v.dtype().clone()),
+                None => Drop::drop(v.dtype().clone()),
+            })
+            .collect();
+        if due.peek().is_some() {
+            return Err(format!(
+                "Controlled variables {:?} are not read in order",
+                ctrl
+            ));
         }
-
-        // next : read * wait -> ctrl, synthesised: each controlled variable
-        // is copied from its latched port in `read`
-        let from = ctrl.iter().map(|c| {
-            let n = read.iter().position(|v| v == c);
-            n.expect("controlled variable is read")
-        });
-        let next = Block::skip(read.dtype() * wait.dtype(), from)?;
+        let drop_wait = wait.iter().map(Var::dtype).cloned().map(Drop::drop);
+        let next = skip_or_drop_read
+            .into_iter()
+            .chain(drop_wait)
+            .product::<Result<Block<X, S>, String>>()?;
 
         Self::new(ctrl, read, wait, init, next, flow)
     }
@@ -502,9 +511,10 @@ where
     /// initialisation and then hold their value forever.
     ///
     /// Only the initialisation is given, which reads the awaited variables.
-    /// The update is synthesised as one `SKIP` term per controlled variable,
-    /// copying the latched value to the next wire at every step, so the
-    /// controlled variables are the read ones; the flow is synthesised as
+    /// The update is synthesised as the product of the identity of each
+    /// controlled variable and the dropping of each awaited one, keeping the
+    /// latched value at every step, so the controlled variables are the read
+    /// ones; the flow is synthesised as
     /// the product of the dropping of each input and the rate at rest of
     /// each controlled variable, so the values never drift.
     ///
@@ -522,20 +532,20 @@ where
     where
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
+        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
         Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
     {
         let ctrl = Interface::from_iter(ctrl);
         let wait = Interface::from_iter(wait);
-        // the synthesised SKIP reads the controlled latched wires
+        // the synthesised update reads the controlled latched wires
         let read: Interface<S> = ctrl.clone();
 
-        // next : read * wait -> ctrl, synthesised: each controlled variable
-        // is copied from its latched port in `read`
-        let from = ctrl.iter().map(|c| {
-            let n = read.iter().position(|v| v == c);
-            n.expect("controlled variable is read")
-        });
-        let next = Block::skip(read.dtype() * wait.dtype(), from)?;
+        // next : read * wait -> ctrl
+        let skip_read = read.iter().map(Var::dtype).cloned().map(Skip::skip);
+        let drop_wait = wait.iter().map(Var::dtype).cloned().map(Drop::drop);
+        let next = skip_read
+            .chain(drop_wait)
+            .product::<Result<Block<X, S>, String>>()?;
         // flow : read * T(wait) -> T(ctrl)
         let drop_read = read.iter().map(Var::dtype).cloned().map(Block::drop);
         let drop_wait = wait.iter().map(Var::dtype).cloned().map(T).map(Block::drop);
@@ -815,6 +825,7 @@ where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
+        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
     {
         let atom = Atom::differential(ctrl, read, wait, init, flow)?;
         Self::observable(std::iter::once(atom))
@@ -883,6 +894,7 @@ where
     where
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
+        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
         Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
     {
         let atom = Atom::constant(ctrl, wait, init)?;
