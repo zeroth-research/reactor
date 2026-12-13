@@ -5,7 +5,6 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::fmt::Debug;
-use theory::{Differential, Sequential};
 
 //============================================================
 // Interface
@@ -112,11 +111,7 @@ impl<S: Debug> Debug for Interface<S> {
 
 /// This data structure corresponds to the module of reactive modules.
 #[derive(Debug, Clone)]
-pub struct Module<I, X, F, S>
-where
-    X: Sequential<S>,
-    F: Differential<S>,
-{
+pub struct Module<I, X, F, S> {
     /// Correspond to the wires of the module divided by visibility
     /// ```text
     ///     *====================*
@@ -139,11 +134,7 @@ where
     atoms: Vec<Atom<I, X, F, S>>,
 }
 
-impl<I, X, F, S> Module<I, X, F, S>
-where
-    X: Sequential<S>,
-    F: Differential<S>,
-{
+impl<I, X, F, S> Module<I, X, F, S> {
     pub fn atoms(&self) -> &[Atom<I, X, F, S>] {
         &self.atoms
     }
@@ -194,8 +185,6 @@ where
 
 impl<I, X, F, S> Module<I, X, F, S>
 where
-    X: Sequential<S>,
-    F: Differential<S>,
     S: Debug,
 {
     /// Constructs a module **without performing any consistency or visibility checks**.
@@ -316,8 +305,6 @@ where
 
 impl<I, X, F, S> Module<I, X, F, S>
 where
-    X: Sequential<S>,
-    F: Differential<S>,
     S: Clone + Debug,
 {
     /// Constructs a **fully observable module** from a set of atoms.
@@ -670,11 +657,7 @@ where
 // Display routines
 //============================================================
 
-pub struct Display<'a, I, X, F, S, N>
-where
-    X: Sequential<S>,
-    F: Differential<S>,
-{
+pub struct Display<'a, I, X, F, S, N> {
     module: &'a Module<I, X, F, S>,
     name: N,
 }
@@ -682,8 +665,8 @@ where
 impl<'a, I, X, F, S, N> Display<'a, I, X, F, S, N>
 where
     I: fmt::Display,
-    X: Sequential<S> + fmt::Display,
-    F: Differential<S> + fmt::Display,
+    X: fmt::Display,
+    F: fmt::Display,
     S: fmt::Display,
     N: Fn(&Var<S>) -> Cow<'a, str>,
 {
@@ -725,8 +708,8 @@ where
 impl<'a, I, X, F, S, N> fmt::Display for Display<'a, I, X, F, S, N>
 where
     I: fmt::Display,
-    X: Sequential<S> + fmt::Display,
-    F: Differential<S> + fmt::Display,
+    X: fmt::Display,
+    F: fmt::Display,
     S: fmt::Display,
     N: Fn(&Var<S>) -> Cow<'a, str>,
 {
@@ -738,8 +721,8 @@ where
 impl<I, X, D, S> Module<I, X, D, S>
 where
     I: fmt::Display,
-    X: Sequential<S> + fmt::Display,
-    D: Differential<S> + fmt::Display,
+    X: fmt::Display,
+    D: fmt::Display,
     S: fmt::Display,
 {
     /// Displays the module with variables under the names the given

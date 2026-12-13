@@ -537,34 +537,6 @@ impl Drop {
 
 impl_boundary!(Drop, Any);
 
-/// The identity of any sort.
-impl<T: Matrix> Sequential<Any> for Op<T> {
-    fn skip(range: &Any) -> Self {
-        Op::Skip(Skip {
-            sort: range.clone(),
-        })
-    }
-}
-
-/// The zero rate of change of a value of a tangent sort: the zero matrix of
-/// a real sort, of its degree, and the only value of the singleton sort,
-/// the tangent of the discrete sorts.
-///
-/// Panics for any other sort, which is no rate of change.
-impl<T: Matrix> Differential<Any> for Op<T> {
-    fn zero(range: &Any) -> Self {
-        match range {
-            Any::Real(r) => Op::Real(
-                real::Zero::with_cod([*r])
-                    .expect("the zero of a real writes it")
-                    .into(),
-            ),
-            Any::Zero(_) => Op::Zero(zero::Zero),
-            _ => panic!("only the tangent sorts, reals and Real0, have a zero: {range}"),
-        }
-    }
-}
-
 /// The initial value of an event, [`event::Even`]; no other sort has one.
 impl<T: Matrix> Init for Op<T> {
     type Error = Error;
@@ -801,16 +773,4 @@ impl From<Error> for pyo3::PyErr {
     fn from(e: Error) -> Self {
         pyo3::exceptions::PyValueError::new_err(e.0)
     }
-}
-
-pub trait Sequential<S>: base::poly::Boundary<Gen = S> {
-    /// The itype that copies a value within the range: reading one value of
-    /// `range`, and writing one.
-    fn skip(range: &S) -> Self;
-}
-
-pub trait Differential<S>: base::poly::Boundary<Gen = S> {
-    /// The itype that indicates zero derivative: reading nothing, and writing
-    /// one value of `range`.
-    fn zero(range: &S) -> Self;
 }

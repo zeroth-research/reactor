@@ -5,7 +5,7 @@ use base::differentiable::T;
 use base::mono;
 use base::poly::{Boundary, Poly};
 use theory::zero::Real0;
-use theory::{Any, Bools, Differential, Matrix, Reals, Sequential};
+use theory::{Any, Bools, Matrix, Reals};
 use theory::{bool::Bool, event, event::Event, int::Int, real, real::Real};
 
 /// A matrix carrying its shape only, enough to compute boundaries.
@@ -108,37 +108,6 @@ fn sorts() -> [Any; 3] {
 }
 
 #[test]
-fn skip_is_the_identity_of_any_sort() {
-    for s in sorts() {
-        let op = Op::skip(&s);
-        assert!(matches!(op, Op::Skip(_)));
-        assert_eq!(op.dom(), mono![s.clone()].into());
-        assert_eq!(op.cod(), mono![s].into());
-        assert_eq!(op.to_string(), "Skip");
-    }
-}
-
-#[test]
-fn zero_writes_the_zero_rate_of_change_of_a_tangent_sort() {
-    // of a real, of degree 1, the zero matrix of that degree
-    let rate = Any::from(T(Real::new_unchecked([2, 3])));
-    let op = Op::zero(&rate);
-    assert!(matches!(op, Op::Real(real::NRA::Zero(_))));
-    assert_eq!(op.cod(), mono![rate].into());
-    // of Real0, the tangent of the discrete sorts, matrix or scalar, its only value
-    for s in [
-        T(Any::from(Int::new_unchecked([2, 3]))),
-        T(Any::from(Event::new())),
-    ] {
-        let op = Op::zero(&s);
-        assert!(matches!(op, Op::Zero(_)));
-        assert_eq!(op.dom(), Poly::unit());
-        assert_eq!(op.cod(), mono![s].into());
-        assert_eq!(op.to_string(), "Zero");
-    }
-}
-
-#[test]
 fn only_an_event_has_an_initial_value() {
     let e = Event::new();
     let op = <Op as mono::Init>::init(Any::from(e)).unwrap();
@@ -193,10 +162,4 @@ fn the_rate_at_rest_is_the_zero_of_the_tangent() {
         assert!(matches!(op, Op::Zero(_)));
         assert_eq!(op.cod(), mono![Any::Zero(Real0)].into());
     }
-}
-
-#[test]
-#[should_panic(expected = "only the tangent sorts")]
-fn zero_panics_for_a_sort_that_is_no_rate_of_change() {
-    Op::zero(&Any::from(Event::new()));
 }
