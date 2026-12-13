@@ -175,24 +175,6 @@ impl<I, X, F, S> Atom<I, X, F, S> {
     pub fn awaits(&self, other: &Atom<I, X, F, S>) -> bool {
         !self.wait.is_disjoint(&other.ctrl)
     }
-
-    /// Constructs an atom with no variables and empty blocks.
-    pub fn empty() -> Self {
-        Self {
-            ctrl: Interface::empty(),
-            read: Interface::empty(),
-            wait: Interface::empty(),
-            init: Block::empty(),
-            next: Block::empty(),
-            flow: Block::empty(),
-        }
-    }
-}
-
-impl<I, X, F, S> Default for Atom<I, X, F, S> {
-    fn default() -> Self {
-        Self::empty()
-    }
 }
 
 impl<I, X, F, S> Atom<I, X, F, S>
