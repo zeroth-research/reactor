@@ -236,7 +236,7 @@ class Walk(sugar.Module):
     def init(self):
         return 0
 
-    def update(self, x):
+    def next(self, x):
         return sugar.ite(sugar.bernoulli(0.5), x + 1, x - 1)
 
 
@@ -247,12 +247,12 @@ class OpenWalk(sugar.Module):
     def init(self, p):
         return 0
 
-    def update(self, x, p):
+    def next(self, x, p):
         return sugar.ite(sugar.bernoulli(p), x + 1, x - 1)
 
 
 # A state maps the id of each variable to its value. A block is evaluated by its ports, not
-# by its wires: `init` reads the next values of the awaited variables, `update` the latched
+# by its wires: `init` reads the next values of the awaited variables, `next` the latched
 # values of the read ones and then the next values of the awaited ones, and both write the
 # next values of the controlled variables, in order.
 
@@ -281,7 +281,7 @@ def _update(m, lat, ext):
     latched values `lat` and the next values `ext` of the external variables it awaits."""
     nxt = dict(ext)
     for a in m.atoms:
-        outs = _eval_block(a.update, [lat[v.id] for v in a.read] + [nxt[v.id] for v in a.wait])
+        outs = _eval_block(a.next, [lat[v.id] for v in a.read] + [nxt[v.id] for v in a.wait])
         nxt.update(zip([v.id for v in a.ctrl], outs))
     return nxt
 
@@ -305,7 +305,7 @@ def test_a_random_walk_branches_on_a_bernoulli_sample():
     walk = Walk(ctrl=(x,))
     # its update samples a coin, from the constant 0.5, and chooses between the two steps
     [atom] = walk.atoms
-    assert Bernoulli(Real([1, 1])) in [t.itype for t in atom.update]
+    assert Bernoulli(Real([1, 1])) in [t.itype for t in atom.next]
     torch.manual_seed(0)
     positions = _walk(walk, 1000)
     assert positions[0] == 0
@@ -336,7 +336,7 @@ class Gambler(sugar.Module):
     def init(self):
         return 5
 
-    def update(self, x):
+    def next(self, x):
         return sugar.ite(x == 0, x, sugar.ite(sugar.bernoulli(0.51), x + 1, x - 1))
 
 
@@ -346,7 +346,7 @@ def test_the_gambler_is_ruined_at_0_and_stays_there():
     gambler = Gambler(ctrl=(x,))
     # its update samples a coin from the constant 0.51
     [atom] = gambler.atoms
-    assert Bernoulli(Real([1, 1])) in [t.itype for t in atom.update]
+    assert Bernoulli(Real([1, 1])) in [t.itype for t in atom.next]
     torch.manual_seed(0)
     # once ruined, kept at 0, whatever the coin
     for _ in range(100):
