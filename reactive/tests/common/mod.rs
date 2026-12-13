@@ -4,7 +4,7 @@
 
 use base::differentiable::{Differentiable, T};
 use base::mono;
-use base::mono::{Mono, Rest};
+use base::mono::{Init, Mono, Rest};
 use base::poly::Boundary;
 use dataflow::diagram::Wire;
 use dataflow::diagram::{Block, Term};
@@ -72,6 +72,18 @@ impl mono::Skip for Ops {
 
     fn skip(range: Sort) -> Result<Self, Self::Error> {
         Ok(Ops::new("SKIP", vec![range], vec![range]))
+    }
+}
+
+/// Every sort has an initial value, but `Sort("opaque")`.
+impl Init for Ops {
+    type Error = String;
+
+    fn init(range: Sort) -> Result<Self, String> {
+        match range {
+            Sort("opaque") => Err(format!("{:?} has no initial value", range)),
+            _ => Ok(Ops::new("INIT", vec![], vec![range])),
+        }
     }
 }
 

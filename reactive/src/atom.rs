@@ -5,7 +5,7 @@ use std::fmt;
 
 use crate::var::Var;
 use base::differentiable::{Differentiable, T};
-use base::mono::{Boundary, Drop, Mono, Rest, Skip};
+use base::mono::{Boundary, Drop, Init, Mono, Rest, Skip};
 use std::fmt::Debug;
 use std::iter::Product;
 
@@ -587,6 +587,190 @@ where
 
         Self::new(ctrl, Interface::empty(), wait, init, next, flow)
     }
+
+    //============================================================
+    // Constructors with a default init
+    //============================================================
+
+    /// Constructs an atom as [`Atom::hybrid`], with the **default** init:
+    /// every controlled variable starts at the initial value of its sort, and
+    /// the atom then evolves by `next` at each discrete step and by `flow` in
+    /// continuous time.
+    ///
+    /// The init it synthesises, `wait -> ctrl`, is the product of the dropping
+    /// of each awaited variable and of the initial value of each controlled
+    /// variable: the initial state depends on no input. The initial value of a
+    /// sort is its [`Init`]; a sort may have none.
+    ///
+    /// # Parameters
+    /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables,
+    ///   as in [`Atom::hybrid`].
+    /// - `next`: The block of the discrete state update, `read * wait -> ctrl`.
+    /// - `flow`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
+    ///
+    /// # Returns
+    /// A `Result` containing the constructed atom, or an error string if a
+    /// controlled variable has a sort with no initial value, or if [`Atom::hybrid`]
+    /// rejects the interfaces and blocks.
+    ///
+    /// # See Also
+    /// - [`Atom::hybrid`], with an explicit init.
+    /// - [`Atom::default_sequential`] and [`Atom::default_differential`], the purely
+    ///   discrete and the purely continuous cases, which synthesise `flow` (resp. `next`) too.
+    pub fn default_hybrid<C, R, W>(
+        ctrl: C,
+        read: R,
+        wait: W,
+        next: Block<X, S>,
+        flow: Block<F, S>,
+    ) -> Result<Self, String>
+    where
+        C: IntoIterator<Item = Var<S>>,
+        R: IntoIterator<Item = Var<S>>,
+        W: IntoIterator<Item = Var<S>>,
+        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Drop<Error = String> + Product,
+    {
+        let ctrl = Interface::from_iter(ctrl);
+        let wait = Interface::from_iter(wait);
+
+        // init : wait -> ctrl, default
+        let drop_wait = wait.iter().map(Var::dtype).cloned().map(Drop::drop);
+        let init_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Init::init);
+        let init = drop_wait
+            .chain(init_ctrl)
+            .product::<Result<Block<I, S>, String>>()?;
+
+        Self::hybrid(ctrl, read, wait, init, next, flow)
+    }
+
+    /// Constructs an atom as [`Atom::sequential`], with the default init: one
+    /// whose controlled variables start at the initial value of their sort, as
+    /// in [`Atom::default_hybrid`].
+    ///
+    /// It behaves as a register: each controlled variable holds its value in
+    /// continuous time (the flow is synthesised at rest, as in
+    /// [`Atom::sequential`]), latches the value `next` gives it at each discrete
+    /// step, and starts from its reset value, the initial value of its sort.
+    ///
+    /// # Parameters
+    /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables,
+    ///   as in [`Atom::hybrid`].
+    /// - `next`: The block of the discrete state update, `read * wait -> ctrl`.
+    ///
+    /// # Returns
+    /// A `Result` containing the constructed atom, or an error string if a
+    /// controlled variable has a sort with no initial value, or if the blocks
+    /// do not conform to the interfaces.
+    ///
+    /// # See Also
+    /// - [`Atom::sequential`], with an explicit init.
+    /// - [`Atom::default_differential`], its continuous counterpart.
+    pub fn default_sequential<C, R, W>(
+        ctrl: C,
+        read: R,
+        wait: W,
+        next: Block<X, S>,
+    ) -> Result<Self, String>
+    where
+        C: IntoIterator<Item = Var<S>>,
+        R: IntoIterator<Item = Var<S>>,
+        W: IntoIterator<Item = Var<S>>,
+        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Drop<Error = String> + Product,
+        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
+    {
+        let ctrl = Interface::from_iter(ctrl);
+        let wait = Interface::from_iter(wait);
+
+        // init : wait -> ctrl, default
+        let drop_wait = wait.iter().map(Var::dtype).cloned().map(Drop::drop);
+        let init_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Init::init);
+        let init = drop_wait
+            .chain(init_ctrl)
+            .product::<Result<Block<I, S>, String>>()?;
+
+        Self::sequential(ctrl, read, wait, init, next)
+    }
+
+    /// Constructs an atom as [`Atom::differential`], with the default init:
+    /// one whose controlled variables start at the initial
+    /// value of their sort, as in [`Atom::default_hybrid`].
+    ///
+    /// It behaves as an integrator started at rest: each controlled variable
+    /// starts at the initial value of its sort, evolves by `flow` in continuous
+    /// time, and keeps its value at each discrete step (the update is
+    /// synthesised as skip, as in [`Atom::differential`]).
+    ///
+    /// # Parameters
+    /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables,
+    ///   as in [`Atom::hybrid`].
+    /// - `flow`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
+    ///
+    /// # Returns
+    /// A `Result` containing the constructed atom, or an error string if a
+    /// controlled variable has a sort with no initial value, or if the blocks
+    /// do not conform to the interfaces.
+    ///
+    /// # See Also
+    /// - [`Atom::differential`], with an explicit init.
+    /// - [`Atom::default_sequential`], its discrete counterpart.
+    pub fn default_differential<C, R, W>(
+        ctrl: C,
+        read: R,
+        wait: W,
+        flow: Block<F, S>,
+    ) -> Result<Self, String>
+    where
+        C: IntoIterator<Item = Var<S>>,
+        R: IntoIterator<Item = Var<S>>,
+        W: IntoIterator<Item = Var<S>>,
+        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Drop<Error = String> + Product,
+        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
+    {
+        let ctrl = Interface::from_iter(ctrl);
+        let wait = Interface::from_iter(wait);
+
+        // init : wait -> ctrl, default
+        let drop_wait = wait.iter().map(Var::dtype).cloned().map(Drop::drop);
+        let init_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Init::init);
+        let init = drop_wait
+            .chain(init_ctrl)
+            .product::<Result<Block<I, S>, String>>()?;
+
+        Self::differential(ctrl, read, wait, init, flow)
+    }
+
+    /// Constructs an atom as [`Atom::constant`], with the default init and
+    /// awaiting nothing: one whose controlled variables hold the initial value of
+    /// their sort forever.
+    ///
+    /// Its init sets each controlled variable to its initial value, as in
+    /// [`Atom::default_hybrid`]; its update keeps it at each discrete step and its
+    /// flow rests it in continuous time, as in [`Atom::constant`].
+    ///
+    /// # Parameters
+    /// - `ctrl`: The controlled variables.
+    ///
+    /// # Returns
+    /// A `Result` containing the constructed atom, or an error string if a
+    /// controlled variable has a sort with no initial value.
+    ///
+    /// # See Also
+    /// - [`Atom::constant`], with an explicit init and awaited variables.
+    pub fn default_constant<C>(ctrl: C) -> Result<Self, String>
+    where
+        C: IntoIterator<Item = Var<S>>,
+        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Product,
+        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
+        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
+    {
+        let ctrl = Interface::from_iter(ctrl);
+
+        // init : I -> ctrl, default
+        let init_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Init::init);
+        let init = init_ctrl.product::<Result<Block<I, S>, String>>()?;
+
+        Self::constant(ctrl, [], init)
+    }
 }
 
 //============================================================
@@ -911,6 +1095,157 @@ where
         Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
     {
         let atom = Atom::combinatorial(ctrl, wait, assign)?;
+        Self::observable(std::iter::once(atom))
+    }
+
+    /// Constructs a module as [`Module::hybrid`], with the
+    /// **default** init: every controlled variable starts at the initial value of
+    /// its sort, and the module then evolves by `next` at each discrete step
+    /// and by `flow` in continuous time.
+    ///
+    /// It is composed of a single [`Atom::default_hybrid`] atom, and is **fully
+    /// observable**: use [`Module::hide`] to make variables private.
+    ///
+    /// # Parameters
+    /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables
+    ///   of the module's atom, as in [`Atom::hybrid`].
+    /// - `next`: The block of the discrete state update, `read * wait -> ctrl`.
+    /// - `flow`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
+    ///
+    /// # Returns
+    /// A `Result` containing the constructed module, or an error string if a
+    /// controlled variable has a sort with no initial value, or if the blocks
+    /// do not conform to the interfaces.
+    ///
+    /// # See Also
+    /// - [`Module::hybrid`], with an explicit init.
+    /// - [`Module::default_sequential`] and [`Module::default_differential`], the purely
+    ///   discrete and the purely continuous cases.
+    /// - [`Atom::default_hybrid`], for creating individual atoms.
+    pub fn default_hybrid<C, R, W>(
+        ctrl: C,
+        read: R,
+        wait: W,
+        next: Block<X, S>,
+        flow: Block<F, S>,
+    ) -> Result<Self, String>
+    where
+        C: IntoIterator<Item = Var<S>>,
+        R: IntoIterator<Item = Var<S>>,
+        W: IntoIterator<Item = Var<S>>,
+        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Drop<Error = String> + Product,
+    {
+        let atom = Atom::default_hybrid(ctrl, read, wait, next, flow)?;
+        Self::observable(std::iter::once(atom))
+    }
+
+    /// Constructs a module as [`Module::sequential`], with the default init:
+    /// one whose controlled variables start at the initial
+    /// value of their sort.
+    ///
+    /// It behaves as a register: each controlled variable holds its value in
+    /// continuous time, latches the value `next` gives it at each discrete
+    /// step, and starts from its reset value, the initial value of its sort.
+    /// It is composed of a single [`Atom::default_sequential`] atom, and is **fully
+    /// observable**: use [`Module::hide`] to make variables private.
+    ///
+    /// # Parameters
+    /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables
+    ///   of the module's atom, as in [`Atom::hybrid`].
+    /// - `next`: The block of the discrete state update, `read * wait -> ctrl`.
+    ///
+    /// # Returns
+    /// A `Result` containing the constructed module, or an error string if a
+    /// controlled variable has a sort with no initial value, or if the blocks
+    /// do not conform to the interfaces.
+    ///
+    /// # See Also
+    /// - [`Module::sequential`], with an explicit init.
+    /// - [`Module::default_differential`], its continuous counterpart.
+    /// - [`Atom::default_sequential`], for creating individual atoms.
+    pub fn default_sequential<C, R, W>(
+        ctrl: C,
+        read: R,
+        wait: W,
+        next: Block<X, S>,
+    ) -> Result<Self, String>
+    where
+        C: IntoIterator<Item = Var<S>>,
+        R: IntoIterator<Item = Var<S>>,
+        W: IntoIterator<Item = Var<S>>,
+        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Drop<Error = String> + Product,
+        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
+    {
+        let atom = Atom::default_sequential(ctrl, read, wait, next)?;
+        Self::observable(std::iter::once(atom))
+    }
+
+    /// Constructs a module as [`Module::differential`], with the default
+    /// init: one whose controlled variables start at the
+    /// initial value of their sort.
+    ///
+    /// It behaves as an integrator started at rest: each controlled variable
+    /// starts at the initial value of its sort, evolves by `flow` in continuous
+    /// time, and keeps its value at each discrete step. It is composed of a
+    /// single [`Atom::default_differential`] atom, and is **fully observable**: use
+    /// [`Module::hide`] to make variables private.
+    ///
+    /// # Parameters
+    /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables
+    ///   of the module's atom, as in [`Atom::hybrid`].
+    /// - `flow`: The block of the continuous evolution, `read * T(wait) -> T(ctrl)`.
+    ///
+    /// # Returns
+    /// A `Result` containing the constructed module, or an error string if a
+    /// controlled variable has a sort with no initial value, or if the blocks
+    /// do not conform to the interfaces.
+    ///
+    /// # See Also
+    /// - [`Module::differential`], with an explicit init.
+    /// - [`Module::default_sequential`], its discrete counterpart.
+    /// - [`Atom::default_differential`], for creating individual atoms.
+    pub fn default_differential<C, R, W>(
+        ctrl: C,
+        read: R,
+        wait: W,
+        flow: Block<F, S>,
+    ) -> Result<Self, String>
+    where
+        C: IntoIterator<Item = Var<S>>,
+        R: IntoIterator<Item = Var<S>>,
+        W: IntoIterator<Item = Var<S>>,
+        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Drop<Error = String> + Product,
+        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
+    {
+        let atom = Atom::default_differential(ctrl, read, wait, flow)?;
+        Self::observable(std::iter::once(atom))
+    }
+
+    /// Constructs a module as [`Module::constant`], with the default init and
+    /// awaiting nothing: one whose controlled variables hold
+    /// the initial value of their sort forever.
+    ///
+    /// It is composed of a single [`Atom::default_constant`] atom, and is **fully
+    /// observable**: use [`Module::hide`] to make variables private.
+    ///
+    /// # Parameters
+    /// - `ctrl`: The controlled variables.
+    ///
+    /// # Returns
+    /// A `Result` containing the constructed module, or an error string if a
+    /// controlled variable has a sort with no initial value.
+    ///
+    /// # See Also
+    /// - [`Module::constant`], with an explicit init and awaited variables.
+    /// - [`Atom::default_constant`], for creating individual atoms.
+    pub fn default_constant<C>(ctrl: C) -> Result<Self, String>
+    where
+        C: IntoIterator<Item = Var<S>>,
+        Block<I, S>: Boundary<Gen = S> + Init<Error = String> + Product,
+        Block<X, S>: Boundary<Gen = S> + Skip<Error = String> + Drop<Error = String> + Product,
+        Block<F, S>: Boundary<Gen = S> + Rest<Error = String> + Drop<Error = String> + Product,
+    {
+        let atom = Atom::default_constant(ctrl)?;
         Self::observable(std::iter::once(atom))
     }
 }
