@@ -249,6 +249,10 @@ def test_the_initial_value_of_an_event_is_false():
     assert z3.is_false(smt.eval(rr.event.Even(rr.event.Event()), [])[0][0, 0])
 
 
+def test_drop_constrains_nothing():
+    assert smt.eval(rr.Drop(Int([1, 1])), [np.array([[z3.Int("x")]], dtype=object)]) == []
+
+
 def test_an_event_is_a_boolean_and_its_xor_is_xor():
     e = rr.event.Event()
     assert smt.sort(e) == z3.BoolSort()

@@ -113,6 +113,22 @@ def test_basic_eval_counter():
     assert env[nxt.write[0].id] == 1
 
 
+def test_drop_writes_nothing():
+    """The default init of an atom drops the variables it awaits: evaluating it ignores
+    their values."""
+    e = rr.event.Event()
+    y, a = Var(e), Var(e)
+    na, ny = Wire(e), Wire(e)
+    nxt = Block([na], [ny], [Term(Skip(e), [ny], [na])])
+    atom = rr.Atom.default_sequential([y], [], [a], nxt)
+    assert any(isinstance(t.itype, rr.Drop) for t in atom.init)
+
+    assert eval_itype(rr.Drop(e), [torch.tensor([[True]])]) == []
+    nexts = {a: torch.tensor([[True]])}
+    execute_init(nexts, [atom])
+    assert nexts[y].item() is False
+
+
 # ── boolean logic ────────────────────────────────────────────────────────────
 
 def test_boolean_logic():
