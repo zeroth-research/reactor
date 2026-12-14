@@ -5,6 +5,7 @@ condition, and the automaton composes with the net it watches."""
 import pytest
 
 from reactor import Module as compose
+from reactor.enum import Enum
 from reactor.omega import Automaton, F, G, U, X
 from reactor.petri import Arc, Place, Transition
 from reactor.simulate import simulate
@@ -146,3 +147,15 @@ def test_a_controller_reads_the_verdict_latched_in_the_loop():
     assert counts[first] == 3
     assert all(b <= a for a, b in zip(counts[first + 1 :], counts[first + 2 :]))
     assert counts[-1] == 0
+
+
+def test_the_state_is_a_member_of_the_enumeration_of_the_automatons_states():
+    net, queue = birth_death()
+    monitor = Automaton(bounded, extl=(queue.count,))
+    states = monitor.q.dtype
+    assert isinstance(states, Enum)
+    assert [str(m) for m in states] == [f"{states}.q{s}" for s in range(monitor.spot.num_states())]
+    run = simulate(compose(net, monitor), horizon=20.0, seed=1)
+    positions = run.series(monitor.q)
+    assert all(p in range(len(states)) for p in positions)
+    assert run.series(monitor.accepting[0]) == [p == 0 for p in positions]

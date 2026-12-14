@@ -21,17 +21,17 @@ initial state is the first letter and the state after a round judges that round'
 Readers of the automaton's variables take them latched.
 
 Spot translates the formula into a deterministic and complete automaton with state-based
-acceptance (parity when no Büchi one exists). Its state `q` is a scalar `Int` holding the
-number of the automaton's state, an enumeration once the theory has one, and
-`accepting[i]` is "q is in acceptance set i"; `acceptance` spells the condition over the
+acceptance (parity when no Büchi one exists). Its state `q` is a value of the enumeration
+of the automaton's states, `q0` to `qn-1` in Spot's numbering, and `accepting[i]` is "q is
+in acceptance set i"; `acceptance` spells the condition over the
 sets (`Inf(0)`: set 0 visited infinitely often), which is what a solver needs for a
 liveness formula, while for a safety formula `accepting[0]` is the running verdict, false
 once the sink is reached.
 """
 
 from .bool import Bool
+from .enum import Enum
 from .expr import Expr, _emit, collecting, expr, ite
-from .int import Int
 from .reactor import Term, Var, Wire
 from .reactor import X as base_X
 from .sugar import Module
@@ -194,11 +194,12 @@ class Automaton(Module):
             frozenset(s for s in range(n) if i in aut.state_acc_sets(s).sets())
             for i in range(sets)
         ]
-        q = Var(Int([1, 1]))
+        states = Enum(*(f"q{s}" for s in range(n)))
+        q = Var(states)
         accepting = tuple(Var(Bool([1, 1])) for _ in range(sets))
 
         def literal(s):
-            return expr(s, sort=Int([1, 1]))
+            return expr(states[f"q{s}"])
 
         def step(s, label):
             out = edges[s]
@@ -207,12 +208,12 @@ class Automaton(Module):
                 r = ite(_cond(f, label), literal(dst), r)
             return r
 
-        def within(new_q, states):
-            if len(states) == n:
+        def within(new_q, members):
+            if len(members) == n:
                 return expr(True)
             r = expr(False)
-            for s in sorted(states):
-                r = r | (new_q == s)
+            for s in sorted(members):
+                r = r | (new_q == literal(s))
             return r
 
         def read(variables):
@@ -226,7 +227,7 @@ class Automaton(Module):
             label = read(extl)
             new_q = step(n - 1, label)
             for s in reversed(range(n - 1)):
-                new_q = ite(q == s, step(s, label), new_q)
+                new_q = ite(q == literal(s), step(s, label), new_q)
             return new_q, *[within(new_q, m) for m in members]
 
         self = Module.__new__(

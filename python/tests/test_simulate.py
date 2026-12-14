@@ -7,6 +7,7 @@ import torch
 from reactor import Module as compose
 from reactor import Var
 from reactor.bool import Bool
+from reactor.enum import Enum
 from reactor.event import Event
 from reactor.examples import birth_death as bd
 from reactor.int import Int
@@ -466,3 +467,42 @@ def test_a_matrix_valued_state_is_compared_entry_by_entry():
     assert one.times == two.times and len(one) > 3
     n = one.states[-1][ticks.count]
     assert torch.equal(one.states[-1][vec], torch.tensor([[n, 2 * n]]))
+
+
+def test_an_enumeration_is_simulated_as_the_position_of_its_member():
+    bth, dth = Arc("production"), Arc("consumption")
+    birth = Transition(rate=2.0, outputs=[bth])
+    death = Transition(rate=1.0, inputs=[dth])
+    queue = Place(initial=0, inputs=[bth], outputs=[dth])
+    light = Enum("red", "green")
+    colour = Var(light)
+
+    class Light(Module):
+        def init(self, n):
+            return ite(X(n) >= 1, light.green, light.red)
+
+        def update(self, colour, n):
+            return ite(X(n) >= 1, light.green, light.red)
+
+    run = simulate(compose(birth, death, queue, Light(ctrl=(colour,), extl=(queue.count,))), horizon=10.0, seed=1)
+    counts = run.series(queue.count)
+    assert 0 in counts and 1 in counts
+    assert run.series(colour) == [int(c >= 1) for c in counts]
+
+
+def test_a_driven_enumeration_takes_a_member_and_is_read_as_its_position():
+    light = Enum("red", "green")
+    colour, go = Var(light), Var(Bool([1, 1]))
+
+    class Gate(Module):
+        def init(self, colour):
+            return X(colour) == light.green
+
+        def update(self, go, colour):
+            return X(colour) == light.green
+
+    sim = Simulation(Gate(ctrl=(go,), extl=(colour,)), seed=0, inputs={colour: light.green})
+    for k, member in enumerate([light.red, light.green, light.red]):
+        sim.step({colour: member}, until=float(k + 1))
+    assert sim.trace.series(colour) == [light.green, light.red, light.green, light.red]
+    assert sim.trace.series(go) == [True, False, True, False]

@@ -38,6 +38,7 @@ from .reactor import Havoc, Skip, X, d
 from .real import Real
 from .int import Int
 from .bool import Bool
+from .enum import Enum
 from .event import Event
 from . import real as _rl
 from .real import broadcast as _rb
@@ -45,6 +46,7 @@ from . import int as _ii
 from .int import broadcast as _ib
 from . import bool as _bl
 from .bool import broadcast as _bb
+from . import enum as _en
 from . import event as _ev
 from . import zero as _zz
 from .eval import eval_itype
@@ -115,7 +117,7 @@ class Trace:
 # The numeric interpreter: one op on Python scalars, the torch evaluator otherwise
 # ---------------------------------------------------------------------------
 
-_SCALAR_ITE = (_rl.Ite, _ii.Ite, _bl.Ite, _rb.Ite, _ib.Ite, _bb.Ite)
+_SCALAR_ITE = (_rl.Ite, _ii.Ite, _bl.Ite, _rb.Ite, _ib.Ite, _bb.Ite, _en.Ite)
 
 
 def _item(tensor):
@@ -131,12 +133,16 @@ def _tensor(value, sort):
             return torch.tensor([[float(value)]])
         case Int():
             return torch.tensor([[int(value)]], dtype=torch.int64)
+        case Enum():
+            position = list(sort).index(value) if isinstance(value, _en.Member) else int(value)
+            return torch.tensor([[position]], dtype=torch.int64)
         case _:
             return torch.tensor([[bool(value)]])
 
 
 def _eval(term, r, rng):
-    """`float` for a real, `int` for an integer, `bool` for a boolean or an event; `rng`
+    """`float` for a real, `int` for an integer or the position of a member of an
+    enumeration, `bool` for a boolean or an event; `rng`
     draws the arbitrary real values, and `None` forbids them."""
     op = term.op
     match op:
@@ -482,7 +488,7 @@ def uniform(gap):
 
 
 def _driven(sort) -> bool:
-    return sort in (Bool([1, 1]), Int([1, 1]), Real([1, 1])) or isinstance(sort, Event)
+    return sort in (Bool([1, 1]), Int([1, 1]), Real([1, 1])) or isinstance(sort, (Enum, Event))
 
 
 class Simulation:
@@ -490,7 +496,7 @@ class Simulation:
 
     `t` is the module's time reference, an external that reads the current time and runs
     at rate 1; left out, it is the module's one external real. Any other external must be
-    a scalar Bool, Int or Real, or an Event: a *driven input*, whose value every `step`
+    a scalar Bool, Int or Real, an enumeration or an Event: a *driven input*, whose value every `step`
     receives and holds from then through the round the step ends with. `seed` feeds the
     arbitrary values and the `uniform` scheduler. `scheduler` is `last()` (the default),
     `first(gap)`, `uniform(gap)`, or a function `(hi, rng) -> delta` choosing how long the
@@ -526,7 +532,7 @@ class Simulation:
             if not _driven(v.dtype):
                 raise TypeError(
                     f"an external other than the time reference is a driven input, a scalar "
-                    f"Bool, Int or Real, or an Event, got {v.dtype} ({v})"
+                    f"Bool, Int or Real, an enumeration or an Event, got {v.dtype} ({v})"
                 )
         self.module, self.t = module, t
         self.pick = last() if scheduler is None else scheduler
