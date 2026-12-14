@@ -482,6 +482,22 @@ def test_structural_ops():
     assert eval_itype(real.Zero(T(Real([1, 2]))), [])[0].tolist() == [[0., 0.]]
 
 
+def test_a_member_is_its_position_in_its_enumeration():
+    e = rr.enum.Enum("idle", "busy", "done")
+    # in the order of their declaration, not of their names
+    assert [eval_itype(m, [])[0].tolist() for m in e] == [[[0]], [[1]], [[2]]]
+    # an arbitrary value is its first member
+    assert eval_itype(Havoc(e), [])[0].tolist() == [[0]]
+    busy, done = torch.tensor([[1]]), torch.tensor([[2]])
+    assert eval_itype(rr.enum.Eq([e, e]), [busy, busy])[0].tolist() == [[True]]
+    assert eval_itype(rr.enum.Eq([e, e]), [busy, done])[0].tolist() == [[False]]
+    assert eval_itype(rr.enum.Ne([e, e]), [busy, done])[0].tolist() == [[True]]
+    # the choice between two of them, by a scalar boolean
+    choice = rr.enum.Ite([Bool([1, 1]), e, e])
+    assert eval_itype(choice, [torch.tensor([[True]]), busy, done])[0].tolist() == [[1]]
+    assert eval_itype(choice, [torch.tensor([[False]]), busy, done])[0].tolist() == [[2]]
+
+
 @pytest.mark.parametrize("x,y,q,r", [
     (7, 2, 3, 1),
     (-7, 2, -4, 1),

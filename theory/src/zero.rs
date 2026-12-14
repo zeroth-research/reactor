@@ -52,14 +52,6 @@ impl Real0 {
     pub fn new() -> Self {
         Real0
     }
-
-    /// The tangent sort `T(self)`: the sort of the rate of change of its
-    /// values.
-    #[cfg(feature = "pyo3")]
-    #[pyo3(name = "tangent")]
-    fn tangent(&self) -> Real0 {
-        Differentiable::tangent(self)
-    }
 }
 
 impl fmt::Display for Real0 {

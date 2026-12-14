@@ -11,13 +11,15 @@ holds the singleton sort `Real0`, shared by all theories, and the operation `Zer
 writing its only value; `real`, `int`, `bool` and `word` (with `word.signed` and
 `word.unsigned`, each with `.broadcast`, the choice of whole matrices by a scalar
 condition, and `bool` with `.reduce`, the conjunction and disjunction of the entries along
-an axis), and `event`, hold the sort of each theory (`real.Real([rows,
-cols])`, `word.Word(width, [rows, cols])`, and `event.Event()`, a
-new event, each its own sort) and its
+an axis), `event` and `enum`, hold the sort of each theory (`real.Real([rows,
+cols])`, `word.Word(width, [rows, cols])`, `event.Event()`, a
+new event, each its own sort, and `enum.Enum("idle", "busy")`, a new enumeration of
+the members of these names, each its own sort too, which gives its members, the
+operations `enum.Member`, as its attributes, `e.idle`, and by their names, `e["idle"]`) and its
 operations, each built from the parameters its sorts do not determine, then its domain,
 a single sort bare and several as a list, and optionally its codomain, which must
 agree (`real.Add([x, y])`, `word.Extract(i, j, x)`); an operation that reads nothing is
-built from its codomain (`real.Zero(x)`, `Havoc(x)`), except `zero.Zero()`, whose
+built from its codomain (`real.Zero(x)`, `Havoc(x)`, `enum.Member("idle", e)`), except `zero.Zero()`, whose
 codomain, the singleton sort, carries no information. Its getters `dom` and `cod` give
 the sorts of its domain and codomain as tuples, `(x,)` for one and `()` for none, and
 match the same way:
@@ -49,6 +51,7 @@ int: ModuleType
 bool: ModuleType
 word: ModuleType
 event: ModuleType
+enum: ModuleType
 
 
 class Havoc:

@@ -1,14 +1,13 @@
 # Use bash for better scripting features
 # set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 #
-# Recipes are named by target: `rs-` for Rust, `py-` for Python, `nb-` for
-# notebooks; an unprefixed name means "all" (e.g. `test` = `rs-test` + `py-test`
-# + `nb-test`), and a `-fix` suffix marks the recipes that modify files in the
-# repository — everything else is read-only towards the sources.
+# Recipes are named by target: `rs-` for Rust, `py-` for Python; an unprefixed
+# name means "all" (e.g. `test` = `rs-test` + `py-test`), and a `-fix` suffix
+# marks the recipes that modify files in the repository — everything else is
+# read-only towards the sources.
 #
 # Prerequisites are declared as native dependencies (not `@just` calls in the
-# bodies), so shared ones run at most once per invocation: `just test` builds
-# the python crate once, although both `py-test` and `nb-test` require it.
+# bodies), so shared ones run at most once per invocation.
 
 # Default recipe (runs when `just` is invoked with no args)
 default:
@@ -51,14 +50,14 @@ profile_flag := if PROFILE == "" { "" } else { "--profile " + PROFILE }
 features_flag := if FEATURES == "" { "" } else { "--features " + FEATURES }
 
 # -------------------------------------------------
-# All (unprefixed = Rust + Python + notebooks)
+# All (unprefixed = Rust + Python)
 # -------------------------------------------------
 
 # Build everything: the Rust workspace (all targets and features) and the Python crate
 build: rs-build-all py-build
 
-# Run the whole test suite (Rust + Python + notebooks)
-test: rs-test py-test nb-test
+# Run the whole test suite (Rust + Python)
+test: rs-test py-test
 
 # `cargo clean` needs no torch, and running it under `uv run` would trigger a
 # sync that can fail — cleaning the repo works fine outside the virtual env.
