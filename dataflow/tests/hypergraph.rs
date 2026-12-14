@@ -11,6 +11,26 @@ use dataflow::hypergraph::{Edge, Hypergraph, Vertex};
 /// by names.
 type TestHypergraph = Hypergraph<char, &'static str>;
 
+/// Builds a hypergraph from the labels of its vertices and its hyperedges,
+/// each a label, its sources and its targets, by vertex number.
+fn graph(vertices: &str, edges: &[(&'static str, &[usize], &[usize])]) -> TestHypergraph {
+    let mut g = TestHypergraph::new();
+    g.add_vertices(vertices.chars());
+    for &(label, sources, targets) in edges {
+        g.add_edge(
+            label,
+            sources.iter().map(|&v| Vertex(v)),
+            targets.iter().map(|&v| Vertex(v)),
+        );
+    }
+    g
+}
+
+/// The vertices with the numbers `numbers`.
+fn vertices(numbers: &[usize]) -> Vec<Vertex> {
+    numbers.iter().map(|&v| Vertex(v)).collect()
+}
+
 /// Building and reading.
 mod build {
     use super::*;
@@ -416,5 +436,189 @@ mod map {
         let m: Hypergraph<After, After> = g.map(|Before| After, |Before| After);
         assert_eq!(m.vertex_count(), 1);
         assert_eq!(m.sources(Edge(0)), [x]);
+    }
+}
+
+/// Disjoint unions.
+mod union {
+    use super::*;
+
+    #[test]
+    fn union_puts_the_second_graph_after_the_first() {
+        let first = graph("xy", &[("f", &[0], &[1])]);
+        let second = graph("zw", &[("g", &[1, 0], &[1]), ("h", &[], &[0])]);
+        let expected = graph(
+            "xyzw",
+            &[("f", &[0], &[1]), ("g", &[3, 2], &[3]), ("h", &[], &[2])],
+        );
+        assert_eq!(first.disjoint_union(second), expected);
+    }
+
+    #[test]
+    fn union_with_the_empty_graph_changes_nothing() {
+        let g = graph("xy", &[("f", &[0, 0], &[1])]);
+        assert_eq!(g.clone().disjoint_union(TestHypergraph::new()), g);
+        assert_eq!(TestHypergraph::new().disjoint_union(g.clone()), g);
+    }
+
+    #[test]
+    fn union_is_associative() {
+        let a = graph("x", &[("f", &[0], &[0])]);
+        let b = graph("yz", &[("g", &[1], &[0])]);
+        let c = graph("w", &[("h", &[], &[0])]);
+        let left = a
+            .clone()
+            .disjoint_union(b.clone())
+            .disjoint_union(c.clone());
+        let right = a.disjoint_union(b.disjoint_union(c));
+        assert_eq!(left, right);
+    }
+
+    #[test]
+    fn union_needs_nothing_of_its_labels() {
+        struct Opaque;
+        let mut first = Hypergraph::<Opaque, Opaque>::new();
+        let x = first.add_vertex(Opaque);
+        first.add_edge(Opaque, [x], [x]);
+        let mut second = Hypergraph::<Opaque, Opaque>::new();
+        let y = second.add_vertex(Opaque);
+        second.add_edge(Opaque, [y], []);
+        let g = first.disjoint_union(second);
+        assert_eq!(g.vertex_count(), 2);
+        assert_eq!(g.sources(Edge(1)), [Vertex(1)]);
+    }
+}
+
+/// Quotients.
+mod quotient {
+    use super::*;
+
+    #[test]
+    fn quotient_by_no_pairs_changes_nothing() {
+        let g = graph("xyx", &[("f", &[0, 2], &[1])]);
+        let (q, map) = g.clone().quotient([]).unwrap();
+        assert_eq!(q, g);
+        assert_eq!(map, vertices(&[0, 1, 2]));
+    }
+
+    #[test]
+    fn quotient_of_one_pair_makes_one_vertex() {
+        let g = graph("xyx", &[("f", &[0, 2], &[1])]);
+        let (q, map) = g.quotient([(Vertex(0), Vertex(2))]).unwrap();
+        assert_eq!(q, graph("xy", &[("f", &[0, 0], &[1])]));
+        assert_eq!(map, vertices(&[0, 1, 0]));
+    }
+
+    #[test]
+    fn quotient_follows_chains_of_pairs() {
+        let g = graph("xxxy", &[("f", &[0, 1, 2], &[3])]);
+        let expected = graph("xy", &[("f", &[0, 0, 0], &[1])]);
+        for pairs in [[(0, 1), (1, 2)], [(0, 1), (2, 1)], [(2, 1), (1, 0)]] {
+            let (q, map) = g
+                .clone()
+                .quotient(pairs.map(|(a, b)| (Vertex(a), Vertex(b))))
+                .unwrap();
+            assert_eq!(q, expected, "pairs {pairs:?}");
+            assert_eq!(map, vertices(&[0, 0, 0, 1]), "pairs {pairs:?}");
+        }
+    }
+
+    #[test]
+    fn a_pair_of_a_vertex_with_itself_changes_nothing() {
+        let g = graph("xy", &[("f", &[0], &[1])]);
+        let (q, map) = g.clone().quotient([(Vertex(1), Vertex(1))]).unwrap();
+        assert_eq!(q, g);
+        assert_eq!(map, vertices(&[0, 1]));
+    }
+
+    #[test]
+    fn the_order_and_orientation_of_pairs_do_not_matter() {
+        let g = graph("xyxy", &[("f", &[0, 1], &[2, 3])]);
+        let expected = g
+            .clone()
+            .quotient([(Vertex(0), Vertex(2)), (Vertex(1), Vertex(3))])
+            .unwrap();
+        let swapped = g
+            .clone()
+            .quotient([(Vertex(3), Vertex(1)), (Vertex(2), Vertex(0))])
+            .unwrap();
+        assert_eq!(swapped, expected);
+        assert_eq!(expected.0, graph("xy", &[("f", &[0, 1], &[0, 1])]));
+    }
+
+    #[test]
+    fn each_class_keeps_the_place_of_its_smallest_vertex() {
+        // Classes {0, 3} and {1, 2, 4}, and 5 alone: 0 stays first, 1 second,
+        // and 5 comes last.
+        let g = graph("abbabc", &[("f", &[5, 4, 3, 2, 1, 0], &[])]);
+        let pairs = [(3, 0), (4, 2), (2, 1)].map(|(a, b)| (Vertex(a), Vertex(b)));
+        let (q, map) = g.quotient(pairs).unwrap();
+        assert_eq!(map, vertices(&[0, 1, 1, 0, 1, 2]));
+        assert_eq!(q, graph("abc", &[("f", &[2, 1, 0, 1, 1, 0], &[])]));
+    }
+
+    #[test]
+    fn edges_keep_their_numbers_and_labels() {
+        let g = graph(
+            "xxy",
+            &[("f", &[0], &[2]), ("g", &[1], &[2]), ("h", &[2], &[0, 1])],
+        );
+        let (q, _) = g.quotient([(Vertex(0), Vertex(1))]).unwrap();
+        assert_eq!(
+            q,
+            graph(
+                "xy",
+                &[("f", &[0], &[1]), ("g", &[0], &[1]), ("h", &[1], &[0, 0])]
+            )
+        );
+    }
+
+    #[test]
+    fn quotient_of_different_labels_fails() {
+        let g = graph("xxy", &[]);
+        assert_eq!(g.clone().quotient([(Vertex(0), Vertex(2))]), None);
+        assert_eq!(
+            g.quotient([(Vertex(0), Vertex(1)), (Vertex(1), Vertex(2))]),
+            None
+        );
+    }
+
+    #[test]
+    fn quotient_twice_is_quotient_by_both() {
+        let g = graph("xxyyx", &[("f", &[0, 2], &[1, 3]), ("g", &[4], &[2])]);
+        let first = [(Vertex(0), Vertex(4))];
+        let second = [(Vertex(1), Vertex(4)), (Vertex(2), Vertex(3))];
+        let (once, map) = g.clone().quotient(first).unwrap();
+        let (twice, map_again) = once
+            .quotient(second.map(|(a, b)| (map[a.0], map[b.0])))
+            .unwrap();
+        let (both, map_both) = g.quotient(first.into_iter().chain(second)).unwrap();
+        assert_eq!(twice, both);
+        let composed: Vec<Vertex> = map.iter().map(|v| map_again[v.0]).collect();
+        assert_eq!(composed, map_both);
+    }
+
+    #[test]
+    fn gluing_a_copy_to_an_operation_reads_one_vertex_twice() {
+        // A copy: input `x`, outputs `x` and `x`, no hyperedge.
+        let (copy, copy_outputs) = (graph("x", &[]), vertices(&[0, 0]));
+        // An operation `f` from inputs `a` and `b` to output `c`.
+        let (f, f_inputs) = (graph("xxx", &[("f", &[0, 1], &[2])]), vertices(&[0, 1]));
+        // Glue output i of the copy to input i of `f`.
+        let shift = copy.vertex_count();
+        let pairs: Vec<(Vertex, Vertex)> = copy_outputs
+            .iter()
+            .zip(&f_inputs)
+            .map(|(&out, &input)| (out, Vertex(input.0 + shift)))
+            .collect();
+        let (glued, map) = copy.disjoint_union(f).quotient(pairs).unwrap();
+        assert_eq!(glued, graph("xx", &[("f", &[0, 0], &[1])]));
+        assert_eq!(map, vertices(&[0, 0, 0, 1]));
+    }
+
+    #[test]
+    #[should_panic(expected = "has a vertex out of range")]
+    fn a_pair_with_an_unknown_vertex_panics() {
+        let _ = graph("xx", &[]).quotient([(Vertex(0), Vertex(2))]);
     }
 }
