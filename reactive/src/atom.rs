@@ -6,10 +6,111 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use theory::{Combinatorial, Differential, Sequential};
 
-use crate::var::{Interface, Var};
-#[cfg(debug_assertions)]
-use std::collections::HashSet;
+use crate::var::Var;
+use base::differentiable::{Differentiable, T};
+use base::mono::{Boundary, Mono};
 use std::fmt::Debug;
+
+//============================================================
+// Interface
+//============================================================
+
+/// An interface of an atom: a list of variables kept in **declaration
+/// order**, repetitions included.
+///
+/// Iteration and [`Interface::get`] follow the order in which the variables
+/// were declared; membership is looked up linearly.
+#[derive(Clone)]
+pub struct Interface<S> {
+    /// The variables, in declaration order.
+    vars: Vec<Var<S>>,
+}
+
+impl<S> Interface<S> {
+    /// Constructs the interface with no variables.
+    pub fn empty() -> Self {
+        Self { vars: Vec::new() }
+    }
+
+    pub fn len(&self) -> usize {
+        self.vars.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.vars.is_empty()
+    }
+
+    /// Iterates over the variables in declaration order.
+    pub fn iter(&self) -> impl Iterator<Item = &Var<S>> {
+        self.vars.iter()
+    }
+
+    /// Returns the `index`-th declared variable.
+    pub fn get(&self, index: usize) -> Option<&Var<S>> {
+        self.vars.get(index)
+    }
+
+    pub fn contains(&self, var: &Var<S>) -> bool {
+        self.vars.contains(var)
+    }
+
+    /// Returns the variable of the wire (latched, next, or derivative), if
+    /// it belongs to the interface.
+    pub fn var(&self, wire: &Wire<S>) -> Option<&Var<S>> {
+        self.vars.iter().find(|v| v.wires().contains(&wire))
+    }
+
+    /// Returns the tuple of the dtypes of the variables in the interface, in
+    /// declaration order.
+    //
+    // It is named after `Var`'s `dtype`, which it collects, so keep the two
+    // names in sync.
+    pub fn dtype(&self) -> Mono<S>
+    where
+        S: Clone,
+    {
+        self.vars.iter().map(|v| v.dtype().clone()).collect()
+    }
+
+    /// Returns true if no variable belongs to both interfaces, in
+    /// O(self.len() * other.len()) time.
+    pub fn is_disjoint(&self, other: &Interface<S>) -> bool {
+        self.vars.iter().all(|v| !other.contains(v))
+    }
+}
+
+/// Collects the variables in the order they come, repetitions included.
+impl<S> FromIterator<Var<S>> for Interface<S> {
+    fn from_iter<V: IntoIterator<Item = Var<S>>>(iter: V) -> Self {
+        Self {
+            vars: iter.into_iter().collect(),
+        }
+    }
+}
+
+impl<S> IntoIterator for Interface<S> {
+    type Item = Var<S>;
+    type IntoIter = std::vec::IntoIter<Var<S>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.vars.into_iter()
+    }
+}
+
+impl<'a, S> IntoIterator for &'a Interface<S> {
+    type Item = &'a Var<S>;
+    type IntoIter = std::slice::Iter<'a, Var<S>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.vars.iter()
+    }
+}
+
+impl<S: Debug> Debug for Interface<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Interface {{ vars: {:?} }}", self.vars)
+    }
+}
 
 //============================================================
 // Atom
@@ -35,11 +136,6 @@ where
     update: Block<J, S>,
     /// Corresponds to the delay activity.
     delay: Block<F, S>,
-
-    /// cache of all wires local to blocks
-    local: Vec<Wire<S>>,
-    /// cache of all wires used in blocks
-    used: Vec<Wire<S>>,
 }
 
 impl<I, J, F, S> Atom<I, J, F, S>
@@ -77,15 +173,6 @@ where
         &self.read
     }
 
-    /// Returns an iterator over the temporary, local wires.
-    pub(crate) fn local(&self) -> &[Wire<S>] {
-        self.local.as_slice()
-    }
-
-    pub(crate) fn used(&self) -> &[Wire<S>] {
-        self.used.as_slice()
-    }
-
     /// Constructs an atom with no variables and empty blocks.
     pub fn empty() -> Self {
         Self {
@@ -95,8 +182,6 @@ where
             init: Block::empty(),
             update: Block::empty(),
             delay: Block::empty(),
-            used: Vec::new(),
-            local: Vec::new(),
         }
     }
 }
@@ -131,7 +216,7 @@ where
     ///
     /// This constructor provides **full control** to the caller and performs
     /// no inference or validation. Unlike the public constructors, which
-    /// infer the interfaces and the wire caches from the blocks, it takes
+    /// infer the interfaces from the blocks, it takes
     /// every component as given. It should be used only when all necessary
     /// checks and inference have already been handled externally.
     ///
@@ -140,9 +225,6 @@ where
     /// - `wait`: The awaited variables, whose next or derivative wires the blocks read.
     /// - `read`: The read variables, whose latched wires the blocks read.
     /// - `init`, `update`, `delay`: The blocks of the atom.
-    /// - `used`: Sorted cache of all wires the blocks touch.
-    /// - `local`: Sorted cache of the wires local to the blocks (used but not
-    ///   belonging to any declared variable).
     ///
     /// # Returns
     /// The constructed atom.
@@ -150,13 +232,11 @@ where
     /// # Correctness
     /// This function performs **no validation or inference** (beyond
     /// debug-only assertions). It is the caller’s responsibility to ensure
-    /// that the interfaces, blocks, and wire caches are well-formed and
-    /// consistent.
+    /// that the interfaces and blocks are well-formed and consistent.
     ///
     /// # See Also
     /// - [`Atom::sequential`], [`Atom::combinatorial`] and the other public
     ///   constructors for checked, automated atom construction.
-    #[allow(clippy::too_many_arguments)]
     fn new_unchecked(
         ctrl: Interface<S>,
         wait: Interface<S>,
@@ -164,8 +244,6 @@ where
         init: Block<I, S>,
         update: Block<J, S>,
         delay: Block<F, S>,
-        used: Vec<Wire<S>>,
-        local: Vec<Wire<S>>,
     ) -> Self {
         #[cfg(debug_assertions)]
         {
@@ -173,6 +251,10 @@ where
             // Check declared wires
             //================================================================================
             debug_assert!(ctrl.is_disjoint(&wait));
+            // a wire is local iff it belongs to no declared variable
+            let local = |w: &&Wire<S>| {
+                read.var(w).is_none() & ctrl.var(w).is_none() & wait.var(w).is_none()
+            };
 
             //================================================================================
             // Check init block
@@ -181,7 +263,7 @@ where
             let mut riter = init.read().iter();
             debug_assert!(riter.all(|w| wait.var(w).is_some_and(|v| v.nxt() == w)));
             // all write wires are ctrl X wires or local
-            let mut witer = init.write().iter().filter(|w| !local.contains(w));
+            let mut witer = init.write().iter().filter(|w| !local(w));
             debug_assert!(witer.all(|w| ctrl.var(w).is_some_and(|v| v.nxt() == w)));
             // all control X wires are written
             debug_assert!(ctrl.iter().map(Var::nxt).all(|w| init.write().contains(w)));
@@ -194,7 +276,7 @@ where
             debug_assert!(riter.all(|w| read.var(w).is_some_and(|v| v.ltc() == w)
                 | wait.var(w).is_some_and(|v| v.nxt() == w)));
             // all write wires are ctrl X wires or local
-            let mut witer = update.write().iter().filter(|w| !local.contains(w));
+            let mut witer = update.write().iter().filter(|w| !local(w));
             debug_assert!(witer.all(|w| ctrl.var(w).is_some_and(|v| v.nxt() == w)));
             // all control X wires are written
             let citer = ctrl.iter();
@@ -208,31 +290,10 @@ where
             debug_assert!(riter.all(|w| read.var(w).is_some_and(|v| v.ltc() == w)
                 | wait.var(w).is_some_and(|v| v.der() == w)));
             // all write wires are ctrl X wires or local
-            let mut witer = delay.write().iter().filter(|w| !local.contains(w));
+            let mut witer = delay.write().iter().filter(|w| !local(w));
             debug_assert!(witer.all(|w| ctrl.var(w).is_some_and(|v| v.der() == w)));
             // all control d wires are written
             debug_assert!(ctrl.iter().map(Var::der).all(|w| delay.write().contains(w)));
-
-            //================================================================================
-            // Check wires and locals
-            //================================================================================
-            let mut found: HashSet<_> = HashSet::new();
-            found.extend(init.read().iter().chain(init.write().iter()));
-            found.extend(update.read().iter().chain(update.write().iter()));
-            found.extend(delay.read().iter().chain(delay.write().iter()));
-
-            // found == used
-            debug_assert!(used.is_sorted());
-            debug_assert!(used.windows(2).all(|w| w[0] < w[1]));
-            debug_assert!(found.iter().all(|w| used.binary_search(w).is_ok()));
-            debug_assert!(used.iter().all(|w| found.contains(w)));
-
-            // found \ (ctrl U read U wait) == local
-            found.retain(|w| read.var(w).is_none() & ctrl.var(w).is_none() & wait.var(w).is_none());
-            debug_assert!(local.is_sorted());
-            debug_assert!(local.windows(2).all(|w| w[0] < w[1]));
-            debug_assert!(found.iter().all(|w| local.binary_search(w).is_ok()));
-            debug_assert!(local.iter().all(|w| found.contains(w)));
         }
 
         Self {
@@ -242,8 +303,6 @@ where
             init,
             update,
             delay,
-            used,
-            local,
         }
     }
 
@@ -280,6 +339,31 @@ impl<'a, S> WireMap<'a, S> {
     }
 }
 
+/// The block of `terms`, with the interfaces the terms imply: the inputs
+/// are the wires read before any term writes them, the outputs all the wires
+/// the terms write, both in wire order.
+///
+/// A stop-gap for the constructors that take terms, until they take declared
+/// interfaces: [`Block::new`] itself only checks.
+fn infer_block<T, S, V>(terms: V) -> Result<Block<T, S>, String>
+where
+    S: Clone + Debug,
+    V: IntoIterator<Item = Term<T, S>>,
+{
+    let terms: Vec<Term<T, S>> = terms.into_iter().collect();
+    let mut read: BTreeSet<Wire<S>> = BTreeSet::new();
+    let mut write: BTreeSet<Wire<S>> = BTreeSet::new();
+    for term in terms.iter() {
+        for rd in term.read().iter() {
+            if !write.contains(rd) {
+                read.insert(rd.clone());
+            }
+        }
+        write.extend(term.write().iter().cloned());
+    }
+    Block::new(read, write, terms.into_iter().map(Ok))
+}
+
 fn infer_ctrl<T, S: Clone>(
     block: &Block<T, S>,
     pool: &HashMap<&Wire<S>, &Var<S>>,
@@ -314,11 +398,8 @@ where
     ) -> Result<Self, String> {
         let mut read: BTreeSet<Var<S>> = BTreeSet::new();
         let mut wait: BTreeSet<Var<S>> = BTreeSet::new();
-        let mut used: BTreeSet<Wire<S>> = BTreeSet::new();
-        let mut local: BTreeSet<Wire<S>> = BTreeSet::new();
 
         for rd in init.read().iter() {
-            used.insert(rd.clone());
             // init can only read from next wires
             if let Some(&var) = wmap.nxt.get(&rd) {
                 wait.insert(var.clone());
@@ -335,7 +416,6 @@ where
         }
 
         for rd in update.read().iter() {
-            used.insert(rd.clone());
             // if the update reads from a next wire, then this is awaited
             // otherwise, it must be read from outside the atom (dangling)
             if let Some(&var) = wmap.ltc.get(&rd) {
@@ -356,7 +436,6 @@ where
         }
 
         for rd in delay.read().iter() {
-            used.insert(rd.clone());
             // if the delay reads from a derived wire, then this is awaited
             // otherwise, it must be read from outside the atom (dangling)
             if let Some(&var) = wmap.ltc.get(&rd) {
@@ -377,7 +456,6 @@ where
         }
 
         for wt in init.write().iter().chain(update.write().iter()) {
-            used.insert(wt.clone());
             // if the init/update writes to a next wire, then this wire must be controlled
             // otherwise, it must be local
             if let Some(&var) = wmap.nxt.get(&wt) {
@@ -392,12 +470,9 @@ where
             } else if wmap.der.contains_key(&wt) {
                 return Err(format!("Init/update writes d wire {:?}", wt));
             }
-
-            local.insert(wt.clone());
         }
 
         for wt in delay.write().iter() {
-            used.insert(wt.clone());
             // if the delay writes to a derived wire, then this wire is controlled
             // otherwise, it must be local
             if let Some(&var) = wmap.der.get(&wt) {
@@ -412,24 +487,22 @@ where
             } else if wmap.nxt.contains_key(&wt) {
                 return Err(format!("Delay writes X wire {:?}", wt));
             }
-
-            local.insert(wt.clone());
         }
 
         for ctr in ctrl.iter() {
-            if init.write().binary_search(ctr.nxt()).is_err() {
+            if !init.write().contains(ctr.nxt()) {
                 return Err(format!(
                     "Controlled X wire {:?} is not written in init",
                     ctr.nxt()
                 ));
             }
-            if update.write().binary_search(ctr.nxt()).is_err() {
+            if !update.write().contains(ctr.nxt()) {
                 return Err(format!(
                     "Controlled X wire {:?} is not written in update",
                     ctr.nxt()
                 ));
             }
-            if delay.write().binary_search(ctr.der()).is_err() {
+            if !delay.write().contains(ctr.der()) {
                 return Err(format!(
                     "Controlled d wire {:?} is not written in delay",
                     ctr.der()
@@ -438,14 +511,12 @@ where
         }
 
         Ok(Self::new_unchecked(
-            Interface::from_exact_iter_unchecked(ctrl),
-            Interface::from_exact_iter_unchecked(wait),
-            Interface::from_exact_iter_unchecked(read),
+            ctrl.into_iter().collect(),
+            wait.into_iter().collect(),
+            read.into_iter().collect(),
             init,
             update,
             delay,
-            used.into_iter().collect(),
-            local.into_iter().collect(),
         ))
     }
 }
@@ -461,6 +532,92 @@ where
     F: Differential<S>,
     S: Clone + Debug + Eq,
 {
+    /// Constructs an atom from **declared** interfaces and blocks.
+    ///
+    /// Unlike the other public constructors, nothing is inferred: the read,
+    /// awaited, and controlled variables are taken as given, in declaration
+    /// order, and the blocks are checked against them through their
+    /// boundaries only, port by port:
+    ///
+    /// ```text
+    ///     init   : wait             -> ctrl
+    ///     update : read ++ wait     -> ctrl
+    ///     delay  : read ++ T(wait)  -> T(ctrl)
+    /// ```
+    ///
+    /// where each variable stands for its sort and `T` for the tangent sort.
+    ///
+    /// # Parameters
+    /// - `read`: The read variables, the first inputs of `update` and `delay`.
+    /// - `wait`: The awaited variables, the inputs of `init` and the last
+    ///   inputs of `update` and `delay`.
+    /// - `ctrl`: The controlled variables, the outputs of every block.
+    /// - `init`, `update`, `delay`: The blocks of the atom.
+    ///
+    /// # Returns
+    /// A `Result` containing the constructed atom if successful, or an error
+    /// string if a controlled variable is declared twice, if a variable is
+    /// both awaited and controlled, or if the domain or codomain of a block
+    /// does not match the interfaces.
+    ///
+    /// # See Also
+    /// - [`Atom::sequential`], [`Atom::hybrid`] and the other public
+    ///   constructors, which infer the interfaces from the blocks.
+    pub fn new<R, W, C>(
+        read: R,
+        wait: W,
+        ctrl: C,
+        init: Block<I, S>,
+        update: Block<J, S>,
+        delay: Block<F, S>,
+    ) -> Result<Self, String>
+    where
+        R: IntoIterator<Item = Var<S>>,
+        W: IntoIterator<Item = Var<S>>,
+        C: IntoIterator<Item = Var<S>>,
+        S: Differentiable<Tangent = S>,
+    {
+        let read: Interface<S> = read.into_iter().collect();
+        let wait: Interface<S> = wait.into_iter().collect();
+        let ctrl: Interface<S> = ctrl.into_iter().collect();
+
+        for (n, var) in ctrl.iter().enumerate() {
+            if ctrl.iter().take(n).any(|v| v == var) {
+                return Err(format!("Controlled variable {:?} is declared twice", var));
+            }
+            if wait.contains(var) {
+                return Err(format!("Variable {:?} is both awaited and controlled", var));
+            }
+        }
+
+        //================================================================================
+        // Check the boundaries of the blocks, port by port in declaration order:
+        //   init   : wait            -> ctrl
+        //   update : read * wait     -> ctrl
+        //   delay  : read * T(wait)  -> T(ctrl)
+        //================================================================================
+        if init.dom() != wait.dtype() {
+            return Err("Init domain mismatch".to_string());
+        }
+        if init.cod() != ctrl.dtype() {
+            return Err("Init codomain mismatch".to_string());
+        }
+        if update.dom() != read.dtype() * wait.dtype() {
+            return Err("Update domain mismatch".to_string());
+        }
+        if update.cod() != ctrl.dtype() {
+            return Err("Update codomain mismatch".to_string());
+        }
+        if delay.dom() != read.dtype() * wait.dtype().map(T) {
+            return Err("Delay domain mismatch".to_string());
+        }
+        if delay.cod() != ctrl.dtype().map(T) {
+            return Err("Delay codomain mismatch".to_string());
+        }
+
+        Ok(Self::new_unchecked(ctrl, wait, read, init, update, delay))
+    }
+
     /// Constructs a **sequential atom**: behaviour that evolves over discrete
     /// time steps.
     ///
@@ -495,12 +652,12 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let init = Block::try_from_iter(init.into_iter().map(Ok))?;
+        let init = infer_block(init)?;
         let ctrl = infer_ctrl(&init, &wires.nxt);
         let ctrl_der = ctrl.iter().map(Var::der).cloned();
 
-        let update = Block::try_from_iter(update.into_iter().map(Ok))?;
-        let delay = Block::zero(ctrl_der)?;
+        let update = infer_block(update)?;
+        let delay = Block::zero([], ctrl_der)?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }
@@ -538,13 +695,13 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let init = Block::try_from_iter(init.into_iter().map(Ok))?;
+        let init = infer_block(init)?;
         let ctrl = infer_ctrl(&init, &wires.nxt);
         let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
         let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
 
-        let update = Block::skip(ctrl_nxt, ctrl_ltc)?;
-        let delay = Block::try_from_iter(delay.into_iter().map(Ok))?;
+        let update = Block::skip(ctrl_ltc.clone(), ctrl_nxt, ctrl_ltc)?;
+        let delay = infer_block(delay)?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }
@@ -585,9 +742,9 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let init = Block::try_from_iter(init.into_iter().map(Ok))?;
-        let update = Block::try_from_iter(update.into_iter().map(Ok))?;
-        let delay = Block::try_from_iter(delay.into_iter().map(Ok))?;
+        let init = infer_block(init)?;
+        let update = infer_block(update)?;
+        let delay = infer_block(delay)?;
 
         let ctrl = infer_ctrl(&init, &wires.nxt);
 
@@ -622,13 +779,13 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let update = Block::try_from_iter(update.into_iter().map(Ok))?;
+        let update = infer_block(update)?;
         let ctrl = infer_ctrl(&update, &wires.nxt);
         let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
         let ctrl_der = ctrl.iter().map(Var::der).cloned();
 
-        let init = Block::havoc(ctrl_nxt)?;
-        let delay = Block::zero(ctrl_der)?;
+        let init = Block::havoc([], ctrl_nxt)?;
+        let delay = Block::zero([], ctrl_der)?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }
@@ -663,12 +820,12 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let update = Block::try_from_iter(update.into_iter().map(Ok))?;
+        let update = infer_block(update)?;
         let ctrl = infer_ctrl(&update, &wires.nxt);
         let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
 
-        let init = Block::havoc(ctrl_nxt)?;
-        let delay = Block::try_from_iter(delay.into_iter().map(Ok))?;
+        let init = Block::havoc([], ctrl_nxt)?;
+        let delay = infer_block(delay)?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }
@@ -701,14 +858,14 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let init = Block::try_from_iter(init.into_iter().map(Ok))?;
+        let init = infer_block(init)?;
         let ctrl = infer_ctrl(&init, &wires.nxt);
         let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
         let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
         let ctrl_der = ctrl.iter().map(Var::der).cloned();
 
-        let update = Block::skip(ctrl_nxt, ctrl_ltc)?;
-        let delay = Block::zero(ctrl_der)?;
+        let update = Block::skip(ctrl_ltc.clone(), ctrl_nxt, ctrl_ltc)?;
+        let delay = Block::zero([], ctrl_der)?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }
@@ -746,9 +903,9 @@ where
         let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
         let ctrl_der = ctrl.iter().map(Var::der).cloned();
 
-        let init = Block::havoc(ctrl_nxt.clone())?;
-        let update = Block::skip(ctrl_nxt, ctrl_ltc)?;
-        let delay = Block::zero(ctrl_der)?;
+        let init = Block::havoc([], ctrl_nxt.clone())?;
+        let update = Block::skip(ctrl_ltc.clone(), ctrl_nxt, ctrl_ltc)?;
+        let delay = Block::zero([], ctrl_der)?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }
@@ -781,13 +938,13 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let delay = Block::try_from_iter(delay.into_iter().map(Ok))?;
+        let delay = infer_block(delay)?;
         let ctrl = infer_ctrl(&delay, &wires.der);
         let ctrl_ltc = ctrl.iter().map(Var::ltc).cloned();
         let ctrl_nxt = ctrl.iter().map(Var::nxt).cloned();
 
-        let init = Block::havoc(ctrl_nxt.clone())?;
-        let update = Block::skip(ctrl_nxt, ctrl_ltc)?;
+        let init = Block::havoc([], ctrl_nxt.clone())?;
+        let update = Block::skip(ctrl_ltc.clone(), ctrl_nxt, ctrl_ltc)?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }
@@ -824,12 +981,12 @@ where
     {
         let wires = WireMap::unpack(vars);
 
-        let assign: Block<T, S> = Block::try_from_iter(assign.into_iter().map(Ok))?;
+        let assign: Block<T, S> = infer_block(assign)?;
         let ctrl = infer_ctrl(&assign, &wires.nxt);
 
         let init: Block<I, S> = Block::convert(assign.clone());
         let update: Block<J, S> = Block::convert(assign);
-        let delay: Block<F, S> = Block::zero(ctrl.iter().map(Var::der).cloned())?;
+        let delay: Block<F, S> = Block::zero([], ctrl.iter().map(Var::der).cloned())?;
 
         Self::with_ctrl(wires, ctrl, init, update, delay)
     }
