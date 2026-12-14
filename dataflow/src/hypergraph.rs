@@ -19,6 +19,18 @@
 //! lists under the same numbering. Hypergraphs that differ only in how they
 //! are numbered are isomorphic, but not equal. Hashing, when the labels can
 //! be hashed, agrees with this equality.
+//!
+//! # Gluing
+//!
+//! Two operations glue hypergraphs together:
+//!
+//! - the [disjoint union](Hypergraph::disjoint_union) puts two hypergraphs
+//!   side by side, the second numbered after the first;
+//! - the [quotient](Hypergraph::quotient) makes some vertices one, and
+//!   returns where each vertex went.
+//!
+//! Gluing two hypergraphs along some of their vertices is their disjoint
+//! union, then the quotient by the pairs of vertices to glue.
 
 /// A vertex of a [`Hypergraph`]: its number, in the order the vertices were
 /// added.
@@ -195,5 +207,115 @@ impl<V, E> Hypergraph<V, E> {
                 })
                 .collect(),
         }
+    }
+
+    /// The disjoint union of `self` and `other`: the vertices and hyperedges
+    /// of `self`, then those of `other`.
+    ///
+    /// The vertices and hyperedges of `self` keep their numbers. Those of
+    /// `other` are numbered after them, in their order: vertex `Vertex(i)` of
+    /// `other` becomes `Vertex(i + n)`, where `n` is the number of vertices
+    /// of `self`, and likewise for hyperedges.
+    ///
+    /// `self` is extended in place and `other` is copied into it, so this
+    /// takes time linear in the size of `other`. To build a hypergraph by
+    /// repeated unions, keep the growing hypergraph as `self`.
+    pub fn disjoint_union(mut self, other: Self) -> Self {
+        let n = self.vertices.len();
+        let shift = |vertices: Vec<Vertex>| -> Vec<Vertex> {
+            vertices.into_iter().map(|v| Vertex(v.0 + n)).collect()
+        };
+        self.vertices.extend(other.vertices);
+        self.edges
+            .extend(other.edges.into_iter().map(|e| Hyperedge {
+                label: e.label,
+                sources: shift(e.sources),
+                targets: shift(e.targets),
+            }));
+        self
+    }
+
+    /// The quotient of `self` by `pairs`: the two vertices of each pair are
+    /// made one, and so are, by transitivity, vertices related through a
+    /// chain of pairs. Pairing a vertex with itself changes nothing, and
+    /// neither the order of the pairs nor the order within a pair matters.
+    ///
+    /// Each class of vertices made one keeps the label and the place of its
+    /// smallest vertex. The vertices left keep their order, and are numbered
+    /// again from `0`. Hyperedges keep their numbers and labels, and every
+    /// vertex in their lists is replaced by the vertex it became.
+    ///
+    /// Returns the quotient, and the vertex that each vertex of `self`
+    /// became, indexed by the number of the vertex of `self`. Returns `None`
+    /// if a pair joins two vertices whose labels differ. Labels are compared
+    /// with `==`, which [`Eq`] makes an equivalence: so every vertex of a
+    /// class has the same label as its smallest vertex.
+    ///
+    /// # Panics
+    ///
+    /// If a vertex of a pair is not a vertex of the hypergraph.
+    pub fn quotient(
+        self,
+        pairs: impl IntoIterator<Item = (Vertex, Vertex)>,
+    ) -> Option<(Self, Vec<Vertex>)>
+    where
+        V: Eq,
+    {
+        let pairs: Vec<(Vertex, Vertex)> = pairs.into_iter().collect();
+        let n = self.vertices.len();
+        for &(a, b) in &pairs {
+            assert!(
+                a.0 < n && b.0 < n,
+                "the pair ({a:?}, {b:?}) has a vertex out of range: the hypergraph has {n} vertices"
+            );
+        }
+        for &(a, b) in &pairs {
+            if self.vertices[a.0] != self.vertices[b.0] {
+                return None;
+            }
+        }
+
+        // Union-find: each vertex points to a smaller vertex of its class,
+        // or to itself if it is the smallest, the root of its class. Finding
+        // a root halves the path to it: every other vertex on the way is made
+        // to point to its grandparent, a smaller vertex of the same class.
+        let mut parent: Vec<usize> = (0..n).collect();
+        let root = |parent: &mut [usize], mut v: usize| {
+            while parent[v] != v {
+                parent[v] = parent[parent[v]];
+                v = parent[v];
+            }
+            v
+        };
+        for (a, b) in pairs {
+            let (ra, rb) = (root(&mut parent, a.0), root(&mut parent, b.0));
+            parent[ra.max(rb)] = ra.min(rb);
+        }
+
+        // The roots are numbered in order. Every other vertex comes after its
+        // root, so the number of its root is known when it is reached.
+        let mut map: Vec<Vertex> = Vec::with_capacity(n);
+        let mut vertices = Vec::new();
+        for (v, label) in self.vertices.into_iter().enumerate() {
+            let r = root(&mut parent, v);
+            if r == v {
+                map.push(Vertex(vertices.len()));
+                vertices.push(label);
+            } else {
+                map.push(map[r]);
+            }
+        }
+        let rename =
+            |list: Vec<Vertex>| -> Vec<Vertex> { list.into_iter().map(|v| map[v.0]).collect() };
+        let edges = self
+            .edges
+            .into_iter()
+            .map(|e| Hyperedge {
+                label: e.label,
+                sources: rename(e.sources),
+                targets: rename(e.targets),
+            })
+            .collect();
+        Some((Self { vertices, edges }, map))
     }
 }
