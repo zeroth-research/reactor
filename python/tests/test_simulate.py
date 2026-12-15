@@ -206,6 +206,21 @@ def test_an_exponential_sample_is_drawn_at_its_rate_from_the_seeded_generator():
     assert Simulation(m, t=t, seed=7).state[c] == Simulation(m, t=t, seed=7).state[c]
 
 
+def test_a_sample_is_drawn_only_where_it_is_used():
+    class Echo(Module):
+        def init(self, n):
+            return X(n)
+
+        def update(self, copy, n):
+            return X(n)
+
+    copy = Var(Int([1, 1]))
+    echoed = compose(bd.system, Echo(ctrl=(copy,), extl=(bd.n,)))
+    alone, together = simulate(bd.system, t=bd.t, horizon=30.0, seed=5), simulate(echoed, t=bd.t, horizon=30.0, seed=5)
+    assert together.times == alone.times and together.series(bd.n) == alone.series(bd.n)
+    assert together.series(copy) == alone.series(bd.n)
+
+
 def test_an_arbitrary_real_is_zero():
     class Arbitrary(Module):
         def init(self, t):

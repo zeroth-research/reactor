@@ -19,8 +19,11 @@ between rounds raises `FlowNotSolvable` rather than being integrated approximate
 
 The values are Python scalars: a `float` for a real, an `int` for an integer, a `bool`
 for a boolean and for an event, which flips when it happens. A sample of a distribution,
-`exponential(rate)` on a clock, is drawn from the generator seeded by `seed`; an arbitrary
-value, `Havoc`, is zero.
+`exponential(rate)` on a clock, is drawn from the generator seeded by `seed`, and only
+where it is used: the sample in the branch of a conditional not taken is not drawn, so
+that the draws of a run are those of the expiries that happen, and two modules with the
+same expiries see the same draws however many rounds they take. An arbitrary value,
+`Havoc`, is zero.
 
     from reactor.simulate import simulate, first
     trace = simulate(module, t=t, horizon=100.0, seed=1)                # a round per expiry
@@ -141,18 +144,39 @@ def _tensor(value, sort):
             return torch.tensor([[bool(value)]])
 
 
+class _Sample:
+    """An exponential sample not drawn yet: drawn where it is used, by the branch of a
+    conditional that is taken, by any other operation reading it, or when latched."""
+
+    __slots__ = ("rate",)
+
+    def __init__(self, rate):
+        self.rate = rate
+
+    def draw(self, rng):
+        return rng.expovariate(self.rate)
+
+
+def _drawn(value, rng):
+    return value.draw(rng) if isinstance(value, _Sample) else value
+
+
 def _eval(term, r, rng):
     """`float` for a real, `int` for an integer or the position of a member of an
     enumeration, `bool` for a boolean or an event; `rng`
     draws the samples, and `None` forbids them."""
     op = term.op
+    if any(isinstance(v, _Sample) for v in r):
+        if isinstance(op, _SCALAR_ITE):
+            return _drawn(r[1] if r[0] else r[2], rng)
+        r = [_drawn(v, rng) for v in r]
     match op:
         case Skip():
             return r[0]
         case _rd.Exponential([Real(shape)]) if shape == [1, 1]:
             if rng is None:
                 raise FlowNotSolvable("a fresh sample inside a flow")
-            return rng.expovariate(r[0])
+            return _Sample(r[0])
         case _zz.Zero() | _rl.Zero():
             return 0.0
         case _rl.Num(t):
@@ -377,10 +401,10 @@ def _round(atoms, state, fn):
         _walk(atom.update, state, fn)
 
 
-def _latch(state, ctrl) -> bool:
+def _latch(state, ctrl, rng) -> bool:
     changed = False
     for v in ctrl:
-        nxt = state[X(v)]
+        nxt = state[X(v)] = _drawn(state[X(v)], rng)
         if v not in state or _differs(nxt, state[v]):
             changed = True
         state[v] = nxt
@@ -568,13 +592,13 @@ class Simulation:
         fn = lambda term, r: _eval(term, r, self.rng)  # noqa: E731
         deferred = [atom for atom in self.atoms if not _initialises(atom, state, fn)]
         if deferred and self.policy is not None:
-            seen = {v: state[X(v)] for v in self._recorded if X(v) in state}
+            seen = {v: _drawn(state[X(v)], self.rng) for v in self._recorded if X(v) in state}
             self._drive(state, self.policy(0.0, seen), "init")
             deferred = [atom for atom in deferred if not _initialises(atom, state, fn)]
         if deferred:
             missing = sorted({r for atom in deferred for r in _reads(atom.init) if r not in state}, key=str)
             raise TypeError(f"init reads the driven input {missing[0]}: pass its value as `inputs` or a policy")
-        _latch(state, self.ctrl)
+        _latch(state, self.ctrl, self.rng)
         self.state, self.now = state, 0.0
         self.trace = Trace([0.0], [self._snapshot()])
 
@@ -636,7 +660,7 @@ class Simulation:
     def _round(self):
         """One round at the current instant, every atom's update once, latched."""
         _round(self.atoms, self.state, lambda term, r: _eval(term, r, self.rng))
-        if _latch(self.state, self.ctrl):
+        if _latch(self.state, self.ctrl, self.rng):
             self._instant += 1
         if self._instant > ROUNDS_PER_INSTANT:
             stuck = self._snapshot()
