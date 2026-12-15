@@ -27,9 +27,11 @@ __all__ = ["fresh", "eval"]
 
 def fresh(dtype, prefix):
     """A matrix of fresh Z3 variables of the sort `dtype`, named by `prefix`."""
-    if isinstance(dtype, Event):
-        return _np.array([[_z3.FreshBool(prefix)]], dtype=object)
-    return _smt.fresh(dtype, prefix)
+    sort = _z3.BoolSort() if isinstance(dtype, Event) else _smt.sort(dtype)
+    n, m = getattr(dtype, "shape", [1, 1])
+    return _np.array(
+        [[_z3.FreshConst(sort, f"{prefix}[{i},{j}]") for j in range(m)] for i in range(n)], dtype=object
+    )
 
 
 def eval(itype, read):
