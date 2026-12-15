@@ -506,3 +506,26 @@ def test_a_driven_enumeration_takes_a_member_and_is_read_as_its_position():
         sim.step({colour: member}, until=float(k + 1))
     assert sim.trace.series(colour) == [light.green, light.red, light.green, light.red]
     assert sim.trace.series(go) == [True, False, True, False]
+
+
+def test_an_init_reading_a_driven_input_asks_the_policy_at_time_zero():
+    go, seen = Var(Bool([1, 1])), Var(Bool([1, 1]))
+
+    class Echo(Module):
+        def init(self, go):
+            return X(go)
+
+        def update(self, seen, go):
+            return X(go)
+
+    asked = []
+
+    def policy(time, state):
+        asked.append(time)
+        return {go: True}
+
+    run = simulate(Echo(ctrl=(seen,), extl=(go,)), horizon=1.0, seed=0, policy=policy)
+    assert run.series(seen)[0] is True
+    assert asked[0] == 0.0
+    with pytest.raises(TypeError, match="init reads the driven input"):
+        Simulation(Echo(ctrl=(seen,), extl=(go,)), seed=0)

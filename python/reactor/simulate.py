@@ -356,6 +356,20 @@ def _walk(terms, state, fn):
         state[term.write] = fn(term, [state[r] for r in term.read])
 
 
+def _reads(terms):
+    """The wires `terms` read and do not write."""
+    written = {term.write for term in terms}
+    return [r for term in terms for r in term.read if r not in written]
+
+
+def _initialises(atom, state, fn) -> bool:
+    """Walk the atom's `init` when every wire it reads is in `state`, else leave it untouched."""
+    if any(r not in state for r in _reads(atom.init)):
+        return False
+    _walk(atom.init, state, fn)
+    return True
+
+
 def _round(atoms, state, fn):
     """Every atom's `update` once, in await order."""
     for atom in atoms:
@@ -502,7 +516,8 @@ class Simulation:
     `first(gap)`, `uniform(gap)`, or a function `(hi, rng) -> delta` choosing how long the
     step flows, `0 < delta <= hi`, where `hi` is how long nothing happens (already
     clipped). `policy(time, state) -> {var: value}` supplies the driven inputs of every
-    step that is not given them, from the state the step starts in.
+    step that is not given them, from the state the step starts in; when an `init` reads a
+    driven input, it supplies it at time 0 too, from the state initialised so far.
 
         sim = Simulation(net, seed=1)
         while sim.now < 100.0:
@@ -549,13 +564,15 @@ class Simulation:
             state[t] = state[X(t)] = 0.0
             state[d(t)] = 1.0
         self._drive(state, inputs or {}, "init")
-        for atom in self.atoms:
-            try:
-                _walk(atom.init, state, lambda term, r: _eval(term, r, self.rng))
-            except KeyError as e:
-                raise TypeError(
-                    f"init reads the driven input {e.args[0]}: pass its value as `inputs`"
-                ) from None
+        fn = lambda term, r: _eval(term, r, self.rng)  # noqa: E731
+        deferred = [atom for atom in self.atoms if not _initialises(atom, state, fn)]
+        if deferred and self.policy is not None:
+            seen = {v: state[X(v)] for v in self._recorded if X(v) in state}
+            self._drive(state, self.policy(0.0, seen), "init")
+            deferred = [atom for atom in deferred if not _initialises(atom, state, fn)]
+        if deferred:
+            missing = sorted({r for atom in deferred for r in _reads(atom.init) if r not in state}, key=str)
+            raise TypeError(f"init reads the driven input {missing[0]}: pass its value as `inputs` or a policy")
         _latch(state, self.ctrl)
         self.state, self.now = state, 0.0
         self.trace = Trace([0.0], [self._snapshot()])
@@ -577,22 +594,27 @@ class Simulation:
             state[v] = state[X(v)] = val
 
     def step(self, inputs=None, *, until=math.inf):
-        """Flow, then one round; returns `(time, seen, after)`, the instant of the round
-        and the states it saw and produced, which the trace also records. The driven
-        inputs come from `inputs`, else from the policy."""
+        """The rounds due at the current instant, then a flow, then one round; returns
+        `(time, seen, after)`, the instant of the round and the states it saw and produced,
+        which the trace also records. The driven inputs come from `inputs`, else from the
+        policy; a round due at the instant they are driven, a module reading them in the
+        same instant, is taken before the flow, so a driven input takes effect where it is
+        written, as a controlled one does."""
         if self.inputs:
             if inputs is None and self.policy is not None:
                 inputs = self.policy(self.now, self._snapshot())
             self._drive(self.state, inputs or {}, f"step at {self.now}")
         hi, rates, pins = _oracle(self.atoms, self.state, self.clocks, self.t)
+        while hi == 0.0:
+            self._round()
+            hi, rates, pins = _oracle(self.atoms, self.state, self.clocks, self.t)
+        self._instant = 0
         left = until - self.now
         if hi == math.inf and all(k == 0.0 for k in rates.values()):
             if left == math.inf:
                 raise ValueError("quiescent: nothing will ever happen; pass `until`")
             self.quiescent = self.trace.quiescent = True
             delta = left
-        elif hi == 0.0:
-            delta = 0.0
         else:
             delta = self.pick(min(hi, left), self.rng)
             if not 0.0 < delta <= min(hi, left):
@@ -603,18 +625,26 @@ class Simulation:
         if self.quiescent:
             after = seen
         else:
-            _round(self.atoms, self.state, lambda term, r: _eval(term, r, self.rng))
-            changed = _latch(self.state, self.ctrl)
-            self._instant = self._instant + 1 if delta == 0.0 and changed else 0
-            if self._instant > ROUNDS_PER_INSTANT:
-                e = NoFlow(f"stuck at {self.now}: the rounds there change the state over and over")
-                e.trace = self.trace
-                raise e
+            self._round()
             after = self._snapshot()
         self.trace.times.append(self.now)
         self.trace.states.append(after)
         self.trace.before.append(seen)
         return self.now, seen, after
+
+    def _round(self):
+        """One round at the current instant, every atom's update once, latched."""
+        _round(self.atoms, self.state, lambda term, r: _eval(term, r, self.rng))
+        if _latch(self.state, self.ctrl):
+            self._instant += 1
+        if self._instant > ROUNDS_PER_INSTANT:
+            stuck = self._snapshot()
+            self.trace.times.append(self.now)
+            self.trace.states.append(stuck)
+            self.trace.before.append(stuck)
+            e = NoFlow(f"stuck at {self.now}: the rounds there change the state over and over")
+            e.trace = self.trace
+            raise e
 
     def run(self, horizon, inputs=None):
         """Steps up to `horizon`; a module with driven inputs needs their values."""

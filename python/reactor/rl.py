@@ -24,11 +24,18 @@ from .simulate import Simulation
 def rollout(system, act, horizon, reward, seed, t=None):
     """One run of `system` up to `horizon` under `act`: the log-probabilities of the
     actions taken, the rewards of the steps and their lengths, one entry per step."""
-    sim = Simulation(system, t=t, seed=seed)
+    first = []
+
+    def at_init(time, state):
+        inputs, logp = act(state)
+        first.append((inputs, logp))
+        return inputs
+
+    sim = Simulation(system, t=t, seed=seed, policy=at_init)
     logps, rewards, lengths = [], [], []
     while sim.now < horizon:
         state = sim.trace.states[-1]
-        inputs, logp = act(state)
+        inputs, logp = first.pop() if first else act(state)
         before = sim.now
         sim.step(inputs, until=horizon)
         logps.append(logp)
