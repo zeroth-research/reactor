@@ -18,9 +18,9 @@ that it holds where it starts (`clk <= 0`). A rate that cannot be reduced to a n
 between rounds raises `FlowNotSolvable` rather than being integrated approximately.
 
 The values are Python scalars: a `float` for a real, an `int` for an integer, a `bool`
-for a boolean and for an event, which flips when it happens. An arbitrary real value,
-`Havoc`, is drawn from the unit exponential distribution: a clock armed with it, scaled
-by a mean delay, is an exponential clock; the other arbitrary values are zeros.
+for a boolean and for an event, which flips when it happens. A sample of a distribution,
+`exponential(rate)` on a clock, is drawn from the generator seeded by `seed`; an arbitrary
+value, `Havoc`, is zero.
 
     from reactor.simulate import simulate, first
     trace = simulate(module, t=t, horizon=100.0, seed=1)                # a round per expiry
@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 
 import torch
 
-from .reactor import Havoc, Skip, X, d
+from .reactor import Skip, X, d
 from .real import Real
 from .int import Int
 from .bool import Bool
@@ -48,6 +48,7 @@ from . import bool as _bl
 from .bool import broadcast as _bb
 from . import enum as _en
 from . import event as _ev
+from . import random as _rd
 from . import zero as _zz
 from .eval import eval_itype
 
@@ -143,15 +144,15 @@ def _tensor(value, sort):
 def _eval(term, r, rng):
     """`float` for a real, `int` for an integer or the position of a member of an
     enumeration, `bool` for a boolean or an event; `rng`
-    draws the arbitrary real values, and `None` forbids them."""
+    draws the samples, and `None` forbids them."""
     op = term.op
     match op:
         case Skip():
             return r[0]
-        case Havoc([Real(shape)]) if shape == [1, 1]:
+        case _rd.Exponential([Real(shape)]) if shape == [1, 1]:
             if rng is None:
                 raise FlowNotSolvable("a fresh sample inside a flow")
-            return rng.expovariate(1.0)
+            return rng.expovariate(r[0])
         case _zz.Zero() | _rl.Zero():
             return 0.0
         case _rl.Num(t):
@@ -264,7 +265,7 @@ def _affine(term, r, in_flow, breakpoints):
                     )
                 return r[1] if _same(r[1], r[2]) else TDEP
             return r[1] if g else r[2]
-        case Havoc([Real(shape)]) if shape == [1, 1]:
+        case _rd.Bernoulli() | _rd.Exponential() | _rd.Normal() | _rd.Poisson() | _rd.Categorical():
             return TDEP
         case _rl.Eq() | _rl.Ne() | _rl.Lt() | _rl.Le() | _rl.Gt() | _rl.Ge():
             a, b = _aff(r[0]), _aff(r[1])

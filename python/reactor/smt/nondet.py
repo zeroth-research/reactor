@@ -2,9 +2,11 @@
 
 `reactor.smt.z3` translates the operations that have one meaning and refuses the ones
 that choose: an arbitrary value, `Havoc`, and the distributions. Here each of these is a
-fresh variable over its support, so that a formula over the result speaks of every
+fresh variable of the sort it writes, so that a formula over the result speaks of every
 outcome at once and of no probability. That is the "surely" reading of a module: what
-holds on every run, whatever the choices.
+holds on every run, whatever the choices. The sort contains the support, a negative
+value for an exponential sample among them: what holds surely holds on the support, and
+a counterexample is to be read with the support in mind.
 
 The fresh variables are free in the formula they appear in. The caller quantifies them
 by what it asks: refuting `invariant(before) and not invariant(after)` asks whether the
@@ -20,6 +22,7 @@ import z3 as _z3
 from ..reactor import Havoc
 from ..event import Event
 from .. import event as _ev
+from .. import random as _rd
 from . import z3 as _smt
 
 __all__ = ["fresh", "eval"]
@@ -37,8 +40,8 @@ def fresh(dtype, prefix):
 def eval(itype, read):
     """Translate a single op to Z3 expressions, a choice to fresh variables."""
     match itype:
-        case Havoc([dtype]):
-            return [fresh(dtype, "choice")]
+        case Havoc() | _rd.Bernoulli() | _rd.Exponential() | _rd.Normal() | _rd.Poisson() | _rd.Categorical():
+            return [fresh(sort, "choice") for sort in itype.cod]
         case _ev.Xor():
             return [_np.frompyfunc(_z3.Xor, 2, 1)(*read)]
         case _:

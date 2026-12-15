@@ -3,8 +3,7 @@
 Each transition is a module owning a clock and a firing event; the place is a module
 counting tokens as it awaits the events. A clock runs down against the external time
 reference ``t`` (``-1 * d(t)``); when it reaches zero the transition fires and the clock
-is re-armed with a fresh exponential delay: an arbitrary value, which the simulator draws
-from the unit exponential, scaled by the mean delay. An event does not move (its rate is
+is re-armed with a fresh exponential delay at its rate. An event does not move (its rate is
 ``Zero()``) and fires by changing value: a transition shifts it by the firing (``e ^
 fires``), and the place reads the shift with ``recv``. The place alone decides what a
 firing does: a death on an empty place is ignored.
@@ -15,15 +14,11 @@ from reactor import Var
 from reactor.event import Event
 from reactor.int import Int
 from reactor.real import Real
-from reactor.sugar import Havoc, Module, Zero, d, expr, ite, recv
+from reactor.sugar import Havoc, Module, Zero, d, exponential, ite, recv
 
 t, bclk, dclk = Var(Real([1, 1])), Var(Real([1, 1])), Var(Real([1, 1]))
 bth, dth = Var(Event()), Var(Event())
 n = Var(Int([1, 1]))
-
-
-def exponential(rate):
-    return expr(Havoc, sort=Real([1, 1])) * (1 / rate)
 
 
 class Birth(Module):

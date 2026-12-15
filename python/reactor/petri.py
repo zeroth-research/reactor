@@ -24,10 +24,8 @@ inhibitor arc needs fewer than `multiplicity` and leaves them.
 A transition owns a clock, armed with an exponential delay at its rate and run down against
 the time reference `TIME` (`t=` for another); when it reaches zero the transition fires if
 every input arc is enabled (an expiry otherwise is a lost attempt; for exponential rates this
-is the same process as a clock that waits) and the clock is re-armed. The module arms the
-clock with an arbitrary value, `Havoc`, scaled by the mean delay `1 / rate`; the simulator
-draws the arbitrary value from the unit exponential, and the expression of the exponential
-distribution replaces it once the theory has one. The clock is private, reachable as
+is the same process as a clock that waits) and the clock is re-armed with a sample of
+`exponential(rate)`, which the simulator draws from its generator. The clock is private, reachable as
 `transition.clock` to plot a trace. `scale=` will list the factors of the rate: a place stands for its token count, the
 law of mass action (`scale=[s, i]` for an infection at `rate * s * i`), and a
 `Var(Real([1, 1]))` for a control input scaling the rate. It waits for the product of a
@@ -57,7 +55,7 @@ from .bool import Bool
 from .event import Event
 from .int import Int
 from .real import Real
-from .sugar import Havoc, Module, Zero, d, expr, ite, recv
+from .sugar import Havoc, Module, Zero, d, exponential, ite, recv
 
 TIME = Var(Real([1, 1]))
 """The time reference every clock runs against unless told otherwise: a net's one external."""
@@ -102,12 +100,6 @@ def _arcs(arcs, to_place, what):
     return arcs
 
 
-def _armed(rate):
-    """The value a clock is armed with: an arbitrary value, a unit exponential sample to
-    the simulator, scaled by the mean delay."""
-    return expr(Havoc, sort=Real([1, 1])) * (1 / rate)
-
-
 def _build(cls, blocks, **config):
     """The module of `blocks` (`init`/`update`/`delay`), as an instance of a subclass of `cls`."""
     return Module.__new__(type(cls.__name__, (cls,), blocks), **config)
@@ -139,7 +131,7 @@ class Transition(Module):
 
         # the variables bind positionally: clk, *events, t, *enabled
         def init(self, t, *enabled):
-            return _armed(rate), *[Havoc] * k
+            return exponential(rate), *[Havoc] * k
 
         def update(self, clk, *rest):
             events, enabled = rest[:k], rest[k + 1 : k + 1 + len(inputs)]
@@ -147,7 +139,7 @@ class Transition(Module):
             fires = expired
             for e in enabled:
                 fires = fires & e
-            return ite(expired, _armed(rate), clk), *[ev ^ fires for ev in events]
+            return ite(expired, exponential(rate), clk), *[ev ^ fires for ev in events]
 
         def delay(self, clk, *rest):
             speed = -1 * d(rest[k])

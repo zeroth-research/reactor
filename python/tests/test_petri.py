@@ -14,7 +14,7 @@ from reactor.int import Int
 from reactor.petri import TIME, Arc, Place, Transition, fused, place_fusion
 from reactor.real import Real
 from reactor.simulate import Simulation, simulate
-from reactor.sugar import Havoc, Module, X, Zero, d, expr, ite, recv
+from reactor.sugar import Havoc, Module, X, Zero, d, exponential, ite, recv
 
 
 def birth_death(lam=2.0, mu=1.0, t=TIME):
@@ -112,13 +112,13 @@ def test_a_transition_and_a_place_are_modules():
 
 
 def test_a_transition_is_the_hand_written_module():
-    """A transition written out: an arbitrary value scaled by the mean delay arms the
-    clock, the clock runs down against the time, and the events shift by the firing."""
+    """A transition written out: an exponential sample at the rate arms the clock, the
+    clock runs down against the time, and the events shift by the firing."""
     a = Arc("consumption")
     tr = Transition(rate=1.5, inputs=[a])
 
     def armed():
-        return expr(Havoc, sort=Real([1, 1])) * (1 / 1.5)
+        return exponential(1.5)
 
     class Hand(Module):
         def init(self, t, en):

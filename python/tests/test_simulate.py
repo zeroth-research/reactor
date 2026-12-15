@@ -23,7 +23,7 @@ from reactor.simulate import (
     uniform,
 )
 from reactor.petri import Arc, Place, Transition
-from reactor.sugar import Havoc, Module, X, Zero, d, expr, ite, recv
+from reactor.sugar import Havoc, Module, X, Zero, d, exponential, expr, ite, recv
 
 
 class Ticker(Module):
@@ -190,10 +190,10 @@ def test_quiescent_when_nothing_can_ever_change():
     assert trace.quiescent and trace.times == [0.0, 10.0] and trace.series(c) == [0.5, 0.5]
 
 
-def test_an_arbitrary_real_is_a_unit_exponential_sample():
+def test_an_exponential_sample_is_drawn_at_its_rate_from_the_seeded_generator():
     class Armed(Module):
         def init(self, t):
-            return expr(Havoc, sort=Real([1, 1]))
+            return exponential(2.0)
 
         def delay(self, c, t):
             return 0 * d(t)
@@ -202,7 +202,20 @@ def test_an_arbitrary_real_is_a_unit_exponential_sample():
     m = Armed(ctrl=(c,), extl=(t,))
     samples = [Simulation(m, t=t, seed=seed).state[c] for seed in range(400)]
     assert all(v >= 0 for v in samples)
-    assert abs(sum(samples) / len(samples) - 1.0) < 0.15
+    assert abs(sum(samples) / len(samples) - 0.5) < 0.08
+    assert Simulation(m, t=t, seed=7).state[c] == Simulation(m, t=t, seed=7).state[c]
+
+
+def test_an_arbitrary_real_is_zero():
+    class Arbitrary(Module):
+        def init(self, t):
+            return expr(Havoc, sort=Real([1, 1]))
+
+        def delay(self, c, t):
+            return 0 * d(t)
+
+    c, t = Var(Real([1, 1])), Var(Real([1, 1]))
+    assert Simulation(Arbitrary(ctrl=(c,), extl=(t,)), t=t, seed=1).state[c] == 0.0
 
 
 # --- schedulers -------------------------------------------------------------------
