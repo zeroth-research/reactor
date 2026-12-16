@@ -18,7 +18,7 @@ from reactor.enum import Enum
 from reactor import enum as _en
 from reactor.eval import eval_itype
 from reactor.sugar.expr import ite, collecting, num, word, IExpr, RExpr, BExpr, SExpr, UExpr
-from reactor.sugar.expr import EExpr, NExpr
+from reactor.sugar.expr import EExpr, NExpr, sqrt, atan2
 from reactor import sugar
 from reactor.sugar import X, d
 from reactor.sugar.var import _expr
@@ -353,6 +353,24 @@ def test_neg_and_abs():
     assert isinstance(terms[0].itype, _rl.Neg) and isinstance(terms[1].itype, _rl.Abs)
     state = _run(terms, {r._emit().id: torch.tensor([[-2.5]])})
     assert state[m._emit().id].item() == 2.5 and state[b._emit().id].item() == 2.5
+
+
+def test_sqrt_and_atan2():
+    y, x = Real(), Real()
+    r, a = sqrt(y), atan2(y, x)
+    terms = _terms(r, a)
+    assert isinstance(terms[0].itype, _rl.Sqrt) and isinstance(terms[1].itype, _rl.Atan2)
+    state = _run(terms, {y._emit().id: torch.tensor([[4.0]]), x._emit().id: torch.tensor([[-4.0]])})
+    assert state[r._emit().id].item() == 2.0
+    assert state[a._emit().id].item() == pytest.approx(3 * torch.pi / 4)
+
+
+def test_sqrt_and_atan2_need_reals():
+    i = Int()
+    with pytest.raises(TypeError):
+        sqrt(i)
+    with pytest.raises(TypeError):
+        atan2(i, 1)
 
 
 def test_real_operations_take_the_degree_of_their_operands():

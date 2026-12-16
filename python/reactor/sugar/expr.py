@@ -173,6 +173,12 @@ class Expr:
     def _argmax(self) -> "Expr":
         raise TypeError(f"the expressions of {self.dtype} have no argmax")
 
+    def _sqrt(self) -> "Expr":
+        raise TypeError(f"the expressions of {self.dtype} have no sqrt")
+
+    def _atan2(self, o) -> "Expr":
+        raise TypeError(f"the expressions of {self.dtype} have no atan2")
+
     # Helper for the predicates, which return a boolean; the constructor raises if the
     # operation writes another sort.
     def _predicate(self, op, o: "Expr") -> "BExpr":
@@ -381,6 +387,15 @@ class RExpr(MExpr):
         """The index of a maximal entry, as a [1, 1] real."""
         op = _rl.Argmax(self.dtype)
         return RExpr(op=op, args=(self,))
+
+    def _sqrt(self) -> "RExpr":
+        """The square root, entrywise."""
+        return self._unary(_rl.Sqrt(self.dtype))
+
+    def _atan2(self, o) -> "RExpr":
+        """The angle of the point `(o, self)`, entrywise."""
+        o = self._coerce(o)
+        return self._binary(_rl.Atan2([self.dtype, o.dtype]), o)
 
     def __add__(self, o):
         o = self._coerce(o)
@@ -945,6 +960,16 @@ def relu(e: Expr) -> Expr:
 def argmax(e: Expr) -> Expr:
     """The index of a maximal entry, as a [1, 1] matrix of the operand's sort."""
     return e._argmax()
+
+
+def sqrt(e: Expr) -> Expr:
+    """The square root of `e`, entrywise."""
+    return e._sqrt()
+
+
+def atan2(y: Expr, x) -> Expr:
+    """The angle of the point `(x, y)`, in `(-π, π]`, entrywise."""
+    return y._atan2(x)
 
 
 def bernoulli(p) -> "BExpr":

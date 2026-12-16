@@ -317,6 +317,39 @@ pub struct Div {
     degrees: [u8; 2],
 }
 
+/// Pointwise square root `x ↦ √x` of `[m, n]` matrices; `√x` for `x < 0` is
+/// unspecified, as in torch. Like [`Mul`] and [`Div`] it is not linear, and
+/// unlike them it has no SMT-LIB2 `Reals` form, so an atom using it runs in
+/// the interpreter but is not translatable to SMT.
+///
+/// Of a degree, which the root keeps.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Sqrt")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.real")
+)]
+pub struct Sqrt {
+    shape: [usize; 2],
+    degree: u8,
+}
+
+/// Pointwise two-argument arctangent `atan2(y, x)` of `[m, n]` matrices,
+/// writing the angle of the point `(x, y)` in `(-π, π]`. Like [`Sqrt`] it runs
+/// in the interpreter but is not translatable to SMT.
+///
+/// Of two operands of the same degree, which the angle keeps.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Atan2")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.real")
+)]
+pub struct Atan2 {
+    shape: [usize; 2],
+    degree: u8,
+}
+
 /// The linear map `x ↦ A·x`, where `A` is a plain real constant, so the map
 /// keeps the degree of `x`. `A` determines the rows of `x` but not its
 /// columns, which the map holds.
@@ -743,6 +776,8 @@ pub enum NRA<T> {
     Sub(Sub),
     Mul(Mul),
     Div(Div),
+    Sqrt(Sqrt),
+    Atan2(Atan2),
     #[subenum(LRA)]
     Linear(Linear<T>),
     #[subenum(LRA)]
@@ -782,7 +817,7 @@ pub enum NRA<T> {
     Ne(Ne),
 }
 
-impl_boundary!(NRA<T: Matrix>, Reals; Num, Scale, Add, Sub, Mul, Div, Linear, Affine, ReLU, Abs, Neg, Zero, Argmax, Min, Max, Transpose, MatMul, Lt, Ite, BroadcastIte, Le, Gt, Ge, Eq, Ne);
+impl_boundary!(NRA<T: Matrix>, Reals; Num, Scale, Add, Sub, Mul, Div, Sqrt, Atan2, Linear, Affine, ReLU, Abs, Neg, Zero, Argmax, Min, Max, Transpose, MatMul, Lt, Ite, BroadcastIte, Le, Gt, Ge, Eq, Ne);
 impl_boundary!(LRA<T: Matrix>, Reals; Num, Scale, Add, Sub, Linear, Affine, ReLU, Abs, Neg, Zero, Argmax, Min, Max, Transpose, Lt, Ite, BroadcastIte, Le, Gt, Ge, Eq, Ne);
 
 /// The product with `C` of shape `[m, n]` maps `[m, n]` matrices to `[m, n]`
@@ -824,6 +859,12 @@ where
         }
         if let Ok(op) = ob.extract::<Div>() {
             return Ok(NRA::Div(op));
+        }
+        if let Ok(op) = ob.extract::<Sqrt>() {
+            return Ok(NRA::Sqrt(op));
+        }
+        if let Ok(op) = ob.extract::<Atan2>() {
+            return Ok(NRA::Atan2(op));
         }
         if let Ok(op) = ob.extract::<ReLU>() {
             return Ok(NRA::ReLU(op));
@@ -1128,6 +1169,117 @@ impl Div {
 }
 
 impl_boundary!(Div, Real);
+
+impl Sqrt {
+    /// The operation reading the real matrix of `dom`.
+    pub fn with_dom(dom: [Real; 1]) -> Result<Self, crate::Error> {
+        let s = crate::same_sort(dom)?;
+        Ok(Sqrt {
+            shape: s.shape(),
+            degree: s.degree(),
+        })
+    }
+
+    /// The operation writing the real matrix of `cod`.
+    pub fn with_cod(cod: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = cod;
+        Ok(Sqrt {
+            shape: s.shape(),
+            degree: s.degree(),
+        })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Sqrt {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its domain `dom`; its codomain `cod`, when given, must be the one it
+    /// writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: Real, cod: Option<Real>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom([dom]), cod)
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Real> {
+        mono![Real::with_degree(self.shape, self.degree)]
+    }
+
+    /// The sorts it writes, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Real> {
+        mono![Real::with_degree(self.shape, self.degree)]
+    }
+}
+
+impl_boundary!(Sqrt, Real);
+
+impl Atan2 {
+    /// The operation reading the real matrices of `dom`; fails unless they are
+    /// of the same shape and degree.
+    pub fn with_dom(dom: [Real; 2]) -> Result<Self, crate::Error> {
+        let [y, x] = dom;
+        if y.shape() != x.shape() || y.degree() != x.degree() {
+            return Err(crate::unexpected_dom(
+                "2 sorts of the same shape and degree",
+                &dom,
+            ));
+        }
+        Ok(Atan2 {
+            shape: y.shape(),
+            degree: y.degree(),
+        })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Atan2 {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its domain `dom`; its codomain `cod`, when given, must be the one it
+    /// writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: [Real; 2], cod: Option<Real>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom(dom), cod)
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Real> {
+        mono![
+            Real::with_degree(self.shape, self.degree),
+            Real::with_degree(self.shape, self.degree)
+        ]
+    }
+
+    /// The sorts it writes, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Real> {
+        mono![Real::with_degree(self.shape, self.degree)]
+    }
+}
+
+impl_boundary!(Atan2, Real);
 
 impl Zero {
     /// The operation writing the real matrix of `cod`.
