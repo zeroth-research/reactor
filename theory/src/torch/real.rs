@@ -349,6 +349,8 @@ impl<'py> IntoPyObject<'py> for crate::real::NRA<super::Tensor> {
             NRA::Sub(op) => op.into_pyobject(py).map(Bound::into_any),
             NRA::Mul(op) => op.into_pyobject(py).map(Bound::into_any),
             NRA::Div(op) => op.into_pyobject(py).map(Bound::into_any),
+            NRA::Sqrt(op) => op.into_pyobject(py).map(Bound::into_any),
+            NRA::Atan2(op) => op.into_pyobject(py).map(Bound::into_any),
             NRA::Linear(op) => Linear(op.a().clone(), super::sole(op.dom()))
                 .into_pyobject(py)
                 .map(Bound::into_any),
