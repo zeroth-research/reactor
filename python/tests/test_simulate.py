@@ -1,5 +1,5 @@
 """The simulator: exact expiries, a round at the first instant something happens, the gap
-schedulers, skipped guards, driven inputs, and the birth-death example over a long run."""
+schedulers, skipped guards, driven inputs, and a birth-death net over a long run."""
 
 import pytest
 import torch
@@ -9,7 +9,6 @@ from reactor import Var
 from reactor.bool import Bool
 from reactor.enum import Enum
 from reactor.event import Event
-from reactor.examples import birth_death as bd
 from reactor.int import Int
 from reactor.real import Real
 from reactor.simulate import (
@@ -24,6 +23,15 @@ from reactor.simulate import (
 )
 from reactor.petri import Arc, Place, Transition
 from reactor.sugar import Havoc, Module, X, Zero, d, exponential, expr, ite, recv
+
+
+def birth_death():
+    """Births at rate 2, deaths at rate 1: the net, its count and the two firing events."""
+    bth, dth = Arc("production"), Arc("consumption")
+    birth = Transition(rate=2.0, outputs=[bth])
+    death = Transition(rate=1.0, inputs=[dth])
+    queue = Place(initial=0, inputs=[bth], outputs=[dth])
+    return compose(birth, death, queue), queue.count, bth.fired, dth.fired
 
 
 class Ticker(Module):
@@ -214,11 +222,12 @@ def test_a_sample_is_drawn_only_where_it_is_used():
         def update(self, copy, n):
             return X(n)
 
+    net, n, _, _ = birth_death()
     copy = Var(Int([1, 1]))
-    echoed = compose(bd.system, Echo(ctrl=(copy,), extl=(bd.n,)))
-    alone, together = simulate(bd.system, t=bd.t, horizon=30.0, seed=5), simulate(echoed, t=bd.t, horizon=30.0, seed=5)
-    assert together.times == alone.times and together.series(bd.n) == alone.series(bd.n)
-    assert together.series(copy) == alone.series(bd.n)
+    echoed = compose(net, Echo(ctrl=(copy,), extl=(n,)))
+    alone, together = simulate(net, horizon=30.0, seed=5), simulate(echoed, horizon=30.0, seed=5)
+    assert together.times == alone.times and together.series(n) == alone.series(n)
+    assert together.series(copy) == alone.series(n)
 
 
 def test_an_arbitrary_real_is_zero():
@@ -332,10 +341,11 @@ def _toggles(values):
 
 def test_birth_death_over_a_long_run():
     horizon = 200.0
-    trace = simulate(bd.system, t=bd.t, horizon=horizon, seed=1)
-    n = trace.series(bd.n)
+    net, count, bth, dth = birth_death()
+    trace = simulate(net, horizon=horizon, seed=1)
+    n = trace.series(count)
     assert all(v >= 0 for v in n)
-    births, deaths = set(_toggles(trace.series(bd.bth))), set(_toggles(trace.series(bd.dth)))
+    births, deaths = set(_toggles(trace.series(bth))), set(_toggles(trace.series(dth)))
     # the place decides: a birth alone adds a token, a death alone takes one if there is
     # one, both at once cancel out
     for i in range(1, len(n)):
@@ -349,18 +359,20 @@ def test_birth_death_over_a_long_run():
 
 
 def test_the_same_seed_gives_the_same_run():
-    a = simulate(bd.system, t=bd.t, horizon=20.0, seed=3)
-    b = simulate(bd.system, t=bd.t, horizon=20.0, seed=3)
-    c = simulate(bd.system, t=bd.t, horizon=20.0, seed=4)
-    assert a.times == b.times and a.series(bd.n) == b.series(bd.n)
+    net, n, _, _ = birth_death()
+    a = simulate(net, horizon=20.0, seed=3)
+    b = simulate(net, horizon=20.0, seed=3)
+    c = simulate(net, horizon=20.0, seed=4)
+    assert a.times == b.times and a.series(n) == b.series(n)
     assert a.times != c.times
 
 
 def test_stuttering_rounds_do_not_change_what_fires():
-    trace = simulate(bd.system, t=bd.t, horizon=20.0, seed=3, scheduler=first(0.05))
-    births = _toggles(trace.series(bd.bth))
-    deaths = _toggles(trace.series(bd.dth))
-    n = trace.series(bd.n)
+    net, count, bth, dth = birth_death()
+    trace = simulate(net, horizon=20.0, seed=3, scheduler=first(0.05))
+    births = _toggles(trace.series(bth))
+    deaths = _toggles(trace.series(dth))
+    n = trace.series(count)
     assert len(trace) > 400  # a round every 0.05 plus the expiries
     assert all(n[i] == n[i - 1] + 1 for i in births if i not in deaths)
     assert all(n[i] == n[i - 1] for i in range(1, len(n)) if i not in births and i not in deaths)
@@ -370,12 +382,13 @@ def test_stuttering_rounds_do_not_change_what_fires():
 
 
 def test_stepping_by_hand_is_the_same_run():
-    sim = Simulation(bd.system, t=bd.t, seed=3)
+    net, n, _, _ = birth_death()
+    sim = Simulation(net, seed=3)
     steps = []
     while sim.now < 20.0:
         steps.append(sim.step(until=20.0))
-    whole = simulate(bd.system, t=bd.t, horizon=20.0, seed=3)
-    assert sim.trace.times == whole.times and sim.trace.series(bd.n) == whole.series(bd.n)
+    whole = simulate(net, horizon=20.0, seed=3)
+    assert sim.trace.times == whole.times and sim.trace.series(n) == whole.series(n)
     assert [time for time, _, _ in steps] == whole.times[1:]
     time, seen, after = steps[0]
     assert seen == whole.before[1] and after == whole.states[1]

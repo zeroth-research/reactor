@@ -1,7 +1,7 @@
 """Stochastic Petri nets through `reactor.petri`: arcs carry the firing and the enabling,
 transitions and places are modules composed like any other, their blocks are the
-hand-written ones, the birth-death net equals the hand-written example, and places net
-their arcs."""
+hand-written ones, the birth-death net equals one written by hand, and places net their
+arcs."""
 
 import pytest
 
@@ -9,7 +9,6 @@ from reactor import Module as compose
 from reactor import Var
 from reactor.bool import Bool
 from reactor.event import Event
-from reactor.examples import birth_death as bd
 from reactor.int import Int
 from reactor.petri import TIME, Arc, Place, Transition, fused, place_fusion
 from reactor.real import Real
@@ -25,6 +24,52 @@ def birth_death(lam=2.0, mu=1.0, t=TIME):
     return compose(birth, death, queue), queue, birth, death, bth, dth
 
 
+def hand_written():
+    """The birth-death net in sugar alone. Each transition owns a clock and a firing event:
+    the clock runs down against the time reference and, at zero, fires and re-arms with a
+    fresh exponential delay; the event does not move and fires by changing value, which the
+    place reads with `recv`. The place alone decides what a firing does: a death on an
+    empty place is ignored."""
+    t, bclk, dclk = Var(Real([1, 1])), Var(Real([1, 1])), Var(Real([1, 1]))
+    bth, dth = Var(Event()), Var(Event())
+    n = Var(Int([1, 1]))
+
+    class Birth(Module):
+        def init(self, t):
+            return exponential(2.0), Havoc
+
+        def update(self, clk, bth, t):
+            fires = clk <= 0
+            return ite(fires, exponential(2.0), clk), bth ^ fires
+
+        def delay(self, clk, bth, t):
+            return -1 * d(t), Zero()
+
+    class Death(Module):
+        def init(self, n, t):
+            return exponential(1.0), Havoc
+
+        def update(self, clk, dth, n, t):
+            fires = clk <= 0
+            return ite(fires, exponential(1.0), clk), dth ^ fires
+
+        def delay(self, clk, dth, n, t):
+            return -1 * d(t), Zero()
+
+    class Counter(Module):
+        def init(self, bth, dth):
+            return 0
+
+        def update(self, n, bth, dth):
+            born, died = recv(bth), recv(dth)
+            return ite(born & ~died, n + 1, ite(died & ~born & (n != 0), n - 1, n))
+
+    birth = Birth(ctrl=(bclk, bth), extl=(t,))
+    death = Death(ctrl=(dclk, dth), extl=(n, t))
+    place = Counter(ctrl=(n,), extl=(bth, dth))
+    return compose(birth, death, place, hide={bclk, dclk}), birth, n, t
+
+
 def _ops(block):
     return sorted(type(t.itype).__name__ for t in block)
 
@@ -33,19 +78,20 @@ def _fired(trace, i, arc):
     return trace.states[i][arc.fired] != trace.before[i][arc.fired]
 
 
-def test_birth_death_is_the_example_net():
-    """The example's net, with the enabling of the death as an explicit Bool: the birth
-    transition op for op, and the same seeded run."""
+def test_birth_death_is_the_hand_written_net():
+    """The net written by hand, with the enabling of the death as an explicit Bool: the
+    birth transition op for op, and the same seeded run."""
+    system, hand_birth, hand_n, hand_t = hand_written()
     net, queue, birth, death, bth, dth = birth_death()
     for block in ("init", "update", "delay"):
-        assert _ops(getattr(birth.atoms[0], block)) == _ops(getattr(bd.birth.atoms[0], block))
+        assert _ops(getattr(birth.atoms[0], block)) == _ops(getattr(hand_birth.atoms[0], block))
     assert net.open() and set(net.extl) == {TIME}
     assert set(net.prvt) == {birth.clock, death.clock}
     assert set(net.intf) == {bth.fired, dth.fired, dth.enabled, queue.count}
 
     ours = simulate(net, horizon=50.0, seed=3)
-    theirs = simulate(bd.system, t=bd.t, horizon=50.0, seed=3)
-    assert ours.times == theirs.times and ours.series(queue.count) == theirs.series(bd.n)
+    theirs = simulate(system, t=hand_t, horizon=50.0, seed=3)
+    assert ours.times == theirs.times and ours.series(queue.count) == theirs.series(hand_n)
 
 
 def test_arcs_carry_the_firing_and_the_enabling():
