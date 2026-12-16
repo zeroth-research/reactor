@@ -67,6 +67,8 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         real.add_class::<theory::real::Sub>()?;
         real.add_class::<theory::real::Mul>()?;
         real.add_class::<theory::real::Div>()?;
+        real.add_class::<theory::real::Sqrt>()?;
+        real.add_class::<theory::real::Atan2>()?;
         real.add_class::<theory::real::ReLU>()?;
         real.add_class::<theory::real::Abs>()?;
         real.add_class::<theory::real::Neg>()?;
