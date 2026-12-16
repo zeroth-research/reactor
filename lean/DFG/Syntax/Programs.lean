@@ -10,22 +10,30 @@ import DFG.Core.Boundary
 
     - `operation` denotes
 
-            y := if c then Op(x₁, ..., xₙ)
+            y₁, ..., yₖ := if c then Op(x₁, ..., xₙ)
 
-      where c is a control variable;
+      where c is a control variable,
+      the xs are the arguments to Op (of types given by the domain of Op),
+      and the ys are fresh variables (of types given by the codomain of Op);
+
+    - `forward` is a special case of the previous instruction, to
+      implement the identity operation:
+
+          y := if c then x
 
     - `branch` denotes
 
-            c₁, c₂ := branch(b)
+            c₁, c₂ := if c then branch(b)
 
-      where b is a boolean variable and c₁, c₂ are
-      control variables;
+      where c is a control variable, b is a boolean variable,
+      and c₁, c₂ are fresh control variables;
 
     - `merge` denotes
 
             y := merge(y₁, y₂)
 
-      where y₁ and y₂ have to be of the same type;
+      where y₁ and y₂ have to be of the same type
+      and y is a fresh variable (note: then can be control variables);
 
     - `discard` denotes
 
@@ -60,113 +68,176 @@ import DFG.Core.Boundary
 
 namespace DFG
 
+universe u
+
 inductive Program
     {Atom : Type u}
+    [BoolSignature Atom]
     (T : Theory Atom)
     (E : EffectSignature Atom) :
-    {n m : Nat} →
+    {n : Nat} →
     (Γ : Fin n → SlotTy Atom) →
     Interface Γ →
+    {m : Nat} →
     (Δ : Fin m → SlotTy Atom) →
     Interface Δ →
-    Type (u + 1) where
-
-  /--
-    Terminating leaves both the context and its boundary
-    representation unchanged.
-  -/
+    Type u
+where
+  /- Terminal instruction -/
   | done
       {n : Nat}
       {Γ : Fin n → SlotTy Atom}
-      {entry : Interface Γ} :
-      Program T E Γ entry Γ entry
+      (I : Interface Γ) :
+      Program T E Γ I Γ I
+  /- Operation:
+       y₁, ..., yₖ := if c then Op(x₁, ..., xₙ)
 
-  /--
-    An operation consumes the variables in its input context that
-    correspond to arguments of the chosen operation and adds
-    to the output context as many variables as the chosen
-    operations outputs.
+     Adds the output variables and appends their types and
+     references to the boundary row controlled by c.
   -/
   | operation
-      {n m : Nat}
+      {n : Nat}
+      {m : Nat}
       {Γ : Fin n → SlotTy Atom}
       {Δ : Fin m → SlotTy Atom}
-      {entry : Interface Γ}
-      {exit : Interface Δ}
+      {I : Interface Γ}
+      {O : Interface Δ}
       (op : OpRef T E)
       (guard : VarRef Γ .ctrl)
       (arguments : DataTuple Γ (OpRef.domain op))
-      (nextRows :
-        VarPoly
-          (extendCtxByMono Γ (OpRef.outputTypes op))
-          entry.shape)
-      (rest :
-        Program T E
-          (extendCtxByMono Γ (OpRef.outputTypes op))
-          (Interface.withRows entry nextRows)
-          Δ exit) :
-      Program T E Γ entry Δ exit
-
-  /--
-    A branch changes the boundary polynomial from `A` to
-    `branchPoly A`. Its boundary rows are forced to be
-    `branchVarPoly rows`, i.e. a then copy followed
-    by an else copy, each prefixed by its own control.
+      (i : Fin I.rows.length)
+      (guardIsRowTag : I.rows[i].control = guard)
+      (rest : Program T E
+        (extendCtxByMono Γ
+          (atomizeMono (OpRef.codomain op)))
+        (I.operationAt i guard guardIsRowTag
+          (OpRef.codomain op))
+        Δ O) :
+      Program T E Γ I Δ O
+  /--Forward:
+      y := if c then x
   -/
+  | forward
+      {n m : Nat}
+      {Γ : Fin n → SlotTy Atom}
+      {Δ : Fin m → SlotTy Atom}
+      {I : Interface Γ}
+      {O : Interface Δ}
+      {τ : Atom}
+      (guard : VarRef Γ .ctrl)
+      (source : VarRef Γ (.atomic τ))
+      (i : Fin I.rows.length)
+      (guardIsRowTag : I.rows[i].control = guard)
+      (rest : Program T E
+        (extendCtxByMono Γ (atomizeMono [τ]))
+        (I.forwardAt i guard guardIsRowTag τ)
+        Δ O) :
+      Program T E Γ I Δ O
+  /- Branch:
+       c₁, c₂ := if c then branch(b)
+
+     Adds two control variables and duplicates the selected
+     boundary row, tagging the copies with the new controls.
+  -/
+
   | branch
-      {n m : Nat}
+      {n : Nat}
+      {m : Nat}
       {Γ : Fin n → SlotTy Atom}
       {Δ : Fin m → SlotTy Atom}
-      {entry : Interface Γ}
-      {exit : Interface Δ}
-      (condition : VarRef Γ .bool)
-      (rest :
-        Program T E
-          (extendCtx (extendCtx Γ .ctrl) .ctrl)
-          (Interface.branch entry)
-          Δ exit) :
-      Program T E Γ entry Δ exit
+      {I : Interface Γ}
+      {O : Interface Δ}
+      (guard : VarRef Γ .ctrl)
+      (condition : VarRef Γ
+        (.atomic BoolSignature.bool))
+      (i : Fin I.rows.length)
+      (guardIsRowTag : I.rows[i].control = guard)
+      (rest : Program T E
+        (branchCtx Γ)
+        (I.branchAt i)
+        Δ O) :
+      Program T E Γ I Δ O
 
-  /--
-    A merge adds one fresh wire. Like an operation, it preserves
-    the boundary polynomial.
+  /- Data merge:
+       y := mergeData(y₁, y₂)
+
+     Consumes the two source variables, introduces their
+     replacement, and rewrites all boundary references.
+     The boundary polynomial's types and row tags are preserved.
   -/
-  | merge
-      {n m : Nat}
+
+  | mergeData
+      {n : Nat}
+      {m : Nat}
       {Γ : Fin n → SlotTy Atom}
       {Δ : Fin m → SlotTy Atom}
-      {entry : Interface Γ}
-      {exit : Interface Δ}
-      {τ : VarTy Atom}
-      (left : VarRef Γ τ)
-      (right : VarRef Γ τ)
-      (sourcesDistinct : left.index ≠ right.index)
-      (nextRows : VarPoly (extendCtx Γ τ) entry.shape)
-      (rest :
-        Program T E
-          (extendCtx Γ τ)
-          (Interface.withRows entry nextRows)
-          Δ exit) :
-      Program T E Γ entry Δ exit
+      {I : Interface Γ}
+      {O : Interface Δ}
+      {τ : Atom}
+      (a b : VarRef Γ (.atomic τ))
+      (distinct : a.index ≠ b.index)
+      (rest : Program T E
+        (mergeCtx Γ a b distinct)
+        (I.mergeData a b distinct)
+        Δ O) :
+      Program T E Γ I Δ O
+
+  /- Control merge:
+       c := mergeControl(c₁, c₂)
+
+     Consumes the two control variables, introduces their
+     replacement, retags the selected rows, and coalesces
+     the rows whose payloads are equal.
+  -/
+
+  | mergeControl
+      {n : Nat}
+      {m : Nat}
+      {Γ : Fin n → SlotTy Atom}
+      {Δ : Fin m → SlotTy Atom}
+      {I : Interface Γ}
+      {O : Interface Δ}
+      (a b : VarRef Γ .ctrl)
+      (distinct : a.index ≠ b.index)
+      (i j : Fin I.rows.length)
+      (rowsDistinct : i ≠ j)
+      (tagLeft : I.rows[i].control = a)
+      (tagRight : I.rows[j].control = b)
+      (samePayload : I.rows[i].payload = I.rows[j].payload)
+      (rest : Program T E
+        (mergeCtx Γ a b distinct)
+        (I.mergeControl a b distinct i j
+          rowsDistinct tagLeft tagRight samePayload)
+        Δ O) :
+      Program T E Γ I Δ O
+
+  /- Data discard:
+       discard(x)
+
+     Marks a data variable dead and removes its occurrences
+     from the boundary payloads.
+
+     There is deliberately no constructor for discarding
+     a control variable.
+  -/
 
   | discard
-      {n m : Nat}
+      {n : Nat}
+      {m : Nat}
       {Γ : Fin n → SlotTy Atom}
       {Δ : Fin m → SlotTy Atom}
-      {entry : Interface Γ}
-      {exit : Interface Δ}
-      {τ : VarTy Atom}
-      (source : VarRef Γ τ)
-      (nextRows :
-        VarPoly
-          (discardCtx source)
-          entry.shape)
-      (rest :
-        Program T E
-          (discardCtx source)
-          (Interface.withRows entry nextRows)
-          Δ exit) :
-      Program T E Γ entry Δ exit
+      {I : Interface Γ}
+      {O : Interface Δ}
+      {τ : Atom}
+      (source : VarRef Γ (.atomic τ))
+      (rest : Program T E
+        (discardCtx source)
+        (I.discardData source)
+        Δ O) :
+      Program T E Γ I Δ O
+
+
+/-! Boundary polynomial of a program -/
 
 def Program.domain
     {Atom : Type u}
@@ -177,7 +248,7 @@ def Program.domain
     (entry : Interface Γ)
     (Δ : Fin m → SlotTy Atom)
     (_exit : Interface Δ) :
-    Poly (VarTy Atom) :=
+    Poly Atom :=
   entry.shape
 
 def Program.codomain
@@ -189,7 +260,7 @@ def Program.codomain
     (_entry : Interface Γ)
     (Δ : Fin m → SlotTy Atom)
     (exit : Interface Δ) :
-    Poly (VarTy Atom) :=
+    Poly Atom :=
   exit.shape
 
 def Program.boundary
@@ -201,8 +272,7 @@ def Program.boundary
     (entry : Interface Γ)
     (Δ : Fin m → SlotTy Atom)
     (exit : Interface Δ) :
-    Poly (VarTy Atom) × Poly (VarTy Atom) :=
+    Poly Atom × Poly Atom :=
   (entry.shape, exit.shape)
-
 
 end DFG

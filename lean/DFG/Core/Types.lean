@@ -49,7 +49,6 @@ abbrev Poly (A : Type u) := List (Mono A)
 inductive VarTy (Atom : Type u) : Type u where
   | atomic : Atom → VarTy Atom
   | ctrl
-  | bool
   deriving DecidableEq
 
 /-!

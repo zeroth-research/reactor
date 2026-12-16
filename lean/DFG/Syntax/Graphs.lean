@@ -31,6 +31,8 @@ inductive Node
   | operation
       (op : OpRef T E)
       (edgeStart : Nat)
+  | forward
+      (edgeStart : Nat)
   | branch
       (edgeStart : Nat)
   | merge
@@ -48,12 +50,14 @@ structure FlatDFG
   inputCount : Nat
 
   -- Domain and corresponding interface
-  domain : Poly (VarTy Atom)
+  domain : Poly Atom
   domainRows : Array (Array Nat)
+  domainControls : Array Nat
 
   -- Codomain and corresponding interface
-  codomain : Poly (VarTy Atom)
+  codomain : Poly Atom
   codomainRows : Array (Array Nat)
+  codomainControls : Array Nat
 
   -- Internal graph
   wireTypes : Array (VarTy Atom)

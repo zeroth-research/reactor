@@ -23,73 +23,125 @@ namespace DFG
 
 
 def Program.exec
-    {Atom : Type u}
+    {Atom : Type}
+    [BoolSignature Atom]
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {I : Poly (AddCtrl Atom) → Type}
+    {M : Type → Type}
     {m n : Nat}
     {Γ : Fin m → SlotTy Atom}
     {Δ : Fin n → SlotTy Atom}
     {entry : Interface Γ}
     {exit : Interface Δ}
-    (S : DFGSemantics T E I)
+    [Monad M]
+    (S : DFGSemantics T E I M)
     (g : Program T E Γ entry Δ exit)
     (ρ : RuntimeEnv (I := I) Γ) :
-    Except RuntimeError (RuntimeEnv  (I := I) Δ) :=
+    DFGComp M (RuntimeEnv (I := I) Δ) :=
   match g with
-  /- An empty graph leaves the environment unchanged. -/
-  | .done =>
-      .ok ρ
-  /- An operation introduces one fresh atomic output. -/
-  | .operation op guard arguments _nextRows rest =>
-      let guardValue := guard.read (I := I) ρ
+  /- Terminal instruction: leave the environment unchanged. -/
+  | .done _ =>
+      pure ρ
+  /- Operation:
+       y₁, ..., yₖ := if c then Op(x₁, ..., xₙ)
+
+     The operation fires only when its guard and all arguments
+     are defined. Otherwise, its outputs are undefined.
+  -/
+  | .operation op guard arguments _i _guardIsRowTag rest =>
       let outputMono := OpRef.codomain op
-      let result : Option (I ([dataMono outputMono])) :=
-        match guardValue with
+      match VarRef.read I guard ρ with
+      | none =>
+          Program.exec S rest
+            (extendEnvMany (I := I) ρ
+              (atomizeMono outputMono)
+              (S.undefinedOutputs outputMono))
+      | some _ =>
+          match collectArgs S ρ (OpRef.domain op) arguments with
+          | none =>
+              Program.exec S rest
+                (extendEnvMany (I := I) ρ
+                  (atomizeMono outputMono)
+                  (S.undefinedOutputs outputMono))
+          | some args => do
+              let values ← S.evalOperation op args
+              let outputValues :=
+                S.definedOutputs outputMono values
+              Program.exec S rest
+                (extendEnvMany (I := I) ρ
+                  (atomizeMono outputMono)
+                  outputValues)
+  /- Forward:
+      y := if c then x
+
+      if the guard condition and x are defined, assigns the value
+      of x to y.
+  -/
+  | .forward (τ := a) guard source _i _guardIsRowTag rest =>
+      let value : WireValue I (.live (.atomic a)) :=
+        match VarRef.read I guard ρ with
         | none => none
-        | some _ =>
-            (collectArgs S ρ (OpRef.domain op) arguments).map
-              (S.evalOperation op)
-      let outputValues : RuntimeValues I (OpRef.outputTypes op) :=
-        match result with
-        | none => S.undefinedOutputs outputMono
-        | some values => S.definedOutputs outputMono values
-      Program.exec S rest (extendEnvMany (I := I) ρ _ outputValues)
-  /- A branch introduces two fresh unit-valued control wires. -/
-  | .branch condition rest =>
+        | some _ => VarRef.read I source ρ
+      Program.exec S rest
+        (extendEnvMany (I := I) ρ
+          [.atomic a]
+          (.cons value .nil))
+  /- Branch:
+       c₁, c₂ := if c then branch(b)
+
+     If the guard or condition is undefined, both new controls
+     are undefined.
+
+     Otherwise exactly one of the two controls is defined,
+     depending on the Boolean condition.
+  -/
+  | .branch guard condition _i _guardIsRowTag rest =>
       let (thenValue, elseValue) :
-          WireValue I (.live .ctrl) × WireValue I (.live .ctrl) :=
-        match VarRef.read I condition ρ with
+          WireValue I (.live .ctrl) ×
+          WireValue I (.live .ctrl) :=
+        match VarRef.read I guard ρ with
         | none =>
             (none, none)
-        | some b =>
-            if S.boolEquiv b then
-              (some S.ctrlToken, none)
-            else
-              (none, some S.ctrlToken)
-      /-
-        The first extension introduces the then wire.
-        The second introduces the else wire.
-
-        Thus index 0 is the else wire and index 1 is
-        the then wire in the continuation.
-      -/
+        | some _ =>
+            match VarRef.read I condition ρ with
+            | none =>
+                (none, none)
+            | some b =>
+                if S.boolEquiv b then
+                  (some S.ctrlToken, none)
+                else
+                  (none, some S.ctrlToken)
       Program.exec S rest
         (extendEnv (extendEnv ρ thenValue) elseValue)
-  /- A merge introduces one fresh variable. -/
-  | .merge left right sourcesDistinct _nextRows rest =>
-      match VarRef.read I left ρ, VarRef.read I right ρ with
-      | none, none =>
-          Program.exec S rest (extendEnv ρ none)
-      | some x, none =>
-          Program.exec S rest (extendEnv ρ (some x))
-      | none, some y =>
-          Program.exec S rest (extendEnv ρ (some y))
-      | some _, some _ =>
-          .error RuntimeError.mergeConflict
-      -- should be triggered only if the values differ
-  | .discard source _nextRows rest =>
-    Program.exec S rest (discardEnv S ρ source)
+  /- Data merge:
+       y := mergeData(y₁, y₂)
+
+     Consume the two source variables and introduce one
+     replacement variable of the same atomic type.
+  -/
+  | .mergeData a b distinct rest => do
+      let ρ' ← mergeEnv S ρ a b distinct
+      Program.exec S rest ρ'
+  /- Control merge:
+       c := mergeControl(c₁, c₂)
+
+     Runtime behavior is the same as data merge. The difference
+     is in the statically enforced boundary transformation.
+  -/
+  | .mergeControl a b distinct _i _j
+      _rowsDistinct _tagLeft _tagRight _samePayload rest => do
+      let ρ' ← mergeEnv S ρ a b distinct
+      Program.exec S rest ρ'
+  /- Discard:
+       discard(x)
+
+     The source is necessarily an atomic data variable.
+     Its slot becomes a defined unit value.
+  -/
+  | .discard source rest =>
+      Program.exec S rest
+        (discardEnv S ρ source)
 termination_by sizeOf g
 
 end DFG

@@ -28,6 +28,9 @@ universe u
 
 -/
 
+class BoolSignature (Atom : Type u) where
+  bool : Atom
+
 structure Theory (Atom : Type u) where
   Op     : Type u
   domain : Op → Mono Atom

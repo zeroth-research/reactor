@@ -35,7 +35,11 @@ import DFG.Syntax.Graphs
 
 namespace DFG
 
-/-- Mapping from a context index to a wire ID. -/
+/-- Mapping from a context index to a graph wire ID.
+
+    Context indices count backwards: index 0 is the newest
+    variable, whereas graph wire IDs count forwards.
+-/
 def VarRef.toWireId
     {n : Nat}
     {Atom : Type u}
@@ -44,7 +48,7 @@ def VarRef.toWireId
     (x : VarRef Γ τ) : Nat :=
   n - 1 - x.index.val
 
-/-- We need the type carried by ref. -/
+/-- The type carried by a variable reference. -/
 def VarRef.varType
     {n : Nat}
     {Atom : Type u}
@@ -66,31 +70,44 @@ def VarTuple.toWireIds
   | _ :: restTypes, .cons x rest =>
       #[x.toWireId] ++ VarTuple.toWireIds restTypes rest
 
-/-- Convert polynomial tags into lists of wire IDs. -/
-def VarPoly.toWireIds
+/-- Convert the data payload of a boundary row into wire IDs. -/
+def BoundaryRow.payloadToWireIds
     {n : Nat}
     {Atom : Type u}
-    {Γ : Fin n → SlotTy Atom} :
-    (shape : Poly (VarTy Atom)) →
-    VarPoly Γ shape →
-    Array (Array Nat)
-  | [], .nil =>
-      #[]
-  | row :: restShape, .cons rowRefs restRows =>
-      #[VarTuple.toWireIds row rowRefs] ++
-        VarPoly.toWireIds restShape restRows
+    {Γ : Fin n → SlotTy Atom}
+    (row : BoundaryRow Γ) :
+    Array Nat :=
+  VarTuple.toWireIds
+    (atomizeMono row.payload.1)
+    row.payload.2
 
-/-- Convert the rows of an interface into wire IDs. -/
+/-- Convert all boundary payloads into arrays of wire IDs.
+
+    The result preserves boundary row order.
+-/
 def Interface.toWireIds
     {n : Nat}
     {Atom : Type u}
     {Γ : Fin n → SlotTy Atom}
     (interface : Interface Γ) :
     Array (Array Nat) :=
-  VarPoly.toWireIds interface.shape interface.rows
+  interface.rows.toArray.map
+    BoundaryRow.payloadToWireIds
 
-/-- Helper to append an operation's argument references to
-the edge array. -/
+/-- Convert the control tags of all boundary rows into wire IDs.
+
+    Entry i corresponds to boundary row i.
+-/
+def Interface.controlWireIds
+    {n : Nat}
+    {Atom : Type u}
+    {Γ : Fin n → SlotTy Atom}
+    (interface : Interface Γ) :
+    Array Nat :=
+  interface.rows.toArray.map
+    (fun row => row.control.toWireId)
+
+/-- Append the wire IDs of an operation's data arguments. -/
 def DataTuple.appendWireIds
     {n : Nat}
     {Atom : Type u}
@@ -99,13 +116,10 @@ def DataTuple.appendWireIds
     DataTuple Γ xs →
     Array Nat →
     Array Nat
-
-  | [], VarTuple.nil, acc =>
+  | [], .nil, acc =>
       acc
-
-  | _::_, VarTuple.cons x rest, acc =>
+  | _ :: restTypes, .cons x rest, acc =>
       DataTuple.appendWireIds rest (acc.push x.toWireId)
-
 
 /-- Builder used during compilation. -/
 structure FlatBuild
@@ -117,11 +131,10 @@ structure FlatBuild
   nodes : Array (Node T E)
   edges : Array Nat
 
-
-/-- Main compiler function: walks the recursive DFG
-and appends its instructions and edges to the arrays. -/
+/-- Compile a program into its graph nodes, edges, and wire types. -/
 def DFG.flattenAux
     {Atom : Type u}
+    [BoolSignature Atom]
     {T : Theory Atom}
     {E : EffectSignature Atom}
     {n m : Nat}
@@ -132,68 +145,131 @@ def DFG.flattenAux
     (g : Program T E Γ entry Δ exit)
     (s : FlatBuild Atom T E) :
     FlatBuild Atom T E :=
-
   match g with
-  | .done =>
+  /- Terminal instruction. -/
+  | .done _ =>
       s
-  | .operation op guard arguments _nextRows rest =>
+  /- Operation:
+
+       y₁, ..., yₖ := if c then Op(x₁, ..., xₙ)
+
+     The edge order is:
+       x₁, ..., xₙ, c
+
+     The output wires are appended in codomain order.
+  -/
+  | .operation op guard arguments _i _guardIsRowTag rest =>
       let edgeStart := s.edges.size
+      let edges :=
+        arguments.appendWireIds
+          (s.edges.push guard.toWireId)
       let s := {
         s with
-        edges :=
-          arguments.appendWireIds
-            (s.edges.push guard.toWireId)
-      }
-      let s := {
-        s with
-        nodes :=
-          s.nodes.push (.operation op edgeStart)
+        edges := edges
+        nodes := s.nodes.push (.operation op edgeStart)
         wireTypes :=
-          s.wireTypes ++ (OpRef.outputTypes op).toArray
+          s.wireTypes ++
+            (atomizeMono (OpRef.codomain op)).toArray
       }
       DFG.flattenAux rest s
-  | .branch condition rest =>
+  | .forward guard source _i _guardIsRowTag rest =>
       let edgeStart := s.edges.size
       let s := {
         s with
         edges :=
-          s.edges.push condition.toWireId
+          (s.edges.push source.toWireId).push guard.toWireId
+        nodes :=
+          s.nodes.push (.forward edgeStart)
+        wireTypes :=
+          s.wireTypes.push source.varType
+      }
+
+      DFG.flattenAux rest s
+  /- Branch:
+
+       c₁, c₂ := if c then branch(b)
+
+     The edge order is:
+       b, c
+
+     The branch outputs are two control wires:
+       c₁, c₂
+
+     The first output is introduced before the second.
+  -/
+  | .branch guard condition _i _guardIsRowTag rest =>
+      let edgeStart := s.edges.size
+      let s := {
+        s with
+        edges :=
+          (s.edges.push condition.toWireId).push guard.toWireId
         nodes :=
           s.nodes.push (.branch edgeStart)
         wireTypes :=
           (s.wireTypes.push VarTy.ctrl).push VarTy.ctrl
       }
       DFG.flattenAux rest s
-  | .merge left right _ _nextRows rest =>
+  /- Data merge:
+
+       y := mergeData(y₁, y₂)
+
+     Both source variables are consumed and one new data
+     variable of the same type is introduced.
+  -/
+  | .mergeData a b _distinct rest =>
       let edgeStart := s.edges.size
       let s := {
         s with
         edges :=
-          (s.edges.push left.toWireId).push right.toWireId
+          (s.edges.push a.toWireId).push b.toWireId
         nodes :=
           s.nodes.push (.merge edgeStart)
         wireTypes :=
-          s.wireTypes.push left.varType
+          s.wireTypes.push a.varType
       }
       DFG.flattenAux rest s
-  | .discard source _nextRows rest =>
+  /- Control merge:
+
+       c := mergeControl(c₁, c₂)
+
+     Its graph representation is also a merge node.
+     The output type is control.
+  -/
+  | .mergeControl a b _distinct _i _j
+      _rowsDistinct _tagLeft _tagRight _samePayload rest =>
       let edgeStart := s.edges.size
       let s := {
         s with
         edges :=
-          s.edges.push source.toWireId
+          (s.edges.push a.toWireId).push b.toWireId
         nodes :=
-          s.nodes.push (.discard edgeStart)
+          s.nodes.push (.merge edgeStart)
+        wireTypes :=
+          s.wireTypes.push VarTy.ctrl
       }
       DFG.flattenAux rest s
+  /- Data discard:
 
+       discard(x)
+
+     Discard introduces no new wire.
+  -/
+  | .discard source rest =>
+      let edgeStart := s.edges.size
+      let s := {
+        s with
+        edges := s.edges.push source.toWireId
+        nodes := s.nodes.push (.discard edgeStart)
+      }
+      DFG.flattenAux rest s
 termination_by sizeOf g
 
 
-/-- Initialize the wire-type array from the input context
-and run the compiler-/
+/-- Initialize the wire types from the input context and
+    compile the program. -/
 def DFG.flatten
     {Atom : Type u}
+    [BoolSignature Atom]
     {T : Theory Atom}
     {E : EffectSignature Atom}
     {n m : Nat}
@@ -203,25 +279,28 @@ def DFG.flatten
     {exit : Interface Δ}
     (g : Program T E Γ entry Δ exit) :
     FlatDFG T E :=
-
   let initial : FlatBuild Atom T E := {
     wireTypes :=
-      (Array.ofFn (fun i : Fin n => (Γ i).wireType)).reverse
+      (Array.ofFn
+        (fun i : Fin n => (Γ i).wireType)).reverse
     nodes := #[]
     edges := #[]
   }
-
   let result := DFG.flattenAux g initial
-
   {
     inputCount := n
+
     wireTypes := result.wireTypes
     nodes := result.nodes
     edges := result.edges
+
     domain := entry.shape
     domainRows := entry.toWireIds
+    domainControls := entry.controlWireIds
+
     codomain := exit.shape
     codomainRows := exit.toWireIds
+    codomainControls := exit.controlWireIds
   }
 
 end DFG

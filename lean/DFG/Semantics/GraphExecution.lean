@@ -18,8 +18,6 @@ import DFG.Syntax.Graphs
   equality.
 -/
 
-universe u v
-
 namespace DFG
 
 /-- GraphValue uses VarTy, not SlotTy.
@@ -27,20 +25,20 @@ namespace DFG
     to programs; the flattened graph stores the original type of
     each wire. -/
 abbrev GraphValue
-    (Atom : Type u)
-    (I : Poly (AddCtrl Atom) → Type v) :=
+    (Atom : Type)
+    (I : Poly (AddCtrl Atom) → Type) :=
   Option (Σ τ : VarTy Atom, I (VarTy.denote τ))
 
 abbrev GraphRuntime
-    (Atom : Type u)
-    (I : Poly (AddCtrl Atom) → Type v) :=
+    (Atom : Type)
+    (I : Poly (AddCtrl Atom) → Type) :=
   Array (GraphValue Atom I)
 
 /-- Read a heterogeneous graph value at a statically expected type. -/
 def GraphValue.readAs
-    {Atom : Type u}
+    {Atom : Type}
     [DecidableEq Atom]
-    {I : Poly (AddCtrl Atom) → Type v}
+    {I : Poly (AddCtrl Atom) → Type}
     (τ : VarTy Atom)
     (value : GraphValue Atom I) :
     Except RuntimeError (WireValue I (.live τ)) :=
@@ -55,8 +53,8 @@ def GraphValue.readAs
 
 /-- Pack a typed value into the heterogeneous graph representation. -/
 def GraphValue.pack
-    {Atom : Type u}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {Atom : Type}
+    {I : Poly (AddCtrl Atom) → Type}
     (τ : VarTy Atom)
     (value : Option (I (VarTy.denote τ))) :
     GraphValue Atom I :=
@@ -66,8 +64,8 @@ def GraphValue.pack
 /-- Convert one context slot into a flat graph value.
     Dead slots do not have an available runtime value. -/
 def packSlotValue
-    {Atom : Type u}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {Atom : Type}
+    {I : Poly (AddCtrl Atom) → Type}
     {τ : SlotTy Atom}
     (value : WireValue I τ) :
     GraphValue Atom I :=
@@ -80,8 +78,8 @@ def packSlotValue
 
 /-- Convert an environment to wire-ID order (i.e., the reverse). -/
 def RuntimeEnv.toGraphRuntime
-    {Atom : Type u}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {Atom : Type}
+    {I : Poly (AddCtrl Atom) → Type}
     {n : Nat}
     {Γ : Fin n → SlotTy Atom}
     (ρ : RuntimeEnv (I := I) Γ) :
@@ -92,7 +90,7 @@ namespace FlatDFG
 
 /-- Read an edge from the edge array. -/
 def readEdge
-    {Atom : Type u}
+    {Atom : Type}
     {T : Theory Atom}
     {E : EffectSignature Atom}
     (g : FlatDFG T E)
@@ -104,7 +102,7 @@ def readEdge
 
 /-- Recover the declared type of a wire. -/
 def getWireType
-    {Atom : Type u}
+    {Atom : Type}
     {T : Theory Atom}
     {E : EffectSignature Atom}
     (g : FlatDFG T E)
@@ -117,10 +115,10 @@ def getWireType
 /-- Read a wire, checking that its declared and stored types agree
     with the expected type. -/
 def readWire
-    {Atom : Type u}
+    {Atom : Type}
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {I : Poly (AddCtrl Atom) → Type}
     [DecidableEq Atom]
     (g : FlatDFG T E)
     (values : GraphRuntime Atom I)
@@ -147,12 +145,14 @@ def readWire
     `DFGSemantics.productEquiv` lets us reconstruct the monomial
     of an argument tuple from the individual atomic wires. -/
 def collectArgsAt
-    {Atom : Type u}
+    {Atom : Type}
+    [BoolSignature Atom]
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {I : Poly (AddCtrl Atom) → Type}
+    [Monad M]
     [DecidableEq Atom]
-    (S : DFGSemantics T E I)
+    (S : DFGSemantics T E I M)
     (g : FlatDFG T E)
     (values : GraphRuntime Atom I) :
     (inputs : Mono Atom) →
@@ -186,11 +186,13 @@ def collectArgsAt
     needs one entry for each output wire. We therefore split the
     product recursively. -/
 def packDefinedOutputs
-    {Atom : Type u}
+    {Atom : Type}
+    [BoolSignature Atom]
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
-    (S : DFGSemantics T E I) :
+    {I : Poly (AddCtrl Atom) → Type}
+    [Monad M]
+    (S : DFGSemantics T E I M) :
     (outputs : Mono Atom) →
     I [dataMono outputs] →
     Array (GraphValue Atom I)
@@ -204,8 +206,8 @@ def packDefinedOutputs
 
 /-- Produce one undefined graph value for each output. -/
 def packUndefinedOutputs
-    {Atom : Type u}
-    {I : Poly (AddCtrl Atom) → Type v} :
+    {Atom : Type}
+    {I : Poly (AddCtrl Atom) → Type} :
     Mono Atom → Array (GraphValue Atom I)
   | [] =>
       #[]
@@ -214,11 +216,13 @@ def packUndefinedOutputs
 
 /-- Split either a defined or undefined operation result. -/
 def packOperationOutputs
-    {Atom : Type u}
+    {Atom : Type}
+    [BoolSignature Atom]
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
-    (S : DFGSemantics T E I)
+    {I : Poly (AddCtrl Atom) → Type}
+    [Monad M]
+    (S : DFGSemantics T E I M)
     (outputs : Mono Atom)
     (result : Option (I [dataMono outputs])) :
     Array (GraphValue Atom I) :=
@@ -239,139 +243,117 @@ def packOperationOutputs
           are defined raises mergeConflict, even if their values
           happen to be equal. -/
 def execNode
-    {Atom : Type u}
+    {Atom : Type}
+    [BoolSignature Atom]
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {I : Poly (AddCtrl Atom) → Type}
     [DecidableEq Atom]
-    (S : DFGSemantics T E I)
+    [Monad M]
+    (S : DFGSemantics T E I M)
     (g : FlatDFG T E)
     (values : GraphRuntime Atom I)
     (node : Node T E) :
-    Except RuntimeError (GraphRuntime Atom I) :=
+    DFGComp M (GraphRuntime Atom I) :=
   match node with
-  /- Operation edges are `[guard, argument₁, ..., argumentₙ]`.
+  /- Operation edges are [guard, argument₁, ..., argumentₙ].
      Output values are appended in signature order. -/
-  | .operation op edgeStart =>
-      match g.readEdge edgeStart with
-      | .error e =>
-          .error e
-      | .ok guardId =>
-          match g.readWire values guardId .ctrl with
-          | .error e =>
-              .error e
-          | .ok none =>
-              .ok (values ++
-                packOperationOutputs S (OpRef.codomain op) none)
-          | .ok (some _) =>
-              match g.collectArgsAt S values
-                  (OpRef.domain op) (edgeStart + 1) with
-              | .error e =>
-                  .error e
-              | .ok args =>
-                  let result := args.map (S.evalOperation op)
-                  .ok (values ++
-                    packOperationOutputs S (OpRef.codomain op) result)
-  /- Branch edges are `[condition]`.
+  | .operation op edgeStart => do
+      let guardId ← liftExcept (g.readEdge edgeStart)
+      let guardValue ← liftExcept (g.readWire values guardId .ctrl)
+      match guardValue with
+      | none =>
+          pure (values ++
+            packUndefinedOutputs (OpRef.codomain op))
+      | some _ =>
+          let args ← liftExcept (
+            g.collectArgsAt S values
+              (OpRef.domain op) (edgeStart + 1))
+          match args with
+          | none =>
+              pure (values ++
+                packUndefinedOutputs (OpRef.codomain op))
+          | some args =>
+              let result ← S.evalOperation op args
+              pure (values ++
+                packDefinedOutputs S (OpRef.codomain op) result)
+  /- Branch edges are [condition].
      Outputs are appended in then/else order. -/
   | .branch edgeStart =>
-      match g.readEdge edgeStart with
-      | .error e =>
-          .error e
-      | .ok conditionId =>
-          match g.readWire values conditionId .bool with
-          | .error e =>
-              .error e
-          | .ok conditionValue =>
-              let (thenValue, elseValue) :
-                  Option (I [[.ctrl]]) × Option (I [[.ctrl]]) :=
-                match conditionValue with
-                | none =>
-                    (none, none)
-                | some b =>
-                    if S.boolEquiv b then
-                      (some S.ctrlToken, none)
-                    else
-                      (none, some S.ctrlToken)
-              .ok (values ++
-                #[ GraphValue.pack .ctrl thenValue
-                 , GraphValue.pack .ctrl elseValue ])
-  /- Merge edges are `[left, right]`.
+      liftExcept do
+        let conditionId ← g.readEdge edgeStart
+        let conditionValue ← g.readWire
+                              values
+                              conditionId
+                              (.atomic BoolSignature.bool)
+        let (thenValue, elseValue) :
+            Option (I [[.ctrl]]) × Option (I [[.ctrl]]) :=
+          match conditionValue with
+          | none =>
+              (none, none)
+          | some b =>
+              if S.boolEquiv b then
+                (some S.ctrlToken, none)
+              else
+                (none, some S.ctrlToken)
+        pure (values ++
+          #[ GraphValue.pack .ctrl thenValue
+           , GraphValue.pack .ctrl elseValue ])
+  /- Merge edges are [left, right].
      Both source wires must have the same declared type. -/
   | .merge edgeStart =>
-      match g.readEdge edgeStart with
-      | .error e =>
-          .error e
-      | .ok leftId =>
-          match g.readEdge (edgeStart + 1) with
-          | .error e =>
-              .error e
-          | .ok rightId =>
-              match g.getWireType leftId with
-              | .error e =>
-                  .error e
-              | .ok leftType =>
-                  match g.getWireType rightId with
-                  | .error e =>
-                      .error e
-                  | .ok rightType =>
-                      if h : leftType = rightType then
-                        match g.readWire values leftId leftType with
-                        | .error e =>
-                            .error e
-                        | .ok leftValue =>
-                            match g.readWire values rightId rightType with
-                            | .error e =>
-                                .error e
-                            | .ok rightValueRaw =>
-                                let rightValue :
-                                    Option (I (VarTy.denote leftType)) :=
-                                  h.symm ▸ rightValueRaw
-                                match leftValue, rightValue with
-                                | none, none =>
-                                    .ok (values.push
-                                      (GraphValue.pack leftType none))
-                                | some x, none =>
-                                    .ok (values.push
-                                      (GraphValue.pack leftType (some x)))
-                                | none, some y =>
-                                    .ok (values.push
-                                      (GraphValue.pack leftType (some y)))
-                                | some _, some _ =>
-                                    .error .mergeConflict
-                      else
-                        .error .wireTypeMismatch
-  /- Discard edges are `[source]`.
+      liftExcept do
+        let leftId ← g.readEdge edgeStart
+        let rightId ← g.readEdge (edgeStart + 1)
+        let leftType ← g.getWireType leftId
+        let rightType ← g.getWireType rightId
+        if h : leftType = rightType then
+          let leftValue ← g.readWire values leftId leftType
+          let rightValueRaw ← g.readWire values rightId rightType
+          let rightValue :
+              Option (I (VarTy.denote leftType)) :=
+            h.symm ▸ rightValueRaw
+          match leftValue, rightValue with
+          | none, none =>
+              pure (values.push
+                (GraphValue.pack leftType none))
+          | some x, none =>
+              pure (values.push
+                (GraphValue.pack leftType (some x)))
+          | none, some y =>
+              pure (values.push
+                (GraphValue.pack leftType (some y)))
+          | some _, some _ =>
+              throw RuntimeError.mergeConflict
+        else
+          throw RuntimeError.wireTypeMismatch
+  /- Discard edges are [source].
      The array position is retained, but the value is cleared. -/
   | .discard edgeStart =>
-      match g.readEdge edgeStart with
-      | .error e =>
-          .error e
-      | .ok sourceId =>
-          match g.getWireType sourceId with
-          | .error e =>
-              .error e
-          | .ok _sourceType =>
-              if _h : sourceId < values.size then
-                .ok (values.set! sourceId none)
-              else
-                .error .invalidWireId
+      liftExcept do
+        let sourceId ← g.readEdge edgeStart
+        let _sourceType ← g.getWireType sourceId
+        if _h : sourceId < values.size then
+          pure (values.set! sourceId none)
+        else
+          throw RuntimeError.invalidWireId
 
 /-- Execute a list of graph nodes in order.
 The graph is executed with a loop over the node array. -/
 def execNodes
-    {Atom : Type u}
+    {Atom : Type}
+    [BoolSignature Atom]
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {I : Poly (AddCtrl Atom) → Type}
     [DecidableEq Atom]
-    (S : DFGSemantics T E I)
+    [Monad M]
+    (S : DFGSemantics T E I M)
     (g : FlatDFG T E) :
     List (Node T E) →
     GraphRuntime Atom I →
-    Except RuntimeError (GraphRuntime Atom I)
-  | [], values =>
-      .ok values
+    DFGComp M (GraphRuntime Atom I)
+  | [], values => pure values
   | node :: rest, values => do
       let nextValues ← g.execNode S values node
       g.execNodes S rest nextValues
@@ -385,10 +367,10 @@ def execNodes
     An absent array index is invalid; a present `none` graph value is
     a valid undefined wire. -/
 def checkStoredWire
-    {Atom : Type u}
+    {Atom : Type}
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {I : Poly (AddCtrl Atom) → Type}
     [DecidableEq Atom]
     (g : FlatDFG T E)
     (values : GraphRuntime Atom I)
@@ -410,10 +392,10 @@ def checkStoredWire
 
 /-- Check all wires in the first `count` positions. -/
 def validatePrefix
-    {Atom : Type u}
+    {Atom : Type}
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {I : Poly (AddCtrl Atom) → Type}
     [DecidableEq Atom]
     (g : FlatDFG T E)
     (values : GraphRuntime Atom I) :
@@ -426,10 +408,10 @@ def validatePrefix
 
 /-- Check that the supplied runtime represents the graph inputs. -/
 def validateInitial
-    {Atom : Type u}
+    {Atom : Type}
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {I : Poly (AddCtrl Atom) → Type}
     [DecidableEq Atom]
     (g : FlatDFG T E)
     (initial : GraphRuntime Atom I) :
@@ -442,10 +424,10 @@ def validateInitial
 
 /-- Check the final runtime against all declared graph wires. -/
 def validateFinal
-    {Atom : Type u}
+    {Atom : Type}
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {I : Poly (AddCtrl Atom) → Type}
     [DecidableEq Atom]
     (g : FlatDFG T E)
     (values : GraphRuntime Atom I) :
@@ -456,28 +438,22 @@ def validateFinal
 
 /-- Main execution function. -/
 def exec
-    {Atom : Type u}
+    {Atom : Type}
+    [BoolSignature Atom]
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {I : Poly (AddCtrl Atom) → Type}
     [DecidableEq Atom]
-    (S : DFGSemantics T E I)
+    [Monad M]
+    (S : DFGSemantics T E I M)
     (g : FlatDFG T E)
     (initial : GraphRuntime Atom I) :
-    Except RuntimeError (GraphRuntime Atom I) :=
-  match g.validateInitial initial with
-  | .error e =>
-      .error e
-  | .ok _ =>
-      match g.execNodes S g.nodes.toList initial with
-      | .error e =>
-          .error e
-      | .ok finalValues =>
-          match g.validateFinal finalValues with
-          | .error e =>
-              .error e
-          | .ok _ =>
-              .ok finalValues
+    DFGComp M (GraphRuntime Atom I) := do
+  let _ ← liftExcept (g.validateInitial initial)
+  let finalValues ←
+    g.execNodes S g.nodes.toList initial
+  let _ ← liftExcept (g.validateFinal finalValues)
+  pure finalValues
 
 end FlatDFG
 

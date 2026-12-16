@@ -21,17 +21,17 @@ The interpretation of syntactic wire types is defined over
 singleton containing the distinguished control token, not the
 empty monomial (which remains the multiplicative unit).
 -/
-inductive AddCtrl (Atom : Type u) : Type u where
+inductive AddCtrl (Atom : Type) : Type where
   | data : Atom → AddCtrl Atom
   | ctrl
   deriving DecidableEq
 
-/-- We need a helper to collect data value monomials. -/
-def dataMono {Atom : Type u}
+/-- Helper to collect data value monomials. -/
+def dataMono {Atom : Type}
     (xs : Mono Atom) : Mono (AddCtrl Atom) :=
   xs.map AddCtrl.data
 
-/-- We translate Booleans to the polynomial type given
+/-- Translate Booleans to the polynomial type given
 as the sum of two unit types, but note that the control
 type is not interpreted as the unit polynomial type; instead
 it will be represented using the option monad over a unit type.
@@ -39,7 +39,6 @@ it will be represented using the option monad over a unit type.
 def VarTy.denote {Atom} : VarTy Atom → Poly (AddCtrl Atom)
   | .atomic a => [[.data a]]
   | .ctrl     => [[.ctrl]]
-  | .bool     => [[], []]
 
 def SlotTy.denote {Atom} : SlotTy Atom → Poly (AddCtrl Atom)
   | .live x => VarTy.denote x
@@ -47,27 +46,31 @@ def SlotTy.denote {Atom} : SlotTy Atom → Poly (AddCtrl Atom)
 
 /-- Runtime values are obtained by interpreting base types
 with the supplied interpretation I and lifting the polynomial
-types with the Option monad. -/
+types with the Option monad.
+
+First, each wire of type τ carries a runtime value of type
+Option (I τ). -/
 abbrev WireValue
-       {Atom : Type u}
-       (I : Poly (AddCtrl Atom) → Type v)
+       {Atom : Type}
+       (I : Poly (AddCtrl Atom) → Type)
        (τ : SlotTy Atom) :
-       Type v :=
+       Type :=
   Option (I (SlotTy.denote τ))
 
-/-- The runtime environment assigns one such value to
-every variable. -/
+/-- The runtime environment assigns one runtime value to
+every wire/variable in the context Γ. -/
 abbrev RuntimeEnv
-       {Atom : Type u}
-       {I : Poly (AddCtrl Atom) → Type v}
+       {Atom : Type}
+       {I : Poly (AddCtrl Atom) → Type}
        {n : Nat}
-       (Γ : Fin n → SlotTy Atom) : Type v :=
+       (Γ : Fin n → SlotTy Atom) : Type :=
   (i : Fin n) → WireValue I (Γ i)
 
+/-- List of runtime values. -/
 inductive RuntimeValues
-    {Atom : Type u}
-    (I : Poly (AddCtrl Atom) → Type v) :
-    List (VarTy Atom) → Type (max (u + 1) v) where
+    {Atom : Type}
+    (I : Poly (AddCtrl Atom) → Type) :
+    List (VarTy Atom) → Type where
   | nil : RuntimeValues I []
   | cons {τ : VarTy Atom} {rest : List (VarTy Atom)} :
       WireValue I (.live τ) →
@@ -77,11 +80,11 @@ inductive RuntimeValues
 /-- Read the value of a variable for the given
 interpretation. -/
 def VarRef.read
-    {Atom : Type u}
+    {Atom : Type}
     {n : Nat}
     {Γ : Fin n → SlotTy Atom}
     {τ : VarTy Atom}
-    (I : Poly (AddCtrl Atom) → Type v)
+    (I : Poly (AddCtrl Atom) → Type)
     (x : VarRef Γ τ)
     (ρ : RuntimeEnv (I := I) Γ) :
     WireValue I (.live τ) :=
@@ -91,11 +94,11 @@ def VarRef.read
       x.type_eq)
     (ρ x.index)
 
-/-- Extend the environment with the newest variable value;
-mirrors `extendCtx` above. -/
+/-- Extend the runtime environment with the newest variable
+value; mirrors `extendCtx` above. -/
 def extendEnv
-    {Atom : Type u}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {Atom : Type}
+    {I : Poly (AddCtrl Atom) → Type}
     {n : Nat}
     {Γ : Fin n → SlotTy Atom}
     {τ : VarTy Atom}
@@ -104,9 +107,11 @@ def extendEnv
     RuntimeEnv (I:=I) (extendCtx Γ τ) :=
   Fin.cases value ρ
 
+/-- Extend the runtime environment with several values
+(needed for operations that return more than one value). -/
 def extendEnvMany
-    {Atom : Type u}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {Atom : Type}
+    {I : Poly (AddCtrl Atom) → Type}
     {n : Nat}
     {Γ : Fin n → SlotTy Atom}
     (ρ : RuntimeEnv (I := I) Γ) :
@@ -118,37 +123,56 @@ def extendEnvMany
   | _ :: rest, .cons value restValues =>
       extendEnvMany (extendEnv (I := I) ρ value) rest restValues
 
+
+/-- Collect all runtime errors to use in an exception monad. -/
+inductive RuntimeError where
+  | mergeConflict -- when merged variables are both defined
+  | invalidWireId -- when referencing a variable out-of-bounds
+  | invalidEdgeRange -- when referencing an edge out-of-bounds
+  | wireTypeMismatch
+  | invalidInputSize
+  | invalidOutputSize
+  | invalidGraphShape
+  deriving Repr, DecidableEq
+
+/-- Interpret effects as the computations of a monad;
+    use monad transformer to compose them with error monad. -/
+abbrev DFGComp (M : Type → Type)
+               [Monad M]
+               (α : Type) : Type :=
+  ExceptT RuntimeError M α
+
 /-- Collect together the necessary structure to interpret DFGs.
 
 Requires an interpretation of atomic types
 and of operations in the theory and effect signature.
-TODO: at the moment effects are treated as operations of the
-theory, but we should provide a different handler and a monad?
-
 
 The encoded unit type and booleans are interpreted as the
-usual unit type (at universel level 0) and the usual booleans.
+built-in unit type and built-in booleans.
 -/
 structure DFGSemantics
-    {Atom : Type u}
+    {Atom : Type}
+    [BoolSignature Atom]
     (T : Theory Atom)
     (E : EffectSignature Atom)
-    (I : Poly (AddCtrl Atom) → Type v) where
+    (I : Poly (AddCtrl Atom) → Type)
+    (M : Type → Type)
+    [Monad M] where
 
   /-- The interpretation of the unit polynomial is equivalent
     to the singleton type.
   -/
-  unitEquiv : I [[]] ≃ PUnit.{0} -- PUnit at Type 0
+  unitEquiv : I [[]] ≃ PUnit
 
   /-- The interpretation of the control token is also equivalent
     to the singleton type.
   -/
-  ctrlEquiv : I [[.ctrl]] ≃ PUnit.{0}
+  ctrlEquiv : I [[.ctrl]] ≃ PUnit
 
   /-- The interpretation of the Boolean polynomial is
     equivalent to Bool.
   -/
-  boolEquiv : I [[], []] ≃ Bool
+  boolEquiv : I [[.data BoolSignature.bool]] ≃ Bool
 
   /-- The interpretation of a product can be decomposed into
     the interpretation of its first component and its tail.
@@ -164,17 +188,31 @@ structure DFGSemantics
   evalOperation :
     (op : OpRef T E) →
     I [dataMono (OpRef.domain op)] →
-    I [dataMono (OpRef.codomain op)]
+    DFGComp M (I [dataMono (OpRef.codomain op)])
 
 /-- We can recover the interpretation of the singleton from the above. -/
 def DFGSemantics.unitValue
-    (S : DFGSemantics T E I) :
+    {Atom : Type}
+    [BoolSignature Atom]
+    (T : Theory Atom)
+    (E : EffectSignature Atom)
+    (I : Poly (AddCtrl Atom) → Type)
+    (M : Type → Type)
+    [Monad M]
+    (S : DFGSemantics T E I M) :
     I [[]] :=
   S.unitEquiv.symm PUnit.unit
 
 /-- We can recover the interpretation of the control type from the above. -/
 def DFGSemantics.ctrlToken
-    (S : DFGSemantics T E I) :
+    {Atom : Type}
+    [BoolSignature Atom]
+    (T : Theory Atom)
+    (E : EffectSignature Atom)
+    (I : Poly (AddCtrl Atom) → Type)
+    (M : Type → Type)
+    [Monad M]
+    (S : DFGSemantics T E I M) :
     I [[.ctrl]] :=
   S.ctrlEquiv.symm PUnit.unit
 
@@ -184,11 +222,13 @@ def DFGSemantics.ctrlToken
   Returns none if at least one of the variables is undefined.
 -/
 def collectArgs
-    {Atom : Type u}
+    {Atom : Type}
+    [BoolSignature Atom]
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
-    (S : DFGSemantics T E I)
+    {I : Poly (AddCtrl Atom) → Type}
+    [Monad M]
+    (S : DFGSemantics T E I M)
     {n : Nat}
     {Γ : Fin n → SlotTy Atom}
     (ρ : RuntimeEnv (I := I) Γ) :
@@ -214,11 +254,13 @@ def collectArgs
           none
 
 def DFGSemantics.definedOutputs
-    {Atom : Type u}
+    {Atom : Type}
+    [BoolSignature Atom]
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
-    (S : DFGSemantics T E I) :
+    {I : Poly (AddCtrl Atom) → Type}
+    [Monad M]
+    (S : DFGSemantics T E I M) :
     (outputs : Mono Atom) →
     I [dataMono outputs] →
     RuntimeValues I (outputs.map VarTy.atomic)
@@ -230,11 +272,13 @@ def DFGSemantics.definedOutputs
       .cons (some pair.1) (S.definedOutputs rest pair.2)
 
 def DFGSemantics.undefinedOutputs
-    {Atom : Type u}
+    {Atom : Type}
+    [BoolSignature Atom]
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
-    (S : DFGSemantics T E I) :
+    {I : Poly (AddCtrl Atom) → Type}
+    [Monad M]
+    (S : DFGSemantics T E I M) :
     (outputs : Mono Atom) →
     RuntimeValues I (outputs.map VarTy.atomic)
   | [] =>
@@ -242,18 +286,94 @@ def DFGSemantics.undefinedOutputs
   | _ :: rest =>
       .cons none (S.undefinedOutputs rest)
 
-/-- Discard runtime value. -/
-def discardEnv
-    {Atom : Type u}
+/-- Consume two distinct wires, replacing both with defined
+    unit values in the dead context slots. This is used by
+    both data and control merges. -/
+def consumeEnv2
+    {Atom : Type}
+    [BoolSignature Atom]
     {T : Theory Atom}
     {E : EffectSignature Atom}
-    {I : Poly (AddCtrl Atom) → Type v}
+    {I : Poly (AddCtrl Atom) → Type}
+    {M : Type → Type}
+    [Monad M]
     {n : Nat}
     {Γ : Fin n → SlotTy Atom}
     {τ : VarTy Atom}
-    (S : DFGSemantics T E I)
+    (S : DFGSemantics T E I M)
     (ρ : RuntimeEnv (I := I) Γ)
-    (x : VarRef Γ τ) :
+    (a b : VarRef Γ τ)
+    (distinct : a.index ≠ b.index) :
+    RuntimeEnv (I := I) (discardCtx2 Γ a b distinct) := by
+  classical
+  intro i
+  by_cases ha : i = a.index
+  · have hctx :
+        discardCtx2 Γ a b distinct i = SlotTy.dead τ := by
+      simp [discardCtx2, ha]
+    rw [hctx]
+    exact some S.unitValue
+  · by_cases hb : i = b.index
+    · have hctx :
+          discardCtx2 Γ a b distinct i = SlotTy.dead τ := by
+        simp [discardCtx2, hb, Ne.symm distinct]
+      rw [hctx]
+      exact some S.unitValue
+    · have hctx :
+          discardCtx2 Γ a b distinct i = Γ i := by
+        simp [discardCtx2, ha, hb]
+      rw [hctx]
+      exact ρ i
+
+/-- Runtime semantics of consuming two wires and introducing
+    a replacement wire of the same type. -/
+def mergeEnv
+    {Atom : Type}
+    [BoolSignature Atom]
+    {T : Theory Atom}
+    {E : EffectSignature Atom}
+    {I : Poly (AddCtrl Atom) → Type}
+    {M : Type → Type}
+    [Monad M]
+    {n : Nat}
+    {Γ : Fin n → SlotTy Atom}
+    {τ : VarTy Atom}
+    (S : DFGSemantics T E I M)
+    (ρ : RuntimeEnv (I := I) Γ)
+    (a b : VarRef Γ τ)
+    (distinct : a.index ≠ b.index) :
+    DFGComp M
+      (RuntimeEnv (I := I) (mergeCtx Γ a b distinct)) := do
+  let leftValue := VarRef.read I a ρ
+  let rightValue := VarRef.read I b ρ
+  let mergedValue : WireValue I (.live τ) ←
+    match leftValue, rightValue with
+    | none, none =>
+        pure none
+    | some x, none =>
+        pure (some x)
+    | none, some y =>
+        pure (some y)
+    | some _, some _ =>
+        throw RuntimeError.mergeConflict
+  let consumed :=
+    consumeEnv2 S ρ a b distinct
+  pure (extendEnv consumed mergedValue)
+
+/-- Discard runtime value. -/
+def discardEnv
+    {Atom : Type}
+    [BoolSignature Atom]
+    {T : Theory Atom}
+    {E : EffectSignature Atom}
+    {I : Poly (AddCtrl Atom) → Type}
+    {n : Nat}
+    {Γ : Fin n → SlotTy Atom}
+    {τ : Atom}
+    [Monad M]
+    (S : DFGSemantics T E I M)
+    (ρ : RuntimeEnv (I := I) Γ)
+    (x : VarRef Γ (.atomic τ)) :
     RuntimeEnv (I := I) (discardCtx x) :=
   fun i =>
     if h : i = x.index then
@@ -265,15 +385,5 @@ def discardEnv
       by
         simp only [discardCtx, h]
         exact ρ i
-
-inductive RuntimeError where
-  | mergeConflict
-  | invalidWireId
-  | invalidEdgeRange
-  | wireTypeMismatch
-  | invalidInputSize
-  | invalidOutputSize
-  | invalidGraphShape
-  deriving Repr, DecidableEq
 
 end DFG
