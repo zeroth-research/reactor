@@ -226,6 +226,10 @@ def eval_itype(itype, read, out_sort=None):
             return [r[0] * r[1]]
         case _rl.Div():
             return [r[0] / r[1]]
+        case _rl.Sqrt():
+            return [r[0].sqrt()]
+        case _rl.Atan2():
+            return [torch.atan2(r[0], r[1])]
         case _ii.Div():
             return [_euclid(r[0], r[1])[0]]
         case _ii.Mod():
