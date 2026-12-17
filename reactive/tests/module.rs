@@ -558,3 +558,76 @@ fn heterogeneous_composition() {
     let S = reactive::Module::compose([P, Q, R]);
     assert!(S.is_ok());
 }
+
+/// `observe` sets the observables of a module: it hides a controlled
+/// variable left out, unhides a private variable put back, and widens the
+/// externals with an unused variable, and collapses an observable given
+/// twice; an external variable cannot be left out.
+#[test]
+fn observe_hides_unhides_and_widens() {
+    let x = &Var::new(Sort("real"));
+    let p = &Var::new(Sort("real"));
+    let e = &Var::new(Sort("real"));
+    let w = &Var::new(Sort("real"));
+
+    let init = term!(mk_op("INIT"), [X(x), X(p)]).unwrap();
+    let next = term!(mk_op("STEP"), [X(x), X(p)], [*p, *e]).unwrap();
+    let (read, ctrl) = ([*e, *x, *p], [*x, *p]);
+    let init = init_block(&[], &ctrl, [init]).unwrap();
+    let next = next_block(&read, &[], &ctrl, [next]).unwrap();
+    let m = Module::sequential(ctrl, read, [], init, next).unwrap();
+    let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
+
+    // leaving out a controlled variable hides it
+    let m = m.observe([*x, *e]).unwrap();
+    assert_eq!(ids(m.prvt()), vec![p.id()]);
+    assert_eq!(ids(m.intf()), vec![x.id()]);
+    assert_eq!(ids(m.extl()), vec![e.id()]);
+    assert_eq!(ids(m.obs()), vec![x.id(), e.id()]);
+    assert_eq!(ids(m.ctrl()), vec![x.id(), p.id()]);
+
+    // putting a private variable back unhides it
+    let m = m.observe([*x, *p, *e]).unwrap();
+    assert_eq!(m.prvt().len(), 0);
+    assert_eq!(ids(m.intf()), vec![x.id(), p.id()]);
+
+    // adding an unused variable widens the externals
+    let m = m.observe([*x, *p, *e, *w]).unwrap();
+    assert_eq!(ids(m.extl()), vec![e.id(), w.id()]);
+
+    // an observable given twice is collapsed
+    let m = m.observe([*x, *p, *e, *w, *x]).unwrap();
+    assert_eq!(ids(m.obs()), vec![x.id(), p.id(), e.id(), w.id()]);
+
+    // an external variable cannot be left out
+    assert!(m.observe([*x, *p, *w]).is_err());
+}
+
+/// `Module::new` infers the rest from the observables: the observed
+/// controlled `x` is interface, the observed `e` and the unused `w` are
+/// external, and the unobserved controlled `p` is private.
+#[test]
+fn new_infers_interfaces_from_observables() {
+    let x = &Var::new(Sort("real"));
+    let p = &Var::new(Sort("real"));
+    let e = &Var::new(Sort("real"));
+    let w = &Var::new(Sort("real"));
+
+    let init = term!(mk_op("INIT"), [X(x), X(p)]).unwrap();
+    let next = term!(mk_op("STEP"), [X(x), X(p)], [*p, *e]).unwrap();
+    let (read, ctrl) = ([*e, *x, *p], [*x, *p]);
+    let init = init_block(&[], &ctrl, [init]).unwrap();
+    let next = next_block(&read, &[], &ctrl, [next]).unwrap();
+    let atom = Atom::sequential(ctrl, read, [], init, next).unwrap();
+
+    let m = Module::new([atom.clone()], [*e, *x, *w]).unwrap();
+    let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
+    assert_eq!(ids(m.extl()), vec![e.id(), w.id()]);
+    assert_eq!(ids(m.intf()), vec![x.id()]);
+    assert_eq!(ids(m.prvt()), vec![p.id()]);
+    assert_eq!(ids(m.obs()), vec![x.id(), e.id(), w.id()]);
+    assert_eq!(ids(m.ctrl()), vec![x.id(), p.id()]);
+
+    // an external variable cannot be left out
+    assert!(Module::new([atom], [*x]).is_err());
+}
