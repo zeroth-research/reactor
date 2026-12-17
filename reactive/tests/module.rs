@@ -139,20 +139,19 @@ fn compose_seq() {
     Module::compose([m1, m2]).unwrap();
 }
 
-/// Composes two coupled modules while hiding their shared variable.
+/// Composes two coupled modules, then hides their shared variable.
 ///
 /// ```text
 ///     M1: x' = X(y)   (controls x, reads external y)
 ///     M2: z' = X(x)   (controls z, reads x)
 /// ```
 ///
-/// Hiding `x` at composition keeps the coupling between the components but
+/// Hiding `x` after composition keeps the coupling between the components but
 /// makes `x` private in the composite: only `z` remains on the interface,
-/// with `y` still external. The pure composition `comp` is the special case
-/// hiding nothing, and hiding an *external* variable is rejected — privates
-/// must be controlled.
+/// with `y` still external. The composition alone hides nothing, and hiding
+/// an *external* variable is rejected — privates must be controlled.
 #[test]
-fn compose_hiding() {
+fn compose_then_hide() {
     let x = &Var::new(Sort("real"));
     let y = &Var::new(Sort("real"));
     let z = &Var::new(Sort("real"));
@@ -164,7 +163,9 @@ fn compose_hiding() {
     let m2 = Module::combinatorial([*z], [*x], init_block(&[*x], &[*z], assign).unwrap()).unwrap();
 
     // hiding the shared variable privatises it in the composite
-    let m = Module::compose_hiding([m1.clone(), m2.clone()], |v| v == x).unwrap();
+    let m = Module::compose([m1.clone(), m2.clone()])
+        .and_then(|m| m.hide(|v| v == x))
+        .unwrap();
     let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
     assert_eq!(ids(m.prvt()), vec![x.id()]);
     assert_eq!(ids(m.intf()), vec![z.id()]);
@@ -173,14 +174,18 @@ fn compose_hiding() {
     assert_eq!(ids(m.obs()), vec![y.id(), z.id()]);
     assert_eq!(ids(m.ctrl()), vec![x.id(), z.id()]);
 
-    // the pure composition is the special case that hides nothing
+    // the composition alone hides nothing
     let m = Module::compose([m1.clone(), m2.clone()]).unwrap();
     assert_eq!(m.prvt().len(), 0);
     assert_eq!(ids(m.intf()), vec![x.id(), z.id()]);
     assert_eq!(ids(m.extl()), vec![y.id()]);
 
     // an external variable cannot be hidden
-    assert!(Module::compose_hiding([m1, m2], |v| v == y).is_err());
+    assert!(
+        Module::compose([m1, m2])
+            .and_then(|m| m.hide(|v| v == y))
+            .is_err()
+    );
 }
 
 /// Chains an atomic constructor with the unary hiding operator: the

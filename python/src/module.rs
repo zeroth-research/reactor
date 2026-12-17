@@ -238,13 +238,13 @@ impl Module {
     fn compose(modules: &Bound<'_, PyTuple>, hide: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
         let modules: Vec<_> = try_iter_borrow::<Self>(modules)?.collect::<PyResult<_>>()?;
         let modules = modules.iter().map(|r| r.base.clone());
+        let module = reactive::Module::compose(modules);
         if let Some(hide) = hide {
             let hide = Hide::try_from(hide)?;
-            let module = reactive::Module::compose_hiding(modules, hide.as_fn());
+            let module = module.and_then(|m| m.hide(hide.as_fn()));
             hide.err()
                 .and_then(|()| module.map(Into::into).map_err(PyException::new_err))
         } else {
-            let module = reactive::Module::compose(modules);
             module.map(Into::into).map_err(PyException::new_err)
         }
     }
