@@ -53,6 +53,17 @@ impl<S> Interface<S> {
 }
 
 impl<S: Debug + Clone> Interface<S> {
+    /// The interface of the given variables, sorted and without duplicates.
+    pub(crate) fn from_iter<I>(iter: I) -> Self
+    where
+        I: IntoIterator<Item = Var<S>>,
+    {
+        let mut vars: Vec<Var<S>> = iter.into_iter().collect();
+        vars.sort_unstable();
+        vars.dedup();
+        Self { vars }
+    }
+
     pub(crate) fn from_iter_unchecked<I>(iter: I) -> Self
     where
         I: IntoIterator<Item = Var<S>>,
@@ -285,7 +296,7 @@ where
             atom_decl_vars.extend(atoms.iter().flat_map(Atom::read));
             atom_decl_vars.extend(atoms.iter().flat_map(Atom::ctrl));
             atom_decl_vars.extend(atoms.iter().flat_map(Atom::wait));
-            debug_assert_eq!(atom_decl_vars, module_vars);
+            debug_assert!(atom_decl_vars.is_subset(&module_vars));
         }
 
         Module {
@@ -307,6 +318,35 @@ impl<I, X, F, S> Module<I, X, F, S>
 where
     S: Clone + Debug,
 {
+    /// Constructs a module from its atoms and its **observable** variables,
+    /// inferring the rest.
+    ///
+    /// The controlled variables are those the atoms control. Of the
+    /// observables, those the module controls form the interface and the
+    /// others are external; the controlled variables that are not observable
+    /// are private. An external variable need not be used by any atom: the
+    /// observables are declared, not inferred.
+    ///
+    /// It is the fully observable module of the atoms, [`Module::observable`],
+    /// observing exactly `obs`, [`Module::observe`]: the first checks the
+    /// atoms, the second the observables.
+    ///
+    /// # Parameters
+    /// - `atoms`: The atoms defining the module's behaviour, ordered
+    ///   consistently with their await relation.
+    /// - `obs`: The observable variables of the module.
+    ///
+    /// # Returns
+    /// A `Result` containing the constructed module if successful, or an
+    /// error string if [`Module::observable`] or [`Module::observe`] fails.
+    pub fn new<A, O>(atoms: A, obs: O) -> Result<Self, String>
+    where
+        A: IntoIterator<Item = Atom<I, X, F, S>>,
+        O: IntoIterator<Item = Var<S>>,
+    {
+        Self::observable(atoms)?.observe(obs)
+    }
+
     /// Constructs a **fully observable module** from a set of atoms.
     ///
     /// A fully observable module exposes all of its variables publicly, so
@@ -460,6 +500,60 @@ where
         M: IntoIterator<Item = Self>,
     {
         Self::compose_hiding(modules, |_| false)
+    }
+
+    /// The **observation operator**: makes exactly the `obs` variables of
+    /// this module observable.
+    ///
+    /// Consumes the module and returns one with the same atoms, and so the
+    /// same behaviour. It hides a controlled variable left out of `obs`,
+    /// unhides a private variable put in, and widens the module with a
+    /// variable it does not use, which becomes external. The atoms and the
+    /// controlled variables are unchanged, so it checks the observables only.
+    ///
+    /// An external variable the atoms read or await cannot be left out, as
+    /// privates must be controlled.
+    ///
+    /// # Parameters
+    /// - `obs`: The observable variables of the resulting module.
+    ///
+    /// # Returns
+    ///
+    /// - `Ok(Module)` containing the module with the given observables.
+    /// - `Err(Error)` if a variable an atom reads or awaits is neither
+    ///   controlled nor observable.
+    pub fn observe<O>(mut self, obs: O) -> Result<Self, String>
+    where
+        O: IntoIterator<Item = Var<S>>,
+    {
+        //============================================================
+        // Collect observables
+        //============================================================
+        self.obs = Interface::from_iter(obs);
+
+        //============================================================
+        // Check observables
+        //============================================================
+        for atom in self.atoms.iter() {
+            for var in atom.read().iter().chain(atom.wait().iter()) {
+                if !self.ctrl.contains(var) & !self.obs.contains(var) {
+                    return Err(format!(
+                        "Variable {:?} is read or awaited, but is neither controlled nor observable",
+                        var
+                    ));
+                }
+            }
+        }
+
+        //============================================================
+        // Determine private, interface, and external
+        //============================================================
+        let controlled = |v: &Var<S>| self.ctrl.contains(v);
+        let hidden = |v: &&Var<S>| !self.obs.contains(v);
+        (self.intf.vars, self.extl.vars) = self.obs.iter().cloned().partition(controlled);
+        self.prvt.vars = self.ctrl.iter().filter(hidden).cloned().collect();
+
+        Ok(self)
     }
 
     /// The **hiding operator**: hides the given variables of this module.
