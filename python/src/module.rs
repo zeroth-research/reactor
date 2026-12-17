@@ -73,10 +73,11 @@ impl Module {
     /// Positional atoms build a single module of them, positional modules
     /// compose in parallel, and with `ctrl` the module is atomic, of the atom
     /// `Atom(ctrl, read, wait, init, next, flow)`; with nothing, the
-    /// module is empty. The `hide` variables are hidden when given.
+    /// module is empty. When given, exactly the `obs` variables are
+    /// observable, or the `hide` variables are hidden, but not both.
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (*args, ctrl = None, read = None, wait = None, init = None, next = None, flow = None, hide = None, **_kwargs))]
+    #[pyo3(signature = (*args, ctrl = None, read = None, wait = None, init = None, next = None, flow = None, obs = None, hide = None, **_kwargs))]
     fn new(
         args: &Bound<'_, PyTuple>,
         ctrl: Option<&Bound<'_, PyAny>>,
@@ -85,44 +86,73 @@ impl Module {
         init: Option<&Bound<'_, Block>>,
         next: Option<&Bound<'_, Block>>,
         flow: Option<&Bound<'_, Block>>,
+        obs: Option<&Bound<'_, PyAny>>,
         hide: Option<&Bound<'_, PyAny>>,
         // accepted but unused: subclasses extending Module pass their own
         // keyword arguments through this constructor
         _kwargs: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
-        let atomic = ctrl.is_some()
-            || read.is_some()
-            || wait.is_some()
-            || init.is_some()
-            || next.is_some()
-            || flow.is_some();
-        if !args.is_empty() && !atomic && args.get_item(0)?.cast::<Module>().is_ok() {
-            // a sequence of modules composes in parallel
-            Self::compose(args, hide)
-        } else if !args.is_empty() && !atomic && args.get_item(0)?.cast::<Atom>().is_ok() {
-            // a sequence of atoms builds a single module
-            let atoms: Vec<_> = try_iter_borrow::<Atom>(args)?.collect::<PyResult<_>>()?;
-            let atoms = atoms.iter().map(|a| a.base().clone());
-            if let Some(hide) = hide {
-                Self::partially_observable(atoms, hide)
-            } else {
-                Self::observable(atoms)
-            }
-        } else if !args.is_empty() {
-            Err(PyTypeError::new_err(
-                "positional arguments take atoms or modules",
-            ))
-        } else if atomic {
-            if let Some(ctrl) = ctrl {
-                Self::atomic(Atom::new(ctrl, read, wait, init, next, flow)?, hide)
-            } else {
-                Err(PyTypeError::new_err(
-                    "missing `ctrl`? An atomic module needs some",
-                ))
-            }
-        } else {
-            Ok(reactive::Module::empty().into())
+        let atomic = ctrl.or(read).or(wait).is_some() || init.or(next).or(flow).is_some();
+
+        if !args.is_empty() && atomic {
+            return Err(PyTypeError::new_err(
+                "positional arguments take atoms or modules, not the keywords of an atom",
+            ));
         }
+
+        let module = if !args.is_empty() {
+            //============================================================
+            // Construct composed module
+            //============================================================
+            if args.get_item(0)?.cast::<Module>().is_ok() {
+                // a sequence of modules composes in parallel
+                let modules: Vec<_> = try_iter_borrow::<Self>(args)?.collect::<PyResult<_>>()?;
+                reactive::Module::compose(modules.iter().map(|m| m.base.clone()))
+            } else if args.get_item(0)?.cast::<Atom>().is_ok() {
+                // a sequence of atoms builds a single module
+                let atoms: Vec<_> = try_iter_borrow::<Atom>(args)?.collect::<PyResult<_>>()?;
+                reactive::Module::observable(atoms.iter().map(|a| a.base().clone()))
+            } else {
+                return Err(PyTypeError::new_err(
+                    "positional arguments take atoms or modules",
+                ));
+            }
+        } else if atomic {
+            //============================================================
+            // Construct atomic module
+            //============================================================
+            let Some(ctrl) = ctrl else {
+                return Err(PyTypeError::new_err(
+                    "missing `ctrl`? An atomic module needs some",
+                ));
+            };
+            let atom = Atom::new(ctrl, read, wait, init, next, flow)?;
+            reactive::Module::observable([atom.base().clone()])
+        } else {
+            Ok(reactive::Module::empty())
+        };
+        let module = module.map_err(PyException::new_err)?;
+
+        //============================================================
+        // Apply obs or hide
+        //============================================================
+        let module = match (obs, hide) {
+            (Some(_), Some(_)) => {
+                return Err(PyTypeError::new_err(
+                    "give either `obs` or `hide`, not both",
+                ));
+            }
+            (Some(obs), None) => module.observe(try_var_iter_cloned(obs)?),
+            (None, Some(hide)) => {
+                let hide = Hide::try_from(hide)?;
+                let module = module.hide(hide.as_fn());
+                hide.err()?;
+                module
+            }
+            (None, None) => Ok(module),
+        };
+
+        module.map(Into::into).map_err(PyException::new_err)
     }
 
     #[staticmethod]
@@ -234,19 +264,12 @@ impl Module {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (*modules, hide = None))]
-    fn compose(modules: &Bound<'_, PyTuple>, hide: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+    #[pyo3(signature = (*modules))]
+    fn compose(modules: &Bound<'_, PyTuple>) -> PyResult<Self> {
         let modules: Vec<_> = try_iter_borrow::<Self>(modules)?.collect::<PyResult<_>>()?;
         let modules = modules.iter().map(|r| r.base.clone());
         let module = reactive::Module::compose(modules);
-        if let Some(hide) = hide {
-            let hide = Hide::try_from(hide)?;
-            let module = module.and_then(|m| m.hide(hide.as_fn()));
-            hide.err()
-                .and_then(|()| module.map(Into::into).map_err(PyException::new_err))
-        } else {
-            module.map(Into::into).map_err(PyException::new_err)
-        }
+        module.map(Into::into).map_err(PyException::new_err)
     }
 
     #[getter]
@@ -319,6 +342,14 @@ impl Module {
         let hide = Hide::try_from(hide)?;
         let module = self.base.clone().hide(hide.as_fn());
         hide.err()?;
+        module.map(Into::into).map_err(PyException::new_err)
+    }
+
+    /// This module with exactly the `obs` variables observable: leaving out
+    /// a controlled variable hides it, putting a private one back unhides
+    /// it, and adding an unused one widens the externals.
+    fn observe(&self, obs: &Bound<'_, PyAny>) -> PyResult<Module> {
+        let module = self.base.clone().observe(try_var_iter_cloned(obs)?);
         module.map(Into::into).map_err(PyException::new_err)
     }
 }

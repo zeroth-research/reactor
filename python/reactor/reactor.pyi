@@ -351,14 +351,16 @@ class Module:
             init: Block | None = None,
             next: Block | None = None,
             flow: Block | None = None,
+            obs: Iterable[Var] | None = None,
             hide: Hide = None,
             **kwargs: Any,
     ) -> None:
         """Positional atoms build a single module of them, positional modules compose
         in parallel, and with `ctrl` the module is atomic, of the atom `Atom(ctrl, read,
-        wait, init, next, flow)`; with nothing, the module is empty. The `hide`
-        variables are hidden when given. Other keyword arguments are accepted and
-        ignored, for the subclasses that take their own."""
+        wait, init, next, flow)`; with nothing, the module is empty. When given, exactly
+        the `obs` variables are observable, or the `hide` variables are hidden, but not
+        both. Other keyword arguments are accepted and ignored, for the subclasses that
+        take their own."""
         ...
 
     @staticmethod
@@ -440,9 +442,11 @@ class Module:
     def default_constant(ctrl: Iterable[Var], *, hide: Hide = None) -> Module: ...
 
     @staticmethod
-    def compose(*modules: Module, hide: Hide = None) -> Module: ...
+    def compose(*modules: Module) -> Module: ...
 
     def hide(self, hide: Hide) -> Module: ...
+
+    def observe(self, obs: Iterable[Var]) -> Module: ...
 
     def __mul__(self, other: Module) -> Module: ...
 
