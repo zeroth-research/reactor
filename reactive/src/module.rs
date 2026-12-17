@@ -52,7 +52,7 @@ impl<S> Interface<S> {
     }
 }
 
-impl<S: Debug + Clone> Interface<S> {
+impl<S: Debug> Interface<S> {
     /// The interface of the given variables, sorted and without duplicates.
     pub(crate) fn from_iter<I>(iter: I) -> Self
     where
@@ -240,7 +240,7 @@ where
     ///
     /// # See Also
     /// - [`Atom::sequential`], [`Atom::combinatorial`] for creating individual atoms.
-    /// - [`Module::partially_observable`], [`Module::observable`] for checked,
+    /// - [`Module::new`], [`Module::observable`] for checked,
     ///   automated module construction
     fn new_unchecked(
         extl: Interface<S>,
@@ -353,8 +353,8 @@ where
     /// that no internal state remains hidden. The variables and their roles
     /// (external or interface) are inferred entirely from the atoms: the
     /// controlled variables become the interface, the remaining read or
-    /// awaited variables are external. Equivalent to
-    /// [`Module::partially_observable`] with nothing hidden.
+    /// awaited variables are external. Restrict the observables with
+    /// [`Module::observe`] or [`Module::hide`].
     ///
     /// The atoms must be presented in a linear order consistent with their
     /// **await relation**: an atom that awaits a variable (reads its next
@@ -371,54 +371,16 @@ where
     /// or an error string if inference or consistency checks fail.
     ///
     /// # See Also
-    /// - [`Module::partially_observable`], for modules with private state.
+    /// - [`Module::new`], for modules with private state.
     /// - [`Atom::sequential`], [`Atom::combinatorial`] for creating individual atoms.
     pub fn observable<A>(atoms: A) -> Result<Self, String>
     where
         A: IntoIterator<Item = Atom<I, X, F, S>> + Sized,
     {
-        Self::partially_observable(atoms, |_| false)
-    }
-
-    /// Constructs a **partially observable module** from a sequence of atoms,
-    /// hiding the given variables.
-    ///
-    /// The variables and their roles are inferred from the atoms — the
-    /// controlled variables form the interface, the remaining read or awaited
-    /// variables are external — and the `hide` variables are then moved
-    /// from the interface into the private state. Only controlled variables
-    /// can be hidden: privates must be controlled by the module.
-    ///
-    /// The atoms must be presented in a linear order consistent with their
-    /// **await relation**: an atom that awaits a variable (reads its next
-    /// value within the round) must come after the atom controlling it. The
-    /// given sequence is kept as the module's execution order — it is
-    /// checked, not sorted — and an inconsistent order is rejected.
-    ///
-    /// # Parameters
-    /// - `atoms`: An iterable collection of atoms defining the module's
-    ///   behaviour, ordered consistently with their await relation.
-    /// - `hide`: The variables to hide from the environment; hiding nothing
-    ///   yields a fully observable module.
-    ///
-    /// # Returns
-    /// A `Result` containing the constructed partially observable module if successful,
-    /// or an error string if inference or consistency checks fail.
-    ///
-    /// # See Also
-    /// - [`Module::observable`], the fully observable special case.
-    /// - [`Atom::sequential`], [`Atom::combinatorial`] for creating individual atoms.
-    pub fn partially_observable<A, H>(atoms: A, hide: H) -> Result<Self, String>
-    where
-        A: IntoIterator<Item = Atom<I, X, F, S>> + Sized,
-        H: Fn(&Var<S>) -> bool,
-    {
         let mut obs: BTreeSet<Var<S>> = BTreeSet::new();
         let mut ctrl: BTreeSet<Var<S>> = BTreeSet::new();
-        let atoms = atoms.into_iter();
-        let mut past_atoms: Vec<Atom<I, X, F, S>> = Vec::with_capacity(atoms.size_hint().0);
-
-        for (n, atom) in atoms.enumerate() {
+        let mut past_atoms: Vec<Atom<I, X, F, S>> = Vec::new();
+        for (n, atom) in atoms.into_iter().enumerate() {
             //============================================================
             // Collect variables
             //============================================================
@@ -447,21 +409,13 @@ where
         }
 
         //============================================================
-        // Determine private, interface, and external
+        // Determine interface and external
         //============================================================
-        let prvt: Vec<Var<S>> = obs.extract_if(.., &hide).collect();
-        let intf = ctrl.iter().filter(|v| prvt.binary_search(v).is_err());
-        let extl = obs.difference(&ctrl);
-
-        for var in prvt.iter() {
-            if !ctrl.contains(var) {
-                return Err(format!("Hiding uncontrolled variable {:?}", var));
-            }
-        }
-
-        let extl = Interface::from_iter_unchecked(extl.cloned());
-        let intf = Interface::from_iter_unchecked(intf.cloned());
-        let prvt = Interface::from_exact_iter_unchecked(prvt);
+        let extl = obs.difference(&ctrl).cloned();
+        let intf = ctrl.iter().cloned();
+        let extl = Interface::from_iter_unchecked(extl);
+        let intf = Interface::from_exact_iter_unchecked(intf);
+        let prvt = Interface::from_exact_iter_unchecked([]);
         let obs = Interface::from_exact_iter_unchecked(obs);
         let ctrl = Interface::from_exact_iter_unchecked(ctrl);
 
@@ -554,34 +508,6 @@ where
         self.prvt.vars = self.ctrl.iter().filter(hidden).cloned().collect();
 
         Ok(self)
-    }
-
-    /// The **hiding operator**: hides the given variables of this module.
-    ///
-    /// Consumes the module and returns one with the same behaviour in which
-    /// the `hide` variables have left the observables and become private.
-    /// It is the hiding composition [`Module::compose_hiding`] of the
-    /// module alone, and composes with it: hiding after composing equals
-    /// hiding at composition.
-    ///
-    /// Only interface variables can be hidden: hiding an external variable
-    /// is rejected, since privates must be controlled.
-    ///
-    /// # Parameters
-    /// - `hide`: The variables to hide; hiding nothing returns the module unchanged.
-    ///
-    /// # Returns
-    ///
-    /// - `Ok(Module)` containing the module with the variables hidden.
-    /// - `Err(Error)` describing the reason hiding failed.
-    ///
-    /// # See Also
-    /// - [`Module::compose_hiding`], hiding several modules at their composition.
-    pub fn hide<H>(self, hide: H) -> Result<Self, String>
-    where
-        H: Fn(&Var<S>) -> bool,
-    {
-        Self::compose_hiding(std::iter::once(self), hide)
     }
 
     /// Constructs the **hiding composition** of several modules: parallel
@@ -749,6 +675,55 @@ where
         let ctrl = Interface::from_exact_iter_unchecked(ctrl);
 
         Ok(Module::new_unchecked(extl, intf, prvt, obs, ctrl, atoms))
+    }
+}
+
+impl<I, X, F, S> Module<I, X, F, S>
+where
+    S: Debug,
+{
+    /// The **hiding operator**: hides the given variables of this module.
+    ///
+    /// Consumes the module and returns one with the same behaviour in which
+    /// the `hide` variables have left the interface and become private. The
+    /// atoms are unchanged, so it moves the variables without cloning the
+    /// module or checking it again. Hiding after composing equals hiding at
+    /// composition, [`Module::compose_hiding`].
+    ///
+    /// Only interface variables can be hidden: hiding an external variable
+    /// is rejected, since privates must be controlled.
+    ///
+    /// # Parameters
+    /// - `hide`: Whether to hide a variable, called at most once on each;
+    ///   hiding nothing returns the module unchanged.
+    ///
+    /// # Returns
+    ///
+    /// - `Ok(Module)` containing the module with the variables hidden.
+    /// - `Err(Error)` describing the reason hiding failed.
+    ///
+    /// # See Also
+    /// - [`Module::compose_hiding`], hiding several modules at their composition.
+    pub fn hide<H>(mut self, hide: H) -> Result<Self, String>
+    where
+        H: Fn(&Var<S>) -> bool,
+    {
+        //============================================================
+        // Check externals
+        //============================================================
+        if let Some(var) = self.extl.iter().find(|v| hide(v)) {
+            return Err(format!("External variable {:?} cannot be hidden", var));
+        }
+
+        //============================================================
+        // Move hidden interface to private
+        //============================================================
+        let hidden = self.intf.vars.extract_if(.., |v| hide(v));
+        self.prvt.vars.extend(hidden);
+        self.prvt.vars.sort_unstable();
+        self.obs.vars.retain(|v| !self.prvt.contains(v));
+
+        Ok(self)
     }
 }
 

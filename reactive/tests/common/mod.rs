@@ -434,7 +434,7 @@ pub fn example_tiny1(
 
     let init = term!(mk_op("INIT"), [X(interface), X(private)]).unwrap();
 
-    let prvt = [private];
+    let obs = [interface, external];
     let ctrl = [interface, private];
 
     let (read, wait) = if wait {
@@ -445,5 +445,5 @@ pub fn example_tiny1(
     let init = init_block(&wait, &ctrl, [init])?;
     let next = next_block(&read, &wait, &ctrl, [cons, next])?;
     let atom = Atom::sequential(ctrl, read, wait, init, next)?;
-    Module::partially_observable([atom], |v| prvt.contains(v))
+    Module::new([atom], obs)
 }
