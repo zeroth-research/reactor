@@ -36,7 +36,7 @@ impl Module {
         >,
     {
         let hide = Hide::try_from(hide)?;
-        let module = reactive::Module::partially_observable(atoms, hide.as_fn());
+        let module = reactive::Module::observable(atoms).and_then(|m| m.hide(hide.as_fn()));
         hide.err()
             .and_then(|()| module.map(Into::into).map_err(PyException::new_err))
     }

@@ -92,7 +92,7 @@ fn atom_with_invalid_read() {
     println!("{:?}", a);
     assert!(a.is_err());
     // the failure carries over: an invalid atom cannot be promoted to a module
-    let m = a.and_then(|a| Module::partially_observable([a], |v| v == &y || v == &z));
+    let m = a.and_then(|a| Module::new([a], [x]));
     assert!(m.is_err());
 }
 
