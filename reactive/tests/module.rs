@@ -20,17 +20,13 @@ fn can_instantiate_partially_observable_module() {
     let (m, _) = example_counter().unwrap();
     let vars = m.obs().clone();
     let mut obs: Vec<Var<Sort>> = Vec::new();
-    let mut prvt: Vec<Var<Sort>> = Vec::new();
     for var in vars {
-        if var.id() == 0 {
-            prvt.push(var);
-        } else {
+        if var.id() != 0 {
             obs.push(var);
         }
     }
 
-    let m = Module::partially_observable(m.atoms().iter().cloned(), |v| prvt.contains(v));
-    //print!("{}", m);
+    let m = Module::new(m.atoms().iter().cloned(), obs);
     assert!(m.is_ok());
 }
 
@@ -42,18 +38,13 @@ fn cannot_instantiate_external_unobservable_wire() {
     // fail, privates have to be controlled
     let target = vars.iter().nth(3).unwrap().id();
     let mut obs: Vec<Var<Sort>> = Vec::new();
-    let mut prvt: Vec<Var<Sort>> = Vec::new();
     for var in vars {
-        if var.id() == target {
-            prvt.push(var);
-        } else {
+        if var.id() != target {
             obs.push(var);
         }
     }
 
-    let m = Module::partially_observable(m.atoms().iter().cloned(), |v| prvt.contains(v));
-    print!("{:?}", m);
-
+    let m = Module::new(m.atoms().iter().cloned(), obs);
     assert!(m.is_err());
 }
 
@@ -341,7 +332,7 @@ fn more_controlled_than_external() {
     let next = next_block(&read, &[], &ctrl, [next]).unwrap();
     let a = Atom::sequential(ctrl, read, [], init, next);
     assert!(a.is_ok());
-    let m = Module::partially_observable([a.unwrap()], |v| v == y || v == z);
+    let m = Module::new([a.unwrap()], []);
     assert!(m.is_ok());
 }
 
