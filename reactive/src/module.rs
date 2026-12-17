@@ -422,40 +422,6 @@ where
         Ok(Self::new_unchecked(extl, intf, prvt, obs, ctrl, past_atoms))
     }
 
-    /// Constructs the **pure parallel composition** of several modules.
-    ///
-    /// This function takes an iterator of modules and returns a new module
-    /// that represents all of them composed in parallel, coupling all shared
-    /// observable variables. It is the special case of the *hiding
-    /// composition* [`Module::compose_hiding`] that hides nothing: every observable
-    /// of the components stays observable in the composite.
-    ///
-    /// # Semantics
-    ///
-    /// Observable variables shared across modules are *coupled* in the
-    /// composed module: they represent the same value in the resulting
-    /// system.
-    ///
-    /// # Error Conditions
-    ///
-    /// - A module attempts to couple a *private* or *temporary* wire with another module
-    /// - A coupled variable is *controlled by more than one module*
-    /// - Await dependency is cyclic
-    ///
-    /// # Returns
-    ///
-    /// - `Ok(Module)` containing the composed module.
-    /// - `Err(Error)` describing the reason composition failed.
-    ///
-    /// # See Also
-    /// - [`Module::compose_hiding`], the general form that also hides variables.
-    pub fn compose<M>(modules: M) -> Result<Self, String>
-    where
-        M: IntoIterator<Item = Self>,
-    {
-        Self::compose_hiding(modules, |_| false)
-    }
-
     /// The **observation operator**: makes exactly the `obs` variables of
     /// this module observable.
     ///
@@ -509,42 +475,83 @@ where
 
         Ok(self)
     }
+}
 
-    /// Constructs the **hiding composition** of several modules: parallel
-    /// composition that simultaneously hides the given variables.
+impl<I, X, F, S> Module<I, X, F, S>
+where
+    S: Debug,
+{
+    /// The **hiding operator**: hides the given variables of this module.
     ///
-    /// The modules are composed as in [`Module::compose`], coupling all shared
-    /// observable variables; the `hide` variables are then removed from the
-    /// composite's observables and become private. The coupling still takes
-    /// place — hiding restricts the visibility of the *composite*, not the
-    /// communication between the components.
+    /// Consumes the module and returns one with the same behaviour in which
+    /// the `hide` variables have left the interface and become private. The
+    /// atoms are unchanged, so it moves the variables without cloning the
+    /// module or checking it again.
     ///
-    /// Only variables controlled by one of the components can be hidden:
-    /// hiding an external variable is rejected, since privates must be
-    /// controlled.
+    /// Only interface variables can be hidden: hiding an external variable
+    /// is rejected, since privates must be controlled.
     ///
     /// # Parameters
-    /// - `modules`: The modules to compose.
-    /// - `hide`: The variables to hide in the composite; hiding nothing is
-    ///   exactly [`Module::compose`].
+    /// - `hide`: Whether to hide a variable, called at most once on each;
+    ///   hiding nothing returns the module unchanged.
+    ///
+    /// # Returns
+    ///
+    /// - `Ok(Module)` containing the module with the variables hidden.
+    /// - `Err(Error)` describing the reason hiding failed.
+    pub fn hide<H>(mut self, hide: H) -> Result<Self, String>
+    where
+        H: Fn(&Var<S>) -> bool,
+    {
+        //============================================================
+        // Check externals
+        //============================================================
+        if let Some(var) = self.extl.iter().find(|v| hide(v)) {
+            return Err(format!("External variable {:?} cannot be hidden", var));
+        }
+
+        //============================================================
+        // Move hidden interface to private
+        //============================================================
+        let hidden = self.intf.vars.extract_if(.., |v| hide(v));
+        self.prvt.vars.extend(hidden);
+        self.prvt.vars.sort_unstable();
+        self.obs.vars.retain(|v| !self.prvt.contains(v));
+
+        Ok(self)
+    }
+
+    /// Constructs the **parallel composition** of several modules.
+    ///
+    /// This function takes an iterator of modules and returns a new module
+    /// that represents all of them composed in parallel, coupling all shared
+    /// observable variables. Every observable of the components stays
+    /// observable in the composite, and every private stays private; compose
+    /// with [`Module::observe`] to change that.
+    ///
+    /// The atoms of the components are reordered consistently with their
+    /// await relation.
+    ///
+    /// # Semantics
+    ///
+    /// Observable variables shared across modules are *coupled* in the
+    /// composed module: they represent the same value in the resulting
+    /// system.
     ///
     /// # Error Conditions
     ///
-    /// All error conditions of [`Module::compose`], and additionally:
-    ///
-    /// - A prvt variable is external to the composition
+    /// - A module attempts to couple a *private* variable with another module
+    /// - A coupled variable is *controlled by more than one module*
+    /// - Await dependency is cyclic
     ///
     /// # Returns
     ///
     /// - `Ok(Module)` containing the composed module.
     /// - `Err(Error)` describing the reason composition failed.
-    pub fn compose_hiding<M, H>(modules: M, hide: H) -> Result<Self, String>
+    pub fn compose<M>(modules: M) -> Result<Self, String>
     where
         M: IntoIterator<Item = Self>,
-        H: Fn(&Var<S>) -> bool,
     {
-        let mut prvt_pre_hiding: HashSet<usize> = HashSet::new();
-
         let mut extl: BTreeSet<Var<S>> = BTreeSet::new();
         let mut intf: BTreeSet<Var<S>> = BTreeSet::new();
         let mut prvt: BTreeSet<Var<S>> = BTreeSet::new();
@@ -557,38 +564,18 @@ where
 
         for module in modules {
             //============================================================
-            // Ensure decoupling and restrict visibility
+            // Ensure decoupling of privates
             //============================================================
-
-            // Check that observables are either uncoupled or coupled in right direction
             for var in module.obs {
-                if prvt_pre_hiding.contains(&var.id()) {
+                if prvt.contains(&var) {
                     return Err(format!("Coupling private variable {:?}", var));
                 }
-
-                // visit every observable no more than once, and skip otherwise
-                if !obs.contains(&var) & !prvt.contains(&var) {
-                    // hidden variables leave the observables and join the privates;
-                    // we check at the end whether this has affected uncoupled externals
-                    // hide() is called exactly once (no more no less) on each observable
-                    if hide(&var) {
-                        prvt.insert(var);
-                    } else {
-                        obs.insert(var);
-                    }
-                }
+                obs.insert(var);
             }
-
-            // Check that privates are uncoupled and restrict them
             for var in module.prvt {
-                // visit every private no more than once, and raise otherwise
                 if obs.contains(&var) | prvt.contains(&var) {
                     return Err(format!("Coupling private variable {:?}", var));
                 }
-
-                debug_assert!(!prvt_pre_hiding.contains(&var.id()));
-                prvt_pre_hiding.insert(var.id());
-
                 prvt.insert(var);
             }
 
@@ -612,9 +599,7 @@ where
                     return Err(format!("Variable {:?} is doubly controlled", var));
                 }
 
-                if !prvt.contains(&var) {
-                    intf.insert(var);
-                }
+                intf.insert(var);
             }
 
             ctrl.extend(module.ctrl);
@@ -639,19 +624,8 @@ where
         }
 
         //============================================================
-        // Check that no hidden variables are externals
-        //============================================================
-
-        for var in prvt.iter() {
-            if extl.contains(var) {
-                return Err(format!("Hiding uncontrolled var {:?}", var));
-            }
-        }
-
-        //============================================================
         // Reorder atoms
         //============================================================
-
         let await_order = topological_order(&await_graph).ok_or("Invalid await dependency")?;
         debug_assert_eq!(await_order.len(), await_graph.len());
 
@@ -667,7 +641,6 @@ where
         //============================================================
         // Collect and construct
         //============================================================
-
         let extl = Interface::from_exact_iter_unchecked(extl);
         let intf = Interface::from_exact_iter_unchecked(intf);
         let prvt = Interface::from_exact_iter_unchecked(prvt);
@@ -675,55 +648,6 @@ where
         let ctrl = Interface::from_exact_iter_unchecked(ctrl);
 
         Ok(Module::new_unchecked(extl, intf, prvt, obs, ctrl, atoms))
-    }
-}
-
-impl<I, X, F, S> Module<I, X, F, S>
-where
-    S: Debug,
-{
-    /// The **hiding operator**: hides the given variables of this module.
-    ///
-    /// Consumes the module and returns one with the same behaviour in which
-    /// the `hide` variables have left the interface and become private. The
-    /// atoms are unchanged, so it moves the variables without cloning the
-    /// module or checking it again. Hiding after composing equals hiding at
-    /// composition, [`Module::compose_hiding`].
-    ///
-    /// Only interface variables can be hidden: hiding an external variable
-    /// is rejected, since privates must be controlled.
-    ///
-    /// # Parameters
-    /// - `hide`: Whether to hide a variable, called at most once on each;
-    ///   hiding nothing returns the module unchanged.
-    ///
-    /// # Returns
-    ///
-    /// - `Ok(Module)` containing the module with the variables hidden.
-    /// - `Err(Error)` describing the reason hiding failed.
-    ///
-    /// # See Also
-    /// - [`Module::compose_hiding`], hiding several modules at their composition.
-    pub fn hide<H>(mut self, hide: H) -> Result<Self, String>
-    where
-        H: Fn(&Var<S>) -> bool,
-    {
-        //============================================================
-        // Check externals
-        //============================================================
-        if let Some(var) = self.extl.iter().find(|v| hide(v)) {
-            return Err(format!("External variable {:?} cannot be hidden", var));
-        }
-
-        //============================================================
-        // Move hidden interface to private
-        //============================================================
-        let hidden = self.intf.vars.extract_if(.., |v| hide(v));
-        self.prvt.vars.extend(hidden);
-        self.prvt.vars.sort_unstable();
-        self.obs.vars.retain(|v| !self.prvt.contains(v));
-
-        Ok(self)
     }
 }
 
