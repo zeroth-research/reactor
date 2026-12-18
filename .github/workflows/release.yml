@@ -1,0 +1,184 @@
+# Builds the `reactor` Python package (the `python` crate) and publishes it.
+#
+# - Pushing a tag `v<version>`, e.g. `v0.1.0a1`, publishes to PyPI. The tag must name the
+#   version in python/pyproject.toml.
+# - Running the workflow by hand (Actions > Release > Run workflow) publishes to TestPyPI,
+#   as a dry run. Like PyPI, TestPyPI never takes the same file twice, so a second dry
+#   run of one version uploads nothing new.
+# - A pull request that changes the packaging builds and tests the wheels, and publishes
+#   nothing.
+#
+# Publishing uses trusted publishing, so there is no token: on pypi.org and on
+# test.pypi.org, `reactor` lists this repository, this workflow (release.yml) and the
+# environment (`pypi`, `testpypi`) as a trusted publisher.
+#
+# The extension links libtorch from the installed `torch` package (see
+# python/scripts/get_python_flags.py). So each wheel is built against torch for its own
+# Python, takes the platform tag of torch's wheels (manylinux_2_28, macOS 14), and must
+# not carry a copy of libtorch (`auditwheel` in python/pyproject.toml). The builds
+# use torch's CPU wheels, which have the same libraries to link against as the CUDA ones,
+# for a fraction of the download. torch has wheels for Windows too, not built here.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - python/build.rs
+      - python/Cargo.toml
+      - python/pyproject.toml
+      - python/scripts/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.platform.target }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Native runners: the build needs torch for the target, so it cannot cross-compile
+        platform:
+          - runner: ubuntu-24.04
+            target: x86_64
+          - runner: ubuntu-24.04-arm
+            target: aarch64
+        # The Pythons of `requires-python`
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: python
+          maturin-version: v1.9.0
+          target: ${{ matrix.platform.target }}
+          # A pypa/manylinux image, which has the Pythons to build against
+          manylinux: "2_28"
+          args: --release --out dist --interpreter python${{ matrix.python }}
+          # Runs in the container, in the same shell as maturin: torch-sys and the build
+          # script run `python3`, which must be the wheel's Python, with torch installed.
+          before-script-linux: |
+            py=${{ matrix.python }}
+            export PATH="/opt/python/cp${py/./}-cp${py/./}/bin:$PATH"
+            python3 -m pip install "$(grep -om1 'torch==[0-9.]*' pyproject.toml)" --index-url https://download.pytorch.org/whl/cpu
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install the wheel and import it
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          . "$RUNNER_TEMP/venv/bin/activate"
+          pip install "$(grep -om1 'torch==[0-9.]*' python/pyproject.toml)" --index-url https://download.pytorch.org/whl/cpu
+          pip install python/dist/*.whl
+          # Outside the checkout, so that `reactor` is the installed package
+          cd "$RUNNER_TEMP" && python -c 'import reactor; print(reactor.__file__)'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-${{ matrix.platform.target }}-py${{ matrix.python }}
+          path: python/dist
+
+  macos:
+    name: macOS arm64, Python ${{ matrix.python }}
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    env:
+      # torch's wheels need macOS 14, and so does the extension, which links them
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      # torch-sys and the build script run `python3`, which must have torch
+      - name: Install torch to build against
+        run: python3 -m pip install "$(grep -om1 'torch==[0-9.]*' python/pyproject.toml)" --index-url https://download.pytorch.org/whl/cpu
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: python
+          maturin-version: v1.9.0
+          args: --release --out dist --interpreter python${{ matrix.python }}
+      - name: Install the wheel and import it
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          . "$RUNNER_TEMP/venv/bin/activate"
+          pip install "$(grep -om1 'torch==[0-9.]*' python/pyproject.toml)" --index-url https://download.pytorch.org/whl/cpu
+          pip install python/dist/*.whl
+          # Outside the checkout, so that `reactor` is the installed package
+          cd "$RUNNER_TEMP" && python -c 'import reactor; print(reactor.__file__)'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos-arm64-py${{ matrix.python }}
+          path: python/dist
+
+  sdist:
+    name: Source distribution
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the sdist
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: python
+          maturin-version: v1.9.0
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-sdist
+          path: python/dist
+
+  pypi:
+    name: Publish to PyPI
+    if: github.event_name == 'push'
+    needs: [linux, macos, sdist]
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/reactor/
+    permissions:
+      # Trusted publishing, and the attestations of the files published
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - name: Check that the tag names the version built
+        run: |
+          if [ ! -f "dist/reactor-${GITHUB_REF_NAME#v}.tar.gz" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not name the version built: $(cd dist && ls *.tar.gz)"
+            exit 1
+          fi
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  testpypi:
+    name: Publish to TestPyPI
+    if: github.event_name == 'workflow_dispatch'
+    needs: [linux, macos, sdist]
+    runs-on: ubuntu-24.04
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/reactor/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
