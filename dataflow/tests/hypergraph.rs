@@ -2,10 +2,12 @@
 //! them. Vertex labels are letters, and hyperedge labels the names of
 //! operations, except where the labels come from a boundary.
 
+use std::error::Error;
+
 use base::mono;
 use base::mono::Mono;
 use base::poly::Poly;
-use dataflow::hypergraph::{Edge, Hypergraph, Vertex};
+use dataflow::hypergraph::{Edge, Hypergraph, LabelMismatch, Vertex};
 
 /// The hypergraphs of most tests: vertices labelled by letters, hyperedges
 /// by names.
@@ -413,7 +415,7 @@ mod map {
         g.add_edge("f", [x], [y]);
         g.add_edge("g", [y], [x]);
         let visits = std::cell::RefCell::new(Vec::new());
-        g.map(
+        let _ = g.map(
             |v| visits.borrow_mut().push(v.to_string()),
             |e| visits.borrow_mut().push(e.to_string()),
         );
@@ -496,15 +498,22 @@ mod quotient {
     #[test]
     fn quotient_by_no_pairs_changes_nothing() {
         let g = graph("xyx", &[("f", &[0, 2], &[1])]);
-        let (q, map) = g.clone().quotient([]).unwrap();
+        let (q, map) = g.clone().quotient([]);
         assert_eq!(q, g);
         assert_eq!(map, vertices(&[0, 1, 2]));
     }
 
     #[test]
+    fn quotient_of_the_empty_graph_is_empty() {
+        let (q, map) = TestHypergraph::new().quotient([]);
+        assert_eq!(q, TestHypergraph::new());
+        assert_eq!(map, vertices(&[]));
+    }
+
+    #[test]
     fn quotient_of_one_pair_makes_one_vertex() {
         let g = graph("xyx", &[("f", &[0, 2], &[1])]);
-        let (q, map) = g.quotient([(Vertex(0), Vertex(2))]).unwrap();
+        let (q, map) = g.quotient([(Vertex(0), Vertex(2))]);
         assert_eq!(q, graph("xy", &[("f", &[0, 0], &[1])]));
         assert_eq!(map, vertices(&[0, 1, 0]));
     }
@@ -516,8 +525,7 @@ mod quotient {
         for pairs in [[(0, 1), (1, 2)], [(0, 1), (2, 1)], [(2, 1), (1, 0)]] {
             let (q, map) = g
                 .clone()
-                .quotient(pairs.map(|(a, b)| (Vertex(a), Vertex(b))))
-                .unwrap();
+                .quotient(pairs.map(|(a, b)| (Vertex(a), Vertex(b))));
             assert_eq!(q, expected, "pairs {pairs:?}");
             assert_eq!(map, vertices(&[0, 0, 0, 1]), "pairs {pairs:?}");
         }
@@ -526,7 +534,7 @@ mod quotient {
     #[test]
     fn a_pair_of_a_vertex_with_itself_changes_nothing() {
         let g = graph("xy", &[("f", &[0], &[1])]);
-        let (q, map) = g.clone().quotient([(Vertex(1), Vertex(1))]).unwrap();
+        let (q, map) = g.clone().quotient([(Vertex(1), Vertex(1))]);
         assert_eq!(q, g);
         assert_eq!(map, vertices(&[0, 1]));
     }
@@ -536,12 +544,10 @@ mod quotient {
         let g = graph("xyxy", &[("f", &[0, 1], &[2, 3])]);
         let expected = g
             .clone()
-            .quotient([(Vertex(0), Vertex(2)), (Vertex(1), Vertex(3))])
-            .unwrap();
+            .quotient([(Vertex(0), Vertex(2)), (Vertex(1), Vertex(3))]);
         let swapped = g
             .clone()
-            .quotient([(Vertex(3), Vertex(1)), (Vertex(2), Vertex(0))])
-            .unwrap();
+            .quotient([(Vertex(3), Vertex(1)), (Vertex(2), Vertex(0))]);
         assert_eq!(swapped, expected);
         assert_eq!(expected.0, graph("xy", &[("f", &[0, 1], &[0, 1])]));
     }
@@ -552,9 +558,27 @@ mod quotient {
         // and 5 comes last.
         let g = graph("abbabc", &[("f", &[5, 4, 3, 2, 1, 0], &[])]);
         let pairs = [(3, 0), (4, 2), (2, 1)].map(|(a, b)| (Vertex(a), Vertex(b)));
-        let (q, map) = g.quotient(pairs).unwrap();
+        let (q, map) = g.quotient(pairs);
         assert_eq!(map, vertices(&[0, 1, 1, 0, 1, 2]));
         assert_eq!(q, graph("abc", &[("f", &[2, 1, 0, 1, 1, 0], &[])]));
+    }
+
+    #[test]
+    fn each_class_keeps_the_label_of_its_smallest_vertex() {
+        // Labels equal by their letter alone, told apart by their mark.
+        #[derive(Clone, Copy, Debug)]
+        struct Marked(char, u8);
+        impl PartialEq for Marked {
+            fn eq(&self, other: &Self) -> bool {
+                self.0 == other.0
+            }
+        }
+        impl Eq for Marked {}
+
+        let mut g = Hypergraph::<Marked, ()>::new();
+        g.add_vertices([Marked('x', 0), Marked('x', 1), Marked('x', 2)]);
+        let (q, _) = g.quotient([(Vertex(2), Vertex(1)), (Vertex(1), Vertex(0))]);
+        assert_eq!(q.vertex_label(Vertex(0)).1, 0);
     }
 
     #[test]
@@ -563,7 +587,7 @@ mod quotient {
             "xxy",
             &[("f", &[0], &[2]), ("g", &[1], &[2]), ("h", &[2], &[0, 1])],
         );
-        let (q, _) = g.quotient([(Vertex(0), Vertex(1))]).unwrap();
+        let (q, _) = g.quotient([(Vertex(0), Vertex(1))]);
         assert_eq!(
             q,
             graph(
@@ -574,13 +598,9 @@ mod quotient {
     }
 
     #[test]
-    fn quotient_of_different_labels_fails() {
-        let g = graph("xxy", &[]);
-        assert_eq!(g.clone().quotient([(Vertex(0), Vertex(2))]), None);
-        assert_eq!(
-            g.quotient([(Vertex(0), Vertex(1)), (Vertex(1), Vertex(2))]),
-            None
-        );
+    #[should_panic(expected = "the pair (Vertex(0), Vertex(2)) joins vertices whose labels differ")]
+    fn quotient_of_different_labels_panics() {
+        let _ = graph("xxy", &[]).quotient([(Vertex(0), Vertex(2))]);
     }
 
     #[test]
@@ -588,11 +608,9 @@ mod quotient {
         let g = graph("xxyyx", &[("f", &[0, 2], &[1, 3]), ("g", &[4], &[2])]);
         let first = [(Vertex(0), Vertex(4))];
         let second = [(Vertex(1), Vertex(4)), (Vertex(2), Vertex(3))];
-        let (once, map) = g.clone().quotient(first).unwrap();
-        let (twice, map_again) = once
-            .quotient(second.map(|(a, b)| (map[a.0], map[b.0])))
-            .unwrap();
-        let (both, map_both) = g.quotient(first.into_iter().chain(second)).unwrap();
+        let (once, map) = g.clone().quotient(first);
+        let (twice, map_again) = once.quotient(second.map(|(a, b)| (map[a.0], map[b.0])));
+        let (both, map_both) = g.quotient(first.into_iter().chain(second));
         assert_eq!(twice, both);
         let composed: Vec<Vertex> = map.iter().map(|v| map_again[v.0]).collect();
         assert_eq!(composed, map_both);
@@ -611,7 +629,7 @@ mod quotient {
             .zip(&f_inputs)
             .map(|(&out, &input)| (out, Vertex(input.0 + shift)))
             .collect();
-        let (glued, map) = copy.disjoint_union(f).quotient(pairs).unwrap();
+        let (glued, map) = copy.disjoint_union(f).quotient(pairs);
         assert_eq!(glued, graph("xx", &[("f", &[0, 0], &[1])]));
         assert_eq!(map, vertices(&[0, 0, 0, 1]));
     }
@@ -620,5 +638,236 @@ mod quotient {
     #[should_panic(expected = "has a vertex out of range")]
     fn a_pair_with_an_unknown_vertex_panics() {
         let _ = graph("xx", &[]).quotient([(Vertex(0), Vertex(2))]);
+    }
+}
+
+/// Quotients that may fail, and give the hypergraph back when they do.
+mod try_quotient {
+    use super::*;
+
+    #[test]
+    fn try_quotient_of_equal_labels_is_the_quotient() {
+        let g = graph("xyxy", &[("f", &[0, 1], &[2, 3])]);
+        let pairs = [(Vertex(0), Vertex(2)), (Vertex(3), Vertex(1))];
+        assert_eq!(g.clone().try_quotient(pairs), Ok(g.quotient(pairs)));
+    }
+
+    #[test]
+    fn try_quotient_of_different_labels_gives_the_graph_back() {
+        let g = graph("xxy", &[("f", &[0], &[2])]);
+        let error = g
+            .clone()
+            .try_quotient([(Vertex(0), Vertex(2))])
+            .unwrap_err();
+        assert_eq!(error.error(), &LabelMismatch(Vertex(0), Vertex(2)));
+        assert_eq!(error.into_hypergraph(), g);
+    }
+
+    #[test]
+    fn try_quotient_reports_the_first_pair_of_different_labels() {
+        // The labels of each pair are compared, not those of a class: the
+        // first pair is fine, the second is not.
+        let g = graph("xxy", &[]);
+        let pairs = [
+            (Vertex(0), Vertex(1)),
+            (Vertex(1), Vertex(2)),
+            (Vertex(0), Vertex(2)),
+        ];
+        let error = g.try_quotient(pairs).unwrap_err();
+        assert_eq!(error.error(), &LabelMismatch(Vertex(1), Vertex(2)));
+    }
+
+    #[test]
+    #[should_panic(expected = "has a vertex out of range")]
+    fn try_quotient_checks_the_range_before_the_labels() {
+        // The first pair joins different labels, but the second pair has a
+        // vertex out of range, which panics.
+        let pairs = [(Vertex(0), Vertex(1)), (Vertex(0), Vertex(5))];
+        let _ = graph("xy", &[]).try_quotient(pairs);
+    }
+
+    #[test]
+    fn a_failed_quotient_gives_its_parts() {
+        let g = graph("xy", &[("f", &[0], &[1])]);
+        let error = g
+            .clone()
+            .try_quotient([(Vertex(0), Vertex(1))])
+            .unwrap_err();
+        assert_eq!(error.hypergraph(), &g);
+        assert_eq!(error.into_parts(), (g, LabelMismatch(Vertex(0), Vertex(1))));
+    }
+
+    #[test]
+    fn a_failed_quotient_and_its_reason_are_errors() {
+        let error = graph("xy", &[])
+            .try_quotient([(Vertex(0), Vertex(1))])
+            .unwrap_err();
+        let reason: Box<dyn Error> = Box::new(*error.error());
+        let error: Box<dyn Error> = Box::new(error);
+        assert_eq!(error.to_string(), format!("the quotient failed: {reason}"));
+    }
+
+    #[test]
+    fn a_failed_quotient_reads_as_its_reason() {
+        let error = graph("xy", &[])
+            .try_quotient([(Vertex(1), Vertex(0))])
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the quotient failed: the pair (Vertex(1), Vertex(0)) joins vertices whose labels differ"
+        );
+    }
+
+    #[test]
+    fn a_failed_quotient_shows_its_reason_only() {
+        let error = graph("xy", &[("f", &[0], &[1])])
+            .try_quotient([(Vertex(0), Vertex(1))])
+            .unwrap_err();
+        assert_eq!(
+            format!("{error:?}"),
+            "QuotientError { error: LabelMismatch(Vertex(0), Vertex(1)), .. }"
+        );
+    }
+
+    #[test]
+    fn a_failed_quotient_is_an_error_whatever_its_labels() {
+        struct Opaque;
+        let mut g = Hypergraph::<Opaque, Opaque>::new();
+        let [x, y] = [g.add_vertex(Opaque), g.add_vertex(Opaque)];
+        g.add_edge(Opaque, [x], [y]);
+        let Err(error) = g.try_quotient_with([(x, y)], |_| Err::<Opaque, _>("no label")) else {
+            panic!("the quotient succeeded");
+        };
+        let error: Box<dyn Error> = Box::new(error);
+        assert_eq!(error.to_string(), "the quotient failed: no label");
+    }
+}
+
+/// Quotients where the caller labels each class.
+mod quotient_with {
+    use super::*;
+
+    #[test]
+    fn label_gets_each_class_in_order_with_its_labels() {
+        // Classes {0, 3}, {1, 2, 4} and {5}, in the order of the quotient.
+        let g = graph("abcdef", &[]);
+        let pairs = [(3, 0), (4, 2), (2, 1)].map(|(a, b)| (Vertex(a), Vertex(b)));
+        let mut classes = Vec::new();
+        let _ = g.quotient_with(pairs, |members| {
+            classes.push(members.clone());
+            members[0].1
+        });
+        assert_eq!(
+            classes,
+            [
+                vec![(Vertex(0), 'a'), (Vertex(3), 'd')],
+                vec![(Vertex(1), 'b'), (Vertex(2), 'c'), (Vertex(4), 'e')],
+                vec![(Vertex(5), 'f')],
+            ]
+        );
+    }
+
+    #[test]
+    fn each_class_takes_the_label_given() {
+        let g = graph("xyz", &[("f", &[0], &[1, 2])]);
+        let (q, map) = g.quotient_with([(Vertex(1), Vertex(2))], |members| {
+            if members.len() == 1 {
+                members[0].1
+            } else {
+                'w'
+            }
+        });
+        assert_eq!(q, graph("xw", &[("f", &[0], &[1, 1])]));
+        assert_eq!(map, vertices(&[0, 1, 1]));
+    }
+
+    #[test]
+    fn quotient_with_keeping_the_first_label_is_the_quotient() {
+        let g = graph("xyxy", &[("f", &[0, 1], &[2, 3])]);
+        let pairs = [(Vertex(0), Vertex(2)), (Vertex(3), Vertex(1))];
+        let kept = g.clone().quotient_with(pairs, |members| members[0].1);
+        assert_eq!(kept, g.quotient(pairs));
+    }
+
+    #[test]
+    fn quotient_with_needs_nothing_of_its_labels() {
+        struct Opaque;
+        let mut g = Hypergraph::<Opaque, Opaque>::new();
+        let [x, y] = [g.add_vertex(Opaque), g.add_vertex(Opaque)];
+        g.add_edge(Opaque, [x], [y]);
+        let (q, map) = g.quotient_with([(x, y)], |mut members| members.remove(0).1);
+        assert_eq!(q.vertex_count(), 1);
+        assert_eq!(q.sources(Edge(0)), [Vertex(0)]);
+        assert_eq!(map, vertices(&[0, 0]));
+    }
+
+    #[test]
+    #[should_panic(expected = "has a vertex out of range")]
+    fn a_pair_with_an_unknown_vertex_panics() {
+        let _ = graph("xx", &[]).quotient_with([(Vertex(2), Vertex(0))], |m| m[0].1);
+    }
+}
+
+/// Quotients where the caller labels each class, and labelling may fail.
+mod try_quotient_with {
+    use super::*;
+
+    #[test]
+    fn try_quotient_with_labels_that_succeed_is_quotient_with() {
+        let g = graph("xyz", &[("f", &[0], &[1, 2])]);
+        let pairs = [(Vertex(1), Vertex(2))];
+        let last =
+            |members: &[(Vertex, &char)]| -> Result<char, ()> { Ok(*members[members.len() - 1].1) };
+        let expected = g
+            .clone()
+            .quotient_with(pairs, |members| members[members.len() - 1].1);
+        assert_eq!(g.try_quotient_with(pairs, last), Ok(expected));
+    }
+
+    #[test]
+    fn label_gets_each_class_in_order_with_references_to_its_labels() {
+        let g = graph("abcd", &[]);
+        let pairs = [(Vertex(2), Vertex(0))];
+        let mut classes = Vec::new();
+        let _ = g.try_quotient_with(pairs, |members| {
+            classes.push(members.iter().map(|&(v, &l)| (v, l)).collect::<Vec<_>>());
+            Ok::<char, ()>(*members[0].1)
+        });
+        assert_eq!(
+            classes,
+            [
+                vec![(Vertex(0), 'a'), (Vertex(2), 'c')],
+                vec![(Vertex(1), 'b')],
+                vec![(Vertex(3), 'd')],
+            ]
+        );
+    }
+
+    #[test]
+    fn the_first_error_stops_the_quotient_and_gives_the_graph_back() {
+        // Classes {0, 1}, {2} and {3}: the second class fails, and the third
+        // is never labelled.
+        let g = graph("xxyz", &[("f", &[0, 1], &[2, 3])]);
+        let mut calls = 0;
+        let error = g
+            .clone()
+            .try_quotient_with([(Vertex(0), Vertex(1))], |members| {
+                calls += 1;
+                match *members[0].1 {
+                    'y' => Err("no y"),
+                    label => Ok(label),
+                }
+            })
+            .unwrap_err();
+        assert_eq!(calls, 2);
+        assert_eq!(error.error(), &"no y");
+        assert_eq!(error.into_hypergraph(), g);
+    }
+
+    #[test]
+    #[should_panic(expected = "has a vertex out of range")]
+    fn a_pair_with_an_unknown_vertex_panics() {
+        let _ = graph("xx", &[])
+            .try_quotient_with([(Vertex(0), Vertex(2))], |m| Ok::<char, ()>(*m[0].1));
     }
 }
