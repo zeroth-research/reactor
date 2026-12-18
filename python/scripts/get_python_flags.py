@@ -2,33 +2,7 @@
 
 import os
 import sys
-import sysconfig
 from pathlib import Path
-
-
-def python_libdir_and_name():
-    """
-    Returns (libdir, libname_for_rustc)
-
-    libdir: where libpythonX.Y.dylib lives
-    libname_for_rustc: 'python3.X' (no 'lib' prefix, no extension)
-    """
-    libdir_list = sysconfig.get_config_vars("LIBDIR")
-    soname_list = sysconfig.get_config_vars("INSTSONAME")
-
-    if not libdir_list or not soname_list:
-        raise RuntimeError(
-            "Couldn't get Python LIBDIR / INSTSONAME from sysconfig")
-
-    libdir = libdir_list[0]  # e.g. /Users/me/.venv/lib
-    soname = soname_list[0]  # e.g. libpython3.13.dylib
-
-    name, ext = os.path.splitext(soname)  # name='libpython3.13', ext='.dylib'
-
-    if name.startswith("lib"):
-        name = name[3:]  # -> 'python3.13'
-
-    return libdir, name
 
 
 def torch_libdir():
@@ -48,29 +22,25 @@ def torch_libdir():
     return str(libdir)
 
 
-def emit_rustc_flags(py_libdir, py_libname, torch_lib):
+def emit_rustc_flags(torch_lib):
+    # The extension module does not link libpython (pyo3's `extension-module`): the
+    # interpreter that imports it provides the symbols, so it needs no path to Python.
 
-    # 1. Link search path for Python
-    print(f"cargo:rustc-link-search=native={py_libdir}")
-
-    # 2. Link against libpython
-    # NOTE: this is not necessary at this moment and `py_libname` can be
-    # incorrect on other systems than on MacOS
-    # print(f"cargo:rustc-link-lib={py_libname}")
-
-    # 3. Add rpath for Python's libdir so the final binary can find libpython3.X.dylib at runtime
-    print(f"cargo:rustc-link-arg=-Wl,-rpath,{py_libdir}")
-
-    # 4. Torch integration
     if torch_lib is not None:
         # Make rustc aware of torch's native libs at link time
         print(f"cargo:rustc-link-search=native={torch_lib}")
 
-        # Add rpath for torch's lib dir so DYLD_LIBRARY_PATH isn't needed at runtime
-        # Also, explicitly link to `libtorch_python`. This library is linked by `libtorch`, but because
-        # the dependency is inirect, `rpath` will not propagate into `libtorch` and `libtorch_python`
-        # will not be found at runtime (so we would still need to set up DYLD_LIBRARY_PATH without this step).
-        print(f"cargo:rustc-link-arg=-Wl,-rpath,{torch_lib}")
+        # At runtime the extension takes libtorch from the `torch` package of the importing
+        # environment, never from the build environment's path, which does not exist where
+        # a wheel is installed. `reactor/__init__.py` imports torch first, so the libraries
+        # are loaded already when the extension loads; the rpath, relative to the extension
+        # (`site-packages/reactor/`), finds them in `site-packages/torch/lib` when anything
+        # loads it alone. (Windows has no rpath: there `import torch` adds its DLL directory.)
+        target_os = os.environ.get("CARGO_CFG_TARGET_OS")
+        if target_os == "macos":
+            print("cargo:rustc-link-arg=-Wl,-rpath,@loader_path/../torch/lib")
+        elif target_os == "linux":
+            print("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/../torch/lib")
 
         # Let downstream crates know we're using the PyTorch build of libtorch
         print("cargo:rustc-env=LIBTORCH_USE_PYTORCH=1")
@@ -94,8 +64,4 @@ def emit_rustc_flags(py_libdir, py_libname, torch_lib):
 
 
 if __name__ == "__main__":
-    py_libdir, py_libname = python_libdir_and_name()
-    torch_lib = torch_libdir()
-
-    emit_rustc_flags(py_libdir, py_libname, torch_lib)
-    # emit_python_config(CONFIG_FILE, py_libdir, py_libname, torch_lib)
+    emit_rustc_flags(torch_libdir())

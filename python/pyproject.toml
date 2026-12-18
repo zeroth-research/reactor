@@ -41,6 +41,10 @@ build-backend = "maturin"
 features = ["pyo3/extension-module"]
 #python-source = "reactor"
 module-name = "reactor.reactor"
+# Never copy external libraries into the wheel: the extension uses libtorch from the
+# installed `torch` package, found by an rpath relative to itself, which the repair step
+# cannot resolve at build time (see scripts/get_python_flags.py)
+auditwheel = "skip"
 
 [dependency-groups]
 dev = [

@@ -1,3 +1,6 @@
+# Load libtorch before the native extension, which links it: the extension then uses the
+# libraries of the installed `torch` package, wherever that is (see scripts/get_python_flags.py).
+import torch as _torch  # noqa: F401
 from .reactor import *  # noqa: F403 -- re-export the native extension's API
 import sys as _sys
 
