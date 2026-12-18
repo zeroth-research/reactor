@@ -345,7 +345,7 @@ class _Mixed(sugar.Module):
         return 1.0 * d(t), 0  # the counter does not change in time: its rate is zero, of Real0
 
 
-def test_delay_of_mixed_real_and_discrete_variables():
+def test_flow_of_mixed_real_and_discrete_variables():
     x, n, t = Real(), Int(), Real()
     a = _Mixed(ctrl=(x, n), extl=(t,)).atoms[0]
     flow = a.flow
