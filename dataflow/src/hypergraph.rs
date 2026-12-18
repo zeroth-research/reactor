@@ -240,16 +240,19 @@ impl<V, E> Hypergraph<V, E> {
     /// chain of pairs. Pairing a vertex with itself changes nothing, and
     /// neither the order of the pairs nor the order within a pair matters.
     ///
-    /// Each class of vertices made one keeps the label and the place of its
-    /// smallest vertex. The vertices left keep their order, and are numbered
-    /// again from `0`. Hyperedges keep their numbers and labels, and every
-    /// vertex in their lists is replaced by the vertex it became.
+    /// Each class of vertices made one becomes its vertex with the smallest
+    /// number, which keeps its label and its place. The vertices left keep
+    /// their order, and are numbered again from `0`. The result therefore
+    /// depends only on the hypergraph and on the classes the pairs generate:
+    /// not on the order of the pairs, nor on how the classes are found.
+    /// Hyperedges keep their numbers and labels, and every vertex in their
+    /// lists is replaced by the vertex it became.
     ///
     /// Returns the quotient, and the vertex that each vertex of `self`
     /// became, indexed by the number of the vertex of `self`. Returns `None`
     /// if a pair joins two vertices whose labels differ. Labels are compared
     /// with `==`, which [`Eq`] makes an equivalence: so every vertex of a
-    /// class has the same label as its smallest vertex.
+    /// class has the same label as its vertex with the smallest number.
     ///
     /// # Panics
     ///
