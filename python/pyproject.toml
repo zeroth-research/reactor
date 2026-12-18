@@ -43,6 +43,9 @@ module-name = "reactor.reactor"
 # installed `torch` package, found by an rpath relative to itself, which the repair step
 # cannot resolve at build time (see scripts/get_python_flags.py)
 auditwheel = "skip"
+# torch-sys links the libtorch of the `torch` package of the building Python, as in the
+# repo's .cargo/config.toml, which builds from the sdist do not have
+config = ['env.LIBTORCH_USE_PYTORCH="1"']
 
 [dependency-groups]
 dev = [
