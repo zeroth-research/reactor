@@ -20,17 +20,13 @@ fn can_instantiate_partially_observable_module() {
     let (m, _) = example_counter().unwrap();
     let vars = m.obs().clone();
     let mut obs: Vec<Var<Sort>> = Vec::new();
-    let mut prvt: Vec<Var<Sort>> = Vec::new();
     for var in vars {
-        if var.id() == 0 {
-            prvt.push(var);
-        } else {
+        if var.id() != 0 {
             obs.push(var);
         }
     }
 
-    let m = Module::partially_observable(m.atoms().iter().cloned(), |v| prvt.contains(v));
-    //print!("{}", m);
+    let m = Module::new(m.atoms().iter().cloned(), obs);
     assert!(m.is_ok());
 }
 
@@ -42,18 +38,13 @@ fn cannot_instantiate_external_unobservable_wire() {
     // fail, privates have to be controlled
     let target = vars.iter().nth(3).unwrap().id();
     let mut obs: Vec<Var<Sort>> = Vec::new();
-    let mut prvt: Vec<Var<Sort>> = Vec::new();
     for var in vars {
-        if var.id() == target {
-            prvt.push(var);
-        } else {
+        if var.id() != target {
             obs.push(var);
         }
     }
 
-    let m = Module::partially_observable(m.atoms().iter().cloned(), |v| prvt.contains(v));
-    print!("{:?}", m);
-
+    let m = Module::new(m.atoms().iter().cloned(), obs);
     assert!(m.is_err());
 }
 
@@ -148,20 +139,19 @@ fn compose_seq() {
     Module::compose([m1, m2]).unwrap();
 }
 
-/// Composes two coupled modules while hiding their shared variable.
+/// Composes two coupled modules, then hides their shared variable.
 ///
 /// ```text
 ///     M1: x' = X(y)   (controls x, reads external y)
 ///     M2: z' = X(x)   (controls z, reads x)
 /// ```
 ///
-/// Hiding `x` at composition keeps the coupling between the components but
+/// Hiding `x` after composition keeps the coupling between the components but
 /// makes `x` private in the composite: only `z` remains on the interface,
-/// with `y` still external. The pure composition `comp` is the special case
-/// hiding nothing, and hiding an *external* variable is rejected — privates
-/// must be controlled.
+/// with `y` still external. The composition alone hides nothing, and hiding
+/// an *external* variable is rejected — privates must be controlled.
 #[test]
-fn compose_hiding() {
+fn compose_then_hide() {
     let x = &Var::new(Sort("real"));
     let y = &Var::new(Sort("real"));
     let z = &Var::new(Sort("real"));
@@ -173,7 +163,9 @@ fn compose_hiding() {
     let m2 = Module::combinatorial([*z], [*x], init_block(&[*x], &[*z], assign).unwrap()).unwrap();
 
     // hiding the shared variable privatises it in the composite
-    let m = Module::compose_hiding([m1.clone(), m2.clone()], |v| v == x).unwrap();
+    let m = Module::compose([m1.clone(), m2.clone()])
+        .and_then(|m| m.hide(|v| v == x))
+        .unwrap();
     let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
     assert_eq!(ids(m.prvt()), vec![x.id()]);
     assert_eq!(ids(m.intf()), vec![z.id()]);
@@ -182,14 +174,18 @@ fn compose_hiding() {
     assert_eq!(ids(m.obs()), vec![y.id(), z.id()]);
     assert_eq!(ids(m.ctrl()), vec![x.id(), z.id()]);
 
-    // the pure composition is the special case that hides nothing
+    // the composition alone hides nothing
     let m = Module::compose([m1.clone(), m2.clone()]).unwrap();
     assert_eq!(m.prvt().len(), 0);
     assert_eq!(ids(m.intf()), vec![x.id(), z.id()]);
     assert_eq!(ids(m.extl()), vec![y.id()]);
 
     // an external variable cannot be hidden
-    assert!(Module::compose_hiding([m1, m2], |v| v == y).is_err());
+    assert!(
+        Module::compose([m1, m2])
+            .and_then(|m| m.hide(|v| v == y))
+            .is_err()
+    );
 }
 
 /// Chains an atomic constructor with the unary hiding operator: the
@@ -341,7 +337,7 @@ fn more_controlled_than_external() {
     let next = next_block(&read, &[], &ctrl, [next]).unwrap();
     let a = Atom::sequential(ctrl, read, [], init, next);
     assert!(a.is_ok());
-    let m = Module::partially_observable([a.unwrap()], |v| v == y || v == z);
+    let m = Module::new([a.unwrap()], []);
     assert!(m.is_ok());
 }
 
@@ -557,4 +553,77 @@ fn heterogeneous_composition() {
 
     let S = reactive::Module::compose([P, Q, R]);
     assert!(S.is_ok());
+}
+
+/// `observe` sets the observables of a module: it hides a controlled
+/// variable left out, unhides a private variable put back, and widens the
+/// externals with an unused variable, and collapses an observable given
+/// twice; an external variable cannot be left out.
+#[test]
+fn observe_hides_unhides_and_widens() {
+    let x = &Var::new(Sort("real"));
+    let p = &Var::new(Sort("real"));
+    let e = &Var::new(Sort("real"));
+    let w = &Var::new(Sort("real"));
+
+    let init = term!(mk_op("INIT"), [X(x), X(p)]).unwrap();
+    let next = term!(mk_op("STEP"), [X(x), X(p)], [*p, *e]).unwrap();
+    let (read, ctrl) = ([*e, *x, *p], [*x, *p]);
+    let init = init_block(&[], &ctrl, [init]).unwrap();
+    let next = next_block(&read, &[], &ctrl, [next]).unwrap();
+    let m = Module::sequential(ctrl, read, [], init, next).unwrap();
+    let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
+
+    // leaving out a controlled variable hides it
+    let m = m.observe([*x, *e]).unwrap();
+    assert_eq!(ids(m.prvt()), vec![p.id()]);
+    assert_eq!(ids(m.intf()), vec![x.id()]);
+    assert_eq!(ids(m.extl()), vec![e.id()]);
+    assert_eq!(ids(m.obs()), vec![x.id(), e.id()]);
+    assert_eq!(ids(m.ctrl()), vec![x.id(), p.id()]);
+
+    // putting a private variable back unhides it
+    let m = m.observe([*x, *p, *e]).unwrap();
+    assert_eq!(m.prvt().len(), 0);
+    assert_eq!(ids(m.intf()), vec![x.id(), p.id()]);
+
+    // adding an unused variable widens the externals
+    let m = m.observe([*x, *p, *e, *w]).unwrap();
+    assert_eq!(ids(m.extl()), vec![e.id(), w.id()]);
+
+    // an observable given twice is collapsed
+    let m = m.observe([*x, *p, *e, *w, *x]).unwrap();
+    assert_eq!(ids(m.obs()), vec![x.id(), p.id(), e.id(), w.id()]);
+
+    // an external variable cannot be left out
+    assert!(m.observe([*x, *p, *w]).is_err());
+}
+
+/// `Module::new` infers the rest from the observables: the observed
+/// controlled `x` is interface, the observed `e` and the unused `w` are
+/// external, and the unobserved controlled `p` is private.
+#[test]
+fn new_infers_interfaces_from_observables() {
+    let x = &Var::new(Sort("real"));
+    let p = &Var::new(Sort("real"));
+    let e = &Var::new(Sort("real"));
+    let w = &Var::new(Sort("real"));
+
+    let init = term!(mk_op("INIT"), [X(x), X(p)]).unwrap();
+    let next = term!(mk_op("STEP"), [X(x), X(p)], [*p, *e]).unwrap();
+    let (read, ctrl) = ([*e, *x, *p], [*x, *p]);
+    let init = init_block(&[], &ctrl, [init]).unwrap();
+    let next = next_block(&read, &[], &ctrl, [next]).unwrap();
+    let atom = Atom::sequential(ctrl, read, [], init, next).unwrap();
+
+    let m = Module::new([atom.clone()], [*e, *x, *w]).unwrap();
+    let ids = |i: &reactive::module::Interface<_>| i.iter().map(|v| v.id()).collect::<Vec<_>>();
+    assert_eq!(ids(m.extl()), vec![e.id(), w.id()]);
+    assert_eq!(ids(m.intf()), vec![x.id()]);
+    assert_eq!(ids(m.prvt()), vec![p.id()]);
+    assert_eq!(ids(m.obs()), vec![x.id(), e.id(), w.id()]);
+    assert_eq!(ids(m.ctrl()), vec![x.id(), p.id()]);
+
+    // an external variable cannot be left out
+    assert!(Module::new([atom], [*x]).is_err());
 }
