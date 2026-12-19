@@ -19,16 +19,16 @@ SMT-LIB2 symbols, distinct for the members of two enumerations of the same names
 
 The encoder creates no fresh variables. The caller declares every variable of the
 formula, and handles non-determinism and the sure semantics itself. The encoder raises
-an error on ``Havoc`` and on the distributions of ``reactor.random``: were it to encode
-one as the choice of any value in its support, it would put into a quantifier-free
-formula a variable that takes whatever quantifier the caller applies later, without
-committing to the question the caller asks about the outcome, whether it is sure or
-never, or their negations. Only the caller knows that question, so the caller declares
-the variable and quantifies it to match.
+an error on the distributions of ``reactor.random``: were it to encode one as the choice
+of any value in its support, it would put into a quantifier-free formula a variable that
+takes whatever quantifier the caller applies later, without committing to the question
+the caller asks about the outcome, whether it is sure or never, or their negations. Only
+the caller knows that question, so the caller declares the variable and quantifies it to
+match.
 """
 
 import z3 as _z3
-from ..reactor import Havoc, Skip
+from ..reactor import Skip
 from ..real import Real
 from ..int import Int
 from ..bool import Bool
@@ -125,9 +125,6 @@ def _interpret(itype):
         # structural
         case Skip():
             return lambda x: x
-        case Havoc():
-            # no encoding, see the module docstring
-            raise NotImplementedError(f"{itype} has no Z3 encoding")
         case _zz.Zero():
             # the singleton sort is the rate of change of discrete values, which are
             # never integrated: nothing encodes it

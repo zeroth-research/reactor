@@ -5,7 +5,7 @@ from collections.abc import Sequence
 
 import reactor as _rr
 
-from .expr import Havoc, Even, collecting, Expr
+from .expr import Even, collecting, Expr
 from .var import X, d, _expr
 
 
@@ -40,11 +40,7 @@ def _run(cls: type, name: str, outs: Sequence[Expr], args: Sequence[Expr]) -> li
             if val is Even and name != "init":
                 # the initial value of an event, which only `init` writes
                 raise TypeError(f"{name}: Even is the initial value of an event, which only init writes")
-            if val is Havoc:
-                # an arbitrary value, which leaves the variable uninitialised
-                # TODO: Havoc is temporary, until we get rid of it
-                val = type(o)(op=_rr.Havoc(o.dtype))
-            elif not isinstance(val, Expr):
+            if not isinstance(val, Expr):
                 # a literal, a constant of the class and the sort of `o`
                 val = o._literal(val, o.dtype)
             if val._op is not None and val._wire is None:
@@ -63,6 +59,8 @@ class Module(_rr.Module):
         ctrl, extl = tuple(_expr(v) for v in ctrl), tuple(_expr(v) for v in extl)
 
         init = _run(cls, "init", [X(v) for v in ctrl], extl)
+        if init is None:
+            raise TypeError(f"{cls.__name__} has no init")
         update = _run(cls, "update", [X(v) for v in ctrl], ctrl + extl)
         delay = _run(cls, "delay", [d(v) for v in ctrl], ctrl + extl)
 
@@ -77,20 +75,16 @@ class Module(_rr.Module):
         # the blocks, over the ports of the interfaces: `init` reads the next values of
         # `wait`, `update` the latched values of `read` and the next values of `wait`,
         # and `delay` the latched values of `read` and the derivatives of `wait`
-        if init is not None:
-            init = _rr.Block([X(v)._emit() for v in wait], [X(v)._emit() for v in ctrl], init)
+        init = _rr.Block([X(v)._emit() for v in wait], [X(v)._emit() for v in ctrl], init)
         if update is not None:
             update = _rr.Block([v._emit() for v in read] + [X(v)._emit() for v in wait], [X(v)._emit() for v in ctrl], update)
         if delay is not None:
             delay = _rr.Block([v._emit() for v in read] + [d(v)._emit() for v in wait], [d(v)._emit() for v in ctrl], delay)
 
-        # the variables, as the atom constructors take them: a constant atom reads nothing,
-        # and a hold atom neither reads nor awaits
+        # the variables, as the atom constructors take them: a constant atom reads nothing
         ctrl, read, wait = [v._var for v in ctrl], [v._var for v in read], [v._var for v in wait]
         if update is None and delay is None:
             read = None
-            if init is None:
-                wait = None
         return super().__new__(
             cls, ctrl=ctrl, read=read, wait=wait, init=init, update=update, delay=delay, hide=hide
         )
