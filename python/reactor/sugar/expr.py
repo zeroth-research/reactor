@@ -828,8 +828,11 @@ class EExpr(Expr):
 
     @staticmethod
     def _literal(value, sort) -> "EExpr":
-        """An event has no constants: its state alone means nothing."""
-        raise TypeError(f"an event has no constants, got {value!r}")
+        """The constant `Even` of the event `sort`, its initial value; an event has no
+        other constants: its state alone means nothing."""
+        if value is not Even:
+            raise TypeError(f"an event has no constants but Even, got {value!r}")
+        return EExpr(op=_ev.Even(sort))
 
     def _ifelse(self, cond: "BExpr", o) -> "EExpr":
         """An event is not chosen between: it is shifted by the condition."""
@@ -885,6 +888,18 @@ class _Havoc:
 
 
 Havoc = _Havoc()
+
+
+class _Even:
+    """The value `Even`: the initial value of an event, which has happened an even number
+    of times, the constant of each event, written by the operation `reactor.event.Even`
+    of its sort."""
+
+    def __repr__(self) -> str:
+        return "Even"
+
+
+Even = _Even()
 
 
 def _expr(value) -> Expr:

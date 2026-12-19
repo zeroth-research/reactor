@@ -141,6 +141,36 @@ class EVar(EExpr):
         self._nxt = EExpr(dtype=var.dtype)
         self._der = ZExpr(dtype=_rr.T(var.dtype))
 
+    @property
+    def rx(self) -> BExpr:
+        """Whether the event happens in this step: whether its next value differs from its
+        latched one, ``X(e) != e``."""
+        return self._nxt != self
+
+    def tx(self, c=True) -> EExpr:
+        """The event sent when the boolean ``c`` holds; with no ``c``, sent unconditionally.
+
+        It is the next value of the event: return it for the event, among the values of
+        the controlled variables, and the event happens in this step when ``c`` holds::
+
+            class Ping(Module):
+                def init(self, go):
+                    return Even
+
+                def update(self, ping, go):
+                    return ping.tx(go)      # returned for `ping`: it happens when `go` holds
+
+            ping, go = Event(), Bool()
+            m = Ping(ctrl=(ping,), extl=(go,))
+
+        A module that reads ``ping`` then sees ``ping.rx`` hold in each step it happens.
+
+        Calling ``tx`` without returning its value sends nothing: the expression is
+        dropped, the event keeps its value, and it does not happen."""
+        if isinstance(c, EExpr):
+            raise TypeError("tx() sends an event when a boolean holds, got an event")
+        return self ^ c
+
 
 def _expr(v: _rr.Var) -> Expr:
     """The expression a sugar Module reads the variable `v` as, by its sort, so that any
