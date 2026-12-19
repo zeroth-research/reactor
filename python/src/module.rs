@@ -52,19 +52,19 @@ impl Module {
 impl Module {
     /// Positional atoms build a single module of them, positional modules
     /// compose in parallel, and with `ctrl` the module is atomic, of the atom
-    /// `Atom(ctrl, read, wait, init, update, delay)`; with nothing, the
+    /// `Atom(ctrl, read, wait, init, next, flow)`; with nothing, the
     /// module is empty. The `hide` variables are hidden when given.
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (*args, ctrl = None, read = None, wait = None, init = None, update = None, delay = None, hide = None, **_kwargs))]
+    #[pyo3(signature = (*args, ctrl = None, read = None, wait = None, init = None, next = None, flow = None, hide = None, **_kwargs))]
     fn new(
         args: &Bound<'_, PyTuple>,
         ctrl: Option<&Bound<'_, PyAny>>,
         read: Option<&Bound<'_, PyAny>>,
         wait: Option<&Bound<'_, PyAny>>,
         init: Option<&Bound<'_, Block>>,
-        update: Option<&Bound<'_, Block>>,
-        delay: Option<&Bound<'_, Block>>,
+        next: Option<&Bound<'_, Block>>,
+        flow: Option<&Bound<'_, Block>>,
         hide: Option<&Bound<'_, PyAny>>,
         // accepted but unused: subclasses extending Module pass their own
         // keyword arguments through this constructor
@@ -74,8 +74,8 @@ impl Module {
             || read.is_some()
             || wait.is_some()
             || init.is_some()
-            || update.is_some()
-            || delay.is_some();
+            || next.is_some()
+            || flow.is_some();
         if !args.is_empty() && !atomic && args.get_item(0)?.cast::<Module>().is_ok() {
             // a sequence of modules composes in parallel
             Self::compose(args, hide)
@@ -94,7 +94,7 @@ impl Module {
             ))
         } else if atomic {
             if let Some(ctrl) = ctrl {
-                Self::atomic(Atom::new(ctrl, read, wait, init, update, delay)?, hide)
+                Self::atomic(Atom::new(ctrl, read, wait, init, next, flow)?, hide)
             } else {
                 Err(PyTypeError::new_err(
                     "missing `ctrl`? An atomic module needs some",
@@ -106,43 +106,43 @@ impl Module {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (ctrl, read, wait, init, update, *, hide = None))]
+    #[pyo3(signature = (ctrl, read, wait, init, next, *, hide = None))]
     fn sequential(
         ctrl: &Bound<'_, PyAny>,
         read: &Bound<'_, PyAny>,
         wait: &Bound<'_, PyAny>,
         init: &Bound<'_, Block>,
-        update: &Bound<'_, Block>,
+        next: &Bound<'_, Block>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        Self::atomic(Atom::sequential(ctrl, read, wait, init, update)?, hide)
+        Self::atomic(Atom::sequential(ctrl, read, wait, init, next)?, hide)
     }
 
     #[staticmethod]
-    #[pyo3(signature = (ctrl, read, wait, init, delay, *, hide = None))]
+    #[pyo3(signature = (ctrl, read, wait, init, flow, *, hide = None))]
     fn differential(
         ctrl: &Bound<'_, PyAny>,
         read: &Bound<'_, PyAny>,
         wait: &Bound<'_, PyAny>,
         init: &Bound<'_, Block>,
-        delay: &Bound<'_, Block>,
+        flow: &Bound<'_, Block>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        Self::atomic(Atom::differential(ctrl, read, wait, init, delay)?, hide)
+        Self::atomic(Atom::differential(ctrl, read, wait, init, flow)?, hide)
     }
 
     #[staticmethod]
-    #[pyo3(signature = (ctrl, read, wait, init, update, delay, *, hide = None))]
+    #[pyo3(signature = (ctrl, read, wait, init, next, flow, *, hide = None))]
     fn hybrid(
         ctrl: &Bound<'_, PyAny>,
         read: &Bound<'_, PyAny>,
         wait: &Bound<'_, PyAny>,
         init: &Bound<'_, Block>,
-        update: &Bound<'_, Block>,
-        delay: &Bound<'_, Block>,
+        next: &Bound<'_, Block>,
+        flow: &Bound<'_, Block>,
         hide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        Self::atomic(Atom::hybrid(ctrl, read, wait, init, update, delay)?, hide)
+        Self::atomic(Atom::hybrid(ctrl, read, wait, init, next, flow)?, hide)
     }
 
     #[staticmethod]

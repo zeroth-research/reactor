@@ -44,7 +44,7 @@ def test_training():
     ]
     found = 0
     for atom in wrapped_nn.atoms:
-        for term in atom.update:
+        for term in atom.next:
             match term.itype:
                 case real.Affine(weight, _bias):
                     assert any(

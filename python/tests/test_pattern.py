@@ -55,8 +55,8 @@ class SimpleEnv(gym.Env, Module):
         ctrl = [observation, reward, terminated, truncated, state]
         read = [q_values, state]
         init = Block([], [X(v) for v in ctrl], reset)
-        update = Block([ltc(v) for v in read], [X(v) for v in ctrl], step)
-        return super().__new__(cls, ctrl=ctrl, read=read, wait=[], init=init, update=update, hide=[state])
+        nxt = Block([ltc(v) for v in read], [X(v) for v in ctrl], step)
+        return super().__new__(cls, ctrl=ctrl, read=read, wait=[], init=init, next=nxt, hide=[state])
 
     def __init__(self):
         """Initialize simple chain environment"""
