@@ -531,7 +531,8 @@ where
         let mut obs: BTreeSet<Var<S>> = BTreeSet::new();
         let mut ctrl: BTreeSet<Var<S>> = BTreeSet::new();
 
-        let mut atoms_pre_ordering: Vec<Atom<I, X, F, S>> = Vec::new();
+        // each atom is taken out once, in the order of the topological sort
+        let mut atoms_pre_ordering: Vec<Option<Atom<I, X, F, S>>> = Vec::new();
         let mut await_graph: Vec<Vec<usize>> = Vec::new();
 
         for module in modules {
@@ -604,7 +605,7 @@ where
             for this_atom in module.atoms {
                 let this_idx = atoms_pre_ordering.len();
                 let mut this_adj = Vec::new();
-                for (other_idx, other_atom) in atoms_pre_ordering.iter().enumerate() {
+                for (other_idx, other_atom) in atoms_pre_ordering.iter().flatten().enumerate() {
                     if this_atom.awaits(other_atom) {
                         await_graph[other_idx].push(this_idx);
                     }
@@ -612,7 +613,7 @@ where
                         this_adj.push(other_idx);
                     }
                 }
-                atoms_pre_ordering.push(this_atom);
+                atoms_pre_ordering.push(Some(this_atom));
                 await_graph.push(this_adj);
             }
         }
@@ -634,10 +635,14 @@ where
         let await_order = topological_order(&await_graph).ok_or("Invalid await dependency")?;
         debug_assert_eq!(await_order.len(), await_graph.len());
 
-        let mut atoms: Vec<Atom<I, X, F, S>> = Vec::with_capacity(await_graph.len());
-        for idx in await_order {
-            atoms.push(std::mem::take(&mut atoms_pre_ordering[idx]));
-        }
+        let atoms: Vec<Atom<I, X, F, S>> = await_order
+            .into_iter()
+            .map(|idx| {
+                atoms_pre_ordering[idx]
+                    .take()
+                    .expect("each atom is ordered once")
+            })
+            .collect();
 
         //============================================================
         // Collect and construct
