@@ -227,18 +227,19 @@ class Atom:
     def __init__(
             self,
             ctrl: Iterable[Var],
-            read: Iterable[Var] | None = None,
-            wait: Iterable[Var] | None = None,
+            read: Iterable[Var] = (),
+            wait: Iterable[Var] = (),
             init: Block | None = None,
             next: Block | None = None,
             flow: Block | None = None,
     ) -> None:
-        """The atom of the constructor whose arguments are exactly those given, besides
-        `ctrl`: `hybrid` (`read`, `wait`, `init`, `next`, `flow`), `sequential` (`read`,
-        `wait`, `init`, `next`), `differential` (`read`, `wait`, `init`, `flow`),
-        `constant` (`wait`, `init`), or `combinatorial` (`wait`, and the same block as
-        `init` and `next`). Every atom has `init`. Raises TypeError on any other
-        combination."""
+        """The atom of the constructor of the blocks given: `hybrid` (`init`, `next`,
+        `flow`), `sequential` (`init`, `next`), `differential` (`init`, `flow`), `constant`
+        (`init`), or `combinatorial` (`init`, and the same block as `next`); without
+        `init`, the constructor of the same name with an implicit init, `hybrid_implicit`
+        and the others. `read` and `wait` default to empty. A constant atom reads its
+        controlled variables only: its `read` is empty or `ctrl`; an implicit one awaits
+        nothing, and a combinatorial one reads nothing. Raises TypeError otherwise."""
         ...
 
     @staticmethod
@@ -275,6 +276,31 @@ class Atom:
     @staticmethod
     def combinatorial(ctrl: Iterable[Var], wait: Iterable[Var], assign: Block) -> Atom: ...
 
+    # The constructors of an implicit init: the dropping of each awaited variable and the
+    # initial value of each controlled one. They raise for a sort with no initial value.
+
+    @staticmethod
+    def hybrid_implicit(
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            next: Block,
+            flow: Block,
+    ) -> Atom: ...
+
+    @staticmethod
+    def sequential_implicit(
+            ctrl: Iterable[Var], read: Iterable[Var], wait: Iterable[Var], next: Block
+    ) -> Atom: ...
+
+    @staticmethod
+    def differential_implicit(
+            ctrl: Iterable[Var], read: Iterable[Var], wait: Iterable[Var], flow: Block
+    ) -> Atom: ...
+
+    @staticmethod
+    def constant_implicit(ctrl: Iterable[Var]) -> Atom: ...
+
     @property
     def read(self) -> Sequence[Var]: ...
 
@@ -308,8 +334,8 @@ class Module:
             self,
             *args: Atom | Module,
             ctrl: Iterable[Var] | None = None,
-            read: Iterable[Var] | None = None,
-            wait: Iterable[Var] | None = None,
+            read: Iterable[Var] = (),
+            wait: Iterable[Var] = (),
             init: Block | None = None,
             next: Block | None = None,
             flow: Block | None = None,
@@ -366,6 +392,40 @@ class Module:
     def constant(
             ctrl: Iterable[Var], wait: Iterable[Var], init: Block, *, hide: Hide = None
     ) -> Module: ...
+
+    @staticmethod
+    def hybrid_implicit(
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            next: Block,
+            flow: Block,
+            *,
+            hide: Hide = None,
+    ) -> Module: ...
+
+    @staticmethod
+    def sequential_implicit(
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            next: Block,
+            *,
+            hide: Hide = None,
+    ) -> Module: ...
+
+    @staticmethod
+    def differential_implicit(
+            ctrl: Iterable[Var],
+            read: Iterable[Var],
+            wait: Iterable[Var],
+            flow: Block,
+            *,
+            hide: Hide = None,
+    ) -> Module: ...
+
+    @staticmethod
+    def constant_implicit(ctrl: Iterable[Var], *, hide: Hide = None) -> Module: ...
 
     @staticmethod
     def compose(*modules: Module, hide: Hide = None) -> Module: ...

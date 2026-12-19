@@ -168,6 +168,52 @@ impl Module {
     }
 
     #[staticmethod]
+    #[pyo3(signature = (ctrl, read, wait, next, flow, *, hide = None))]
+    fn hybrid_implicit(
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        next: &Bound<'_, Block>,
+        flow: &Bound<'_, Block>,
+        hide: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::atomic(Atom::hybrid_implicit(ctrl, read, wait, next, flow)?, hide)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (ctrl, read, wait, next, *, hide = None))]
+    fn sequential_implicit(
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        next: &Bound<'_, Block>,
+        hide: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::atomic(Atom::sequential_implicit(ctrl, read, wait, next)?, hide)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (ctrl, read, wait, flow, *, hide = None))]
+    fn differential_implicit(
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        flow: &Bound<'_, Block>,
+        hide: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::atomic(Atom::differential_implicit(ctrl, read, wait, flow)?, hide)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (ctrl, *, hide = None))]
+    fn constant_implicit(
+        ctrl: &Bound<'_, PyAny>,
+        hide: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::atomic(Atom::constant_implicit(ctrl)?, hide)
+    }
+
+    #[staticmethod]
     #[pyo3(signature = (*modules, hide = None))]
     fn compose(modules: &Bound<'_, PyTuple>, hide: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
         let modules: Vec<_> = try_iter_borrow::<Self>(modules)?.collect::<PyResult<_>>()?;

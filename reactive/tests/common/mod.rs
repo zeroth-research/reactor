@@ -3,8 +3,9 @@
 #![allow(dead_code)]
 
 use base::differentiable::{Differentiable, T};
-use base::mono::Mono;
-use base::poly::{Boundary, Poly};
+use base::mono;
+use base::mono::{Init, Mono, Rest};
+use base::poly::Boundary;
 use dataflow::diagram::Wire;
 use dataflow::diagram::{Block, Term};
 use reactive::var::Var;
@@ -13,7 +14,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::fmt::{Display, Formatter};
-use theory::{Differential, Sequential};
 
 /// The sorts of the tests, named by strings: each its own tangent sort.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -43,18 +43,6 @@ pub struct Ops {
     pub cod: Vec<Sort>,
 }
 
-impl Sequential<Sort> for Ops {
-    fn skip(range: &Sort) -> Self {
-        Ops::new("SKIP", vec![*range], vec![*range])
-    }
-}
-
-impl Differential<Sort> for Ops {
-    fn zero(range: &Sort) -> Self {
-        Ops::new("ZERO", vec![], vec![*range])
-    }
-}
-
 impl Display for Ops {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         write!(f, "{}", self.name)
@@ -67,15 +55,51 @@ impl Ops {
     }
 }
 
-impl Boundary for Ops {
+impl mono::Boundary for Ops {
     type Gen = Sort;
 
-    fn dom(&self) -> Poly<Sort> {
-        self.dom.iter().copied().collect::<Mono<_>>().into()
+    fn dom(&self) -> Mono<Sort> {
+        self.dom.iter().copied().collect()
     }
 
-    fn cod(&self) -> Poly<Sort> {
-        self.cod.iter().copied().collect::<Mono<_>>().into()
+    fn cod(&self) -> Mono<Sort> {
+        self.cod.iter().copied().collect()
+    }
+}
+
+impl mono::Skip for Ops {
+    type Error = std::convert::Infallible;
+
+    fn skip(range: Sort) -> Result<Self, Self::Error> {
+        Ok(Ops::new("SKIP", vec![range], vec![range]))
+    }
+}
+
+/// Every sort has an initial value, but `Sort("opaque")`.
+impl Init for Ops {
+    type Error = String;
+
+    fn init(range: Sort) -> Result<Self, String> {
+        match range {
+            Sort("opaque") => Err(format!("{:?} has no initial value", range)),
+            _ => Ok(Ops::new("INIT", vec![], vec![range])),
+        }
+    }
+}
+
+impl Rest for Ops {
+    type Error = std::convert::Infallible;
+
+    fn rest(range: Sort) -> Result<Self, Self::Error> {
+        Ok(Ops::new("REST", vec![], vec![T(range)]))
+    }
+}
+
+impl mono::Drop for Ops {
+    type Error = std::convert::Infallible;
+
+    fn drop(range: Sort) -> Result<Self, Self::Error> {
+        Ok(Ops::new("DROP", vec![range], vec![]))
     }
 }
 

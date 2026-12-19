@@ -1,10 +1,11 @@
 use super::Term;
 use super::Wire;
-use base::mono::{Boundary, Mono};
-use std::collections::BTreeSet;
+use base::differentiable::Differentiable;
+use base::mono;
+use base::mono::{Boundary, Init, Mono, Rest, Skip};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Debug;
 use std::vec;
-use theory::{Differential, Sequential};
 
 #[derive(Debug, Clone)]
 pub struct Block<T, S> {
@@ -74,6 +75,55 @@ impl<T, S: Clone> Boundary for Block<T, S> {
 
     fn cod(&self) -> Mono<S> {
         self.write.iter().map(|w| w.dtype().clone()).collect()
+    }
+}
+
+/// The tensor product `a ⊗ b` of blocks, side by side: the disjoint union of their
+/// graphs. The inputs, outputs and terms of `a` are followed by those of `b`, so that its
+/// domain is `dom(a) ⊗ dom(b)` and its codomain `cod(a) ⊗ cod(b)`, as for [`Mono`]. Each
+/// wire of `b` that `a` has too is replaced by a new wire of its sort, the same for each
+/// of its occurrences, so that the two factors share no wire.
+impl<T, S: Clone> std::ops::Mul for Block<T, S> {
+    type Output = Self;
+
+    fn mul(mut self, other: Self) -> Self {
+        // the wires of a block are its inputs and the outputs of its terms: collect
+        // those of `self`, against which the wires of `other` may clash
+        let ours: HashSet<&Wire<S>> = self
+            .read
+            .iter()
+            .chain(self.terms.iter().flat_map(|t| t.write()))
+            .collect();
+        // walk the wires of `other` likewise, its inputs then the outputs of its terms, and
+        // map each that `self` has too to a new wire of its sort
+        let clashing: HashMap<Wire<S>, Wire<S>> = other
+            .read
+            .iter()
+            .chain(other.terms.iter().flat_map(|t| t.write()))
+            .filter(|w| ours.contains(w))
+            .map(|w| (w.clone(), Wire::new(w.dtype().clone())))
+            .collect();
+        // a clashing wire is replaced by a clone of its new wire, and any other is moved
+        // as it is
+        let rename = |w: Wire<S>| match clashing.get(&w) {
+            Some(new) => new.clone(),
+            None => w,
+        };
+
+        // append the terms of `other`, each with its wires renamed, then its inputs and
+        // its outputs, renamed alike
+        self.terms
+            .extend(other.terms.into_iter().map(|t| t.rewire(rename)));
+        self.read.extend(other.read.into_iter().map(rename));
+        self.write.extend(other.write.into_iter().map(rename));
+        self
+    }
+}
+
+/// The tensor product of blocks, in order. The empty product is [`Block::empty`].
+impl<T, S: Clone> std::iter::Product for Block<T, S> {
+    fn product<I: Iterator<Item = Self>>(blocks: I) -> Self {
+        blocks.fold(Block::empty(), |a, b| a * b)
     }
 }
 
@@ -179,55 +229,79 @@ where
     }
 }
 
-impl<F, S> Block<F, S>
+// The structural blocks of a single sort `x`: each is the block of one term, the
+// structural operation of `x` of the same name, on fresh wires. A block fails where its
+// operation does, with the operation's error, written by `Debug`.
+//
+// Being on fresh wires, these blocks stand whole, matched to an interface by position:
+// mixing them with user-defined terms within the same block would require rewiring them
+// onto the wires of those terms. No code does that, so no rewiring is provided.
+
+/// The block `I -> x` of the initial value of `x`.
+impl<T, S> Init for Block<T, S>
 where
-    F: Differential<S>,
+    T: Init<Gen = S>,
+    T::Error: Debug,
     S: Clone + Debug + Eq,
 {
-    /// Builds a block `dom -> cod` of one `ZERO` term per output, on fresh
-    /// wires: the inputs are taken but not read, as in [`Block::new`], and
-    /// theories can keep `ZERO` at a fixed arity, each term a single-wire
-    /// node in the compute graph.
-    pub fn zero(dom: Mono<S>, cod: Mono<S>) -> Result<Self, String> {
-        let read: Vec<Wire<S>> = dom.into_iter().map(Wire::new).collect();
-        let write: Vec<Wire<S>> = cod.into_iter().map(Wire::new).collect();
-        let terms = write
-            .iter()
-            .map(|w| Term::constant(F::zero(w.dtype()), [w.clone()]));
-        Block::new(read, write.clone(), terms)
+    type Error = String;
+
+    fn init(x: S) -> Result<Self, String> {
+        let w = Wire::new(x.clone());
+        let op = T::init(x).map_err(|e| format!("{:?}", e))?;
+        let term = Term::constant(op, [w.clone()])?;
+        Block::new([], [w], [Ok(term)])
     }
 }
 
-impl<J, S> Block<J, S>
+/// The block `x -> x` of the identity of `x`.
+impl<T, S> Skip for Block<T, S>
 where
-    J: Sequential<S>,
+    T: Skip<Gen = S>,
+    T::Error: Debug,
     S: Clone + Debug + Eq,
 {
-    /// Builds a block over `dom`, on fresh wires, of one `SKIP` term per
-    /// position in `from`: each copies the input at that position to a new
-    /// output of its sort, in the order of `from`. Inputs no position names
-    /// are taken but not read, as in [`Block::new`]. Theories can keep `SKIP`
-    /// at a fixed arity, and each copy is an independent edge in the compute
-    /// graph (no spurious dependency of one output on all the inputs).
-    ///
-    /// # Returns
-    /// A `Result` containing the block, or an error string if a position is
-    /// out of `dom`.
-    pub fn skip<X>(dom: Mono<S>, from: X) -> Result<Self, String>
-    where
-        X: IntoIterator<Item = usize>,
-    {
-        let read: Vec<Wire<S>> = dom.into_iter().map(Wire::new).collect();
-        let mut write: Vec<Wire<S>> = Vec::new();
-        let mut terms = Vec::new();
-        for n in from {
-            let Some(r) = read.get(n) else {
-                return Err(format!("Skip from input {:?} of {:?}", n, read.len()));
-            };
-            let w = Wire::new(r.dtype().clone());
-            terms.push(Term::function(J::skip(w.dtype()), [w.clone()], [r.clone()]));
-            write.push(w);
-        }
-        Block::new(read, write, terms)
+    type Error = String;
+
+    fn skip(x: S) -> Result<Self, String> {
+        let (r, w) = (Wire::new(x.clone()), Wire::new(x.clone()));
+        let op = T::skip(x).map_err(|e| format!("{:?}", e))?;
+        let term = Term::function(op, [w.clone()], [r.clone()])?;
+        Block::new([r], [w], [Ok(term)])
+    }
+}
+
+/// The block `I -> T(x)` of the rate at rest of `x`.
+impl<T, S> Rest for Block<T, S>
+where
+    T: Rest<Gen = S>,
+    T::Error: Debug,
+    S: Clone + Debug + Eq + Differentiable<Tangent = S>,
+{
+    type Error = String;
+
+    fn rest(x: S) -> Result<Self, String> {
+        let w = Wire::new(x.clone().tangent());
+        let op = T::rest(x).map_err(|e| format!("{:?}", e))?;
+        let term = Term::constant(op, [w.clone()])?;
+        Block::new([], [w], [Ok(term)])
+    }
+}
+
+/// The block `x -> I` of the dropping of `x`.
+impl<T, S> mono::Drop for Block<T, S>
+where
+    T: mono::Drop<Gen = S>,
+    T::Error: Debug,
+    S: Clone + Debug + Eq,
+{
+    type Error = String;
+
+    fn drop(x: S) -> Result<Self, String> {
+        let r = Wire::new(x.clone());
+        let op = T::drop(x).map_err(|e| format!("{:?}", e))?;
+        let no_write: [Wire<S>; 0] = [];
+        let term = Term::function(op, no_write, [r.clone()])?;
+        Block::new([r], [], [Ok(term)])
     }
 }

@@ -3,7 +3,8 @@
 
 mod common;
 
-use base::poly::{Boundary, Poly};
+use base::mono;
+use base::mono::{Mono, Rest, Skip};
 use common::{
     Atom, Module, Ops, Sort, Typed, X, d, example_counter, example_peterson1, example_tiny1,
     flow_block, init_block, latched, mk_op, next_block,
@@ -11,8 +12,8 @@ use common::{
 use dataflow::diagram::Term;
 use dataflow::diagram::Wire;
 use reactive::var::Var;
+use std::convert::Infallible;
 use std::fmt;
-use theory::{Differential, Sequential};
 
 #[test]
 fn can_instantiate_partially_observable_module() {
@@ -351,38 +352,59 @@ struct SeqOps(Ops);
 #[derive(Clone)]
 struct DifOps(Ops);
 
-impl Differential<Sort> for DifOps {
-    fn zero(range: &Sort) -> Self {
-        Self(Ops::zero(range))
-    }
-}
-impl Sequential<Sort> for SeqOps {
-    fn skip(range: &Sort) -> Self {
-        Self(Ops::skip(range))
-    }
-}
-
-impl Boundary for SeqOps {
+impl mono::Boundary for SeqOps {
     type Gen = Sort;
 
-    fn dom(&self) -> Poly<Sort> {
-        self.0.dom()
+    fn dom(&self) -> Mono<Sort> {
+        mono::Boundary::dom(&self.0)
     }
 
-    fn cod(&self) -> Poly<Sort> {
-        self.0.cod()
+    fn cod(&self) -> Mono<Sort> {
+        mono::Boundary::cod(&self.0)
     }
 }
 
-impl Boundary for DifOps {
+impl mono::Boundary for DifOps {
     type Gen = Sort;
 
-    fn dom(&self) -> Poly<Sort> {
-        self.0.dom()
+    fn dom(&self) -> Mono<Sort> {
+        mono::Boundary::dom(&self.0)
     }
 
-    fn cod(&self) -> Poly<Sort> {
-        self.0.cod()
+    fn cod(&self) -> Mono<Sort> {
+        mono::Boundary::cod(&self.0)
+    }
+}
+
+impl mono::Skip for SeqOps {
+    type Error = Infallible;
+
+    fn skip(range: Sort) -> Result<Self, Infallible> {
+        <Ops as mono::Skip>::skip(range).map(Self)
+    }
+}
+
+impl mono::Drop for SeqOps {
+    type Error = Infallible;
+
+    fn drop(range: Sort) -> Result<Self, Infallible> {
+        <Ops as mono::Drop>::drop(range).map(Self)
+    }
+}
+
+impl Rest for DifOps {
+    type Error = Infallible;
+
+    fn rest(range: Sort) -> Result<Self, Infallible> {
+        Ops::rest(range).map(Self)
+    }
+}
+
+impl mono::Drop for DifOps {
+    type Error = Infallible;
+
+    fn drop(range: Sort) -> Result<Self, Infallible> {
+        <Ops as mono::Drop>::drop(range).map(Self)
     }
 }
 
@@ -518,13 +540,13 @@ fn heterogeneous_composition() {
     let z = Var::new(Sort("C"));
 
     let init = Term::constant(SeqOps(Ops::new("HAVOC", vec![], vec![Sort("A")])), [X(x)]).unwrap();
-    let jump = Term::function(SeqOps::skip(&Sort("A")), [X(x)], [latched(x)]).unwrap();
+    let jump = Term::function(SeqOps::skip(Sort("A")).unwrap(), [X(x)], [latched(x)]).unwrap();
     let init = init_block(&[], &[x], [init]).unwrap();
     let jump = next_block(&[x], &[], &[x], [jump]).unwrap();
     let P = reactive::Module::sequential([x], [x], [], init, jump).unwrap();
 
     let init = Term::constant(SeqOps(Ops::new("HAVOC", vec![], vec![Sort("B")])), [X(y)]).unwrap();
-    let rate = Term::constant(DifOps::zero(&Sort("B")), [d(y)]).unwrap();
+    let rate = Term::constant(DifOps::rest(Sort("B")).unwrap(), [d(y)]).unwrap();
     let init = init_block(&[], &[y], [init]).unwrap();
     let flow = flow_block(&[y], &[], &[y], [rate]).unwrap();
     let Q = reactive::Module::differential([y], [y], [], init, flow).unwrap();

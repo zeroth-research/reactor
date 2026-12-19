@@ -160,12 +160,12 @@ fn differential_drifting_clocks() {
     let wait: HashSet<usize> = atom.wait().iter().map(|v| v.id()).collect();
     assert_eq!(wait, HashSet::from([t.id()]));
 
-    // Block sizes: 2 derivative terms, 2 init terms, and the update is the
-    // implicit `skip` synthesised by the constructor, one term per
-    // controlled variable.
+    // Block sizes: 2 derivative terms, 2 init terms, and the update
+    // synthesised by the constructor: a skip per controlled variable, and a
+    // drop of the awaited input.
     assert_eq!(atom.flow().len(), 2);
     assert_eq!(atom.init().len(), 2);
-    assert_eq!(atom.next().len(), 2);
+    assert_eq!(atom.next().len(), 3);
 
     // All three variables are observable.
     assert_eq!(module.obs().len(), 3);
@@ -186,6 +186,36 @@ fn skip_requires_ctrl_read() {
     assert!(Atom::differential([x], [x], [], init(), flow(&[x])).is_ok());
 }
 
+/// The synthesised update of differential atoms keeps the read ports in their
+/// order, so the controlled variables must be read in the order of `ctrl`;
+/// every other read port, a repetition included, is dropped.
+#[test]
+fn skip_requires_ctrl_read_in_order() {
+    let real = Sort("real");
+    let (x, y, z) = (Var::new(real), Var::new(real), Var::new(real));
+
+    let init = || {
+        let terms = [
+            term!(mk_op("CONST(0)"), [X(x)]).unwrap(),
+            term!(mk_op("CONST(0)"), [X(y)]).unwrap(),
+        ];
+        init_block(&[], &[x, y], terms).unwrap()
+    };
+    let flow = |read: &[Var<Sort>]| {
+        let terms = [
+            term!(mk_op("ONE"), [d(x)]).unwrap(),
+            term!(mk_op("ONE"), [d(y)]).unwrap(),
+        ];
+        flow_block(read, &[], &[x, y], terms).unwrap()
+    };
+
+    let ok = |read: &[Var<Sort>]| Atom::differential([x, y], read.to_vec(), [], init(), flow(read));
+    assert!(ok(&[x, y]).is_ok());
+    assert!(ok(&[z, x, z, y]).is_ok());
+    assert_eq!(ok(&[x, x, y]).unwrap().next().len(), 3);
+    assert!(ok(&[y, x]).is_err());
+}
+
 /// The update of a sequential module must drive next wires; writing a
 /// latched wire is rejected.
 #[test]
@@ -202,7 +232,7 @@ fn sequential_module_rejects_latched_write() {
 }
 
 /// A constant module: only the init is given, the variable is held by a
-/// synthesised SKIP update and a synthesised ZERO flow.
+/// synthesised SKIP update and a synthesised flow at rest.
 #[test]
 fn constant_module_ok() {
     let x = Var::new(Sort("real"));
@@ -215,11 +245,12 @@ fn constant_module_ok() {
     assert_eq!(m.atoms().len(), 1);
     let atom = &m.atoms()[0];
 
-    // The explicit init, next to one synthesised SKIP update and one
-    // synthesised ZERO flow for the single controlled variable.
+    // The explicit init, next to one synthesised SKIP update and a
+    // synthesised flow that drops the read variable and rests the
+    // controlled one, the same single variable.
     assert_eq!(atom.init().len(), 1);
     assert_eq!(atom.next().len(), 1);
-    assert_eq!(atom.flow().len(), 1);
+    assert_eq!(atom.flow().len(), 2);
 }
 
 /// The init of a constant module must drive next wires; writing a latched
@@ -550,4 +581,85 @@ fn new_rejects_duplicate_ctrl() {
     };
 
     assert!(Atom::hybrid([x, x], [], [], init(), next(), flow()).is_err());
+}
+
+/// The `*_implicit` constructors of `Atom` and `Module` synthesise the
+/// init: the dropping of each awaited variable and the initial value of each
+/// controlled one, beside the blocks of the constructors of the same name.
+mod implicit {
+    use super::common::{Atom, Module, Sort, X, d, flow_block, latched, mk_op, next_block};
+    use crate::term;
+    use base::mono::{Boundary, Mono};
+    use reactive::var::Var;
+
+    #[test]
+    fn sequential_initialises_the_controlled_variables() {
+        let real = Sort("real");
+        let (x, y) = (Var::new(real), Var::new(real));
+
+        // x' = y: x is controlled, y is external
+        let t = term!(mk_op("ID"), [X(x)], [latched(y)]).unwrap();
+        let next = next_block(&[y, x], &[], &[x], [t]).unwrap();
+        let m = Module::reset([x], [y, x], [], next).unwrap();
+
+        assert!(m.is_open());
+        let atom = &m.atoms()[0];
+        assert_eq!(atom.init().len(), 1);
+        assert_eq!(atom.init().dom(), Mono::from_iter([]));
+        assert_eq!(atom.init().cod(), Mono::from_iter([real]));
+        assert_eq!(atom.next().len(), 1);
+    }
+
+    #[test]
+    fn hybrid_drops_the_awaited_variables() {
+        let real = Sort("real");
+        let (x, t) = (Var::new(real), Var::new(real));
+
+        // x' = t', and x drifts with t
+        let u = term!(mk_op("ID"), [X(x)], [X(t)]).unwrap();
+        let next = next_block(&[], &[t], &[x], [u]).unwrap();
+        let r = term!(mk_op("ONE"), [d(x)]).unwrap();
+        let flow = flow_block(&[], &[t], &[x], [r]).unwrap();
+        let a = Atom::implicit([x], [], [t], next, flow).unwrap();
+
+        // init : t -> x, dropping t and initialising x
+        assert_eq!(a.init().len(), 2);
+        assert_eq!(a.init().dom(), Mono::from_iter([real]));
+        assert_eq!(a.init().cod(), Mono::from_iter([real]));
+    }
+
+    #[test]
+    fn differential_initialises_and_skips_the_controlled_variables() {
+        let real = Sort("real");
+        let x = Var::new(real);
+
+        let r = term!(mk_op("ONE"), [d(x)]).unwrap();
+        let flow = flow_block(&[x], &[], &[x], [r]).unwrap();
+        let a = Atom::relaxed([x], [x], [], flow).unwrap();
+
+        assert_eq!(a.init().len(), 1);
+        assert_eq!(a.next().len(), 1);
+        assert_eq!(a.flow().len(), 1);
+    }
+
+    #[test]
+    fn constant_takes_no_block() {
+        let real = Sort("real");
+        let (x, y) = (Var::new(real), Var::new(real));
+
+        let m = Module::initial([x, y]).unwrap();
+        assert!(m.is_closed());
+        let a = &m.atoms()[0];
+        // init each, skip each, and drop and rest each
+        assert_eq!(a.init().len(), 2);
+        assert_eq!(a.next().len(), 2);
+        assert_eq!(a.flow().len(), 4);
+    }
+
+    #[test]
+    fn rejects_a_sort_with_no_initial_value() {
+        let x = Var::new(Sort("opaque"));
+        let a = Atom::initial([x]);
+        assert!(a.err().unwrap().contains("has no initial value"));
+    }
 }
