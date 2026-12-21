@@ -224,21 +224,13 @@ def place_fusion(*modules, pairs):
             raise TypeError(f"{out_place!r} is not an output place: it has output arcs")
         if in_place.inputs:
             raise TypeError(f"{in_place!r} is not an input place: it has input arcs")
-    where = {}
-    for i, module in enumerate(modules):
-        for atom in module.atoms:
-            for p in places:
-                if p.count in atom.ctrl:
-                    where.setdefault(p, []).append(i)
-    for p in places:
-        if len(where.get(p, ())) != 1:
-            raise ValueError(f"{p!r} is in {len(where.get(p, ()))} of the modules, not one")
+    where = _module_of(places, modules)
     for out_place, in_place in pairs:
         if where[out_place] == where[in_place]:
             raise ValueError(f"{out_place!r} and {in_place!r} are in the same module")
-    new = {where[out_place][0]: [] for out_place, _ in pairs}
+    new = {where[out_place]: [] for out_place, _ in pairs}
     for out_place, in_place in pairs:
-        new[where[out_place][0]].append(fused(out_place, in_place).atoms[0])
+        new[where[out_place]].append(fused(out_place, in_place).atoms[0])
     counts = {p.count for p in places}
     rebuilt = []
     for i, module in enumerate(modules):
@@ -249,6 +241,20 @@ def place_fusion(*modules, pairs):
         if in_place.count in result.extl:
             raise ValueError(f"the count of {in_place!r} is still read after the fusion: read {out_place!r} instead")
     return result
+
+
+def _module_of(places, modules):
+    """The index in `modules` of the one module controlling each place's count."""
+    where = {}
+    for i, module in enumerate(modules):
+        for atom in module.atoms:
+            for p in places:
+                if p.count in atom.ctrl:
+                    where.setdefault(p, []).append(i)
+    for p in places:
+        if len(where.get(p, ())) != 1:
+            raise ValueError(f"{p!r} is in {len(where.get(p, ()))} of the modules, not one")
+    return {p: where[p][0] for p in places}
 
 
 def fused(*places, initial=None):
