@@ -45,7 +45,7 @@ fn missing_top_is_rejected() {
 fn package_imports_are_rejected() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/examples/header.sv");
     let err = verilog::module(&[path], "header").err().unwrap();
-    assert!(err.contains("unsupported package import"), "{err}");
+    assert!(err.contains("unsupported \"import pkg::*;\""), "{err}");
 }
 
 /// The error of elaborating the invalid example `name`, from its own module.
@@ -75,7 +75,10 @@ fn duplicate_parameters_are_rejected() {
 #[test]
 fn type_parameters_are_rejected() {
     let err = invalid("type_parameter");
-    assert!(err.contains("unsupported type parameter"), "{err}");
+    assert!(
+        err.contains("unsupported \"parameter type T = logic\""),
+        "{err}"
+    );
 }
 
 /// Constant expressions are evaluated recursively, failing on a division by zero.
@@ -109,7 +112,7 @@ fn inout_ports_are_rejected() {
 #[test]
 fn signed_ports_are_rejected() {
     let err = invalid("signed_port");
-    assert!(err.contains("unsupported signed type"), "{err}");
+    assert!(err.contains("unsupported \"logic signed [3:0]\""), "{err}");
 }
 
 /// A range other than `[n:0]` is rejected, after evaluating its bounds.
