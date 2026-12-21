@@ -1,0 +1,135 @@
+"""A Lake package cache: the packages every project requires, fetched and
+built once and shared by the projects that point at it.
+
+A cache is a directory holding `packages/` -- Cslib, Mathlib and what
+they require, built -- and `lake-manifest.json`, the manifest they
+were resolved by. `$REACTOR_LAKE_CACHE` names one. A project written while
+it is set (`scaffold.create_project`) gets `.lake/packages` as a link to the
+cache's and a manifest made from the cache's, so `lake build` neither
+fetches nor compiles what the cache holds. Without a cache, a
+project's first `lake update` fetches its packages into its own `.lake`,
+and its first build compiles them: about an hour for Mathlib.
+
+A cache is made from a project built without one: its `.lake/packages`
+moved to `<cache>/packages`, and its `lake-manifest.json` copied beside it.
+Only the cache's git packages are shared.
+
+A build that needs a module of a cached package that is not compiled yet
+compiles it into the cache, where every project then finds it. A project
+that already has packages of its own, from a run without the cache, keeps
+them.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tomllib
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+
+
+LAKE_CACHE_ENV = "REACTOR_LAKE_CACHE"
+MANIFEST = "lake-manifest.json"
+
+# A `[[require]]` of a lakefile, as `tomllib` reads it: its `name` and its
+# `rev` (with a `scope` or a `git`).
+Require = Mapping[str, str]
+
+
+def lakefile_requires(lakefile: str) -> tuple[Require, ...]:
+    """The `[[require]]`s of the lakefile whose text is `lakefile`, in its
+    order."""
+    return tuple(tomllib.loads(lakefile).get("require", ()))
+
+
+def lake_cache(requires: Iterable[Require] = ()) -> Path | None:
+    """`$REACTOR_LAKE_CACHE` as a Lake package cache, or None when it is
+    unset.
+
+    Raises `ValueError` when it is set to something that is not a cache,
+    or to one that does not hold a require of `requires` at the revision
+    the lakefile asks for (`held_packages`).
+    """
+    value = os.environ.get(LAKE_CACHE_ENV)
+    if not value:
+        return None
+    root = Path(value).expanduser().resolve()
+    missing = [n for n in ("packages", MANIFEST) if not (root / n).exists()]
+    if missing:
+        raise ValueError(
+            f"${LAKE_CACHE_ENV}: {root} is not a Lake package cache: "
+            f"it has no {' or '.join(missing)}",
+        )
+    held_packages(root, requires)
+    return root
+
+
+def held_packages(cache: Path, requires: Iterable[Require]) -> "tuple[dict, dict[str, dict]]":
+    """The cache's manifest, and its entry for each git package it holds,
+    by name.
+
+    Raises `ValueError` for a require of `requires` that the cache does
+    not hold at the revision the lakefile asks for: lake would fetch it
+    into the cache, or fetch another revision over the one every other
+    project builds against. Raises it too when the manifest cannot be read
+    as one.
+    """
+    try:
+        cached = json.loads((cache / MANIFEST).read_text())
+        held = {e["name"]: e for e in cached["packages"] if e["type"] == "git"}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise ValueError(
+            f"${LAKE_CACHE_ENV}: {cache / MANIFEST} is not a Lake manifest "
+            f"({type(e).__name__}: {e})",
+        ) from e
+    for r in requires:
+        name, rev = r["name"], r.get("rev")
+        entry = held.get(name)
+        if entry is None:
+            raise ValueError(
+                f"${LAKE_CACHE_ENV}: {cache} does not hold {name}, which "
+                f"the project requires from git; build a project without "
+                f"the cache to fetch it (see `project.lake_cache`)",
+            )
+        if rev not in (entry.get("inputRev"), entry.get("rev")):
+            raise ValueError(
+                f"${LAKE_CACHE_ENV}: {cache} holds {name} at "
+                f"{entry.get('inputRev') or entry.get('rev')}, and the project "
+                f"requires it at {rev}",
+            )
+    return cached, held
+
+
+def cached_manifest(cache: Path, requires: Iterable[Require], *,
+                    name: str) -> dict:
+    """The manifest of the project `name`, which requires `requires` and
+    builds against `cache`: the cache's entry for every git package it
+    holds. Raises as `held_packages` does."""
+    cached, held = held_packages(cache, requires)
+    return {
+        **cached,
+        "name": name,
+        "packagesDir": ".lake/packages",
+        "packages": list(held.values()),
+    }
+
+
+def use_lake_cache(project: Path, requires: Iterable[Require], *,
+                   name: str, cache: Path) -> bool:
+    """Build the project `name` at `project` against `cache`: its
+    `.lake/packages` a link to the cache's, and its manifest
+    `cached_manifest`'s. Whether it does: a project with packages of its
+    own -- one an earlier run built without the cache -- keeps them, and
+    its manifest, and builds as it did.
+    """
+    link = project / ".lake" / "packages"
+    if link.exists() and not link.is_symlink():
+        return False
+    manifest = cached_manifest(cache, requires, name=name)
+    if link.is_symlink():
+        link.unlink()
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(cache / "packages", target_is_directory=True)
+    (project / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
+    return True

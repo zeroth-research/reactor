@@ -43,6 +43,12 @@ export PYTHONPYCACHEPREFIX := env("PYTHONPYCACHEPREFIX", TARGET_DIR / "pycache")
 # Pinned, so that CI and every checkout lint with the same rules
 RUFF := "uvx ruff@0.15.13"
 
+# The Lake package cache every Lean project here builds against, for every
+# recipe and every command it runs: `.lake` here (see `reactor.lean.project.
+# lake_cache`). It is left unset where there is none, and a value already in
+# the environment wins.
+export REACTOR_LAKE_CACHE := env("REACTOR_LAKE_CACHE", if path_exists(justfile_directory() / ".lake" / "lake-manifest.json") == "true" { justfile_directory() / ".lake" } else { "" })
+
 # Convert FEATURES into a flag only if set
 
 profile_flag := if PROFILE == "" { "" } else { "--profile " + PROFILE }

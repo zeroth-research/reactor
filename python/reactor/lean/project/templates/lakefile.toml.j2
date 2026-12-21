@@ -1,0 +1,25 @@
+{#
+  The lakefile of every project, all of it static but for what is known only
+  when a project is written: the package's name (`scaffold.generate_lakefile`
+  fills it in).
+
+  The libraries are `scaffold.LIBS`. Cslib's revision is the Lean of
+  `lean-toolchain.j2`, which the tests check.
+#}
+name = "{{ project_name }}"
+version = "0.1.0"
+defaultTargets = ["System", "Certificate"]
+
+# Each library's root module (`System.lean`) imports every file of its
+# directory (`System/`).
+[[lean_lib]]
+name = "System"
+
+[[lean_lib]]
+name = "Certificate"
+
+# Cslib, which brings Mathlib at the revision it pins.
+[[require]]
+name = "cslib"
+scope = "leanprover"
+rev = "v4.34.0"
