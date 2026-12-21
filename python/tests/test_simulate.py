@@ -198,6 +198,27 @@ def test_quiescent_when_nothing_can_ever_change():
     assert trace.quiescent and trace.times == [0.0, 10.0] and trace.series(c) == [0.5, 0.5]
 
 
+def test_a_driven_rate_at_zero_does_not_make_the_run_quiescent():
+    class Gated(Module):
+        def init(self, t, u):
+            return 1.0
+
+        def update(self, c, t, u):
+            return ite(c <= 0, 1.0, c)
+
+        def delay(self, c, t, u):
+            return u * (-1 * d(t))
+
+    c, t, u = Var(Real([1, 1])), Var(Real([1, 1])), Var(Real([1, 1]))
+    sim = Simulation(Gated(ctrl=(c,), extl=(t, u)), t=t, scheduler=first(0.5))
+    # the rate is zero now, but the next step may drive it back up: the scheduler paces the flow
+    assert sim.step({u: 0.0}, until=50.0)[0] == 0.5 and not sim.quiescent
+    while sim.now < 3.0:
+        sim.step({u: 1.0}, until=50.0)
+    # the clock ran from 0.5 on and expired at 1.5
+    assert any(time == 1.5 and seen[c] == 0.0 for time, seen in zip(sim.trace.times, sim.trace.before) if seen)
+
+
 def test_an_exponential_sample_is_drawn_at_its_rate_from_the_seeded_generator():
     class Armed(Module):
         def init(self, t):

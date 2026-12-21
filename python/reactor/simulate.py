@@ -636,7 +636,7 @@ class Simulation:
             hi, rates, pins = _oracle(self.atoms, self.state, self.clocks, self.t)
         self._instant = 0
         left = until - self.now
-        if hi == math.inf and all(k == 0.0 for k in rates.values()):
+        if hi == math.inf and all(k == 0.0 for k in rates.values()) and not self.inputs:
             if left == math.inf:
                 raise ValueError("quiescent: nothing will ever happen; pass `until`")
             self.quiescent = self.trace.quiescent = True
