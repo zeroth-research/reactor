@@ -582,7 +582,6 @@ class Simulation:
         self.ctrl = list(module.ctrl)
         self.atoms = _compile(module)
         self.clocks = [v for v in self.ctrl if v.dtype == Real([1, 1])]
-        self.quiescent = False
         self._instant = 0
 
         state = {}
@@ -602,6 +601,11 @@ class Simulation:
         _latch(state, self.ctrl, self.rng)
         self.state, self.now = state, 0.0
         self.trace = Trace([0.0], [self._snapshot()])
+
+    @property
+    def quiescent(self) -> bool:
+        """Whether a step found that nothing will ever happen: no clock runs, no input drives."""
+        return self.trace.quiescent
 
     @property
     def _recorded(self):
@@ -640,7 +644,7 @@ class Simulation:
         if hi == math.inf and all(k == 0.0 for k in rates.values()) and not self.inputs:
             if left == math.inf:
                 raise ValueError("quiescent: nothing will ever happen; pass `until`")
-            self.quiescent = self.trace.quiescent = True
+            self.trace.quiescent = True
             delta = left
         else:
             delta = self.pick(min(hi, left), self.rng)
