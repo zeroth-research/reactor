@@ -460,7 +460,8 @@ def _breakpoints(atoms, state, clocks, rates, t) -> dict:
 
 
 def _changing(atoms, state, clocks, rates, t, delta, pins) -> list:
-    """The atoms whose round at `delta` would change their state."""
+    """The atoms whose round at `delta` would change their state. The probe draws its
+    samples from a scratch generator: the run's draws are those of the rounds taken."""
     s = _advanced(state, clocks, rates, t, delta, pins)
     scratch = random.Random(0)
     _round(atoms, s, lambda term, r: _eval(term, r, scratch))
@@ -474,14 +475,11 @@ def _differs(a, b) -> bool:
     return a != b
 
 
-def _oracle(atoms, state, clocks, t):
-    """`(hi, rates, pins)`: how long nothing happens, the rates the clocks run at until
-    then, and what a breakpoint pins exactly. The predicates are constant on each open
-    interval between breakpoints, so one probe per interval tells everything about it."""
-    rates = _rates(atoms, state, clocks)
-    pins = _breakpoints(atoms, state, clocks, rates, t)
+def _probes(breakpoints) -> list:
+    """`(delta, at_breakpoint)` for now, each breakpoint ahead, the middle of every interval
+    between them and a point past the last: where to probe the round."""
     deltas = [0.0]
-    for b in sorted(pins):
+    for b in sorted(breakpoints):
         if b > deltas[-1]:
             deltas.append(b)
     points = [(0.0, True)]
@@ -489,6 +487,16 @@ def _oracle(atoms, state, clocks, t):
         points.append(((prev + b) / 2, False))
         points.append((b, True))
     points.append((deltas[-1] + 1.0, False))
+    return points
+
+
+def _oracle(atoms, state, clocks, t):
+    """`(hi, rates, pins)`: how long nothing happens, the rates the clocks run at until
+    then, and what a breakpoint pins exactly. The predicates are constant on each open
+    interval between breakpoints, so one probe per interval tells everything about it."""
+    rates = _rates(atoms, state, clocks)
+    pins = _breakpoints(atoms, state, clocks, rates, t)
+    points = _probes(pins)
     for (delta, at_breakpoint), (prev, _) in zip(points, [(None, None)] + points):
         changing = _changing(atoms, state, clocks, rates, t, delta, pins)
         if not changing:
