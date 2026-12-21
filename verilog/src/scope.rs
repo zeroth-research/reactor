@@ -1,0 +1,94 @@
+//! Scopes: the global tables of declarations, and the local scopes of an instance.
+
+use crate::Var;
+use std::collections::HashMap;
+use sv_parser::{Description, ModuleDeclaration, RefNode, SyntaxTree};
+
+/// The global scope: the module declarations of all files, by name, each with the
+/// syntax tree it belongs to. Modules are looked up only where an instantiation names
+/// them, never in expressions.
+pub struct Global<'a> {
+    pub modules: HashMap<String, (&'a SyntaxTree, &'a ModuleDeclaration)>,
+}
+
+impl<'a> Global<'a> {
+    /// The global scope of the syntax trees `trees`, one per file: each module
+    /// declaration, by its name. Fails on a duplicate name, and on any other
+    /// description.
+    pub fn new(trees: &'a [SyntaxTree]) -> Result<Self, String> {
+        let mut modules = HashMap::new();
+        for tree in trees {
+            // the root, the first node of the tree
+            let Some(RefNode::SourceText(source)) = tree.into_iter().next() else {
+                return Err("no source text".to_string());
+            };
+            let (_, _, descriptions) = &source.nodes;
+            for description in descriptions {
+                let Description::ModuleDeclaration(declaration) = description else {
+                    return Err(format!("unsupported description {:?}", description));
+                };
+                let name = match declaration.as_ref() {
+                    ModuleDeclaration::Ansi(declaration) => &declaration.nodes.0.nodes.3,
+                    ModuleDeclaration::Nonansi(declaration) => &declaration.nodes.0.nodes.3,
+                    other => return Err(format!("unsupported module declaration {:?}", other)),
+                };
+                let Some(name) = tree.get_str_trim(name) else {
+                    return Err(format!("no text for the module name {:?}", name));
+                };
+                if modules
+                    .insert(name.to_string(), (tree, declaration.as_ref()))
+                    .is_some()
+                {
+                    return Err(format!("duplicate module {:?}", name));
+                }
+            }
+        }
+        Ok(Global { modules })
+    }
+}
+
+/// What a name in an expression stands for.
+pub enum Entry {
+    /// A parameter or local parameter, an integer constant.
+    Constant(i64),
+    /// A net, as a `wire` or an input port, continuously assigned: a variable of the
+    /// instance.
+    Net(Var),
+    /// A variable, as a `var` or a `logic` output port, procedurally assigned: a
+    /// variable of the instance.
+    Variable(Var),
+}
+
+/// The local scopes of one instance: the module's scope at the bottom, and a scope for
+/// each nested block above it. Each instance has its own, as scoping is lexical.
+pub struct Local {
+    pub frames: Vec<HashMap<String, Entry>>,
+}
+
+impl Local {
+    /// Enters a new scope, nested in the current one: an empty frame on top.
+    pub fn push(&mut self) {
+        self.frames.push(HashMap::new());
+    }
+}
+
+impl Local {
+    /// Declares `name` as `entry` in the current scope. Fails if the current scope
+    /// declares it already; an outer scope may, as the new declaration shadows it.
+    pub fn insert(&mut self, name: &str, entry: Entry) -> Result<(), String> {
+        let Some(frame) = self.frames.last_mut() else {
+            return Err(format!("no scope to declare {:?}", name));
+        };
+        if frame.insert(name.to_string(), entry).is_some() {
+            return Err(format!("duplicate declaration {:?}", name));
+        }
+        Ok(())
+    }
+}
+
+impl Local {
+    /// What `name` stands for: its declaration in the innermost scope declaring it.
+    pub fn get(&self, name: &str) -> Option<&Entry> {
+        self.frames.iter().rev().find_map(|frame| frame.get(name))
+    }
+}
