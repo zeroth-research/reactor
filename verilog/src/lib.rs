@@ -24,12 +24,14 @@ use sv_parser::{
     AnsiPortDeclaration, AnsiPortDeclarationNet, AnsiPortDeclarationVariable, ConstantExpression,
     ConstantFunctionCall, ConstantMintypmaxExpression, ConstantParamExpression, ConstantPrimary,
     ConstantPrimaryMintypmaxExpression, ConstantPrimaryPsParameter, DataType, DataTypeOrImplicit,
-    DecimalNumber, IntegralNumber, ListOfParamAssignments, ListOfPortDeclarations,
-    LocalParameterDeclaration, ModuleCommonItem, ModuleDeclaration, ModuleInstantiation,
-    ModuleOrGenerateItem, NetPortHeaderOrInterfacePortHeader, NetPortType, NetType,
-    NonPortModuleItem, Number, PackedDimension, ParameterDeclaration, ParameterPortDeclaration,
-    ParameterPortList, PortDirection, PrimaryLiteral, PsOrHierarchicalTfIdentifier,
-    PsParameterIdentifier, RefNodes, Signing, SubroutineCall, SyntaxTree, VarDataType, parse_sv,
+    DecimalNumber, Expression, IntegralNumber, Iter, ListOfParamAssignments,
+    ListOfPortDeclarations, LocalParameterDeclaration, ModuleCommonItem, ModuleDeclaration,
+    ModuleInstantiation, ModuleOrGenerateItem, ModuleOrGenerateItemDeclaration, NetDeclAssignment,
+    NetDeclaration, NetPortHeaderOrInterfacePortHeader, NetPortType, NetType, NonPortModuleItem,
+    Number, PackageOrGenerateItemDeclaration, PackedDimension, ParameterDeclaration,
+    ParameterPortDeclaration, ParameterPortList, PortDirection, PrimaryLiteral,
+    PsOrHierarchicalTfIdentifier, PsParameterIdentifier, RefNode, RefNodes, Signing,
+    SubroutineCall, SyntaxTree, VarDataType, parse_sv,
 };
 use theory::word::Word;
 
@@ -72,14 +74,24 @@ pub fn module<P: AsRef<Path>>(paths: &[P], top: &str) -> Result<Module, String> 
 ///
 /// ```text
 /// NonPortModuleItem
-/// ├── ModuleOrGenerateItem                 → module_or_generate_item
+/// ├── ModuleOrGenerateItem
+/// │   ├── ModuleItem  (attributes, ModuleCommonItem)
+/// │   │                                    → module_item
+/// │   ├── Module  (attributes, ModuleInstantiation)
+/// │   │                                    → module_instantiation
+/// │   ├── Gate  (attributes, GateInstantiation)
+/// │   │                                    and g (y, a, b)
+/// │   ├── Parameter  (attributes, ParameterOverride)
+/// │   │                                    defparam c.N = 8            ✗
+/// │   └── Udp  (attributes, UdpInstantiation)
+/// │                                        prim u (y, a, b)            not RTL
 /// ├── TimeunitsDeclaration                 timeunit 1ns                ignored
 /// ├── GenerateRegion                       generate ... endgenerate
 /// ├── SpecifyBlock                         specify ... endspecify      not RTL
 /// ├── Specparam                            specparam D = 1             not RTL
 /// ├── ProgramDeclaration                   program ... endprogram      not RTL
-/// ├── ModuleDeclaration                    module ... endmodule        not RTL
-/// └── InterfaceDeclaration                 interface ... endinterface  not RTL
+/// ├── ModuleDeclaration                    module ... endmodule        ✗
+/// └── InterfaceDeclaration                 interface ... endinterface  ✗
 /// ```
 fn module_declaration(
     global: &Global,
@@ -88,7 +100,7 @@ fn module_declaration(
     declaration: &ModuleDeclaration,
 ) -> Result<Module, String> {
     let ModuleDeclaration::Ansi(declaration) = declaration else {
-        return Err(unsupported(tree, declaration));
+        return Err(rejected(tree, declaration));
     };
     // the timeunits only scale delays, which are not supported
     let (header, _timeunits, items, _, _) = &declaration.nodes;
@@ -96,7 +108,7 @@ fn module_declaration(
     // functions declared within, which are not supported
     let (_attributes, _, _lifetime, _, imports, parameters, ports, _) = &header.nodes;
     if let Some(import) = imports.first() {
-        return Err(unsupported(tree, import));
+        return Err(rejected(tree, import));
     }
     local.push();
 
@@ -110,64 +122,23 @@ fn module_declaration(
     let mut modules = Vec::new();
     for item in items {
         match item {
-            NonPortModuleItem::ModuleOrGenerateItem(item) => {
-                modules.push(module_or_generate_item(global, local, tree, item)?);
-            }
+            // the attributes are hints to tools
+            NonPortModuleItem::ModuleOrGenerateItem(item) => match item.as_ref() {
+                ModuleOrGenerateItem::ModuleItem(item) => {
+                    modules.push(module_item(global, local, tree, &item.nodes.1)?);
+                }
+                ModuleOrGenerateItem::Module(_) => todo!(),
+                ModuleOrGenerateItem::Gate(_) => todo!(),
+                _ => return Err(rejected(tree, item.as_ref())),
+            },
             // `generate ... endgenerate`
             NonPortModuleItem::GenerateRegion(_) => todo!(),
             // the timeunits only scale delays, which are not supported
             NonPortModuleItem::TimeunitsDeclaration(_) => {}
-            // `specify ... endspecify`, `specparam D = 1`, and nested programs, modules,
-            // and interfaces
-            NonPortModuleItem::SpecifyBlock(_)
-            | NonPortModuleItem::Specparam(_)
-            | NonPortModuleItem::ProgramDeclaration(_)
-            | NonPortModuleItem::ModuleDeclaration(_)
-            | NonPortModuleItem::InterfaceDeclaration(_) => return Err(not_rtl(tree, item)),
+            _ => return Err(rejected(tree, item)),
         }
     }
     Module::compose(modules)?.observe(inputs.into_iter().chain(outputs))
-}
-
-/// The reactive module of the module or generate item `item`, in the syntax tree `tree`
-/// it belongs to, elaborated in the global scope `global` and the local scope `local`,
-/// in whose current scope it declares.
-///
-/// ```text
-/// ModuleOrGenerateItem
-/// ├── ModuleItem  (attributes, ModuleCommonItem)
-/// │                                        → module_item
-/// ├── Module  (attributes, ModuleInstantiation)
-/// │                                        → module_instantiation
-/// ├── Gate  (attributes, GateInstantiation)
-/// │                                        and g (y, a, b)
-/// ├── Parameter  (attributes, ParameterOverride)
-/// │                                        defparam c.N = 8            ✗
-/// └── Udp  (attributes, UdpInstantiation)
-///                                          prim u (y, a, b)            not RTL
-/// ```
-fn module_or_generate_item(
-    global: &Global,
-    local: &mut Local,
-    tree: &SyntaxTree,
-    item: &ModuleOrGenerateItem,
-) -> Result<Module, String> {
-    // the attributes are hints to tools
-    match item {
-        ModuleOrGenerateItem::ModuleItem(item) => {
-            let (_attributes, item) = &item.nodes;
-            module_item(global, local, tree, item)
-        }
-        ModuleOrGenerateItem::Module(item) => {
-            let (_attributes, instantiation) = &item.nodes;
-            module_instantiation(global, local, tree, instantiation)
-        }
-        ModuleOrGenerateItem::Gate(_) => todo!(),
-        // `defparam c.N = 8`, deprecated in favour of parameter assignments
-        ModuleOrGenerateItem::Parameter(_) => Err(unsupported(tree, item)),
-        // `prim u (y, a, b)`, of cell libraries
-        ModuleOrGenerateItem::Udp(_) => Err(not_rtl(tree, item)),
-    }
 }
 
 /// The reactive module of the module item `item`, in the syntax tree `tree` it belongs
@@ -176,7 +147,7 @@ fn module_or_generate_item(
 ///
 /// ```text
 /// ModuleCommonItem
-/// ├── ModuleOrGenerateItemDeclaration      wire w, logic r, localparam N = 2, genvar i
+/// ├── ModuleOrGenerateItemDeclaration      → module_or_generate_item_declaration
 /// ├── ContinuousAssign                     assign y = a & b
 /// ├── AlwaysConstruct                      always_ff @(posedge clk) ..., always_comb ...
 /// ├── LoopGenerateConstruct                for (genvar i = 0; i < N; i++) ...
@@ -197,23 +168,169 @@ fn module_item(
     item: &ModuleCommonItem,
 ) -> Result<Module, String> {
     match item {
-        ModuleCommonItem::ModuleOrGenerateItemDeclaration(_) => todo!(),
+        ModuleCommonItem::ModuleOrGenerateItemDeclaration(declaration) => {
+            module_or_generate_item_declaration(global, local, tree, declaration)
+        }
         ModuleCommonItem::ContinuousAssign(_) => todo!(),
         ModuleCommonItem::AlwaysConstruct(_) => todo!(),
         ModuleCommonItem::LoopGenerateConstruct(_) => todo!(),
         ModuleCommonItem::ConditionalGenerateConstruct(_) => todo!(),
-        // `bus_if b ()`, `alias a = b`, `$error("bad N")`
-        ModuleCommonItem::InterfaceInstantiation(_)
-        | ModuleCommonItem::NetAlias(_)
-        | ModuleCommonItem::ElaborationSystemTask(_) => Err(unsupported(tree, item)),
-        // programs, assertions, binds, and the initial and final constructs, of
-        // simulation and verification
-        ModuleCommonItem::ProgramInstantiation(_)
-        | ModuleCommonItem::AssertionItem(_)
-        | ModuleCommonItem::BindDirective(_)
-        | ModuleCommonItem::InitialConstruct(_)
-        | ModuleCommonItem::FinalConstruct(_) => Err(not_rtl(tree, item)),
+        _ => Err(rejected(tree, item)),
     }
+}
+
+/// Declares, in the current scope of `local`, the names of the module or generate item
+/// declaration `declaration`, in the syntax tree `tree` it belongs to, elaborated in the
+/// global scope `global` and the local scope `local`. The reactive module of the
+/// assignments of a net declaration, as `wire w = a & b`; the empty module otherwise.
+///
+/// ```text
+/// ModuleOrGenerateItemDeclaration
+/// ├── PackageOrGenerateItemDeclaration
+/// │   ├── NetDeclaration                   → net_declaration
+/// │   ├── DataDeclaration                  logic r, reg [7:0] r = 0, typedef ...
+/// │   ├── LocalParameterDeclaration        localparam N = 2
+/// │   ├── ParameterDeclaration             parameter N = 2
+/// │   ├── Empty                            ;
+/// │   ├── TaskDeclaration                  task t; ... endtask         ✗
+/// │   ├── FunctionDeclaration              function f; ... endfunction ✗
+/// │   ├── CheckerDeclaration               checker c; ... endchecker   not RTL
+/// │   ├── DpiImportExport                  import "DPI-C" function f   not RTL
+/// │   ├── ExternConstraintDeclaration      constraint C::c { ... }     not RTL
+/// │   ├── ClassDeclaration                 class C; ... endclass       not RTL
+/// │   ├── InterfaceClassDeclaration        interface class C; ...      not RTL
+/// │   ├── ClassConstructorDeclaration      function C::new; ...        not RTL
+/// │   ├── CovergroupDeclaration            covergroup g; ... endgroup  not RTL
+/// │   └── AssertionItemDeclaration         property p; ..., sequence s; ..., let l = e
+/// │                                                                    not RTL
+/// ├── GenvarDeclaration                    genvar i
+/// ├── ClockingDeclaration                  clocking cb @(posedge clk); ... endclocking
+/// │                                                                    not RTL
+/// ├── Clocking                             default clocking cb;        not RTL
+/// └── Disable                              default disable iff rst;    not RTL
+/// ```
+fn module_or_generate_item_declaration(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    declaration: &ModuleOrGenerateItemDeclaration,
+) -> Result<Module, String> {
+    match declaration {
+        ModuleOrGenerateItemDeclaration::PackageOrGenerateItemDeclaration(declaration) => {
+            match declaration.as_ref() {
+                PackageOrGenerateItemDeclaration::NetDeclaration(declaration) => {
+                    net_declaration(global, local, tree, declaration)
+                }
+                PackageOrGenerateItemDeclaration::DataDeclaration(_) => todo!(),
+                PackageOrGenerateItemDeclaration::LocalParameterDeclaration(_) => todo!(),
+                PackageOrGenerateItemDeclaration::ParameterDeclaration(_) => todo!(),
+                PackageOrGenerateItemDeclaration::Empty(_) => todo!(),
+                _ => Err(rejected(tree, declaration.as_ref())),
+            }
+        }
+        ModuleOrGenerateItemDeclaration::GenvarDeclaration(_) => todo!(),
+        _ => Err(rejected(tree, declaration)),
+    }
+}
+
+/// Declares, in the current scope of `local`, each net of the net declaration
+/// `declaration`, in the syntax tree `tree` it belongs to, as a fresh private controlled
+/// variable of the instance, of the sort of its type, evaluated in the global scope
+/// `global` and the local scope `local`. The reactive module of the assignments of the
+/// nets, as `wire w = a & b`, each driving its net as `assign w = a & b` would; the
+/// empty module if there are none.
+///
+/// ```text
+/// NetDeclaration
+/// ├── NetType  (NetType, Option<Strength>, Option<VectorScalar>, DataTypeOrImplicit,
+/// │             Option<Delay3>, ListOfNetDeclAssignments)
+/// │   ├── NetType                    wire                            wire [7:0] w
+/// │   │                              tri, wand, ...                  ✗
+/// │   │                              trireg                          not RTL
+/// │   ├── Strength                   (strong0, weak1), (small)       not RTL
+/// │   ├── VectorScalar               vectored, scalared              ignored
+/// │   ├── Delay3                     #2                              ✗
+/// │   └── ListOfNetDeclAssignments
+/// │       └── List<NetDeclAssignment>  w, w = a & b                 → net_decl_assignment
+/// ├── NetTypeIdentifier              user-defined nettype            ✗
+/// └── Interconnect                   interconnect w                  ✗
+/// ```
+fn net_declaration(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    declaration: &NetDeclaration,
+) -> Result<Module, String> {
+    match declaration {
+        // a `wire`, without strength or delay; `vectored` and `scalared` only restrict
+        // the selects of the net
+        NetDeclaration::NetType(declaration) => match &declaration.nodes {
+            (NetType::Wire(_), None, _, dtype, None, assignments, _) => {
+                let dtype = data_type_or_implicit(global, local, tree, dtype)?;
+                let mut modules = Vec::new();
+                for assignment in assignments.nodes.0.contents() {
+                    modules.push(net_decl_assignment(global, local, tree, dtype, assignment)?);
+                }
+                Module::compose(modules)
+            }
+            _ => Err(rejected(tree, declaration.as_ref())),
+        },
+        _ => Err(rejected(tree, declaration)),
+    }
+}
+
+/// Declares, in the current scope of `local`, the net of the net declaration assignment
+/// `assignment`, in the syntax tree `tree` it belongs to, as a fresh private controlled
+/// variable of the instance, of the sort `dtype`. The reactive module of its
+/// assignment, evaluated in the global scope `global` and the local scope `local`, as
+/// `assign w = a & b` would; the empty module if it has none.
+///
+/// ```text
+/// NetDeclAssignment  (NetIdentifier, Vec<UnpackedDimension>, Option<(=, Expression)>)
+/// ├── NetIdentifier                  w
+/// ├── Vec<UnpackedDimension>         [3:0]                           ✗ if any
+/// └── Option<(=, Expression)>
+///     ├── None                       w                               the empty module
+///     └── Some                       w = a & b
+/// ```
+fn net_decl_assignment(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    dtype: Words,
+    assignment: &NetDeclAssignment,
+) -> Result<Module, String> {
+    match &assignment.nodes {
+        // a name, without unpacked dimensions
+        (identifier, unpacked, driver) if unpacked.is_empty() => {
+            let Some(name) = tree.get_str_trim(identifier) else {
+                return Err(format!("no text for the net name {:?}", identifier));
+            };
+            let var = Var::new(dtype);
+            local.insert(name, Entry::Ctrl(var))?;
+            match driver {
+                None => Ok(Module::empty()),
+                // `w = a & b`
+                Some((_, driver)) => {
+                    let (wait, assign) = expression(global, local, tree, driver)?;
+                    Module::combinatorial([var], wait, assign)
+                }
+            }
+        }
+        _ => Err(rejected(tree, assignment)),
+    }
+}
+
+/// The value of the expression `expression`, in the syntax tree `tree` it belongs to,
+/// elaborated in the global scope `global` and the local scope `local`: the variables it
+/// awaits, and the block from their values to its value.
+fn expression(
+    global: &Global,
+    local: &Local,
+    tree: &SyntaxTree,
+    expression: &Expression,
+) -> Result<(Vec<Var>, Block), String> {
+    todo!()
 }
 
 /// The reactive module of the module instantiation `instantiation`, in the syntax tree
@@ -304,7 +421,7 @@ fn parameter_port_list(
                         param_assignments(global, local, tree, assignments)?;
                     }
                     ParameterDeclaration::Type(declaration) => {
-                        return Err(unsupported(tree, declaration.as_ref()));
+                        return Err(rejected(tree, declaration.as_ref()));
                     }
                 }
             }
@@ -315,7 +432,7 @@ fn parameter_port_list(
                         param_assignments(global, local, tree, assignments)?;
                     }
                     LocalParameterDeclaration::Type(declaration) => {
-                        return Err(unsupported(tree, declaration.as_ref()));
+                        return Err(rejected(tree, declaration.as_ref()));
                     }
                 }
             }
@@ -324,7 +441,7 @@ fn parameter_port_list(
                 param_assignments(global, local, tree, assignments)?;
             }
             ParameterPortDeclaration::TypeList(declaration) => {
-                return Err(unsupported(tree, declaration.as_ref()));
+                return Err(rejected(tree, declaration.as_ref()));
             }
         }
     }
@@ -427,7 +544,7 @@ fn list_of_port_declarations(
                 variable_port(global, local, tree, previous, port)?
             }
             AnsiPortDeclaration::Paren(port) => {
-                return Err(unsupported(tree, port.as_ref()));
+                return Err(rejected(tree, port.as_ref()));
             }
         };
         // the inouts and refs are rejected by the port
@@ -501,37 +618,22 @@ fn net_port<'a>(
                     name
                 ));
             }
-            if let PortDirection::Ref(_) = direction {
-                return Err(not_rtl(tree, port));
-            }
+            let (PortDirection::Input(_) | PortDirection::Output(_)) = direction else {
+                return Err(rejected(tree, port));
+            };
             let NetPortType::DataType(net) = net else {
-                return Err(unsupported(tree, net));
+                return Err(rejected(tree, net));
             };
             let (net_type, dtype) = &net.nodes;
             match net_type {
                 None | Some(NetType::Wire(_)) => {}
-                Some(
-                    NetType::Supply0(_)
-                    | NetType::Supply1(_)
-                    | NetType::Tri(_)
-                    | NetType::Triand(_)
-                    | NetType::Trior(_)
-                    | NetType::Tri0(_)
-                    | NetType::Tri1(_)
-                    | NetType::Uwire(_)
-                    | NetType::Wand(_)
-                    | NetType::Wor(_),
-                ) => {
-                    return Err(unsupported(tree, net_type));
-                }
-                // charge storage, at switch level
-                Some(NetType::Trireg(_)) => return Err(not_rtl(tree, port)),
+                Some(net_type) => return Err(rejected(tree, net_type)),
             }
             let dtype = data_type_or_implicit(global, local, tree, dtype)?;
             (direction, dtype)
         }
         Some(NetPortHeaderOrInterfacePortHeader::InterfacePortHeader(header)) => {
-            return Err(unsupported(tree, header.as_ref()));
+            return Err(rejected(tree, header.as_ref()));
         }
     };
     let var = Var::new(dtype);
@@ -600,9 +702,9 @@ fn variable_port<'a>(
                     name
                 ));
             }
-            if let PortDirection::Ref(_) = direction {
-                return Err(not_rtl(tree, port));
-            }
+            let (PortDirection::Input(_) | PortDirection::Output(_)) = direction else {
+                return Err(rejected(tree, port));
+            };
             let (dtype,) = &dtype.nodes;
             match dtype {
                 VarDataType::DataType(dtype) => (direction, data_type(global, local, tree, dtype)?),
@@ -648,7 +750,7 @@ fn data_type_or_implicit(
             match signing {
                 None | Some(Signing::Unsigned(_)) => {}
                 Some(Signing::Signed(_)) => {
-                    return Err(unsupported(tree, dtype.as_ref()));
+                    return Err(rejected(tree, dtype.as_ref()));
                 }
             }
             packed_dimensions(global, local, tree, dimensions)
@@ -692,24 +794,12 @@ fn data_type(
             match signing {
                 None | Some(Signing::Unsigned(_)) => {}
                 Some(Signing::Signed(_)) => {
-                    return Err(unsupported(tree, dtype));
+                    return Err(rejected(tree, dtype));
                 }
             }
             packed_dimensions(global, local, tree, dimensions)
         }
-        DataType::Atom(_)
-        | DataType::StructUnion(_)
-        | DataType::Enum(_)
-        | DataType::Type(_)
-        | DataType::TypeReference(_) => Err(unsupported(tree, dtype)),
-        // reals, strings, handles, virtual interfaces, classes, events, and covergroups
-        DataType::NonIntegerType(_)
-        | DataType::String(_)
-        | DataType::Chandle(_)
-        | DataType::Virtual(_)
-        | DataType::ClassType(_)
-        | DataType::Event(_)
-        | DataType::PsCovergroupIdentifier(_) => Err(not_rtl(tree, dtype)),
+        _ => Err(rejected(tree, dtype)),
     }
 }
 
@@ -756,7 +846,7 @@ fn packed_dimensions(
             }
         }
         [PackedDimension::UnsizedDimension(_)] | [_, _, ..] => {
-            return Err(unsupported(tree, dimensions));
+            return Err(rejected(tree, dimensions));
         }
     };
     let word = Word::new(width, [1, 1]).map_err(|e| format!("{:?}", e))?;
@@ -802,7 +892,7 @@ fn constant_expression(
                 Some("+") => Ok(x),
                 Some("-") => x.checked_neg().ok_or_else(|| overflow(tree, expression)),
                 Some("!") => Ok((x == 0) as i64),
-                _ => Err(unsupported(tree, expression)),
+                _ => Err(rejected(tree, expression)),
             }
         }
         ConstantExpression::Binary(binary) => {
@@ -824,7 +914,7 @@ fn constant_expression(
                 )),
                 Some("%") => x.checked_rem(y).ok_or_else(|| overflow(tree, expression)),
                 Some("**") => {
-                    let y = u32::try_from(y).map_err(|_| unsupported(tree, expression))?;
+                    let y = u32::try_from(y).map_err(|_| rejected(tree, expression))?;
                     x.checked_pow(y).ok_or_else(|| overflow(tree, expression))
                 }
                 // shifts of negative values depend on width and signedness
@@ -842,7 +932,7 @@ fn constant_expression(
                 Some(">=") => Ok((x >= y) as i64),
                 Some("&&") => Ok((x != 0 && y != 0) as i64),
                 Some("||") => Ok((x != 0 || y != 0) as i64),
-                _ => Err(unsupported(tree, expression)),
+                _ => Err(rejected(tree, expression)),
             }
         }
         ConstantExpression::Ternary(ternary) => {
@@ -853,7 +943,7 @@ fn constant_expression(
                 constant_expression(global, local, tree, otherwise)
             }
         }
-        ConstantExpression::Inside(_) => Err(unsupported(tree, expression)),
+        ConstantExpression::Inside(_) => Err(rejected(tree, expression)),
     }
 }
 
@@ -901,29 +991,7 @@ fn constant_primary(
         ConstantPrimary::MintypmaxExpression(expression) => {
             constant_primary_mintypmax_expression(global, local, tree, expression)
         }
-        // a specparam, of a specify block
-        ConstantPrimary::Specparam(_)
-        // a genvar, of a generate loop
-        | ConstantPrimary::GenvarIdentifier(_)
-        // a formal port, of a let or a sequence
-        | ConstantPrimary::FormalPort(_)
-        // an enum constant, scoped by a package or class, as in `pkg::RED`
-        | ConstantPrimary::Enum(_)
-        // `{a, b}`
-        | ConstantPrimary::Concatenation(_)
-        // `{4{a}}`
-        | ConstantPrimary::MultipleConcatenation(_)
-        // a let expression
-        | ConstantPrimary::ConstantLetExpression(_)
-        // `int'(a)`, `8'(a)`
-        | ConstantPrimary::ConstantCast(_)
-        // `'{1, 2}`
-        | ConstantPrimary::ConstantAssignmentPatternExpression(_)
-        // `type(a)`
-        | ConstantPrimary::TypeReference(_)
-        => Err(unsupported(tree, primary)),
-        // `null`, of classes, and `$`, of queues and assertions
-        ConstantPrimary::Null(_) | ConstantPrimary::Dollar(_) => Err(not_rtl(tree, primary)),
+        _ => Err(rejected(tree, primary)),
     }
 }
 
@@ -948,43 +1016,25 @@ fn constant_primary(
 /// └── StringLiteral                            "abc"              ✗
 /// ```
 fn primary_literal(tree: &SyntaxTree, literal: &PrimaryLiteral) -> Result<i64, String> {
-    match literal {
-        PrimaryLiteral::Number(number) => match number.as_ref() {
-            Number::IntegralNumber(number) => match number.as_ref() {
-                IntegralNumber::DecimalNumber(number) => match number.as_ref() {
-                    DecimalNumber::UnsignedNumber(number) => {
-                        let Some(text) = tree.get_str_trim(number.as_ref()) else {
-                            return Err(format!("no text for the number {:?}", number));
-                        };
-                        // digits may be separated by underscores, as in `1_000`
-                        text.replace('_', "")
-                            .parse()
-                            .map_err(|e| format!("{:?}: {:?}", text, e))
-                    }
-                    // `8'd5`
-                    DecimalNumber::BaseUnsigned(_)
-                    // `8'dx`
-                    | DecimalNumber::BaseXNumber(_)
-                    // `8'dz`
-                    | DecimalNumber::BaseZNumber(_) => Err(unsupported(tree, literal)),
-                },
-                // `8'o17`
-                IntegralNumber::OctalNumber(_)
-                // `4'b1010`
-                | IntegralNumber::BinaryNumber(_)
-                // `8'hff`
-                | IntegralNumber::HexNumber(_) => Err(unsupported(tree, literal)),
-            },
-            // `1.5`, `1e3`
-            Number::RealNumber(_) => Err(unsupported(tree, literal)),
-        },
-        // `10ns`
-        PrimaryLiteral::TimeLiteral(_) => Err(not_rtl(tree, literal)),
-        // `'0`, `'1`, `'x`, `'z`
-        PrimaryLiteral::UnbasedUnsizedLiteral(_)
-        // `"abc"`
-        | PrimaryLiteral::StringLiteral(_) => Err(unsupported(tree, literal)),
-    }
+    let PrimaryLiteral::Number(number) = literal else {
+        return Err(rejected(tree, literal));
+    };
+    let Number::IntegralNumber(number) = number.as_ref() else {
+        return Err(rejected(tree, literal));
+    };
+    let IntegralNumber::DecimalNumber(number) = number.as_ref() else {
+        return Err(rejected(tree, literal));
+    };
+    let DecimalNumber::UnsignedNumber(number) = number.as_ref() else {
+        return Err(rejected(tree, literal));
+    };
+    let Some(text) = tree.get_str_trim(number.as_ref()) else {
+        return Err(format!("no text for the number {:?}", number));
+    };
+    // digits may be separated by underscores, as in `1_000`
+    text.replace('_', "")
+        .parse()
+        .map_err(|e| format!("{:?}: {:?}", text, e))
 }
 
 /// The value of the parameter primary `parameter`, in the syntax tree `tree` it belongs
@@ -1015,16 +1065,16 @@ fn constant_primary_ps_parameter(
         PsParameterIdentifier::Scope(identifier) => match &identifier.nodes {
             (None, identifier) => identifier,
             // `pkg::N`, `cls::N`
-            (Some(_), _) => return Err(unsupported(tree, parameter)),
+            (Some(_), _) => return Err(rejected(tree, parameter)),
         },
         // `blk[0].N`
-        PsParameterIdentifier::Generate(_) => return Err(unsupported(tree, parameter)),
+        PsParameterIdentifier::Generate(_) => return Err(rejected(tree, parameter)),
     };
     // the members, as in `N.a.b`, the bits, as in `N[0]`, and the part, as in `N[3:0]`
     let (members, bits, part) = &select.nodes;
     let (bits,) = &bits.nodes;
     if members.is_some() || !bits.is_empty() || part.is_some() {
-        return Err(unsupported(tree, parameter));
+        return Err(rejected(tree, parameter));
     }
     let Some(name) = tree.get_str_trim(identifier) else {
         return Err(format!("no text for the name {:?}", identifier));
@@ -1069,27 +1119,22 @@ fn constant_function_call(
     let (subroutine,) = &function.nodes;
     let (identifier, attributes, arguments) = match subroutine {
         SubroutineCall::TfCall(tf) => &tf.nodes,
-        // `$clog2(N)`
-        SubroutineCall::SystemTfCall(_)
-        // `a.f()`
-        | SubroutineCall::MethodCall(_) => return Err(unsupported(tree, call)),
-        // `std::randomize(a)`
-        SubroutineCall::Randomize(_) => return Err(not_rtl(tree, call)),
+        _ => return Err(rejected(tree, call)),
     };
     let identifier = match identifier {
         PsOrHierarchicalTfIdentifier::PackageScope(identifier) => match &identifier.nodes {
             (None, identifier) => identifier,
             // `pkg::f`, `cls::f`, `this.f`
-            (Some(_), _) => return Err(unsupported(tree, call)),
+            (Some(_), _) => return Err(rejected(tree, call)),
         },
         // `a.b.f`
         PsOrHierarchicalTfIdentifier::HierarchicalTfIdentifier(_) => {
-            return Err(unsupported(tree, call));
+            return Err(rejected(tree, call));
         }
     };
     // the attributes, as in `f (* keep *)`, and the arguments, as in `f()`
     if !attributes.is_empty() || arguments.is_some() {
-        return Err(unsupported(tree, call));
+        return Err(rejected(tree, call));
     }
     let Some(name) = tree.get_str_trim(identifier) else {
         return Err(format!("no text for the name {:?}", identifier));
@@ -1126,24 +1171,74 @@ fn constant_primary_mintypmax_expression(
             constant_expression(global, local, tree, inner)
         }
         // `(1:2:3)`, of delays
-        ConstantMintypmaxExpression::Ternary(_) => Err(not_rtl(tree, expression)),
+        ConstantMintypmaxExpression::Ternary(_) => Err(rejected(tree, expression)),
     }
 }
 
-/// The error of the unsupported construct `node`, in the syntax tree `tree` it belongs
-/// to.
-fn unsupported<'a>(tree: &SyntaxTree, node: impl Into<RefNodes<'a>>) -> String {
-    format!(
-        "unsupported {:?}",
-        tree.get_str_trim(node).unwrap_or_default()
-    )
-}
-
-/// The error of the construct `node`, in the syntax tree `tree` it belongs to, that
-/// is not RTL: it describes timing, verification, or simulation, which synthesis does
-/// not take.
-fn not_rtl<'a>(tree: &SyntaxTree, node: impl Into<RefNodes<'a>>) -> String {
-    format!("not RTL {:?}", tree.get_str_trim(node).unwrap_or_default())
+/// The error of the construct `node`, in the syntax tree `tree` it belongs to, that is
+/// rejected: not RTL if it contains a construct that describes timing, verification, or
+/// simulation, which synthesis does not take; unsupported otherwise.
+pub(crate) fn rejected<'a>(tree: &SyntaxTree, node: impl Into<RefNodes<'a>>) -> String {
+    let RefNodes(nodes) = node.into();
+    let text = tree
+        .get_str_trim(RefNodes(nodes.clone()))
+        .unwrap_or_default();
+    for inner in Iter::new(RefNodes(nodes)) {
+        match inner {
+            // programs, configurations, binds, checkers, the DPI, and classes
+            RefNode::ProgramDeclaration(_)
+            | RefNode::ProgramInstantiation(_)
+            | RefNode::ConfigDeclaration(_)
+            | RefNode::BindDirective(_)
+            | RefNode::CheckerDeclaration(_)
+            | RefNode::DpiImportExport(_)
+            | RefNode::ClassDeclaration(_)
+            | RefNode::InterfaceClassDeclaration(_)
+            | RefNode::ClassConstructorDeclaration(_)
+            | RefNode::ExternConstraintDeclaration(_)
+            // user-defined primitives, of cell libraries
+            | RefNode::UdpDeclaration(_)
+            | RefNode::UdpInstantiation(_)
+            // specify blocks and specparams, of timing
+            | RefNode::SpecifyBlock(_)
+            | RefNode::NonPortModuleItemSpecparam(_)
+            // assertions, properties, sequences, covergroups, and clocking blocks
+            | RefNode::AssertionItem(_)
+            | RefNode::AssertionItemDeclaration(_)
+            | RefNode::CovergroupDeclaration(_)
+            | RefNode::ClockingDeclaration(_)
+            | RefNode::ModuleOrGenerateItemDeclarationClocking(_)
+            | RefNode::ModuleOrGenerateItemDeclarationDisable(_)
+            // the initial and final constructs, of simulation
+            | RefNode::InitialConstruct(_)
+            | RefNode::FinalConstruct(_)
+            // drive and charge strengths, and charge storage, at switch level
+            | RefNode::Strength(_)
+            | RefNode::NetType(NetType::Trireg(_))
+            // ref ports
+            | RefNode::PortDirection(PortDirection::Ref(_))
+            // reals, strings, handles, virtual interfaces, classes, events, covergroups
+            | RefNode::DataType(
+                DataType::NonIntegerType(_)
+                | DataType::String(_)
+                | DataType::Chandle(_)
+                | DataType::Virtual(_)
+                | DataType::ClassType(_)
+                | DataType::Event(_)
+                | DataType::PsCovergroupIdentifier(_),
+            )
+            // `null`, of classes, and `$`, of queues and assertions
+            | RefNode::ConstantPrimary(ConstantPrimary::Null(_) | ConstantPrimary::Dollar(_))
+            // `10ns`, `std::randomize(a)`, and `1:2:3`, of delays
+            | RefNode::TimeLiteral(_)
+            | RefNode::SubroutineCall(SubroutineCall::Randomize(_))
+            | RefNode::ConstantMintypmaxExpression(ConstantMintypmaxExpression::Ternary(_)) => {
+                return format!("not RTL {:?}", text);
+            }
+            _ => {}
+        }
+    }
+    format!("unsupported {:?}", text)
 }
 
 /// The error of an overflow in the constant expression `node`, in the syntax tree

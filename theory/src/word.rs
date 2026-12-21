@@ -258,6 +258,17 @@ pub struct Not {
     shape: [usize; 2],
 }
 
+/// Reads a value of the given sort of words and writes nothing: the value is dropped.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Drop")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.word")
+)]
+pub struct Drop {
+    sort: Words,
+}
+
 /// Pointwise bitwise conjunction `x & y`, as `And(width, [m, n])`.
 ///
 /// SMT-LIB2: `(bvand x y)`.
@@ -495,6 +506,7 @@ pub struct Ne {
 /// as `SDiv` for [`signed::Div`] and `UDiv` for [`unsigned::Div`].
 #[derive(Clone, Copy, Debug, From, Display)]
 pub enum BV<T> {
+    Drop(Drop),
     Num(Num<T>),
     Concat(Concat),
     Extract(Extract),
@@ -537,7 +549,7 @@ pub enum BV<T> {
     UGe(unsigned::Ge),
 }
 
-impl_boundary!(BV<T: Matrix>, Words; Num, Concat, Extract, Repeat, Not, And, Or, Xor, Nand, Nor, Xnor, Neg, Ite, BroadcastIte, Add, Sub, Mul, Shl, RotateLeft, RotateRight, Eq, Ne, SDiv, Abs, SRem, SMod, AShr, SignExtend, SLt, SLe, SGt, SGe, UDiv, URem, LShr, ZeroExtend, ULt, ULe, UGt, UGe);
+impl_boundary!(BV<T: Matrix>, Words; Drop, Num, Concat, Extract, Repeat, Not, And, Or, Xor, Nand, Nor, Xnor, Neg, Ite, BroadcastIte, Add, Sub, Mul, Shl, RotateLeft, RotateRight, Eq, Ne, SDiv, Abs, SRem, SMod, AShr, SignExtend, SLt, SLe, SGt, SGe, UDiv, URem, LShr, ZeroExtend, ULt, ULe, UGt, UGe);
 
 /// Operations on words read in two's complement, whose meaning depends on
 /// signedness; the others are in the parent module.
@@ -1802,6 +1814,9 @@ where
     fn extract(ob: pyo3::Borrowed<'a, 'py, pyo3::PyAny>) -> pyo3::PyResult<Self> {
         use pyo3::types::PyAnyMethods;
 
+        if let Ok(op) = ob.extract::<Drop>() {
+            return Ok(BV::Drop(op));
+        }
         if let Ok(op) = ob.extract::<Concat>() {
             return Ok(BV::Concat(op));
         }
@@ -2189,6 +2204,48 @@ impl Not {
 }
 
 impl_boundary!(Not, Words);
+
+impl Drop {
+    /// The dropping of a value of the sort of `dom`.
+    pub fn with_dom(dom: [Words; 1]) -> Result<Self, crate::Error> {
+        let [s] = dom;
+        Ok(Drop { sort: s })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Drop {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its domain `dom`.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom))]
+    fn py_new(dom: Words) -> Result<Self, crate::Error> {
+        Self::with_dom([dom])
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Words> {
+        mono![self.sort]
+    }
+
+    /// The sorts it writes, as a tuple: none.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Words> {
+        Mono::unit()
+    }
+}
+
+impl_boundary!(Drop, Words);
 
 impl And {
     /// The operation reading the words of `dom`; fails unless they are equal.
