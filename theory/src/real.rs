@@ -333,6 +333,119 @@ pub struct Sqrt {
     shape: [usize; 2],
 }
 
+/// Pointwise sine `x ↦ sin x` of `[m, n]` matrices; not translatable to SMT.
+///
+/// Of plain reals, of degree 0.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Sin")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.real")
+)]
+pub struct Sin {
+    shape: [usize; 2],
+}
+
+/// Pointwise cosine `x ↦ cos x` of `[m, n]` matrices; not translatable to
+/// SMT.
+///
+/// Of plain reals, of degree 0.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Cos")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.real")
+)]
+pub struct Cos {
+    shape: [usize; 2],
+}
+
+/// Pointwise tangent `x ↦ tan x` of `[m, n]` matrices; not translatable to
+/// SMT.
+///
+/// Of plain reals, of degree 0.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Tan")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.real")
+)]
+pub struct Tan {
+    shape: [usize; 2],
+}
+
+/// Pointwise arcsine `x ↦ asin x` of `[m, n]` matrices, in `[-π/2, π/2]`;
+/// `asin x` for `|x| > 1` is unspecified, as in torch. Not translatable to
+/// SMT.
+///
+/// Of plain reals, of degree 0.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Asin")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.real")
+)]
+pub struct Asin {
+    shape: [usize; 2],
+}
+
+/// Pointwise arccosine `x ↦ acos x` of `[m, n]` matrices, in `[0, π]`;
+/// `acos x` for `|x| > 1` is unspecified, as in torch. Not translatable to
+/// SMT.
+///
+/// Of plain reals, of degree 0.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Acos")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.real")
+)]
+pub struct Acos {
+    shape: [usize; 2],
+}
+
+/// Pointwise arctangent `x ↦ atan x` of `[m, n]` matrices, in `(-π/2, π/2)`;
+/// [`Atan2`] gives the angle of a point. Not translatable to SMT.
+///
+/// Of plain reals, of degree 0.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Atan")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.real")
+)]
+pub struct Atan {
+    shape: [usize; 2],
+}
+
+/// Pointwise exponential `x ↦ eˣ` of `[m, n]` matrices; not translatable to
+/// SMT.
+///
+/// Of plain reals, of degree 0.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Exp")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.real")
+)]
+pub struct Exp {
+    shape: [usize; 2],
+}
+
+/// Pointwise natural logarithm `x ↦ ln x` of `[m, n]` matrices; `ln x` for
+/// `x ≤ 0` is unspecified, as in torch. Not translatable to SMT.
+///
+/// Of plain reals, of degree 0.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Log")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.real")
+)]
+pub struct Log {
+    shape: [usize; 2],
+}
+
 /// Pointwise two-argument arctangent `atan2(y, x)` of `[m, n]` matrices,
 /// writing the angle of the point `(x, y)` in `(-π, π]`. Like [`Sqrt`] it runs
 /// in the interpreter but is not translatable to SMT.
@@ -775,6 +888,14 @@ pub enum NRA<T> {
     Mul(Mul),
     Div(Div),
     Sqrt(Sqrt),
+    Sin(Sin),
+    Cos(Cos),
+    Tan(Tan),
+    Asin(Asin),
+    Acos(Acos),
+    Atan(Atan),
+    Exp(Exp),
+    Log(Log),
     Atan2(Atan2),
     #[subenum(LRA)]
     Linear(Linear<T>),
@@ -815,7 +936,7 @@ pub enum NRA<T> {
     Ne(Ne),
 }
 
-impl_boundary!(NRA<T: Matrix>, Reals; Num, Scale, Add, Sub, Mul, Div, Sqrt, Atan2, Linear, Affine, ReLU, Abs, Neg, Zero, Argmax, Min, Max, Transpose, MatMul, Lt, Ite, BroadcastIte, Le, Gt, Ge, Eq, Ne);
+impl_boundary!(NRA<T: Matrix>, Reals; Num, Scale, Add, Sub, Mul, Div, Sqrt, Sin, Cos, Tan, Asin, Acos, Atan, Exp, Log, Atan2, Linear, Affine, ReLU, Abs, Neg, Zero, Argmax, Min, Max, Transpose, MatMul, Lt, Ite, BroadcastIte, Le, Gt, Ge, Eq, Ne);
 impl_boundary!(LRA<T: Matrix>, Reals; Num, Scale, Add, Sub, Linear, Affine, ReLU, Abs, Neg, Zero, Argmax, Min, Max, Transpose, Lt, Ite, BroadcastIte, Le, Gt, Ge, Eq, Ne);
 
 /// The product with `C` of shape `[m, n]` maps `[m, n]` matrices to `[m, n]`
@@ -860,6 +981,30 @@ where
         }
         if let Ok(op) = ob.extract::<Sqrt>() {
             return Ok(NRA::Sqrt(op));
+        }
+        if let Ok(op) = ob.extract::<Sin>() {
+            return Ok(NRA::Sin(op));
+        }
+        if let Ok(op) = ob.extract::<Cos>() {
+            return Ok(NRA::Cos(op));
+        }
+        if let Ok(op) = ob.extract::<Tan>() {
+            return Ok(NRA::Tan(op));
+        }
+        if let Ok(op) = ob.extract::<Asin>() {
+            return Ok(NRA::Asin(op));
+        }
+        if let Ok(op) = ob.extract::<Acos>() {
+            return Ok(NRA::Acos(op));
+        }
+        if let Ok(op) = ob.extract::<Atan>() {
+            return Ok(NRA::Atan(op));
+        }
+        if let Ok(op) = ob.extract::<Exp>() {
+            return Ok(NRA::Exp(op));
+        }
+        if let Ok(op) = ob.extract::<Log>() {
+            return Ok(NRA::Log(op));
         }
         if let Ok(op) = ob.extract::<Atan2>() {
             return Ok(NRA::Atan2(op));
@@ -1230,6 +1375,510 @@ impl Sqrt {
 }
 
 impl_boundary!(Sqrt, Real);
+
+impl Sin {
+    /// The operation reading the real matrix of `dom`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_dom(dom: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = dom;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_dom(
+                "1 plain real matrix, of degree 0",
+                &dom,
+            ));
+        }
+        Ok(Sin { shape: s.shape() })
+    }
+
+    /// The operation writing the real matrix of `cod`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_cod(cod: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = cod;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_cod(
+                "1 plain real matrix, of degree 0",
+                &cod,
+            ));
+        }
+        Ok(Sin { shape: s.shape() })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Sin {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its domain `dom`; its codomain `cod`, when given, must be the one it
+    /// writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: Real, cod: Option<Real>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom([dom]), cod)
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+
+    /// The sorts it writes, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+}
+
+impl_boundary!(Sin, Real);
+
+impl Cos {
+    /// The operation reading the real matrix of `dom`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_dom(dom: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = dom;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_dom(
+                "1 plain real matrix, of degree 0",
+                &dom,
+            ));
+        }
+        Ok(Cos { shape: s.shape() })
+    }
+
+    /// The operation writing the real matrix of `cod`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_cod(cod: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = cod;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_cod(
+                "1 plain real matrix, of degree 0",
+                &cod,
+            ));
+        }
+        Ok(Cos { shape: s.shape() })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Cos {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its domain `dom`; its codomain `cod`, when given, must be the one it
+    /// writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: Real, cod: Option<Real>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom([dom]), cod)
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+
+    /// The sorts it writes, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+}
+
+impl_boundary!(Cos, Real);
+
+impl Tan {
+    /// The operation reading the real matrix of `dom`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_dom(dom: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = dom;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_dom(
+                "1 plain real matrix, of degree 0",
+                &dom,
+            ));
+        }
+        Ok(Tan { shape: s.shape() })
+    }
+
+    /// The operation writing the real matrix of `cod`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_cod(cod: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = cod;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_cod(
+                "1 plain real matrix, of degree 0",
+                &cod,
+            ));
+        }
+        Ok(Tan { shape: s.shape() })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Tan {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its domain `dom`; its codomain `cod`, when given, must be the one it
+    /// writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: Real, cod: Option<Real>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom([dom]), cod)
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+
+    /// The sorts it writes, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+}
+
+impl_boundary!(Tan, Real);
+
+impl Asin {
+    /// The operation reading the real matrix of `dom`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_dom(dom: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = dom;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_dom(
+                "1 plain real matrix, of degree 0",
+                &dom,
+            ));
+        }
+        Ok(Asin { shape: s.shape() })
+    }
+
+    /// The operation writing the real matrix of `cod`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_cod(cod: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = cod;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_cod(
+                "1 plain real matrix, of degree 0",
+                &cod,
+            ));
+        }
+        Ok(Asin { shape: s.shape() })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Asin {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its domain `dom`; its codomain `cod`, when given, must be the one it
+    /// writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: Real, cod: Option<Real>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom([dom]), cod)
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+
+    /// The sorts it writes, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+}
+
+impl_boundary!(Asin, Real);
+
+impl Acos {
+    /// The operation reading the real matrix of `dom`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_dom(dom: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = dom;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_dom(
+                "1 plain real matrix, of degree 0",
+                &dom,
+            ));
+        }
+        Ok(Acos { shape: s.shape() })
+    }
+
+    /// The operation writing the real matrix of `cod`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_cod(cod: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = cod;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_cod(
+                "1 plain real matrix, of degree 0",
+                &cod,
+            ));
+        }
+        Ok(Acos { shape: s.shape() })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Acos {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its domain `dom`; its codomain `cod`, when given, must be the one it
+    /// writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: Real, cod: Option<Real>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom([dom]), cod)
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+
+    /// The sorts it writes, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+}
+
+impl_boundary!(Acos, Real);
+
+impl Atan {
+    /// The operation reading the real matrix of `dom`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_dom(dom: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = dom;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_dom(
+                "1 plain real matrix, of degree 0",
+                &dom,
+            ));
+        }
+        Ok(Atan { shape: s.shape() })
+    }
+
+    /// The operation writing the real matrix of `cod`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_cod(cod: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = cod;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_cod(
+                "1 plain real matrix, of degree 0",
+                &cod,
+            ));
+        }
+        Ok(Atan { shape: s.shape() })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Atan {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its domain `dom`; its codomain `cod`, when given, must be the one it
+    /// writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: Real, cod: Option<Real>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom([dom]), cod)
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+
+    /// The sorts it writes, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+}
+
+impl_boundary!(Atan, Real);
+
+impl Exp {
+    /// The operation reading the real matrix of `dom`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_dom(dom: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = dom;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_dom(
+                "1 plain real matrix, of degree 0",
+                &dom,
+            ));
+        }
+        Ok(Exp { shape: s.shape() })
+    }
+
+    /// The operation writing the real matrix of `cod`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_cod(cod: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = cod;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_cod(
+                "1 plain real matrix, of degree 0",
+                &cod,
+            ));
+        }
+        Ok(Exp { shape: s.shape() })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Exp {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its domain `dom`; its codomain `cod`, when given, must be the one it
+    /// writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: Real, cod: Option<Real>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom([dom]), cod)
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+
+    /// The sorts it writes, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+}
+
+impl_boundary!(Exp, Real);
+
+impl Log {
+    /// The operation reading the real matrix of `dom`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_dom(dom: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = dom;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_dom(
+                "1 plain real matrix, of degree 0",
+                &dom,
+            ));
+        }
+        Ok(Log { shape: s.shape() })
+    }
+
+    /// The operation writing the real matrix of `cod`; fails unless it is
+    /// plain, of degree 0.
+    pub fn with_cod(cod: [Real; 1]) -> Result<Self, crate::Error> {
+        let [s] = cod;
+        if s.degree() != 0 {
+            return Err(crate::unexpected_cod(
+                "1 plain real matrix, of degree 0",
+                &cod,
+            ));
+        }
+        Ok(Log { shape: s.shape() })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Log {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its domain `dom`; its codomain `cod`, when given, must be the one it
+    /// writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: Real, cod: Option<Real>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom([dom]), cod)
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+
+    /// The sorts it writes, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Real> {
+        mono![Real::new_unchecked(self.shape)]
+    }
+}
+
+impl_boundary!(Log, Real);
 
 impl Atan2 {
     /// The operation reading the real matrices of `dom`; fails unless they are
