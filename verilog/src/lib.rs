@@ -226,7 +226,7 @@ fn param_assignments(
             return Err(format!("unsupported value of parameter {:?}", name));
         };
         let value = constant_expression(global, local, tree, default)?;
-        local.insert(name, Entry::Constant(value))?;
+        local.insert(name, Entry::Const(value))?;
     }
     Ok(())
 }
@@ -235,7 +235,7 @@ fn param_assignments(
 /// declarations `ports`, in the syntax tree `tree` it belongs to, as a fresh variable of
 /// the instance, of the sort of its type, evaluated in the global scope `global` and
 /// the local scope `local`. Each port is declared in the light of the port before it,
-/// whose direction, kind, and sort it may inherit. The variables of the inputs and of
+/// whose direction and sort it may inherit. The variables of the inputs and of
 /// the outputs, each in source order.
 ///
 /// ```text
@@ -266,11 +266,11 @@ fn list_of_port_declarations(
     let Some(ports) = ports else {
         return Ok((inputs, outputs));
     };
-    // the direction, whether a net, and the variable of the port before, if any
+    // the direction and the variable of the port before, if any
     let mut previous = None;
     // the attributes are hints to tools
     for (_attributes, port) in ports.contents() {
-        let (direction, net, var) = match port {
+        let (direction, var) = match port {
             AnsiPortDeclaration::Net(port) => net_port(global, local, tree, previous, port)?,
             AnsiPortDeclaration::Variable(port) => {
                 variable_port(global, local, tree, previous, port)?
@@ -287,7 +287,7 @@ fn list_of_port_declarations(
             PortDirection::Input(_) => inputs.push(var),
             _ => outputs.push(var),
         }
-        previous = Some((direction, net, var));
+        previous = Some((direction, var));
     }
     Ok((inputs, outputs))
 }
@@ -296,9 +296,8 @@ fn list_of_port_declarations(
 /// `tree` it belongs to, as a fresh variable of the instance, of the sort of its type,
 /// evaluated in the global scope `global` and the local scope `local`. A port with a
 /// type but no direction takes the direction of the port `previous` before it, and a
-/// port with neither takes its direction, kind, and sort. A port is a net if `wire`,
-/// an input, or of implicit type, and a variable otherwise. The direction of
-/// the port, whether a net, and its variable.
+/// port with neither takes its direction and sort. An input is an external variable,
+/// and an output an interface variable. The direction of the port, and its variable.
 ///
 /// ```text
 /// Net  (Option<header>, name, unpacked dimensions ✗ if any, default ✗ if Some)
@@ -316,9 +315,9 @@ fn net_port<'a>(
     global: &Global,
     local: &mut Local,
     tree: &SyntaxTree,
-    previous: Option<(&'a PortDirection, bool, Var)>,
+    previous: Option<(&'a PortDirection, Var)>,
     port: &'a AnsiPortDeclarationNet,
-) -> Result<(&'a PortDirection, bool, Var), String> {
+) -> Result<(&'a PortDirection, Var), String> {
     let (header, identifier, unpacked, default) = &port.nodes;
     let Some(name) = tree.get_str_trim(identifier) else {
         return Err(format!("no text for the port name {:?}", identifier));
@@ -332,18 +331,18 @@ fn net_port<'a>(
     if default.is_some() {
         return Err(format!("unsupported default value of port {:?}", name));
     }
-    let (direction, net, dtype) = match header {
+    let (direction, dtype) = match header {
         None => {
-            let Some((direction, net, var)) = previous else {
+            let Some((direction, var)) = previous else {
                 return Err(format!("no direction for port {:?}", name));
             };
-            (direction, net, *var.dtype())
+            (direction, *var.dtype())
         }
         Some(NetPortHeaderOrInterfacePortHeader::NetPortHeader(header)) => {
             let (direction, net) = &header.nodes;
             let direction = match (direction, previous) {
                 (Some(direction), _) => direction,
-                (None, Some((direction, _, _))) => direction,
+                (None, Some((direction, _))) => direction,
                 (None, None) => return Err(format!("no direction for port {:?}", name)),
             };
             if let PortDirection::Inout(_) | PortDirection::Ref(_) = direction {
@@ -360,37 +359,29 @@ fn net_port<'a>(
                 ));
             };
             let (net_type, dtype) = &net.nodes;
-            let net = match (net_type, dtype, direction) {
-                (Some(NetType::Wire(_)), _, _) => true,
-                (None, DataTypeOrImplicit::ImplicitDataType(_), _) => true,
-                (None, DataTypeOrImplicit::DataType(_), direction) => {
-                    matches!(direction, PortDirection::Input(_))
-                }
-                (
-                    Some(
-                        NetType::Supply0(_)
-                        | NetType::Supply1(_)
-                        | NetType::Tri(_)
-                        | NetType::Triand(_)
-                        | NetType::Trior(_)
-                        | NetType::Trireg(_)
-                        | NetType::Tri0(_)
-                        | NetType::Tri1(_)
-                        | NetType::Uwire(_)
-                        | NetType::Wand(_)
-                        | NetType::Wor(_),
-                    ),
-                    _,
-                    _,
+            match net_type {
+                None | Some(NetType::Wire(_)) => {}
+                Some(
+                    NetType::Supply0(_)
+                    | NetType::Supply1(_)
+                    | NetType::Tri(_)
+                    | NetType::Triand(_)
+                    | NetType::Trior(_)
+                    | NetType::Trireg(_)
+                    | NetType::Tri0(_)
+                    | NetType::Tri1(_)
+                    | NetType::Uwire(_)
+                    | NetType::Wand(_)
+                    | NetType::Wor(_),
                 ) => {
                     return Err(format!(
                         "unsupported net type {:?}",
                         tree.get_str_trim(net_type).unwrap_or_default()
                     ));
                 }
-            };
+            }
             let dtype = data_type_or_implicit(global, local, tree, dtype)?;
-            (direction, net, dtype)
+            (direction, dtype)
         }
         Some(NetPortHeaderOrInterfacePortHeader::InterfacePortHeader(header)) => {
             return Err(format!(
@@ -400,22 +391,22 @@ fn net_port<'a>(
         }
     };
     let var = Var::new(dtype);
-    let entry = if net {
-        Entry::Net(var)
-    } else {
-        Entry::Variable(var)
+    // the inouts and refs are rejected above
+    let entry = match direction {
+        PortDirection::Input(_) => Entry::Extl(var),
+        _ => Entry::Intf(var),
     };
     local.insert(name, entry)?;
-    Ok((direction, net, var))
+    Ok((direction, var))
 }
 
 /// Declares, in the current scope of `local`, the variable port `port`, in the syntax
 /// tree `tree` it belongs to, as a fresh variable of the instance, of the sort of its
 /// type, evaluated in the global scope `global` and the local scope `local`. A port
 /// with a type but no direction takes the direction of the port `previous` before it,
-/// and a port with neither takes its direction, kind, and sort. A port is a variable if
-/// `var` or an output, and a net otherwise. The direction of the port, whether
-/// a net, and its variable.
+/// and a port with neither takes its direction and sort. An input is an external
+/// variable, and an output an interface variable. The direction of the port, and its
+/// variable.
 ///
 /// ```text
 /// Variable  (Option<header>, name, unpacked dimensions ✗ if any, default ✗ if Some)
@@ -428,9 +419,9 @@ fn variable_port<'a>(
     global: &Global,
     local: &mut Local,
     tree: &SyntaxTree,
-    previous: Option<(&'a PortDirection, bool, Var)>,
+    previous: Option<(&'a PortDirection, Var)>,
     port: &'a AnsiPortDeclarationVariable,
-) -> Result<(&'a PortDirection, bool, Var), String> {
+) -> Result<(&'a PortDirection, Var), String> {
     let (header, identifier, unpacked, default) = &port.nodes;
     let Some(name) = tree.get_str_trim(identifier) else {
         return Err(format!("no text for the port name {:?}", identifier));
@@ -444,18 +435,18 @@ fn variable_port<'a>(
     if default.is_some() {
         return Err(format!("unsupported default value of port {:?}", name));
     }
-    let (direction, net, dtype) = match header {
+    let (direction, dtype) = match header {
         None => {
-            let Some((direction, net, var)) = previous else {
+            let Some((direction, var)) = previous else {
                 return Err(format!("no direction for port {:?}", name));
             };
-            (direction, net, *var.dtype())
+            (direction, *var.dtype())
         }
         Some(header) => {
             let (direction, dtype) = &header.nodes;
             let direction = match (direction, previous) {
                 (Some(direction), _) => direction,
-                (None, Some((direction, _, _))) => direction,
+                (None, Some((direction, _))) => direction,
                 (None, None) => return Err(format!("no direction for port {:?}", name)),
             };
             if let PortDirection::Inout(_) | PortDirection::Ref(_) = direction {
@@ -467,26 +458,23 @@ fn variable_port<'a>(
             }
             let (dtype,) = &dtype.nodes;
             match dtype {
-                VarDataType::DataType(dtype) => {
-                    let net = matches!(direction, PortDirection::Input(_));
-                    (direction, net, data_type(global, local, tree, dtype)?)
-                }
+                VarDataType::DataType(dtype) => (direction, data_type(global, local, tree, dtype)?),
                 VarDataType::Var(dtype) => {
                     let (_, dtype) = &dtype.nodes;
                     let dtype = data_type_or_implicit(global, local, tree, dtype)?;
-                    (direction, false, dtype)
+                    (direction, dtype)
                 }
             }
         }
     };
     let var = Var::new(dtype);
-    let entry = if net {
-        Entry::Net(var)
-    } else {
-        Entry::Variable(var)
+    // the inouts and refs are rejected above
+    let entry = match direction {
+        PortDirection::Input(_) => Entry::Extl(var),
+        _ => Entry::Intf(var),
     };
     local.insert(name, entry)?;
-    Ok((direction, net, var))
+    Ok((direction, var))
 }
 
 /// The sort of the data type, explicit or implicit, `dtype`, in the syntax tree `tree`
@@ -906,8 +894,10 @@ fn constant_primary_ps_parameter(
         return Err(format!("no text for the name {:?}", identifier));
     };
     match local.get(name) {
-        Some(Entry::Constant(value)) => Ok(*value),
-        Some(Entry::Net(_) | Entry::Variable(_)) => Err(format!("{:?} is not a constant", name)),
+        Some(Entry::Const(value)) => Ok(*value),
+        Some(Entry::Extl(_) | Entry::Intf(_) | Entry::Ctrl(_)) => {
+            Err(format!("{:?} is not a constant", name))
+        }
         None => Err(format!("undeclared name {:?}", name)),
     }
 }
@@ -969,8 +959,10 @@ fn constant_function_call(
         return Err(format!("no text for the name {:?}", identifier));
     };
     match local.get(name) {
-        Some(Entry::Constant(value)) => Ok(*value),
-        Some(Entry::Net(_) | Entry::Variable(_)) => Err(format!("{:?} is not a constant", name)),
+        Some(Entry::Const(value)) => Ok(*value),
+        Some(Entry::Extl(_) | Entry::Intf(_) | Entry::Ctrl(_)) => {
+            Err(format!("{:?} is not a constant", name))
+        }
         None => Err(format!("undeclared name {:?}", name)),
     }
 }
