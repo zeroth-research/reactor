@@ -23,18 +23,18 @@ inhibitor arc needs fewer than `multiplicity` and leaves them.
 
 A transition owns a clock, armed with an exponential delay at its rate and run down against
 the time reference `TIME` (`t=` for another); when it reaches zero the transition fires if
-every input arc is enabled (an expiry otherwise is a lost attempt; for exponential rates this
-is the same process as a clock that waits) and the clock is re-armed with a sample of
-`exponential(rate)`, which the simulator draws from its generator. The clock is private, reachable as
-`transition.clock` to plot a trace. `scale=` will list the factors of the rate: a place stands for its token count, the
-law of mass action (`scale=[s, i]` for an infection at `rate * s * i`), and a
-`Var(Real([1, 1]))` for a control input scaling the rate. It waits for the product of a
-count and a clock speed, the conversion of an integer to a real, and raises until then. A
-place owns its token count: the tokens of each firing input come in, those of each firing
-consumption go out while there are enough, and it keeps each output arc's `enabled` current
-in the same round the count changes. Two transitions firing in one round and competing for
-the tokens are served in the order of `outputs`, a firing the count cannot serve dropped
-there.
+every input arc is enabled (an expiry otherwise is a lost attempt; for exponential rates
+this is the same process as a clock that waits) and the clock is re-armed with a sample of
+`exponential(rate)`, which the simulator draws from its generator. The clock is private,
+reachable as `transition.clock` to plot a trace. `scale=` lists the factors of the rate: a
+place stands for its token count, the law of mass action (`scale=[s, i]` for an infection at
+`rate * s * i`), and a `Var(Real([1, 1]))` for a control input scaling the rate. A place in
+`scale` keeps a real count (`count=Var(Real([1, 1]))`) until an integer count converts to a
+real. A place owns its token count: the tokens of each firing input come in, those of each
+firing consumption go out while there are enough, and it keeps each output arc's `enabled`
+current in the same round the count changes. Two transitions firing in one round and
+competing for the tokens are served in the order of `outputs`, a firing the count cannot
+serve dropped there.
 
 A transition reads `enabled` on its input arcs without caring who writes it, so an enabling
 arc with no place behind it is a control: whatever drives its `enabled`, a composed
@@ -103,7 +103,8 @@ def _arcs(arcs, to_place, what):
 class Transition(Module):
     """A stochastic transition: `inputs` are the arcs it takes tokens through, `outputs` the
     arcs it produces through; it fires `arc.fired` on every one of them. `rate` is the
-    rate of its exponential delay. `scale`, the factors of the rate, is not available yet."""
+    rate of its exponential delay, `scale` the factors of the rate: places with a real
+    count, standing for it, and `Var(Real([1, 1]))`s."""
 
     def __new__(cls, rate, *, t=TIME, inputs=(), outputs=(), scale=(), name=None):
         if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not rate > 0:
