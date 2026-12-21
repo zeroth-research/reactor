@@ -47,16 +47,20 @@ impl<'a> Global<'a> {
     }
 }
 
-/// What a name in an expression stands for.
+/// What a name in an expression stands for: a constant, or a variable of the reactive
+/// module of the instance, by its role in the module.
 pub enum Entry {
     /// A parameter or local parameter, an integer constant.
-    Constant(i64),
-    /// A net, as a `wire` or an input port, continuously assigned: a variable of the
-    /// instance.
-    Net(Var),
-    /// A variable, as a `var` or a `logic` output port, procedurally assigned: a
-    /// variable of the instance.
-    Variable(Var),
+    Const(i64),
+    /// An external variable, as an input port: read by the module, and written by its
+    /// environment.
+    Extl(Var),
+    /// An interface variable, as an output port: written by the module, and observable
+    /// by its environment.
+    Intf(Var),
+    /// A private controlled variable, as an internal `wire` or `var`: written by the
+    /// module, and hidden from its environment.
+    Ctrl(Var),
 }
 
 /// The local scopes of one instance: the module's scope at the bottom, and a scope for
