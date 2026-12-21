@@ -407,8 +407,8 @@ def test_fusing_checks_its_places():
         fused(B_ab, Place(1, inputs=B_ab.inputs))
 
 
-def test_bad_arguments_raise():
-    prod, cons = Arc("production"), Arc("consumption")
+def test_a_transition_checks_its_arguments():
+    prod = Arc("production")
     with pytest.raises(TypeError, match="rate"):
         Transition(rate=0, outputs=[prod])
     with pytest.raises(TypeError, match="rate"):
@@ -419,6 +419,10 @@ def test_bad_arguments_raise():
         Transition(rate=1.0)
     with pytest.raises(TypeError, match="cannot be a production"):
         Transition(rate=1.0, inputs=[prod])
+
+
+def test_a_place_checks_its_arguments():
+    prod, cons = Arc("production"), Arc("consumption")
     with pytest.raises(TypeError, match="cannot be a consumption"):
         Place(inputs=[cons])
     with pytest.raises(TypeError, match="are arcs"):
