@@ -1,6 +1,6 @@
 //! Scopes: the global tables of declarations, and the local scopes of an instance.
 
-use crate::{Var, rejected};
+use crate::{Block, Var, rejected};
 use std::collections::HashMap;
 use sv_parser::{Description, ModuleDeclaration, RefNode, SyntaxTree};
 
@@ -24,13 +24,19 @@ impl<'a> Global<'a> {
             };
             let (_, _, descriptions) = &source.nodes;
             for description in descriptions {
-                let Description::ModuleDeclaration(declaration) = description else {
-                    return Err(rejected(tree, description));
+                let declaration = match description {
+                    Description::ModuleDeclaration(declaration) => declaration,
+                    // `` `resetall``, interfaces, packages, and package items
+                    Description::ResetallCompilerDirective(_)
+                    | Description::InterfaceDeclaration(_)
+                    | Description::PackageDeclaration(_)
+                    | Description::PackageItem(_) => todo!(),
+                    _ => return Err(rejected(tree, description)),
                 };
                 let name = match declaration.as_ref() {
                     ModuleDeclaration::Ansi(declaration) => &declaration.nodes.0.nodes.3,
                     ModuleDeclaration::Nonansi(declaration) => &declaration.nodes.0.nodes.3,
-                    other => return Err(rejected(tree, other)),
+                    _ => todo!(),
                 };
                 let Some(name) = tree.get_str_trim(name) else {
                     return Err(format!("no text for the module name {:?}", name));
@@ -58,21 +64,40 @@ pub enum Entry {
     /// An interface variable, as an output port: written by the module, and observable
     /// by its environment.
     Intf(Var),
-    /// A private controlled variable, as an internal `wire` or `var`: written by the
-    /// module, and hidden from its environment.
-    Ctrl(Var),
+    /// A private variable, as an internal `wire` or `var`: written by the module, and
+    /// hidden from its environment.
+    Prvt(Var),
+}
+
+/// One local scope: the names it declares, and the initial values of the variables it
+/// declares, until the register that controls each takes its own.
+pub struct Frame {
+    pub names: HashMap<String, Entry>,
+    pub inits: HashMap<Var, Block>,
 }
 
 /// The local scopes of one instance: the module's scope at the bottom, and a scope for
 /// each nested block above it. Each instance has its own, as scoping is lexical.
 pub struct Local {
-    pub frames: Vec<HashMap<String, Entry>>,
+    pub frames: Vec<Frame>,
 }
 
 impl Local {
     /// Enters a new scope, nested in the current one: an empty frame on top.
     pub fn push(&mut self) {
-        self.frames.push(HashMap::new());
+        self.frames.push(Frame {
+            names: HashMap::new(),
+            inits: HashMap::new(),
+        });
+    }
+}
+
+impl Local {
+    /// Leaves the current scope: its frame, taken off the top. Fails if there is none.
+    pub fn pop(&mut self) -> Result<Frame, String> {
+        self.frames
+            .pop()
+            .ok_or_else(|| "no scope to leave".to_string())
     }
 }
 
@@ -83,8 +108,33 @@ impl Local {
         let Some(frame) = self.frames.last_mut() else {
             return Err(format!("no scope to declare {:?}", name));
         };
-        if frame.insert(name.to_string(), entry).is_some() {
+        if frame.names.insert(name.to_string(), entry).is_some() {
             return Err(format!("duplicate declaration {:?}", name));
+        }
+        Ok(())
+    }
+}
+
+impl Local {
+    /// Declares `name` as `entry` in the current scope, with `init` as the initial value
+    /// of its variable. Fails as [`Local::insert`] does, and if `entry` is not of a
+    /// variable the module controls.
+    pub fn insert_with_init(
+        &mut self,
+        name: &str,
+        entry: Entry,
+        init: Block,
+    ) -> Result<(), String> {
+        let (Entry::Intf(var) | Entry::Prvt(var)) = entry else {
+            return Err(format!(
+                "{:?} is not a variable of the module to initialise",
+                name
+            ));
+        };
+        self.insert(name, entry)?;
+        // `insert` has found the current scope
+        if let Some(frame) = self.frames.last_mut() {
+            frame.inits.insert(var, init);
         }
         Ok(())
     }
@@ -93,6 +143,9 @@ impl Local {
 impl Local {
     /// What `name` stands for: its declaration in the innermost scope declaring it.
     pub fn get(&self, name: &str) -> Option<&Entry> {
-        self.frames.iter().rev().find_map(|frame| frame.get(name))
+        self.frames
+            .iter()
+            .rev()
+            .find_map(|frame| frame.names.get(name))
     }
 }
