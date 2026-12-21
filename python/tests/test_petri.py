@@ -261,11 +261,16 @@ def test_a_place_composes_with_any_module():
     assert trace.series(p.count) == [0, 1, 2, 3, 3]
 
 
-def test_an_enabling_arc_with_no_place_is_a_control():
-    # the arc's `enabled` is written by whoever drives it: here the steps, then a module
+def _controlled():
+    # a transition whose only enabling arc has no place: whoever drives `go.enabled` decides
     go, done = Arc("enabling"), Arc("production")
     serve = Transition(rate=1.0, inputs=[go], outputs=[done])
     served = Place(inputs=[done])
+    return go, serve, served
+
+
+def test_an_enabling_arc_with_no_place_is_an_input_of_the_simulation():
+    go, serve, served = _controlled()
     sim = Simulation(compose(serve, served))
     assert sim.inputs == [go.enabled]
     for k in range(8):
@@ -273,6 +278,8 @@ def test_an_enabling_arc_with_no_place_is_a_control():
     counts = sim.trace.series(served.count)
     assert counts[4] == 4 and counts[-1] == 4  # fires while allowed, then never again
 
+
+def test_an_enabling_arc_with_no_place_is_driven_by_a_composed_module():
     class Controller(Module):  # allow a firing only while fewer than two were served
         def init(self, n):
             return True
@@ -280,12 +287,10 @@ def test_an_enabling_arc_with_no_place_is_a_control():
         def update(self, go, n):
             return X(n) < 2  # awaiting the place: the decision follows the count of the round
 
-    go2, done2 = Arc("enabling"), Arc("production")
-    serve2 = Transition(rate=1.0, inputs=[go2], outputs=[done2])
-    served2 = Place(inputs=[done2])
-    control = Controller(ctrl=(go2.enabled,), extl=(served2.count,))
-    trace = simulate(compose(control, serve2, served2), horizon=20.0, seed=1)
-    assert trace.series(served2.count)[-1] == 2 and len(trace) > 5
+    go, serve, served = _controlled()
+    control = Controller(ctrl=(go.enabled,), extl=(served.count,))
+    trace = simulate(compose(control, serve, served), horizon=20.0, seed=1)
+    assert trace.series(served.count)[-1] == 2 and len(trace) > 5
 
 
 def test_scale_takes_real_counts_only():
