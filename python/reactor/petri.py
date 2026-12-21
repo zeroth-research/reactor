@@ -127,14 +127,18 @@ class Transition(Module):
         rate = float(rate)
         clock = Var(Real([1, 1]))
         events = [a.fired for a in inputs + outputs]
-        k = len(events)
+        k, n = len(events), len(inputs)
 
-        # the variables bind positionally: clk, *events, t, *enabled
+        def parts(rest):
+            """What a method receives after the clock: the events, the time, the enabled
+            arcs, the factors."""
+            return rest[:k], rest[k], rest[k + 1 : k + 1 + n], rest[k + 1 + n :]
+
         def init(self, t, *enabled):
             return exponential(rate), *[Havoc] * k
 
         def update(self, clk, *rest):
-            events, enabled = rest[:k], rest[k + 1 : k + 1 + len(inputs)]
+            events, _, enabled, _ = parts(rest)
             expired = clk <= 0
             fires = expired
             for e in enabled:
@@ -142,8 +146,9 @@ class Transition(Module):
             return ite(expired, exponential(rate), clk), *[ev ^ fires for ev in events]
 
         def delay(self, clk, *rest):
-            speed = -1 * d(rest[k])
-            for f in rest[k + 1 + len(inputs) :]:
+            _, t, _, factors = parts(rest)
+            speed = -1 * d(t)
+            for f in factors:
                 speed = f * speed
             return speed, *[Zero()] * k
 
@@ -178,23 +183,19 @@ class Place(Module):
             count = Var(Int([1, 1]))
         elif not isinstance(count, Var) or count.dtype not in (Int([1, 1]), Real([1, 1])):
             raise TypeError(f"a place's count is a Var(Int([1, 1])) or Var(Real([1, 1])), got {count!r}")
-        k = len(outputs)
         moving = [a for a in inputs + outputs if a.to_place or a.consumes]
 
         def lets_fire(n, arc):
             return ~(n >= arc.multiplicity) if arc.kind == "inhibitor" else n >= arc.multiplicity
 
-        # the variables bind positionally: n, *enabled, *events (the moving arcs')
         def init(self, *events):
             return initial, *[(initial < a.multiplicity) == (a.kind == "inhibitor") for a in outputs]
 
         def update(self, n, *rest):
-            events = rest[k:]
+            events = rest[len(outputs) :]
             for arc, ev in zip(moving, events):
                 f = recv(ev)
-                moved = n
-                for _ in range(arc.multiplicity):
-                    moved = moved + 1 if arc.to_place else moved - 1
+                moved = n + arc.multiplicity if arc.to_place else n - arc.multiplicity
                 n = ite(f if arc.to_place else f & (n >= arc.multiplicity), moved, n)
             return n, *[lets_fire(n, a) for a in outputs]
 
