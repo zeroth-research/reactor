@@ -23,15 +23,15 @@ use std::path::{Path, PathBuf};
 use sv_parser::{
     AnsiPortDeclaration, AnsiPortDeclarationNet, AnsiPortDeclarationVariable, ConstantExpression,
     ConstantFunctionCall, ConstantMintypmaxExpression, ConstantParamExpression, ConstantPrimary,
-    ConstantPrimaryMintypmaxExpression, ConstantPrimaryPsParameter, DataType, DataTypeOrImplicit,
-    DecimalNumber, Expression, IntegralNumber, Iter, ListOfParamAssignments,
+    ConstantPrimaryMintypmaxExpression, ConstantPrimaryPsParameter, DataDeclaration, DataType,
+    DataTypeOrImplicit, DecimalNumber, Expression, IntegralNumber, Iter, ListOfParamAssignments,
     ListOfPortDeclarations, LocalParameterDeclaration, ModuleCommonItem, ModuleDeclaration,
     ModuleInstantiation, ModuleOrGenerateItem, ModuleOrGenerateItemDeclaration, NetDeclAssignment,
     NetDeclaration, NetPortHeaderOrInterfacePortHeader, NetPortType, NetType, NonPortModuleItem,
     Number, PackageOrGenerateItemDeclaration, PackedDimension, ParameterDeclaration,
     ParameterPortDeclaration, ParameterPortList, PortDirection, PrimaryLiteral,
     PsOrHierarchicalTfIdentifier, PsParameterIdentifier, RefNode, RefNodes, Signing,
-    SubroutineCall, SyntaxTree, VarDataType, parse_sv,
+    SubroutineCall, SyntaxTree, VarDataType, VariableDeclAssignment, parse_sv,
 };
 use theory::word::Word;
 
@@ -100,15 +100,15 @@ fn module_declaration(
     declaration: &ModuleDeclaration,
 ) -> Result<Module, String> {
     let ModuleDeclaration::Ansi(declaration) = declaration else {
-        return Err(rejected(tree, declaration));
+        todo!()
     };
     // the timeunits only scale delays, which are not supported
     let (header, _timeunits, items, _, _) = &declaration.nodes;
     // the attributes are hints to tools, and the lifetime only concerns the tasks and
     // functions declared within, which are not supported
     let (_attributes, _, _lifetime, _, imports, parameters, ports, _) = &header.nodes;
-    if let Some(import) = imports.first() {
-        return Err(rejected(tree, import));
+    if !imports.is_empty() {
+        todo!()
     }
     local.push();
 
@@ -129,12 +129,19 @@ fn module_declaration(
                 }
                 ModuleOrGenerateItem::Module(_) => todo!(),
                 ModuleOrGenerateItem::Gate(_) => todo!(),
+                // `defparam c.N = 8`
+                ModuleOrGenerateItem::Parameter(_) => todo!(),
                 _ => return Err(rejected(tree, item.as_ref())),
             },
             // `generate ... endgenerate`
             NonPortModuleItem::GenerateRegion(_) => todo!(),
             // the timeunits only scale delays, which are not supported
             NonPortModuleItem::TimeunitsDeclaration(_) => {}
+            // nested modules and interfaces
+            NonPortModuleItem::ModuleDeclaration(_)
+            | NonPortModuleItem::InterfaceDeclaration(_) => {
+                todo!()
+            }
             _ => return Err(rejected(tree, item)),
         }
     }
@@ -175,6 +182,10 @@ fn module_item(
         ModuleCommonItem::AlwaysConstruct(_) => todo!(),
         ModuleCommonItem::LoopGenerateConstruct(_) => todo!(),
         ModuleCommonItem::ConditionalGenerateConstruct(_) => todo!(),
+        // `bus_if b ()`, `alias a = b`, `$error("bad N")`
+        ModuleCommonItem::InterfaceInstantiation(_)
+        | ModuleCommonItem::NetAlias(_)
+        | ModuleCommonItem::ElaborationSystemTask(_) => todo!(),
         _ => Err(rejected(tree, item)),
     }
 }
@@ -188,10 +199,10 @@ fn module_item(
 /// ModuleOrGenerateItemDeclaration
 /// ├── PackageOrGenerateItemDeclaration
 /// │   ├── NetDeclaration                   → net_declaration
-/// │   ├── DataDeclaration                  logic r, reg [7:0] r = 0, typedef ...
-/// │   ├── LocalParameterDeclaration        localparam N = 2
-/// │   ├── ParameterDeclaration             parameter N = 2
-/// │   ├── Empty                            ;
+/// │   ├── DataDeclaration                  → data_declaration
+/// │   ├── LocalParameterDeclaration        → local_parameter_declaration
+/// │   ├── ParameterDeclaration             → parameter_declaration
+/// │   ├── Empty                            ;                           ignored
 /// │   ├── TaskDeclaration                  task t; ... endtask         ✗
 /// │   ├── FunctionDeclaration              function f; ... endfunction ✗
 /// │   ├── CheckerDeclaration               checker c; ... endchecker   not RTL
@@ -221,10 +232,26 @@ fn module_or_generate_item_declaration(
                 PackageOrGenerateItemDeclaration::NetDeclaration(declaration) => {
                     net_declaration(global, local, tree, declaration)
                 }
-                PackageOrGenerateItemDeclaration::DataDeclaration(_) => todo!(),
-                PackageOrGenerateItemDeclaration::LocalParameterDeclaration(_) => todo!(),
-                PackageOrGenerateItemDeclaration::ParameterDeclaration(_) => todo!(),
-                PackageOrGenerateItemDeclaration::Empty(_) => todo!(),
+                PackageOrGenerateItemDeclaration::DataDeclaration(declaration) => {
+                    data_declaration(global, local, tree, declaration)
+                }
+                PackageOrGenerateItemDeclaration::LocalParameterDeclaration(declaration) => {
+                    let (declaration, _) = declaration.as_ref();
+                    local_parameter_declaration(global, local, tree, declaration)?;
+                    Ok(Module::empty())
+                }
+                // overridable only where the module has no parameter port list, which
+                // instantiations do not override yet
+                PackageOrGenerateItemDeclaration::ParameterDeclaration(declaration) => {
+                    let (declaration, _) = declaration.as_ref();
+                    parameter_declaration(global, local, tree, declaration)?;
+                    Ok(Module::empty())
+                }
+                // a stray `;`, declaring nothing
+                PackageOrGenerateItemDeclaration::Empty(_) => Ok(Module::empty()),
+                // `task t; ... endtask`, `function f; ... endfunction`
+                PackageOrGenerateItemDeclaration::TaskDeclaration(_)
+                | PackageOrGenerateItemDeclaration::FunctionDeclaration(_) => todo!(),
                 _ => Err(rejected(tree, declaration.as_ref())),
             }
         }
@@ -233,11 +260,107 @@ fn module_or_generate_item_declaration(
     }
 }
 
+/// Declares, in the current scope of `local`, each variable of the data declaration
+/// `declaration`, in the syntax tree `tree` it belongs to, as a fresh private variable
+/// of the instance, of the sort of its type, evaluated in the global scope `global` and
+/// the local scope `local`. The composition of the modules of its variables, of
+/// [`variable_decl_assignment`].
+///
+/// ```text
+/// DataDeclaration
+/// ├── Variable  (Option<Const>, Option<Var>, Option<Lifetime>, DataTypeOrImplicit,
+/// │              ListOfVariableDeclAssignments)
+/// │   ├── Const                      const                           ✗
+/// │   ├── Var                        var                             ignored
+/// │   ├── Lifetime                   static, automatic               ✗
+/// │   └── ListOfVariableDeclAssignments
+/// │       └── List<VariableDeclAssignment>  r, r = 0           → variable_decl_assignment
+/// ├── TypeDeclaration                typedef logic [7:0] byte_t      ✗
+/// ├── PackageImportDeclaration       import pkg::*                   ✗
+/// └── NetTypeDeclaration             nettype logic n                 ✗
+/// ```
+fn data_declaration(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    declaration: &DataDeclaration,
+) -> Result<Module, String> {
+    match declaration {
+        // a variable, neither constant nor of a given lifetime; `var` only says it is one
+        DataDeclaration::Variable(declaration) => match &declaration.nodes {
+            (None, _, None, dtype, assignments, _) => {
+                let dtype = data_type_or_implicit(global, local, tree, dtype)?;
+                let mut modules = Vec::new();
+                for assignment in assignments.nodes.0.contents() {
+                    modules.push(variable_decl_assignment(
+                        global, local, tree, dtype, assignment,
+                    )?);
+                }
+                Module::compose(modules)
+            }
+            _ => todo!(),
+        },
+        _ => todo!(),
+    }
+}
+
+/// Declares, in the current scope of `local`, the variable of the variable declaration
+/// assignment `assignment`, in the syntax tree `tree` it belongs to, as a fresh private
+/// variable of the instance, of the sort `dtype`, with its initial value, if any, which
+/// must be constant. The empty module: the variable is written by the `always` block, or
+/// the `assign`, that drives it, whose atom takes the initial value.
+///
+/// ```text
+/// VariableDeclAssignment
+/// ├── Variable  (VariableIdentifier, Vec<VariableDimension>, Option<(=, Expression)>)
+/// │   ├── VariableIdentifier         r
+/// │   ├── Vec<VariableDimension>     [3:0]                           ✗ if any
+/// │   └── Option<(=, Expression)>
+/// │       ├── None                   r                               the empty module
+/// │       └── Some                   r = 0                           its initial value
+/// ├── DynamicArray                   a[] = new[4]                    not RTL
+/// └── Class                          c = new                         not RTL
+/// ```
+fn variable_decl_assignment(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    dtype: Words,
+    assignment: &VariableDeclAssignment,
+) -> Result<Module, String> {
+    match assignment {
+        // a name, without dimensions
+        VariableDeclAssignment::Variable(variable) => match &variable.nodes {
+            (identifier, dimensions, initializer) if dimensions.is_empty() => {
+                let Some(name) = tree.get_str_trim(identifier) else {
+                    return Err(format!("no text for the variable name {:?}", identifier));
+                };
+                let var = Var::new(dtype);
+                match initializer {
+                    None => local.insert(name, Entry::Prvt(var))?,
+                    // `r = 0`, the initial value of `r`, for the atom that controls it: a
+                    // constant, evaluated before `r` is declared
+                    Some((_, init)) => {
+                        let (wait, init_block) = expression(global, local, tree, init)?;
+                        if !wait.is_empty() {
+                            return Err(format!("non-constant initial value of {:?}", name));
+                        }
+                        local.insert_with_init(name, Entry::Prvt(var), init_block)?;
+                    }
+                }
+                Ok(Module::empty())
+            }
+            _ => todo!(),
+        },
+        _ => Err(rejected(tree, assignment)),
+    }
+}
+
 /// Declares, in the current scope of `local`, each net of the net declaration
-/// `declaration`, in the syntax tree `tree` it belongs to, as a fresh private controlled
-/// variable of the instance, of the sort of its type, evaluated in the global scope
-/// `global` and the local scope `local`. The reactive module of the assignments of the
-/// nets, as `wire w = a & b`, each driving its net as `assign w = a & b` would; the
+/// `declaration`, in the syntax tree `tree` it belongs to, as a fresh private variable
+/// of the instance, of the sort of its type, evaluated in the global scope `global` and
+/// the local scope `local`. The reactive module of the assignments of the nets, as
+/// `wire w = a & b`, each driving its net as `assign w = a & b` would; the
 /// empty module if there are none.
 ///
 /// ```text
@@ -273,16 +396,20 @@ fn net_declaration(
                 }
                 Module::compose(modules)
             }
-            _ => Err(rejected(tree, declaration.as_ref())),
+            // charge storage, and strengths
+            (NetType::Trireg(_), _, _, _, _, _, _) | (_, Some(_), _, _, _, _, _) => {
+                Err(rejected(tree, declaration.as_ref()))
+            }
+            _ => todo!(),
         },
-        _ => Err(rejected(tree, declaration)),
+        _ => todo!(),
     }
 }
 
 /// Declares, in the current scope of `local`, the net of the net declaration assignment
-/// `assignment`, in the syntax tree `tree` it belongs to, as a fresh private controlled
-/// variable of the instance, of the sort `dtype`. The reactive module of its
-/// assignment, evaluated in the global scope `global` and the local scope `local`, as
+/// `assignment`, in the syntax tree `tree` it belongs to, as a fresh private variable
+/// of the instance, of the sort `dtype`. The reactive module of its assignment,
+/// evaluated in the global scope `global` and the local scope `local`, as
 /// `assign w = a & b` would; the empty module if it has none.
 ///
 /// ```text
@@ -307,7 +434,7 @@ fn net_decl_assignment(
                 return Err(format!("no text for the net name {:?}", identifier));
             };
             let var = Var::new(dtype);
-            local.insert(name, Entry::Ctrl(var))?;
+            local.insert(name, Entry::Prvt(var))?;
             match driver {
                 None => Ok(Module::empty()),
                 // `w = a & b`
@@ -317,7 +444,7 @@ fn net_decl_assignment(
                 }
             }
         }
-        _ => Err(rejected(tree, assignment)),
+        _ => todo!(),
     }
 }
 
@@ -380,12 +507,8 @@ fn module_instantiation(
 ///     └── Vec<ParameterPortDeclaration>      then decl, ...              zero or more
 ///
 /// ParameterPortDeclaration
-/// ├── ParameterDeclaration
-/// │   ├── Param  (parameter, type, ListOfParamAssignments)   parameter int N = 1
-/// │   └── Type                                               parameter type T = logic   ✗
-/// ├── LocalParameterDeclaration
-/// │   ├── Param  (localparam, type, ListOfParamAssignments)  localparam int N = 1
-/// │   └── Type                                               localparam type T = logic  ✗
+/// ├── ParameterDeclaration                                 → parameter_declaration
+/// ├── LocalParameterDeclaration                            → local_parameter_declaration
 /// ├── ParamList  (type, ListOfParamAssignments)              int N = 1
 /// └── TypeList                                               type T = logic             ✗
 /// ```
@@ -415,37 +538,68 @@ fn parameter_port_list(
     for declaration in declarations {
         match declaration {
             ParameterPortDeclaration::ParameterDeclaration(declaration) => {
-                match declaration.as_ref() {
-                    ParameterDeclaration::Param(declaration) => {
-                        let (_, _, assignments) = &declaration.nodes;
-                        param_assignments(global, local, tree, assignments)?;
-                    }
-                    ParameterDeclaration::Type(declaration) => {
-                        return Err(rejected(tree, declaration.as_ref()));
-                    }
-                }
+                parameter_declaration(global, local, tree, declaration)?;
             }
             ParameterPortDeclaration::LocalParameterDeclaration(declaration) => {
-                match declaration.as_ref() {
-                    LocalParameterDeclaration::Param(declaration) => {
-                        let (_, _, assignments) = &declaration.nodes;
-                        param_assignments(global, local, tree, assignments)?;
-                    }
-                    LocalParameterDeclaration::Type(declaration) => {
-                        return Err(rejected(tree, declaration.as_ref()));
-                    }
-                }
+                local_parameter_declaration(global, local, tree, declaration)?;
             }
             ParameterPortDeclaration::ParamList(declaration) => {
                 let (_, assignments) = &declaration.nodes;
                 param_assignments(global, local, tree, assignments)?;
             }
-            ParameterPortDeclaration::TypeList(declaration) => {
-                return Err(rejected(tree, declaration.as_ref()));
-            }
+            ParameterPortDeclaration::TypeList(_) => todo!(),
         }
     }
     Ok(())
+}
+
+/// Declares, in the current scope of `local`, each parameter of the parameter
+/// declaration `declaration`, in the syntax tree `tree` it belongs to, as a constant, of
+/// [`param_assignments`]. The data type is ignored, as every parameter is an integer.
+///
+/// ```text
+/// ParameterDeclaration
+/// ├── Param  (parameter, type, ListOfParamAssignments)   parameter int N = 1
+/// └── Type                                               parameter type T = logic   ✗
+/// ```
+fn parameter_declaration(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    declaration: &ParameterDeclaration,
+) -> Result<(), String> {
+    match declaration {
+        ParameterDeclaration::Param(param) => {
+            let (_, _, assignments) = &param.nodes;
+            param_assignments(global, local, tree, assignments)
+        }
+        _ => todo!(),
+    }
+}
+
+/// Declares, in the current scope of `local`, each local parameter of the local
+/// parameter declaration `declaration`, in the syntax tree `tree` it belongs to, as a
+/// constant, of [`param_assignments`]. The data type is ignored, as every parameter is
+/// an integer.
+///
+/// ```text
+/// LocalParameterDeclaration
+/// ├── Param  (localparam, type, ListOfParamAssignments)  localparam int N = 1
+/// └── Type                                               localparam type T = logic  ✗
+/// ```
+fn local_parameter_declaration(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    declaration: &LocalParameterDeclaration,
+) -> Result<(), String> {
+    match declaration {
+        LocalParameterDeclaration::Param(param) => {
+            let (_, _, assignments) = &param.nodes;
+            param_assignments(global, local, tree, assignments)
+        }
+        _ => todo!(),
+    }
 }
 
 /// Declares, in the current scope of `local`, each parameter of the list of parameter
@@ -479,19 +633,16 @@ fn param_assignments(
             return Err(format!("no text for the parameter name {:?}", identifier));
         };
         if !dimensions.is_empty() {
-            return Err(format!(
-                "unsupported unpacked dimensions of parameter {:?}",
-                name
-            ));
+            todo!();
         }
         let Some((_, default)) = default else {
             return Err(format!("no value for parameter {:?}", name));
         };
         let ConstantParamExpression::ConstantMintypmaxExpression(default) = default else {
-            return Err(format!("unsupported value of parameter {:?}", name));
+            todo!();
         };
         let ConstantMintypmaxExpression::Unary(default) = default.as_ref() else {
-            return Err(format!("unsupported value of parameter {:?}", name));
+            todo!();
         };
         let value = constant_expression(global, local, tree, default)?;
         local.insert(name, Entry::Const(value))?;
@@ -543,9 +694,7 @@ fn list_of_port_declarations(
             AnsiPortDeclaration::Variable(port) => {
                 variable_port(global, local, tree, previous, port)?
             }
-            AnsiPortDeclaration::Paren(port) => {
-                return Err(rejected(tree, port.as_ref()));
-            }
+            AnsiPortDeclaration::Paren(_) => todo!(),
         };
         // the inouts and refs are rejected by the port
         match direction {
@@ -589,13 +738,10 @@ fn net_port<'a>(
         return Err(format!("no text for the port name {:?}", identifier));
     };
     if !unpacked.is_empty() {
-        return Err(format!(
-            "unsupported unpacked dimensions of port {:?}",
-            name
-        ));
+        todo!();
     }
     if default.is_some() {
-        return Err(format!("unsupported default value of port {:?}", name));
+        todo!();
     }
     let (direction, dtype) = match header {
         None => {
@@ -612,29 +758,25 @@ fn net_port<'a>(
                 (None, None) => return Err(format!("no direction for port {:?}", name)),
             };
             if let PortDirection::Inout(_) = direction {
-                return Err(format!(
-                    "unsupported direction {:?} of port {:?}",
-                    tree.get_str_trim(direction).unwrap_or_default(),
-                    name
-                ));
+                todo!();
             }
             let (PortDirection::Input(_) | PortDirection::Output(_)) = direction else {
                 return Err(rejected(tree, port));
             };
             let NetPortType::DataType(net) = net else {
-                return Err(rejected(tree, net));
+                todo!()
             };
             let (net_type, dtype) = &net.nodes;
             match net_type {
                 None | Some(NetType::Wire(_)) => {}
-                Some(net_type) => return Err(rejected(tree, net_type)),
+                // charge storage
+                Some(NetType::Trireg(_)) => return Err(rejected(tree, port)),
+                Some(_) => todo!(),
             }
             let dtype = data_type_or_implicit(global, local, tree, dtype)?;
             (direction, dtype)
         }
-        Some(NetPortHeaderOrInterfacePortHeader::InterfacePortHeader(header)) => {
-            return Err(rejected(tree, header.as_ref()));
-        }
+        Some(NetPortHeaderOrInterfacePortHeader::InterfacePortHeader(_)) => todo!(),
     };
     let var = Var::new(dtype);
     // the inouts and refs are rejected above
@@ -673,13 +815,10 @@ fn variable_port<'a>(
         return Err(format!("no text for the port name {:?}", identifier));
     };
     if !unpacked.is_empty() {
-        return Err(format!(
-            "unsupported unpacked dimensions of port {:?}",
-            name
-        ));
+        todo!();
     }
     if default.is_some() {
-        return Err(format!("unsupported default value of port {:?}", name));
+        todo!();
     }
     let (direction, dtype) = match header {
         None => {
@@ -696,11 +835,7 @@ fn variable_port<'a>(
                 (None, None) => return Err(format!("no direction for port {:?}", name)),
             };
             if let PortDirection::Inout(_) = direction {
-                return Err(format!(
-                    "unsupported direction {:?} of port {:?}",
-                    tree.get_str_trim(direction).unwrap_or_default(),
-                    name
-                ));
+                todo!();
             }
             let (PortDirection::Input(_) | PortDirection::Output(_)) = direction else {
                 return Err(rejected(tree, port));
@@ -749,9 +884,7 @@ fn data_type_or_implicit(
             let (signing, dimensions) = &dtype.nodes;
             match signing {
                 None | Some(Signing::Unsigned(_)) => {}
-                Some(Signing::Signed(_)) => {
-                    return Err(rejected(tree, dtype.as_ref()));
-                }
+                Some(Signing::Signed(_)) => todo!(),
             }
             packed_dimensions(global, local, tree, dimensions)
         }
@@ -793,12 +926,15 @@ fn data_type(
             let (_, signing, dimensions) = &vector.nodes;
             match signing {
                 None | Some(Signing::Unsigned(_)) => {}
-                Some(Signing::Signed(_)) => {
-                    return Err(rejected(tree, dtype));
-                }
+                Some(Signing::Signed(_)) => todo!(),
             }
             packed_dimensions(global, local, tree, dimensions)
         }
+        DataType::Atom(_)
+        | DataType::StructUnion(_)
+        | DataType::Enum(_)
+        | DataType::Type(_)
+        | DataType::TypeReference(_) => todo!(),
         _ => Err(rejected(tree, dtype)),
     }
 }
@@ -837,17 +973,10 @@ fn packed_dimensions(
             let width = usize::try_from(msb).ok().and_then(|msb| msb.checked_add(1));
             match (width, lsb) {
                 (Some(width), 0) => width,
-                _ => {
-                    return Err(format!(
-                        "unsupported range {:?}, other than [n:0]",
-                        tree.get_str_trim(bracket).unwrap_or_default()
-                    ));
-                }
+                _ => todo!(),
             }
         }
-        [PackedDimension::UnsizedDimension(_)] | [_, _, ..] => {
-            return Err(rejected(tree, dimensions));
-        }
+        [PackedDimension::UnsizedDimension(_)] | [_, _, ..] => todo!(),
     };
     let word = Word::new(width, [1, 1]).map_err(|e| format!("{:?}", e))?;
     Ok(Words::Word(word))
@@ -892,7 +1021,7 @@ fn constant_expression(
                 Some("+") => Ok(x),
                 Some("-") => x.checked_neg().ok_or_else(|| overflow(tree, expression)),
                 Some("!") => Ok((x == 0) as i64),
-                _ => Err(rejected(tree, expression)),
+                _ => todo!(),
             }
         }
         ConstantExpression::Binary(binary) => {
@@ -913,10 +1042,10 @@ fn constant_expression(
                     tree.get_str_trim(expression).unwrap_or_default()
                 )),
                 Some("%") => x.checked_rem(y).ok_or_else(|| overflow(tree, expression)),
-                Some("**") => {
-                    let y = u32::try_from(y).map_err(|_| rejected(tree, expression))?;
-                    x.checked_pow(y).ok_or_else(|| overflow(tree, expression))
-                }
+                Some("**") => match u32::try_from(y) {
+                    Ok(y) => x.checked_pow(y).ok_or_else(|| overflow(tree, expression)),
+                    Err(_) => todo!(),
+                },
                 // shifts of negative values depend on width and signedness
                 Some("<<") if x >= 0 && y >= 0 => {
                     let y = u32::try_from(y).map_err(|_| overflow(tree, expression))?;
@@ -932,7 +1061,7 @@ fn constant_expression(
                 Some(">=") => Ok((x >= y) as i64),
                 Some("&&") => Ok((x != 0 && y != 0) as i64),
                 Some("||") => Ok((x != 0 || y != 0) as i64),
-                _ => Err(rejected(tree, expression)),
+                _ => todo!(),
             }
         }
         ConstantExpression::Ternary(ternary) => {
@@ -943,7 +1072,7 @@ fn constant_expression(
                 constant_expression(global, local, tree, otherwise)
             }
         }
-        ConstantExpression::Inside(_) => Err(rejected(tree, expression)),
+        ConstantExpression::Inside(_) => todo!(),
     }
 }
 
@@ -991,7 +1120,9 @@ fn constant_primary(
         ConstantPrimary::MintypmaxExpression(expression) => {
             constant_primary_mintypmax_expression(global, local, tree, expression)
         }
-        _ => Err(rejected(tree, primary)),
+        // `null`, of classes, and `$`, of queues and assertions
+        ConstantPrimary::Null(_) | ConstantPrimary::Dollar(_) => Err(rejected(tree, primary)),
+        _ => todo!(),
     }
 }
 
@@ -1016,17 +1147,20 @@ fn constant_primary(
 /// └── StringLiteral                            "abc"              ✗
 /// ```
 fn primary_literal(tree: &SyntaxTree, literal: &PrimaryLiteral) -> Result<i64, String> {
-    let PrimaryLiteral::Number(number) = literal else {
-        return Err(rejected(tree, literal));
+    let number = match literal {
+        PrimaryLiteral::Number(number) => number,
+        // `10ns`
+        PrimaryLiteral::TimeLiteral(_) => return Err(rejected(tree, literal)),
+        _ => todo!(),
     };
     let Number::IntegralNumber(number) = number.as_ref() else {
-        return Err(rejected(tree, literal));
+        todo!()
     };
     let IntegralNumber::DecimalNumber(number) = number.as_ref() else {
-        return Err(rejected(tree, literal));
+        todo!()
     };
     let DecimalNumber::UnsignedNumber(number) = number.as_ref() else {
-        return Err(rejected(tree, literal));
+        todo!()
     };
     let Some(text) = tree.get_str_trim(number.as_ref()) else {
         return Err(format!("no text for the number {:?}", number));
@@ -1065,23 +1199,23 @@ fn constant_primary_ps_parameter(
         PsParameterIdentifier::Scope(identifier) => match &identifier.nodes {
             (None, identifier) => identifier,
             // `pkg::N`, `cls::N`
-            (Some(_), _) => return Err(rejected(tree, parameter)),
+            (Some(_), _) => todo!(),
         },
         // `blk[0].N`
-        PsParameterIdentifier::Generate(_) => return Err(rejected(tree, parameter)),
+        PsParameterIdentifier::Generate(_) => todo!(),
     };
     // the members, as in `N.a.b`, the bits, as in `N[0]`, and the part, as in `N[3:0]`
     let (members, bits, part) = &select.nodes;
     let (bits,) = &bits.nodes;
     if members.is_some() || !bits.is_empty() || part.is_some() {
-        return Err(rejected(tree, parameter));
+        todo!()
     }
     let Some(name) = tree.get_str_trim(identifier) else {
         return Err(format!("no text for the name {:?}", identifier));
     };
     match local.get(name) {
         Some(Entry::Const(value)) => Ok(*value),
-        Some(Entry::Extl(_) | Entry::Intf(_) | Entry::Ctrl(_)) => {
+        Some(Entry::Extl(_) | Entry::Intf(_) | Entry::Prvt(_)) => {
             Err(format!("{:?} is not a constant", name))
         }
         None => Err(format!("undeclared name {:?}", name)),
@@ -1119,29 +1253,30 @@ fn constant_function_call(
     let (subroutine,) = &function.nodes;
     let (identifier, attributes, arguments) = match subroutine {
         SubroutineCall::TfCall(tf) => &tf.nodes,
-        _ => return Err(rejected(tree, call)),
+        // `std::randomize(a)`
+        SubroutineCall::Randomize(_) => return Err(rejected(tree, call)),
+        // `$clog2(N)`, `a.f()`
+        _ => todo!(),
     };
     let identifier = match identifier {
         PsOrHierarchicalTfIdentifier::PackageScope(identifier) => match &identifier.nodes {
             (None, identifier) => identifier,
             // `pkg::f`, `cls::f`, `this.f`
-            (Some(_), _) => return Err(rejected(tree, call)),
+            (Some(_), _) => todo!(),
         },
         // `a.b.f`
-        PsOrHierarchicalTfIdentifier::HierarchicalTfIdentifier(_) => {
-            return Err(rejected(tree, call));
-        }
+        PsOrHierarchicalTfIdentifier::HierarchicalTfIdentifier(_) => todo!(),
     };
     // the attributes, as in `f (* keep *)`, and the arguments, as in `f()`
     if !attributes.is_empty() || arguments.is_some() {
-        return Err(rejected(tree, call));
+        todo!()
     }
     let Some(name) = tree.get_str_trim(identifier) else {
         return Err(format!("no text for the name {:?}", identifier));
     };
     match local.get(name) {
         Some(Entry::Const(value)) => Ok(*value),
-        Some(Entry::Extl(_) | Entry::Intf(_) | Entry::Ctrl(_)) => {
+        Some(Entry::Extl(_) | Entry::Intf(_) | Entry::Prvt(_)) => {
             Err(format!("{:?} is not a constant", name))
         }
         None => Err(format!("undeclared name {:?}", name)),
@@ -1176,8 +1311,9 @@ fn constant_primary_mintypmax_expression(
 }
 
 /// The error of the construct `node`, in the syntax tree `tree` it belongs to, that is
-/// rejected: not RTL if it contains a construct that describes timing, verification, or
-/// simulation, which synthesis does not take; unsupported otherwise.
+/// not RTL: it contains a construct that describes timing, verification, or simulation,
+/// which synthesis does not take. Unreachable for RTL, which the matches leave to a
+/// `todo!` until it is supported.
 pub(crate) fn rejected<'a>(tree: &SyntaxTree, node: impl Into<RefNodes<'a>>) -> String {
     let RefNodes(nodes) = node.into();
     let text = tree
@@ -1196,6 +1332,8 @@ pub(crate) fn rejected<'a>(tree: &SyntaxTree, node: impl Into<RefNodes<'a>>) -> 
             | RefNode::InterfaceClassDeclaration(_)
             | RefNode::ClassConstructorDeclaration(_)
             | RefNode::ExternConstraintDeclaration(_)
+            | RefNode::VariableDeclAssignmentDynamicArray(_)
+            | RefNode::VariableDeclAssignmentClass(_)
             // user-defined primitives, of cell libraries
             | RefNode::UdpDeclaration(_)
             | RefNode::UdpInstantiation(_)
@@ -1238,7 +1376,7 @@ pub(crate) fn rejected<'a>(tree: &SyntaxTree, node: impl Into<RefNodes<'a>>) -> 
             _ => {}
         }
     }
-    format!("unsupported {:?}", text)
+    unreachable!("{:?} is RTL", text)
 }
 
 /// The error of an overflow in the constant expression `node`, in the syntax tree
