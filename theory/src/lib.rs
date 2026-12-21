@@ -212,12 +212,12 @@ impl Differentiable for Any {
 }
 
 /// All the sorts of words are discrete, so their tangent is trivial: the singleton
-/// sort [`Real0`].
+/// sort [`Real0`], taken within `Words`, as the tangents of `Any` are within `Any`.
 impl Differentiable for Words {
-    type Tangent = Real0;
+    type Tangent = Words;
 
-    fn tangent(self) -> Real0 {
-        Real0
+    fn tangent(self) -> Words {
+        Words::Zero(Real0)
     }
 }
 
@@ -587,6 +587,25 @@ impl<T: Matrix> Rest for Op<T> {
 
 // The boundary of each operation, lifted into the sorts of all theories.
 impl_boundary!(Op<T: Matrix>, Any; Real, Int, Bool, Word, Enum, Event, Random, Skip, Drop, Zero);
+
+/// The boundary of each operation of `QF_BV`, in the sorts of words.
+impl<T: Matrix> mono::Boundary for BV<T> {
+    type Gen = Words;
+
+    fn dom(&self) -> Mono<Words> {
+        match self {
+            BV::Bool(op) => mono::Boundary::dom(op).map(Into::into),
+            BV::Word(op) => mono::Boundary::dom(op),
+        }
+    }
+
+    fn cod(&self) -> Mono<Words> {
+        match self {
+            BV::Bool(op) => mono::Boundary::cod(op).map(Into::into),
+            BV::Word(op) => mono::Boundary::cod(op),
+        }
+    }
+}
 
 /// Extracts an operation from a Python object, trying each theory in turn
 /// through its own extraction: real, integer, boolean, bit-vector,

@@ -1601,8 +1601,8 @@ mod sort {
     #[test]
     fn word_tangent_is_trivial() {
         assert_eq!(T(Word::new_unchecked(8, [2, 3])), Real0);
-        assert_eq!(T(Words::from(Word::new_unchecked(8, [2, 3]))), Real0);
-        assert_eq!(T(Words::from(Bool::new_unchecked([2, 3]))), Real0);
+        assert_eq!(T(Words::from(Word::new_unchecked(8, [2, 3]))), Words::from(Real0));
+        assert_eq!(T(Words::from(Bool::new_unchecked([2, 3]))), Words::from(Real0));
     }
 
     #[test]

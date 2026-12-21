@@ -4,4 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+dataflow = { path = "../dataflow" }
+reactive = { path = "../reactive" }
+theory = { path = "../theory", features = ["torch"] }
 sv-parser = "0.13.5"
