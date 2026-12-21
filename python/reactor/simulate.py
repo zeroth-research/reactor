@@ -417,10 +417,11 @@ def _advanced(state, clocks, rates, t, delta, pins):
     s = dict(state)
     for v in clocks:
         s[v] = state[v] + rates[v] * delta
+    if t is not None:
+        s[t] = state[t] + delta
     for w, val in pins.get(delta, ()):
         s[w] = val
     if t is not None:
-        s[t] = state[t] + delta
         s[X(t)] = s[t]
     return s
 
