@@ -24,37 +24,42 @@ def birth_death(lam=2.0, mu=1.0, t=TIME):
     return compose(birth, death, queue), queue, birth, death, bth, dth
 
 
+def clocked(arm, gated=False):
+    """A transition in sugar alone: a clock that runs down against the time reference and,
+    at zero, fires the event and re-arms with `arm()`; the event does not move and fires by
+    changing value, which a place reads with `recv`. Gated, it fires only while `en` holds."""
+
+    class Ungated(Module):
+        def init(self, t):
+            return arm(), Havoc
+
+        def update(self, clk, ev, t):
+            fires = clk <= 0
+            return ite(fires, arm(), clk), ev ^ fires
+
+        def delay(self, clk, ev, t):
+            return -1 * d(t), Zero()
+
+    class Gated(Module):
+        def init(self, t, en):
+            return arm(), Havoc
+
+        def update(self, clk, ev, t, en):
+            expired = clk <= 0
+            return ite(expired, arm(), clk), ev ^ (expired & en)
+
+        def delay(self, clk, ev, t, en):
+            return -1 * d(t), Zero()
+
+    return Gated if gated else Ungated
+
+
 def hand_written():
-    """The birth-death net in sugar alone. Each transition owns a clock and a firing event:
-    the clock runs down against the time reference and, at zero, fires and re-arms with a
-    fresh exponential delay; the event does not move and fires by changing value, which the
-    place reads with `recv`. The place alone decides what a firing does: a death on an
-    empty place is ignored."""
+    """The birth-death net in sugar alone: two clocked transitions and a place that alone
+    decides what a firing does, a death on an empty place ignored."""
     t, bclk, dclk = Var(Real([1, 1])), Var(Real([1, 1])), Var(Real([1, 1]))
     bth, dth = Var(Event()), Var(Event())
     n = Var(Int([1, 1]))
-
-    class Birth(Module):
-        def init(self, t):
-            return exponential(2.0), Havoc
-
-        def update(self, clk, bth, t):
-            fires = clk <= 0
-            return ite(fires, exponential(2.0), clk), bth ^ fires
-
-        def delay(self, clk, bth, t):
-            return -1 * d(t), Zero()
-
-    class Death(Module):
-        def init(self, n, t):
-            return exponential(1.0), Havoc
-
-        def update(self, clk, dth, n, t):
-            fires = clk <= 0
-            return ite(fires, exponential(1.0), clk), dth ^ fires
-
-        def delay(self, clk, dth, n, t):
-            return -1 * d(t), Zero()
 
     class Counter(Module):
         def init(self, bth, dth):
@@ -64,8 +69,8 @@ def hand_written():
             born, died = recv(bth), recv(dth)
             return ite(born & ~died, n + 1, ite(died & ~born & (n != 0), n - 1, n))
 
-    birth = Birth(ctrl=(bclk, bth), extl=(t,))
-    death = Death(ctrl=(dclk, dth), extl=(n, t))
+    birth = clocked(lambda: exponential(2.0))(ctrl=(bclk, bth), extl=(t,))
+    death = clocked(lambda: exponential(1.0))(ctrl=(dclk, dth), extl=(t,))
     place = Counter(ctrl=(n,), extl=(bth, dth))
     return compose(birth, death, place, hide={bclk, dclk}), birth, n, t
 
@@ -159,25 +164,10 @@ def test_a_transition_and_a_place_are_modules():
 
 def test_a_transition_is_the_hand_written_module():
     """A transition written out: an exponential sample at the rate arms the clock, the
-    clock runs down against the time, and the events shift by the firing."""
+    clock runs down against the time, and the event shifts by the firing."""
     a = Arc("consumption")
     tr = Transition(rate=1.5, inputs=[a])
-
-    def armed():
-        return exponential(1.5)
-
-    class Hand(Module):
-        def init(self, t, en):
-            return armed(), Havoc
-
-        def update(self, clk, ev, t, en):
-            expired = clk <= 0
-            fires = expired & en
-            return ite(expired, armed(), clk), ev ^ fires
-
-        def delay(self, clk, ev, t, en):
-            return -1 * d(t), Zero()
-
+    Hand = clocked(lambda: exponential(1.5), gated=True)
     hand = Hand(ctrl=(Var(Real([1, 1])), a.fired), extl=(TIME, a.enabled))
     for block in ("init", "update", "delay"):
         assert _ops(getattr(hand.atoms[0], block)) == _ops(getattr(tr.atoms[0], block))
@@ -262,21 +252,10 @@ def test_a_join_fires_only_when_every_input_is_enabled():
 
 
 def test_a_place_composes_with_any_module():
-    # a place awaiting a hand-written transition's event through an arc
-    class Tick(Module):
-        def init(self, t):
-            return 1.0, Havoc
-
-        def update(self, clk, ev, t):
-            fires = clk <= 0
-            return ite(fires, 1.0, clk), ev ^ fires
-
-        def delay(self, clk, ev, t):
-            return -1 * d(t), Zero()
-
+    # a place awaiting a hand-written transition's event through an arc: a tick every second
     arc = Arc("production")
     clk = Var(Real([1, 1]))
-    tick = Tick(ctrl=(clk, arc.fired), extl=(TIME,))
+    tick = clocked(lambda: 1.0)(ctrl=(clk, arc.fired), extl=(TIME,))
     p = Place(inputs=[arc])
     trace = simulate(compose(tick, p), horizon=3.5)
     assert trace.series(p.count) == [0, 1, 2, 3, 3]
