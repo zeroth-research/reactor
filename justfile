@@ -202,13 +202,11 @@ nb-build: build nb-sync
 nb-run: nb-build
     uv run jupyter notebook tutorials/
 
-# mountaincar and pendulum are parked: they need non-linear ops (sin/cos/
-# tanh/pow) and Stack, which no current theory provides — the analyzer
-# raises on them by design.
 # (REACTOR_NO_BROWSER keeps reactor.visual.show from opening browser pages during the run)
 
-# Execute the tutorial notebooks against the current python crate without modifying them; fails on the first cell that errors
-nb-test *notebooks="tutorials/counter.ipynb tutorials/gym_and_sugar.ipynb tutorials/decrement_1d/decrement_1d.ipynb tutorials/cairo/cairo.ipynb tutorials/singapore-2/Singapore-2.ipynb": py-build nb-sync
+# Execute the tutorial notebooks against the current python crate without modifying them; fails on the first cell that errors.
+# sir_control trains for half an hour and is left to an explicit argument.
+nb-test *notebooks="tutorials/spn_simulation.ipynb tutorials/abc.ipynb tutorials/spn_rl.ipynb": py-build nb-sync
     REACTOR_NO_BROWSER=1 uv run jupyter nbconvert --to notebook --execute --stdout \
         --ExecutePreprocessor.timeout=600 {{ notebooks }} > /dev/null
 
