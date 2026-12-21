@@ -100,11 +100,17 @@ def test_an_atom_on_the_left_of_a_formula_combines():
 
 
 def test_one_formula_watches_two_queues():
+    # two automata from the same formula, each with its own atoms over its own queue
     net_a, a = birth_death()
     net_b, b = birth_death()
     over_a = Automaton(bounded, extl=(a.count,))
     over_b = Automaton(bounded, extl=(b.count,))
-    assert over_a.extl != over_b.extl
+    assert set(over_a.extl) == {a.count} and set(over_b.extl) == {b.count}
+    run = simulate(compose(net_a, net_b, over_a, over_b), horizon=20.0, seed=1)
+    counts_a, counts_b = run.series(a.count), run.series(b.count)
+    assert counts_a != counts_b
+    assert run.series(over_a.accepting[0]) == running_verdict(counts_a)
+    assert run.series(over_b.accepting[0]) == running_verdict(counts_b)
 
 
 def test_the_automaton_composes_with_the_net_it_watches():
