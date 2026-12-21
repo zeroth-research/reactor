@@ -249,7 +249,11 @@ def place_fusion(*modules, pairs):
     for i, module in enumerate(modules):
         atoms = [a for a in module.atoms if not any(v in counts for v in a.ctrl)]
         rebuilt.append(_compose(*atoms, *new.get(i, ()), hide=set(module.prvt)))
-    return _compose(*rebuilt)
+    result = _compose(*rebuilt)
+    for out_place, in_place in pairs:
+        if in_place.count in result.extl:
+            raise ValueError(f"the count of {in_place!r} is still read after the fusion: read {out_place!r} instead")
+    return result
 
 
 def fused(*places, initial=None):

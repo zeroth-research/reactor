@@ -397,6 +397,24 @@ def test_place_fusion_checks_its_pairs():
         place_fusion(netAB, netBC, pairs=[(B_ab, B_bc), (B_ab, B_bc)])
 
 
+def test_place_fusion_refuses_a_reader_of_the_dropped_place():
+    class Watch(Module):
+        def init(self, n):
+            return False
+
+        def update(self, seen, n):
+            return n >= 1
+
+    _, (TAB, A2, B_ab), (TBC, B_bc, C2) = _chain()
+    flag = Var(Bool([1, 1]))
+    netAB, netBC = compose(TAB, A2, B_ab), compose(TBC, B_bc, C2, Watch(ctrl=(flag,), extl=(B_bc.count,)))
+    with pytest.raises(ValueError, match="still read after the fusion"):
+        place_fusion(netAB, netBC, pairs=[(B_ab, B_bc)])
+    # the same watch on the place that is kept goes through
+    netBC = compose(TBC, B_bc, C2, Watch(ctrl=(flag,), extl=(B_ab.count,)))
+    assert flag in set(place_fusion(netAB, netBC, pairs=[(B_ab, B_bc)]).ctrl)
+
+
 def test_fusing_checks_its_places():
     _, (_, _, B_ab), (_, B_bc, _) = _chain()
     assert fused(B_ab, Place(3, outputs=B_bc.outputs), initial=1).initial == 1
