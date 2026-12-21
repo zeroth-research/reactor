@@ -354,6 +354,7 @@ pub enum Op<T> {
     Event(event::Op),
     Random(random::Op),
     All(All),
+    #[subenum(BV)]
     Zero(zero::Zero),
 }
 
@@ -659,6 +660,7 @@ impl<T: Matrix> mono::Boundary for BV<T> {
         match self {
             BV::Bool(op) => mono::Boundary::dom(op).map(Into::into),
             BV::Word(op) => mono::Boundary::dom(op),
+            BV::Zero(op) => mono::Boundary::dom(op).map(Into::into),
         }
     }
 
@@ -666,7 +668,29 @@ impl<T: Matrix> mono::Boundary for BV<T> {
         match self {
             BV::Bool(op) => mono::Boundary::cod(op).map(Into::into),
             BV::Word(op) => mono::Boundary::cod(op),
+            BV::Zero(op) => mono::Boundary::cod(op).map(Into::into),
         }
+    }
+}
+
+/// The dropping of any sort of words, [`word::Drop`].
+impl<T: Matrix> mono::Drop for BV<T> {
+    type Error = std::convert::Infallible;
+
+    fn drop(x: Words) -> Result<Self, Self::Error> {
+        Ok(BV::Word(word::BV::Drop(
+            word::Drop::with_dom([x]).expect("a drop of any sort of words"),
+        )))
+    }
+}
+
+/// The rate at rest of any sort of words: the only value of the singleton sort, the
+/// tangent of the discrete sorts.
+impl<T: Matrix> Rest for BV<T> {
+    type Error = std::convert::Infallible;
+
+    fn rest(_: Words) -> Result<Self, Self::Error> {
+        Ok(BV::Zero(zero::Zero))
     }
 }
 
