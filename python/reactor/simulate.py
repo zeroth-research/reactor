@@ -589,12 +589,12 @@ class Simulation:
         if t is not None:
             state[t] = state[X(t)] = 0.0
             state[d(t)] = 1.0
-        self._drive(state, inputs or {}, "init")
+        self._drive(state, inputs or {})
         fn = lambda term, r: _eval(term, r, self.rng)  # noqa: E731
         deferred = [atom for atom in self.atoms if not _initialises(atom, state, fn)]
         if deferred and self.policy is not None:
             seen = {v: _drawn(state[X(v)], self.rng) for v in self._recorded if X(v) in state}
-            self._drive(state, self.policy(0.0, seen), "init")
+            self._drive(state, self.policy(0.0, seen))
             deferred = [atom for atom in deferred if not _initialises(atom, state, fn)]
         if deferred:
             missing = sorted({r for atom in deferred for r in _reads(atom.init) if r not in state}, key=str)
@@ -610,10 +610,7 @@ class Simulation:
     def _snapshot(self):
         return {v: self.state[v] for v in self._recorded if v in self.state}
 
-    def _drive(self, state, inputs, when):
-        missing = [v for v in self.inputs if v not in inputs]
-        if missing and when != "init":
-            raise TypeError(f"{when}: no value for the driven inputs {missing}")
+    def _drive(self, state, inputs):
         for v, val in inputs.items():
             if v not in self.inputs:
                 raise TypeError(f"{v} is not a driven input of the module")
@@ -629,7 +626,11 @@ class Simulation:
         if self.inputs:
             if inputs is None and self.policy is not None:
                 inputs = self.policy(self.now, self._snapshot())
-            self._drive(self.state, inputs or {}, f"step at {self.now}")
+            inputs = inputs or {}
+            missing = [v for v in self.inputs if v not in inputs]
+            if missing:
+                raise TypeError(f"step at {self.now}: no value for the driven inputs {missing}")
+            self._drive(self.state, inputs)
         hi, rates, pins = _oracle(self.atoms, self.state, self.clocks, self.t)
         while hi == 0.0:
             self._round()
