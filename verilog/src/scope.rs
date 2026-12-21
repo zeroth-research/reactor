@@ -1,6 +1,6 @@
 //! Scopes: the global tables of declarations, and the local scopes of an instance.
 
-use crate::Var;
+use crate::{Var, not_rtl, unsupported};
 use std::collections::HashMap;
 use sv_parser::{Description, ModuleDeclaration, RefNode, SyntaxTree};
 
@@ -24,13 +24,27 @@ impl<'a> Global<'a> {
             };
             let (_, _, descriptions) = &source.nodes;
             for description in descriptions {
-                let Description::ModuleDeclaration(declaration) = description else {
-                    return Err(format!("unsupported description {:?}", description));
+                let declaration = match description {
+                    Description::ModuleDeclaration(declaration) => declaration,
+                    // programs, classes, configurations, binds, and user-defined
+                    // primitives, of cell libraries
+                    Description::ProgramDeclaration(_)
+                    | Description::InterfaceClassDeclaration(_)
+                    | Description::ConfigDeclaration(_)
+                    | Description::BindDirective(_)
+                    | Description::UdpDeclaration(_) => return Err(not_rtl(tree, description)),
+                    // `` `resetall``, interfaces, packages, and package items
+                    Description::ResetallCompilerDirective(_)
+                    | Description::InterfaceDeclaration(_)
+                    | Description::PackageDeclaration(_)
+                    | Description::PackageItem(_) => {
+                        return Err(unsupported(tree, description));
+                    }
                 };
                 let name = match declaration.as_ref() {
                     ModuleDeclaration::Ansi(declaration) => &declaration.nodes.0.nodes.3,
                     ModuleDeclaration::Nonansi(declaration) => &declaration.nodes.0.nodes.3,
-                    other => return Err(format!("unsupported module declaration {:?}", other)),
+                    other => return Err(unsupported(tree, other)),
                 };
                 let Some(name) = tree.get_str_trim(name) else {
                     return Err(format!("no text for the module name {:?}", name));
