@@ -161,3 +161,10 @@ class Module(_Module):
             cls, init=init, update=update, delay=delay, vars=ctrl + extl, hide=hide
         )
         return self
+
+    @classmethod
+    def from_methods(cls, methods, **config):
+        """A module of a subclass of `cls` whose `init`, `update` and `delay` are the
+        functions in `methods`, for a module whose shape is known at run time only: a
+        transition with its arcs, an automaton with its states."""
+        return Module.__new__(type(cls.__name__, (cls,), methods), **config)

@@ -230,11 +230,7 @@ class Automaton(Module):
                 new_q = ite(q == literal(s), step(s, label), new_q)
             return new_q, *[within(new_q, m) for m in members]
 
-        self = Module.__new__(
-            type(cls.__name__, (cls,), {"init": init, "update": update}),
-            ctrl=(q, *accepting),
-            extl=extl,
-        )
+        self = cls.from_methods({"init": init, "update": update}, ctrl=(q, *accepting), extl=extl)
         self.name, self.text, self.q, self.accepting = name, text, q, accepting
         self.acceptance, self.spot = str(aut.get_acceptance()), aut
         return self

@@ -100,11 +100,6 @@ def _arcs(arcs, to_place, what):
     return arcs
 
 
-def _build(cls, blocks, **config):
-    """The module of `blocks` (`init`/`update`/`delay`), as an instance of a subclass of `cls`."""
-    return Module.__new__(type(cls.__name__, (cls,), blocks), **config)
-
-
 class Transition(Module):
     """A stochastic transition: `inputs` are the arcs it takes tokens through, `outputs` the
     arcs it produces through; it fires `arc.fired` on every one of them. `rate` is the
@@ -152,8 +147,7 @@ class Transition(Module):
                 speed = f * speed
             return speed, *[Zero()] * k
 
-        self = _build(
-            cls,
+        self = cls.from_methods(
             {"init": init, "update": update, "delay": delay},
             ctrl=(clock, *events),
             extl=(t, *[a.enabled for a in inputs], *factors),
@@ -199,8 +193,7 @@ class Place(Module):
                 n = ite(f if arc.to_place else f & (n >= arc.multiplicity), moved, n)
             return n, *[lets_fire(n, a) for a in outputs]
 
-        self = _build(
-            cls,
+        self = cls.from_methods(
             {"init": init, "update": update},
             ctrl=(count, *[a.enabled for a in outputs]),
             extl=tuple(a.fired for a in moving),
