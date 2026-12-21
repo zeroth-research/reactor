@@ -253,9 +253,10 @@ def _number(v):
 
 
 def _breakpoint(breakpoints, delta, pins):
+    """Record a flip `delta` ahead and what to pin there; a flip behind is nothing."""
     if delta < 0.0:
         return
-    breakpoints.setdefault(abs(delta), []).extend(pins)
+    breakpoints.setdefault(delta, []).extend(pins)
 
 
 def _compare(a, b, breakpoints):
