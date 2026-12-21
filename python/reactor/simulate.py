@@ -540,6 +540,30 @@ def _driven(sort) -> bool:
     return sort in (Bool([1, 1]), Int([1, 1]), Real([1, 1])) or isinstance(sort, (Enum, Event))
 
 
+def _externals(module, t):
+    """`(t, inputs)`: the time reference, found among the externals when not given, and the
+    other externals, which must be driven inputs."""
+    extl = list(module.extl)
+    if t is None:
+        reals = [v for v in extl if v.dtype == Real([1, 1])]
+        if len(reals) == 1:
+            [t] = reals
+        elif reals:
+            raise TypeError(f"several external reals, {reals}: say which is the time reference")
+    if t is not None and t.dtype != Real([1, 1]):
+        raise TypeError(f"the time reference must be a Real([1, 1]), got {t.dtype}")
+    if t is not None and t not in extl:
+        raise TypeError("the time reference is not an external of the module")
+    inputs = [v for v in extl if v != t]
+    for v in inputs:
+        if not _driven(v.dtype):
+            raise TypeError(
+                f"an external other than the time reference is a driven input, a scalar "
+                f"Bool, Int or Real, an enumeration or an Event, got {v.dtype} ({v})"
+            )
+    return t, inputs
+
+
 class Simulation:
     """A run of `module`, one step at a time.
 
@@ -566,25 +590,7 @@ class Simulation:
     """
 
     def __init__(self, module, *, t=None, seed=0, scheduler=None, policy=None, inputs=None):
-        extl = list(module.extl)
-        if t is None:
-            reals = [v for v in extl if v.dtype == Real([1, 1])]
-            if len(reals) == 1:
-                [t] = reals
-            elif reals:
-                raise TypeError(f"several external reals, {reals}: say which is the time reference")
-        if t is not None and t.dtype != Real([1, 1]):
-            raise TypeError(f"the time reference must be a Real([1, 1]), got {t.dtype}")
-        if t is not None and t not in extl:
-            raise TypeError("the time reference is not an external of the module")
-        self.inputs = [v for v in extl if v != t]
-        for v in self.inputs:
-            if not _driven(v.dtype):
-                raise TypeError(
-                    f"an external other than the time reference is a driven input, a scalar "
-                    f"Bool, Int or Real, an enumeration or an Event, got {v.dtype} ({v})"
-                )
-        self.module, self.t = module, t
+        self.module, self.t, self.inputs = module, *_externals(module, t)
         self.pick = last() if scheduler is None else scheduler
         self.policy = policy
         self.rng = random.Random(seed)
@@ -592,12 +598,17 @@ class Simulation:
         self.atoms = _compile(module)
         self.clocks = [v for v in self.ctrl if v.dtype == Real([1, 1])]
         self._instant = 0
+        self.state, self.now = self._initial(inputs or {}), 0.0
+        self.trace = Trace([0.0], [self._snapshot()])
 
+    def _initial(self, inputs) -> dict:
+        """The state at time 0: every atom's `init` walked once the inputs it reads are
+        driven, by `inputs` or by the policy asked at time 0, then latched."""
         state = {}
-        if t is not None:
-            state[t] = state[X(t)] = 0.0
-            state[d(t)] = 1.0
-        self._drive(state, inputs or {})
+        if self.t is not None:
+            state[self.t] = state[X(self.t)] = 0.0
+            state[d(self.t)] = 1.0
+        self._drive(state, inputs)
         fn = lambda term, r: _eval(term, r, self.rng)  # noqa: E731
         deferred = [atom for atom in self.atoms if not _initialises(atom, state, fn)]
         if deferred and self.policy is not None:
@@ -608,8 +619,7 @@ class Simulation:
             missing = sorted({r for atom in deferred for r in _reads(atom.init) if r not in state}, key=str)
             raise TypeError(f"init reads the driven input {missing[0]}: pass its value as `inputs` or a policy")
         _latch(state, self.ctrl, self.rng)
-        self.state, self.now = state, 0.0
-        self.trace = Trace([0.0], [self._snapshot()])
+        return state
 
     @property
     def quiescent(self) -> bool:
