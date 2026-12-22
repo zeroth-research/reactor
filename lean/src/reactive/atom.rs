@@ -45,11 +45,15 @@ use std::fmt::Write;
 /// in that of every atom. It writes lines, each ended, and fails where a
 /// block does.
 ///
+/// The parts need not be blocks: each is written as its Lean code, which
+/// must be a term of the type of its boundary, as [`Sorts`] says.
+///
 /// It has no semantics of its own: its definitions are made of the code of
-/// its blocks, whose semantics give them their meaning.
+/// its parts, whose semantics give them their meaning.
 ///
 /// [`theory_file`]: crate::theory_file
 /// [`Declare`]: crate::Declare
+/// [`Sorts`]: crate::Sorts
 impl<I, X, F, S> Lean for Atom<I, X, F, S>
 where
     I: Lean + Boundary<Gen = S>,

@@ -12,8 +12,13 @@
 //! file is the semantics of the sorts and of the operations. A block of the
 //! crate `dataflow` is the Lean function of its terms, and an atom of the
 //! crate `reactive` the definitions `init`, `next` and `flow` of its blocks.
+//! A module is the definitions of its atoms, each in a namespace of its own,
+//! and those of its rounds, which run its atoms in order: written after the
+//! file of the operations, it is a Lean file. The parts of an atom need not
+//! be blocks: atoms and modules are written whatever their parts, each
+//! [`Lean`] and [`Sorts`].
 
-use base::mono::Mono;
+use base::mono::{Boundary, Mono};
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -95,6 +100,26 @@ impl<T: Lean> Lean for &T {
     fn semantics(f: &mut fmt::Formatter<'_>) -> fmt::Result {
         T::semantics(f)
     }
+}
+
+/// A part of an atom (its initial action, its update or its flow), with the
+/// sorts it uses: those of its boundary, and those it uses inside, as a block
+/// does on its wires. A module declares, before its atoms, the types of the
+/// sorts that need it, the enumerations, which no boundary may show.
+///
+/// A module is written in Lean when the parts of its atoms are [`Lean`] and
+/// `Sorts`, as a [`Block`] is. The Lean code of a part is a term of the type
+/// of its boundary, `X₁ → … → Xₖ → Y`: from the types of the sorts it reads,
+/// in order (no function where it reads none), to `Unit` where it writes no
+/// sort, the type of the sort for one, and the product `Y₁ × … × Yₗ` for
+/// several, given as a tuple. It may take several lines, which keep their
+/// meaning when those after the first are indented.
+///
+/// [`Block`]: ::dataflow::diagram::Block
+pub trait Sorts: Boundary {
+    /// The sorts that `self` uses, those of its boundary included, in any
+    /// order and each any number of times.
+    fn sorts(&self) -> Vec<Self::Gen>;
 }
 
 /// The Lean type of a function from the sorts of `dom` to those of `cod`:

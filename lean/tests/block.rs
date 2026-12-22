@@ -6,10 +6,11 @@ mod common;
 use base::mono::{Boundary, Mono};
 use common::{Lit, check, function_type};
 use dataflow::diagram::{Block, Term, Wire};
-use lean::{Lean, semantics, theory_file};
+use lean::{Lean, Sorts, semantics, theory_file};
 use std::fmt;
 use std::fmt::Write;
-use theory::real::{Add, Neg, Num, Real};
+use theory::bool::Bool;
+use theory::real::{Add, Gt, Neg, Num, Real};
 use theory::{Any, Drop, Op};
 
 /// An instruction of the tests: an operation of the theories, or the copy of a
@@ -174,6 +175,25 @@ fn a_block_fails_where_an_instruction_does() {
     let block = block(&[&x], &[&y], vec![term(Op::Random(p.into()), &[&y], &[&x])]);
     let mut out = String::new();
     assert_eq!(write!(out, "{}", block.lean()), Err(fmt::Error));
+}
+
+#[test]
+fn a_block_uses_the_sorts_of_its_wires() {
+    let b23 = Bool::new([2, 3]).unwrap();
+    let (a, c, p) = (wire(r23()), wire(r23()), wire(b23));
+    let gt = Op::Real(Gt::with_dom([r23(); 2]).unwrap().into());
+    let drop = Op::Drop(Drop::with_dom([b23.into()]).unwrap());
+    let block = block(
+        &[&a],
+        &[&c],
+        vec![
+            term(neg(), &[&c], &[&a]),
+            term(gt, &[&p], &[&a, &c]),
+            term(drop, &[], &[&p]),
+        ],
+    );
+    let expected: Vec<Any> = vec![r23().into(), r23().into(), b23.into()];
+    assert_eq!(block.sorts(), expected);
 }
 
 /// Each block has, in Lean, the type of a function from the types of its

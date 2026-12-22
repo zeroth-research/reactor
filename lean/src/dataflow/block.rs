@@ -1,6 +1,6 @@
 //! Blocks of the crate `dataflow`, each the Lean function of its terms.
 
-use crate::Lean;
+use crate::{Lean, Sorts};
 use dataflow::diagram::{Block, Wire};
 use std::collections::HashSet;
 use std::fmt;
@@ -92,5 +92,17 @@ impl<T: Lean, S: Lean> Lean for Block<T, S> {
 
     fn semantics(_: &mut fmt::Formatter<'_>) -> fmt::Result {
         Ok(())
+    }
+}
+
+/// The sorts of its wires: those of its inputs, and those its terms write,
+/// which its outputs are among.
+impl<T, S: Clone> Sorts for Block<T, S> {
+    fn sorts(&self) -> Vec<S> {
+        self.read()
+            .iter()
+            .chain(self.iter().flat_map(|term| term.write()))
+            .map(|w| w.dtype().clone())
+            .collect()
     }
 }

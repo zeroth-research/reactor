@@ -3,95 +3,12 @@
 
 mod common;
 
-use base::differentiable::Differentiable;
-use common::{Lit, check};
-use dataflow::diagram::{Block, Term, Wire};
+use common::{check, flip, follow, real, sign};
 use lean::{Lean, theory_file};
-use reactive::{Atom, Var};
+use reactive::Var;
 use std::fmt::Write;
+use theory::Any;
 use theory::bool::Bool;
-use theory::real::{Gt, Mul, Neg, Num, Real};
-use theory::{Any, Op};
-
-type B = Block<Op<Lit>, Any>;
-
-/// The real sort of `[1, 1]` matrices, of degree 0.
-fn real() -> Real {
-    Real::new([1, 1]).unwrap()
-}
-
-/// A wire of `sort`.
-fn wire(sort: impl Into<Any>) -> Wire<Any> {
-    Wire::new(sort.into())
-}
-
-/// The term of `op`, writing `write` and reading `read`.
-fn term(
-    op: impl Into<theory::real::NRA<Lit>>,
-    write: &Wire<Any>,
-    read: &[&Wire<Any>],
-) -> Term<Op<Lit>, Any> {
-    let op = Op::Real(op.into());
-    let read: Vec<Wire<Any>> = read.iter().map(|&w| w.clone()).collect();
-    if read.is_empty() {
-        Term::constant(op, [write.clone()]).unwrap()
-    } else {
-        Term::function(op, [write.clone()], read).unwrap()
-    }
-}
-
-/// The block of `terms`, reading `read` and writing `write`.
-fn block(read: &[&Wire<Any>], write: &Wire<Any>, terms: Vec<Term<Op<Lit>, Any>>) -> B {
-    let read: Vec<Wire<Any>> = read.iter().map(|&w| w.clone()).collect();
-    Block::new(read, [write.clone()], terms.into_iter().map(Ok)).unwrap()
-}
-
-/// The constant 0 of `real()`, written into `w`.
-fn zero(w: &Wire<Any>) -> Term<Op<Lit>, Any> {
-    term(
-        Num::with_cod(Lit(vec![vec!["0"]]), [real()]).unwrap(),
-        w,
-        &[],
-    )
-}
-
-/// The block `a ↦ -a` of `real()`.
-fn negation() -> B {
-    let (a, b) = (wire(real()), wire(real()));
-    block(
-        &[&a],
-        &b,
-        vec![term(Neg::with_dom([real()]).unwrap(), &b, &[&a])],
-    )
-}
-
-/// The sequential atom of `x`, which starts at 0 and is negated at each step.
-fn flip(x: &Var<Any>) -> Atom<B, B, B, Any> {
-    let x0 = wire(real());
-    let init = block(&[], &x0, vec![zero(&x0)]);
-    Atom::sequential([x.clone()], [x.clone()], [], init, negation()).unwrap()
-}
-
-/// The combinatorial atom of `positive`, whether `x` is positive, of its next
-/// value.
-fn sign(positive: &Var<Any>, x: &Var<Any>) -> Atom<B, B, B, Any> {
-    let (a, z, p) = (wire(real()), wire(real()), wire(Bool::new([1, 1]).unwrap()));
-    let gt = Gt::with_dom([real(); 2]).unwrap();
-    let assign = block(&[&a], &p, vec![zero(&z), term(gt, &p, &[&a, &z])]);
-    Atom::combinatorial([positive.clone()], [x.clone()], assign).unwrap()
-}
-
-/// The differential atom of `y`, starting at `-x` and flowing as `y · ẋ`.
-fn follow(y: &Var<Any>, x: &Var<Any>) -> Atom<B, B, B, Any> {
-    let (latched, dx, dy) = (wire(real()), wire(real().tangent()), wire(real().tangent()));
-    let mul = Mul::with_dom([real(), real().tangent()]).unwrap();
-    let flow = block(
-        &[&latched, &dx],
-        &dy,
-        vec![term(mul, &dy, &[&latched, &dx])],
-    );
-    Atom::differential([y.clone()], [y.clone()], [x.clone()], negation(), flow).unwrap()
-}
 
 /// The Lean code of `x`.
 fn lean(x: &impl Lean) -> String {
