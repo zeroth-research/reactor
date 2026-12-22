@@ -6,4 +6,4 @@
 
 mod string_diagram;
 
-pub use string_diagram::StringDiagram;
+pub use string_diagram::{CompositionError, Mismatch, StringDiagram};

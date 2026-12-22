@@ -67,7 +67,9 @@ use crate::hypergraph::{Edge, Hypergraph, Vertex};
 /// A diagram is built only from these, which keep it well formed:
 ///
 /// - [`identity`](Self::identity), [`wiring`](Self::wiring) and
-///   [`operation`](Self::operation) build the basic diagrams.
+///   [`operation`](Self::operation) build the basic diagrams;
+/// - [`compose`](Self::compose), [`try_compose`](Self::try_compose) and
+///   [`tensor`](Self::tensor) combine diagrams in sequence and in parallel.
 #[derive(Clone, Debug)]
 pub struct StringDiagram<S, O> {
     /// The values, labelled by their sorts, and the operations applied to
@@ -479,6 +481,164 @@ impl<S, O> fmt::Display for NotADiagram<S, O> {
 }
 
 impl<S, O> Error for NotADiagram<S, O> {}
+
+impl<S, O> StringDiagram<S, O> {
+    /// The parallel composition `self ⊗ other`: the inputs and outputs of
+    /// `self`, then those of `other`.
+    ///
+    /// Takes time linear in the size of `other`.
+    #[must_use = "the composition is returned, and both diagrams consumed"]
+    pub fn tensor(mut self, other: Self) -> Self {
+        let n = self.hypergraph.vertex_count();
+        let shift = |v: &Vertex| Vertex(n + v.0);
+        self.inputs.extend(other.inputs.iter().map(shift));
+        self.outputs.extend(other.outputs.iter().map(shift));
+        self.hypergraph = self.hypergraph.disjoint_union(other.hypergraph);
+        self
+    }
+
+    /// The sequential composition `self ; other`, as
+    /// [`try_compose`](Self::try_compose).
+    ///
+    /// # Panics
+    ///
+    /// If the outputs of `self` and the inputs of `other` differ in number
+    /// or in sorts.
+    #[must_use = "the composition is returned, and both diagrams consumed"]
+    #[track_caller]
+    pub fn compose(self, other: Self) -> Self
+    where
+        S: PartialEq,
+    {
+        match self.try_compose(other) {
+            Ok(composition) => composition,
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    /// The sequential composition `self ; other`: `other` applied to the
+    /// outputs of `self`.
+    ///
+    /// Takes time linear in the size of `other`.
+    ///
+    /// # Errors
+    ///
+    /// If the outputs of `self` and the inputs of `other` differ in number
+    /// or in sorts, returns both diagrams, unchanged, with the first
+    /// [`Mismatch`].
+    pub fn try_compose(self, other: Self) -> Result<Self, CompositionError<S, O>>
+    where
+        S: PartialEq,
+    {
+        if let Some(mismatch) = self.mismatch(&other) {
+            return Err(CompositionError {
+                diagrams: Box::new((self, other)),
+                mismatch,
+            });
+        }
+        // The inputs of `other` are distinct, so each is glued to exactly one
+        // output of `self`, and the other vertices of `other` are added.
+        let mut glue = vec![None; other.hypergraph.vertex_count()];
+        for (&a, &b) in self.outputs.iter().zip(&other.inputs) {
+            glue[b.0] = Some(a);
+        }
+        let (hypergraph, map) = self.hypergraph.attach(other.hypergraph, glue);
+        Ok(Self {
+            hypergraph,
+            inputs: self.inputs,
+            outputs: other.outputs.iter().map(|v| map[v.0]).collect(),
+        })
+    }
+
+    /// The first reason the outputs of `self` cannot be the inputs of
+    /// `other`, if any.
+    fn mismatch(&self, other: &Self) -> Option<Mismatch>
+    where
+        S: PartialEq,
+    {
+        let (outputs, inputs) = (self.outputs.len(), other.inputs.len());
+        if outputs != inputs {
+            return Some(Mismatch::Lengths { outputs, inputs });
+        }
+        (self.outputs.iter())
+            .zip(&other.inputs)
+            .position(|(&a, &b)| {
+                self.hypergraph.vertex_label(a) != other.hypergraph.vertex_label(b)
+            })
+            .map(Mismatch::Sorts)
+    }
+}
+
+/// Why two diagrams cannot be composed in sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mismatch {
+    /// The first has this many outputs, and the second this many inputs.
+    Lengths { outputs: usize, inputs: usize },
+    /// The output of the first and the input of the second at this position
+    /// have different sorts.
+    Sorts(usize),
+}
+
+impl fmt::Display for Mismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Mismatch::Lengths { outputs, inputs } => write!(
+                f,
+                "the first diagram has {outputs} outputs, but the second has {inputs} inputs"
+            ),
+            Mismatch::Sorts(k) => write!(
+                f,
+                "output {k} of the first diagram and input {k} of the second have different sorts"
+            ),
+        }
+    }
+}
+
+impl Error for Mismatch {}
+
+/// The error of [`StringDiagram::try_compose`]: both diagrams, unchanged,
+/// and the mismatch.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CompositionError<S, O> {
+    /// Both diagrams, in order: boxed, so that the error is small.
+    diagrams: Box<(StringDiagram<S, O>, StringDiagram<S, O>)>,
+    mismatch: Mismatch,
+}
+
+impl<S, O> CompositionError<S, O> {
+    /// Why the composition failed.
+    pub fn mismatch(&self) -> Mismatch {
+        self.mismatch
+    }
+
+    /// Both diagrams, in order.
+    pub fn diagrams(&self) -> (&StringDiagram<S, O>, &StringDiagram<S, O>) {
+        let (first, second) = &*self.diagrams;
+        (first, second)
+    }
+
+    /// Both diagrams, given back in order.
+    pub fn into_diagrams(self) -> (StringDiagram<S, O>, StringDiagram<S, O>) {
+        *self.diagrams
+    }
+}
+
+/// Shows only the mismatch, so the labels need not be `Debug`.
+impl<S, O> fmt::Debug for CompositionError<S, O> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CompositionError")
+            .field("mismatch", &self.mismatch)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S, O> fmt::Display for CompositionError<S, O> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the composition failed: {}", self.mismatch)
+    }
+}
+
+impl<S, O> Error for CompositionError<S, O> {}
 
 #[cfg(test)]
 mod tests;

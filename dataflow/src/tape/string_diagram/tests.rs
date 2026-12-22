@@ -728,9 +728,44 @@ mod canonicalize {
     }
 
     #[test]
+    fn keeps_the_hyperedges_in_order() {
+        let d = Diagram::operation(Op::Const(1))
+            .tensor(Diagram::operation(Op::Neg))
+            .canonicalize();
+        let labels: Vec<Op> = d
+            .hypergraph()
+            .edges()
+            .map(|e| *d.hypergraph().edge_label(e))
+            .collect();
+        assert_eq!(labels, [Op::Const(1), Op::Neg]);
+        assert_eq!(d.inputs(), vertices(&[0]));
+        assert_eq!(d.outputs(), vertices(&[1, 2]));
+    }
+
+    #[test]
     fn of_the_empty_diagram_is_itself() {
         let d = Diagram::identity([]);
         assert_eq!(parts(&d.clone().canonicalize()), parts(&d));
+    }
+
+    #[test]
+    fn needs_nothing_of_the_labels() {
+        struct Opaque;
+        struct Unit;
+        impl mono::Boundary for Unit {
+            type Gen = Opaque;
+            fn dom(&self) -> Mono<Opaque> {
+                Mono::from_iter([Opaque])
+            }
+            fn cod(&self) -> Mono<Opaque> {
+                Mono::from_iter([Opaque])
+            }
+        }
+        let d = StringDiagram::operation(Unit).tensor(StringDiagram::operation(Unit));
+        let c = d.canonicalize();
+        assert_eq!(c.inputs(), vertices(&[0, 1]));
+        assert_eq!(c.hypergraph().sources(Edge(1)), vertices(&[1]));
+        assert_eq!(c.hypergraph().targets(Edge(1)), vertices(&[3]));
     }
 }
 
@@ -800,5 +835,370 @@ mod equality {
         let a = diagram(&[Int, Int, Int], &[0, 1], &[(Op::Neg, &[0], &[2])], &[2]);
         let b = diagram(&[Int, Int, Int], &[0, 1], &[(Op::Neg, &[1], &[2])], &[2]);
         assert_ne!(a, b);
+    }
+}
+
+/// Whether `a` and `b` differ at most in the order of their hyperedges.
+///
+/// Every vertex is an input or a target, so matching the hyperedges of `a`
+/// to those of `b` fixes how the vertices match: inputs to inputs, and the
+/// targets of matched hyperedges position by position. So this walks the hyperedges of
+/// `a` in order, matching each to an unused hyperedge of `b` with the same
+/// label whose sources match its sources, and backtracks on failure.
+fn same_up_to_edge_order<S: PartialEq, O: PartialEq>(
+    a: &StringDiagram<S, O>,
+    b: &StringDiagram<S, O>,
+) -> bool {
+    let (ha, hb) = (a.hypergraph(), b.hypergraph());
+    if ha.vertex_count() != hb.vertex_count()
+        || ha.edge_count() != hb.edge_count()
+        || a.inputs().len() != b.inputs().len()
+        || a.outputs().len() != b.outputs().len()
+        || (a.inputs().iter().zip(b.inputs()))
+            .any(|(&x, &y)| ha.vertex_label(x) != hb.vertex_label(y))
+    {
+        return false;
+    }
+    let mut image: Vec<Option<Vertex>> = vec![None; ha.vertex_count()];
+    for (&x, &y) in a.inputs().iter().zip(b.inputs()) {
+        image[x.0] = Some(y);
+    }
+    let mut used = vec![false; hb.edge_count()];
+    match_from(a, b, 0, &mut image, &mut used)
+}
+
+/// Whether the hyperedges of `a` from `e` on can be matched to the unused
+/// hyperedges of `b`, given the images of the vertices matched so far, and
+/// the outputs then match.
+fn match_from<S: PartialEq, O: PartialEq>(
+    a: &StringDiagram<S, O>,
+    b: &StringDiagram<S, O>,
+    e: usize,
+    image: &mut [Option<Vertex>],
+    used: &mut [bool],
+) -> bool {
+    let (ha, hb) = (a.hypergraph(), b.hypergraph());
+    if e == ha.edge_count() {
+        return (a.outputs().iter().zip(b.outputs())).all(|(&x, &y)| image[x.0] == Some(y));
+    }
+    let (sources, targets) = (ha.sources(Edge(e)), ha.targets(Edge(e)));
+    for f in hb.edges() {
+        let matches = !used[f.0]
+            && ha.edge_label(Edge(e)) == hb.edge_label(f)
+            && sources.len() == hb.sources(f).len()
+            && (sources.iter().zip(hb.sources(f))).all(|(&x, &y)| image[x.0] == Some(y))
+            && targets.len() == hb.targets(f).len()
+            && (targets.iter().zip(hb.targets(f)))
+                .all(|(&x, &y)| ha.vertex_label(x) == hb.vertex_label(y));
+        if !matches {
+            continue;
+        }
+        used[f.0] = true;
+        for (&x, &y) in targets.iter().zip(hb.targets(f)) {
+            image[x.0] = Some(y);
+        }
+        if match_from(a, b, e + 1, image, used) {
+            return true;
+        }
+        used[f.0] = false;
+        for &x in targets {
+            image[x.0] = None;
+        }
+    }
+    false
+}
+
+/// The check the laws that hold only up to the order of hyperedges use.
+mod same_up_to_edge_order {
+    use super::*;
+
+    #[test]
+    fn equal_diagrams_are_the_same() {
+        let d = diagram(
+            &[Int, Int, Int],
+            &[0],
+            &[(Op::Neg, &[0], &[1]), (Op::Add, &[0, 1], &[2])],
+            &[2],
+        );
+        assert!(same_up_to_edge_order(&d, &d.clone()));
+    }
+
+    #[test]
+    fn independent_hyperedges_in_either_order_are_the_same() {
+        let a = diagram(
+            &[Int, Int, Int],
+            &[0],
+            &[(Op::Neg, &[0], &[1]), (Op::Const(1), &[], &[2])],
+            &[1, 2],
+        );
+        let b = diagram(
+            &[Int, Int, Int],
+            &[0],
+            &[(Op::Const(1), &[], &[1]), (Op::Neg, &[0], &[2])],
+            &[2, 1],
+        );
+        assert_ne!(a, b);
+        assert!(same_up_to_edge_order(&a, &b));
+    }
+
+    #[test]
+    fn matching_backtracks_when_a_first_choice_fails() {
+        // Matching the constants of `a` to those of `b` in order makes the
+        // negation read the wrong one; only the swapped match works.
+        let a = diagram(
+            &[Int, Int, Int],
+            &[],
+            &[
+                (Op::Const(1), &[], &[0]),
+                (Op::Const(1), &[], &[1]),
+                (Op::Neg, &[0], &[2]),
+            ],
+            &[2, 1],
+        );
+        let b = diagram(
+            &[Int, Int, Int],
+            &[],
+            &[
+                (Op::Const(1), &[], &[0]),
+                (Op::Const(1), &[], &[1]),
+                (Op::Neg, &[1], &[2]),
+            ],
+            &[2, 0],
+        );
+        assert_ne!(a, b);
+        assert!(same_up_to_edge_order(&a, &b));
+    }
+
+    #[test]
+    fn a_different_label_is_not_the_same() {
+        let a = diagram(&[Int], &[], &[(Op::Const(1), &[], &[0])], &[0]);
+        let b = diagram(&[Int], &[], &[(Op::Const(2), &[], &[0])], &[0]);
+        assert!(!same_up_to_edge_order(&a, &b));
+    }
+
+    #[test]
+    fn different_sources_are_not_the_same() {
+        let a = diagram(&[Int, Int, Int], &[0, 1], &[(Op::Neg, &[0], &[2])], &[2]);
+        let b = diagram(&[Int, Int, Int], &[0, 1], &[(Op::Neg, &[1], &[2])], &[2]);
+        assert!(!same_up_to_edge_order(&a, &b));
+    }
+
+    #[test]
+    fn different_outputs_are_not_the_same() {
+        let a = diagram(&[Int, Int], &[0, 1], &[], &[0, 1]);
+        let b = diagram(&[Int, Int], &[0, 1], &[], &[1, 0]);
+        assert!(!same_up_to_edge_order(&a, &b));
+    }
+
+    #[test]
+    fn different_input_sorts_are_not_the_same() {
+        let a = diagram(&[Int], &[0], &[], &[]);
+        let b = diagram(&[Bool], &[0], &[], &[]);
+        assert!(!same_up_to_edge_order(&a, &b));
+    }
+}
+
+/// Parallel composition.
+mod tensor {
+    use super::*;
+
+    #[test]
+    fn appends_the_second_diagram_to_the_first() {
+        let d = Diagram::operation(Op::Neg).tensor(Diagram::operation(Op::Add));
+        let expected = diagram(
+            &[Int; 5],
+            &[0, 2, 3],
+            &[(Op::Neg, &[0], &[1]), (Op::Add, &[2, 3], &[4])],
+            &[1, 4],
+        );
+        assert_eq!(parts(&d), parts(&expected));
+        assert!(is_well_formed(&d));
+        assert!(!is_canonical(&d));
+    }
+
+    #[test]
+    fn is_the_canonical_tensor_up_to_the_numbering() {
+        let d = Diagram::operation(Op::Neg).tensor(Diagram::operation(Op::Add));
+        let canonical = diagram(
+            &[Int; 5],
+            &[0, 1, 2],
+            &[(Op::Neg, &[0], &[3]), (Op::Add, &[1, 2], &[4])],
+            &[3, 4],
+        );
+        assert_eq!(d, canonical);
+    }
+
+    #[test]
+    fn a_first_diagram_without_inputs_comes_first() {
+        let d = Diagram::operation(Op::Const(1)).tensor(Diagram::operation(Op::Neg));
+        let expected = diagram(
+            &[Int; 3],
+            &[1],
+            &[(Op::Const(1), &[], &[0]), (Op::Neg, &[1], &[2])],
+            &[0, 2],
+        );
+        assert_eq!(parts(&d), parts(&expected));
+        assert_eq!(d.run(&ints(&[4])), ints(&[1, -4]));
+    }
+
+    #[test]
+    fn runs_the_two_diagrams_side_by_side() {
+        let d = Diagram::operation(Op::Lt).tensor(Diagram::wiring([Int, Bool], [1, 1, 0]));
+        assert!(is_well_formed(&d));
+        let values = [
+            Value::Int(1),
+            Value::Int(2),
+            Value::Int(3),
+            Value::Bool(false),
+        ];
+        assert_eq!(
+            d.run(&values),
+            [
+                Value::Bool(true),
+                Value::Bool(false),
+                Value::Bool(false),
+                Value::Int(3)
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_the_outputs_of_each_in_place() {
+        let first = diagram(&[Int, Int], &[0], &[(Op::Neg, &[0], &[1])], &[1, 0, 1]);
+        let second = diagram(&[Int, Int], &[0], &[(Op::Neg, &[0], &[1])], &[0]);
+        let d = first.tensor(second);
+        assert_eq!(d.outputs(), vertices(&[1, 0, 1, 2]));
+        assert!(is_well_formed(&d));
+    }
+
+    #[test]
+    fn the_empty_diagram_is_its_unit() {
+        let d = diagram(
+            &[Int, Int, Int],
+            &[0],
+            &[(Op::DivMod, &[0, 0], &[1, 2])],
+            &[2],
+        );
+        assert_eq!(parts(&Diagram::identity([]).tensor(d.clone())), parts(&d));
+        assert_eq!(parts(&d.clone().tensor(Diagram::identity([]))), parts(&d));
+    }
+
+    #[test]
+    fn is_associative() {
+        let [f, g, h] = [
+            Diagram::operation(Op::Add),
+            Diagram::wiring([Int], [0, 0]),
+            Diagram::operation(Op::Const(2)),
+        ];
+        let left = f.clone().tensor(g.clone()).tensor(h.clone());
+        let right = f.tensor(g.tensor(h));
+        assert_eq!(parts(&left), parts(&right));
+        assert!(is_well_formed(&left));
+    }
+}
+
+/// Sequential composition.
+mod compose {
+    use super::*;
+
+    #[test]
+    fn glues_the_outputs_of_the_first_to_the_inputs_of_the_second() {
+        let d = Diagram::operation(Op::Add).compose(Diagram::operation(Op::Neg));
+        let expected = diagram(
+            &[Int; 4],
+            &[0, 1],
+            &[(Op::Add, &[0, 1], &[2]), (Op::Neg, &[2], &[3])],
+            &[3],
+        );
+        assert_eq!(parts(&d), parts(&expected));
+        assert!(is_well_formed(&d));
+    }
+
+    #[test]
+    fn appends_the_second_diagram_to_the_first() {
+        // The first is numbered otherwise than canonically: its vertices
+        // keep their numbers, and those of the second come after.
+        let first = diagram(&[Int, Int], &[1], &[(Op::Neg, &[1], &[0])], &[0, 1]);
+        let second = Diagram::operation(Op::Add);
+        let d = first.compose(second);
+        let expected = diagram(
+            &[Int; 3],
+            &[1],
+            &[(Op::Neg, &[1], &[0]), (Op::Add, &[0, 1], &[2])],
+            &[2],
+        );
+        assert_eq!(parts(&d), parts(&expected));
+        assert_eq!(d.run(&ints(&[3])), ints(&[0]));
+    }
+
+    #[test]
+    fn runs_the_second_diagram_on_the_results_of_the_first() {
+        let d = Diagram::operation(Op::DivMod)
+            .compose(Diagram::wiring([Int, Int], [1, 0]))
+            .compose(Diagram::operation(Op::Lt));
+        assert!(is_well_formed(&d));
+        // 7 = 2 · 3 + 1, and 1 < 3.
+        assert_eq!(d.run(&ints(&[7, 2])), [Value::Bool(true)]);
+    }
+
+    #[test]
+    fn a_copy_then_an_operation_reads_one_vertex_twice() {
+        let d = Diagram::wiring([Int], [0, 0]).compose(Diagram::operation(Op::Add));
+        let expected = diagram(&[Int, Int], &[0], &[(Op::Add, &[0, 0], &[1])], &[1]);
+        assert_eq!(parts(&d), parts(&expected));
+    }
+
+    #[test]
+    fn a_result_discarded_keeps_its_hyperedge() {
+        let d = Diagram::operation(Op::Neg).compose(Diagram::wiring([Int], []));
+        let expected = diagram(&[Int, Int], &[0], &[(Op::Neg, &[0], &[1])], &[]);
+        assert_eq!(parts(&d), parts(&expected));
+    }
+
+    #[test]
+    fn an_input_given_back_by_the_second_is_the_output_of_the_first() {
+        let first = Diagram::operation(Op::Neg);
+        let second = diagram(&[Int, Int], &[0], &[(Op::Neg, &[0], &[1])], &[0, 1]);
+        let d = first.compose(second);
+        assert_eq!(d.outputs(), vertices(&[1, 2]));
+        assert_eq!(d.run(&ints(&[3])), ints(&[-3, 3]));
+    }
+
+    #[test]
+    fn the_identity_is_its_unit_on_either_side() {
+        let f = Diagram::operation(Op::Neg).tensor(Diagram::operation(Op::Lt));
+        // On the right, the identity adds nothing.
+        let right = f.clone().compose(Diagram::identity([Int, Bool]));
+        assert_eq!(parts(&right), parts(&f));
+        // On the left, the vertices of the identity come first, so the
+        // unit holds up to the numbering.
+        let left = Diagram::identity([Int, Int, Int]).compose(f.clone());
+        assert_eq!(left, f);
+        assert_ne!(parts(&left), parts(&f));
+    }
+
+    #[test]
+    fn is_associative() {
+        let f = Diagram::operation(Op::DivMod);
+        let g = Diagram::wiring([Int, Int], [1, 0, 1]);
+        let h = Diagram::operation(Op::Add).tensor(Diagram::operation(Op::Neg));
+        let left = f.clone().compose(g.clone()).compose(h.clone());
+        let right = f.compose(g.compose(h));
+        assert_eq!(parts(&left), parts(&right));
+        assert!(is_well_formed(&left));
+    }
+
+    #[test]
+    fn interchanges_with_tensor_up_to_the_order_of_hyperedges() {
+        let [f, g] = [Diagram::operation(Op::Neg), Diagram::operation(Op::Add)];
+        let [h, k] = [Diagram::operation(Op::Neg), Diagram::operation(Op::Neg)];
+        let left = f
+            .clone()
+            .tensor(g.clone())
+            .compose(h.clone().tensor(k.clone()));
+        let right = f.compose(h).tensor(g.compose(k));
+        assert_ne!(left, right);
+        assert!(same_up_to_edge_order(&left, &right));
+        assert_eq!(left.run(&ints(&[1, 2, 3])), right.run(&ints(&[1, 2, 3])));
     }
 }

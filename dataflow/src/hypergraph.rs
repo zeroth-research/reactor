@@ -291,7 +291,6 @@ impl<V, E> Hypergraph<V, E> {
     /// numbers shifted, so this takes time linear in the size of `other`. To build a hypergraph by
     /// repeated unions, keep the growing hypergraph as `self`.
     #[must_use = "the union is returned, and both hypergraphs consumed"]
-    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     pub fn disjoint_union(mut self, other: Self) -> Self {
         let n = self.vertices.len();
         let shift = |vertices: Vec<Vertex>| -> Vec<Vertex> {
@@ -328,7 +327,6 @@ impl<V, E> Hypergraph<V, E> {
     /// or gives a vertex that is not a vertex of `self`.
     #[must_use = "the hypergraph is returned, and both hypergraphs consumed"]
     #[track_caller]
-    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     pub fn attach(
         mut self,
         other: Self,

@@ -4,7 +4,7 @@
 
 use base::mono;
 use base::mono::Mono;
-use dataflow::tape::StringDiagram;
+use dataflow::tape::{Mismatch, StringDiagram};
 
 /// The sorts of the tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -18,8 +18,14 @@ use Sort::{Bool, Int};
 /// The operations of the tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Op {
+    /// `Int ⊗ Int → Int`: the sum.
+    Add,
+    /// `Int → Int`: the opposite.
+    Neg,
     /// `Int ⊗ Int → Bool`: whether the first is less than the second.
     Lt,
+    /// `Bool → Bool`: the negation.
+    Not,
     /// `I → Int`: the constant.
     Const(i64),
 }
@@ -29,15 +35,17 @@ impl mono::Boundary for Op {
 
     fn dom(&self) -> Mono<Sort> {
         match self {
-            Op::Lt => mono![Int, Int],
+            Op::Add | Op::Lt => mono![Int, Int],
+            Op::Neg => mono![Int],
+            Op::Not => mono![Bool],
             Op::Const(_) => mono![],
         }
     }
 
     fn cod(&self) -> Mono<Sort> {
         match self {
-            Op::Const(_) => mono![Int],
-            Op::Lt => mono![Bool],
+            Op::Add | Op::Neg | Op::Const(_) => mono![Int],
+            Op::Lt | Op::Not => mono![Bool],
         }
     }
 }
@@ -114,5 +122,80 @@ mod equality {
             Diagram::operation(Op::Const(1)),
             Diagram::operation(Op::Const(2))
         );
+    }
+}
+
+/// Sequential composition that may fail.
+mod try_compose {
+    use super::*;
+
+    #[test]
+    fn of_matching_diagrams_is_compose() {
+        let [f, g] = [Diagram::operation(Op::Lt), Diagram::operation(Op::Not)];
+        assert_eq!(f.clone().try_compose(g.clone()).unwrap(), f.compose(g));
+    }
+
+    #[test]
+    fn of_different_lengths_gives_both_diagrams_back() {
+        let [f, g] = [Diagram::operation(Op::Neg), Diagram::operation(Op::Add)];
+        let error = f.clone().try_compose(g.clone()).unwrap_err();
+        assert_eq!(
+            error.mismatch(),
+            Mismatch::Lengths {
+                outputs: 1,
+                inputs: 2
+            }
+        );
+        assert_eq!(error.into_diagrams(), (f, g));
+    }
+
+    #[test]
+    fn of_different_sorts_gives_the_first_position() {
+        let f = Diagram::identity([Int, Bool, Int]);
+        let g = Diagram::identity([Int, Int, Bool]);
+        let error = f.clone().try_compose(g.clone()).unwrap_err();
+        assert_eq!(error.mismatch(), Mismatch::Sorts(1));
+        assert_eq!(error.into_diagrams(), (f, g));
+    }
+
+    #[test]
+    fn a_failure_lends_both_diagrams() {
+        let [f, g] = [Diagram::operation(Op::Neg), Diagram::operation(Op::Add)];
+        let error = f.clone().try_compose(g.clone()).unwrap_err();
+        assert_eq!(error.diagrams(), (&f, &g));
+    }
+
+    #[test]
+    fn a_length_failure_reads_as_its_reason() {
+        let error = Diagram::operation(Op::Neg)
+            .try_compose(Diagram::operation(Op::Add))
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the composition failed: the first diagram has 1 outputs, but the second has 2 inputs"
+        );
+    }
+
+    #[test]
+    fn a_failure_reads_as_its_reason() {
+        let error = Diagram::operation(Op::Neg)
+            .try_compose(Diagram::operation(Op::Not))
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the composition failed: output 0 of the first diagram and input 0 of the second have different sorts"
+        );
+        assert_eq!(
+            format!("{error:?}"),
+            "CompositionError { mismatch: Sorts(0), .. }"
+        );
+        let _: &dyn std::error::Error = &error;
+        let _: &dyn std::error::Error = &error.mismatch();
+    }
+
+    #[test]
+    #[should_panic(expected = "the first diagram has 1 outputs, but the second has 2 inputs")]
+    fn compose_panics_instead() {
+        let _ = Diagram::operation(Op::Neg).compose(Diagram::operation(Op::Add));
     }
 }
