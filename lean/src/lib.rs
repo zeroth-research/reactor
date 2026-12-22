@@ -5,9 +5,18 @@
 //! formatted, `format!("{}", x.lean())`, or written, `write!(out, "{}",
 //! x.lean())`. It states the semantics of the type of the value too, the Lean
 //! declarations that its code refers to, which [`semantics`] displays.
+//!
+//! The sorts of the crate `theory` are types of Lean, with Mathlib, and its
+//! operations definitions of the Lean file that [`theory_file`] writes, in
+//! the namespaces of their theories, as `NRA.Add` (see [`theories`]): the
+//! file is the semantics of the sorts and of the operations.
 
 use std::fmt;
 use std::marker::PhantomData;
+
+pub mod theories;
+
+pub use theories::{Declaration, Declare, theory_file};
 
 /// A value with a counterpart in Lean 4, which [`fmt`](Lean::fmt) writes as
 /// Lean code, as [`fmt::Display`] writes a value for people, and whose type

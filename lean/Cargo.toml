@@ -5,3 +5,5 @@ edition = "2024"
 rust-version = "1.91"
 
 [dependencies]
+base = { path = "../base" }
+theory = { path = "../theory" }
