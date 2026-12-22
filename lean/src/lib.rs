@@ -10,12 +10,15 @@
 //! operations definitions of the Lean file that [`theory_file`] writes, in
 //! the namespaces of their theories, as `NRA.Add` (see [`theories`]): the
 //! file is the semantics of the sorts and of the operations. A block of the
-//! crate `dataflow` is the Lean function of its terms.
+//! crate `dataflow` is the Lean function of its terms, and an atom of the
+//! crate `reactive` the definitions `init`, `next` and `flow` of its blocks.
 
+use base::mono::Mono;
 use std::fmt;
 use std::marker::PhantomData;
 
 mod dataflow;
+mod reactive;
 pub mod theories;
 
 pub use theories::{Declaration, Declare, theory_file};
@@ -91,5 +94,58 @@ impl<T: Lean> Lean for &T {
 
     fn semantics(f: &mut fmt::Formatter<'_>) -> fmt::Result {
         T::semantics(f)
+    }
+}
+
+/// The Lean type of a function from the sorts of `dom` to those of `cod`:
+/// `X₁ → … → Xₖ → Y`, where the result `Y` is `Unit` for no sort, the type of
+/// the sort for one, and the product `Y₁ × … × Yₗ` for several. It fails
+/// where a sort does. Lean has the functions and the products, so that it has
+/// no semantics of its own.
+pub(crate) struct FunctionType<S> {
+    pub(crate) dom: Mono<S>,
+    pub(crate) cod: Mono<S>,
+}
+
+impl<S: Lean> Lean for FunctionType<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for x in &self.dom {
+            write!(f, "{} → ", x.lean())?;
+        }
+        match self.cod.as_slice() {
+            [] => f.write_str("Unit"),
+            [y, ys @ ..] => {
+                Lean::fmt(y, f)?;
+                for y in ys {
+                    write!(f, " × {}", y.lean())?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn semantics(_: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Ok(())
+    }
+}
+
+/// A writer into `f` that indents by `pad` each line it writes but the first:
+/// code written into it, of several lines, keeps its layout where it starts
+/// indented, as a definition's body does.
+pub(crate) struct Indented<'a, 'b> {
+    pub(crate) f: &'a mut fmt::Formatter<'b>,
+    pub(crate) pad: &'a str,
+}
+
+impl fmt::Write for Indented<'_, '_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let mut lines = s.split('\n');
+        if let Some(first) = lines.next() {
+            self.f.write_str(first)?;
+        }
+        for line in lines {
+            write!(self.f, "\n{}{line}", self.pad)?;
+        }
+        Ok(())
     }
 }
