@@ -9,11 +9,13 @@
 //! The sorts of the crate `theory` are types of Lean, with Mathlib, and its
 //! operations definitions of the Lean file that [`theory_file`] writes, in
 //! the namespaces of their theories, as `NRA.Add` (see [`theories`]): the
-//! file is the semantics of the sorts and of the operations.
+//! file is the semantics of the sorts and of the operations. A block of the
+//! crate `dataflow` is the Lean function of its terms.
 
 use std::fmt;
 use std::marker::PhantomData;
 
+mod dataflow;
 pub mod theories;
 
 pub use theories::{Declaration, Declare, theory_file};

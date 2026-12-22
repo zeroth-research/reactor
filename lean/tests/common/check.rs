@@ -12,9 +12,9 @@ use std::{env, fs};
 /// in the Lake package cache `$REACTOR_LAKE_CACHE`, which hold Mathlib.
 ///
 /// Returns `false`, having said so, when no cache is set, as there is then no
-/// Mathlib to check against, and `true` when Lean accepts the code, warnings
-/// and all, which it then shows. Panics with Lean's messages, and the code
-/// with its line numbers, when Lean rejects it.
+/// Mathlib to check against, and `true` when Lean accepts the code without a
+/// word. Panics with Lean's messages, and the code with its line numbers, when
+/// Lean rejects the code or warns of it.
 pub fn lean(source: &str) -> bool {
     let Some(cache) = env::var_os("REACTOR_LAKE_CACHE").filter(|c| !c.is_empty()) else {
         eprintln!("not type-checked: no Lake package cache, $REACTOR_LAKE_CACHE, holds Mathlib");
@@ -49,22 +49,21 @@ pub fn lean(source: &str) -> bool {
         .write_all(source.as_bytes())
         .expect("Lean reads the code");
     let out = child.wait_with_output().expect("Lean runs");
-    if !out.status.success() {
+    let messages = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if !out.status.success() || !messages.is_empty() {
         let numbered: Vec<String> = source
             .lines()
             .enumerate()
             .map(|(i, line)| format!("{:4} {line}", i + 1))
             .collect();
         panic!(
-            "Lean rejects the code:\n{}{}\n{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr),
+            "Lean rejects the code, or warns of it:\n{messages}\n{}",
             numbered.join("\n")
         );
-    }
-    let messages = String::from_utf8_lossy(&out.stdout);
-    if !messages.is_empty() {
-        eprintln!("Lean accepts the code, saying:\n{messages}");
     }
     true
 }

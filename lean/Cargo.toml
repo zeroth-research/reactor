@@ -6,4 +6,5 @@ rust-version = "1.91"
 
 [dependencies]
 base = { path = "../base" }
+dataflow = { path = "../dataflow" }
 theory = { path = "../theory" }
