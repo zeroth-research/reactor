@@ -11,12 +11,19 @@ from .environments import SimpleEnv
 from .qnetworks import SimpleQNet
 from reactor.gym import Env
 from reactor.torch import Module
+from reactor.sugar import Module as SugarModule
 from reactor import Wire, Var
 from reactor.real import Real
 
 # SimpleEnv's only private state is `state`; its sort must be declared explicitly.
 STATE = Real([1, 1])
 real = Real([1, 1])
+
+
+def _qnet():
+    """A pure Module over a SimpleQNet, with its input and output wires."""
+    o, a = Var(Real([1, 1])), Var(Real([1, 2]))
+    return Module(SimpleQNet(1, 2, 2), extl=o, ctrl=a), a, o
 
 
 # ── Constructor / shape ───────────────────────────────────────────
@@ -29,13 +36,15 @@ def test_env_with_gym_env():
 
 
 def test_env_with_module_only():
-    e = Env(Module(SimpleQNet(1, 2, 2)))
+    m, a, o = _qnet()
+    e = Env(m, action=a, observation=o)
     assert e._backing_env is None
     assert e._env_atom_idx is None
 
 
 def test_env_composes_two_modules():
-    e = Env(Module(SimpleQNet(1, 2, 2)), Module(SimpleQNet(1, 2, 2)))
+    m, a, o = _qnet()
+    e = Env(m, Module(SimpleQNet(1, 2, 2)), action=a, observation=o)
     assert e._backing_env is None
     assert len(e.atoms) == 2
 
@@ -106,6 +115,112 @@ def test_attrs_rejects_bad_spec_type():
         Env(SimpleEnv(), attrs={"state": 42})
 
 
+def test_module_requires_action_and_observation():
+    m, a, o = _qnet()
+    with pytest.raises(TypeError, match="requires action="):
+        Env(m, observation=o)
+    with pytest.raises(TypeError, match="requires observation="):
+        Env(m, action=a)
+
+
+def test_module_rejects_unobservable_wire():
+    m, a, _ = _qnet()
+    with pytest.raises(ValueError, match="not observable"):
+        Env(m, action=a, observation=Var(Real([1, 1])))
+
+
+def test_module_rejects_unknown_kwarg():
+    m, a, o = _qnet()
+    with pytest.raises(TypeError, match="unknown arguments"):
+        Env(m, action=a, observation=o, reward=Var(Real([1, 1])))
+
+
+class _TimesTen(SugarModule):
+    def init(_, i): return 0.0
+    def next(_, o, i): return 10.0 * i
+
+
+def test_module_wires_survive_unused_observable():
+    # `j` is minted first, so it sorts first in `obs`: positional lookup would pick it
+    j, i, o = (Var(Real([1, 1])) for _ in range(3))
+    q = _TimesTen(ctrl=(o,), extl=(i,))
+    for m in [q, q.observe([j, i, o])]:
+        e = Env(m, action=i, observation=o)
+        assert e._pairs["action"] == i and e._pairs["observation"] == o
+        e.reset()
+        assert e.step([1.0])[0].tolist() == [[10.0]]
+
+
+class _Controller(SugarModule):
+    def init(_, ob): return 5.0
+    def next(_, act, ob): return 5.0
+
+
+class _Plant(SugarModule):
+    def init(_, act): return 0.0
+    def next(_, ob, act): return ob + act
+
+
+def test_closed_loop_unchanged_by_unused_observable():
+    j, act, ob = (Var(Real([1, 1])) for _ in range(3))
+    loop = SugarModule.compose(
+        _Controller(ctrl=(act,), extl=(ob,)), _Plant(ctrl=(ob,), extl=(act,))
+    )
+    for m in [loop, loop.observe([j, act, ob])]:
+        e = Env(m, action=act, observation=ob)
+        assert e._action_driven
+        trace = [e.reset()[0].item()] + [e.step([0.0])[0].item() for _ in range(3)]
+        assert trace == [0.0, 5.0, 10.0, 15.0]
+        assert e.get(ob).item() == 15.0
+
+
+class _Sum(gym.Env):
+    action_space = observation_space = spaces.Box(-100, 100, (1,))
+
+    def reset(self, seed=None, options=None):
+        self.x = 0.0
+        return self.x, 0.0, False, False
+
+    def step(self, action):
+        self.x = self.x + action
+        return self.x, 0.0, False, False
+
+
+class _Five(SugarModule):
+    def init(_): return 5.0
+    def next(_, act): return 5.0
+
+
+def test_rewrapping_rejects_conflicting_action():
+    # the env atom reads `act`: naming another wire the action would feed the real env
+    # step()'s argument, while the controller drives `act`
+    act, ob, u = (Var(Real([1, 1])) for _ in range(3))
+    wrapped = Env(_Sum(), action=act, observation=ob, attrs=Real([1, 1]))
+    controller = _Five(ctrl=(act,)).observe([act, u])
+    with pytest.raises(ValueError, match="conflicting action"):
+        Env(wrapped, controller, action=u)
+    with pytest.raises(ValueError, match="conflicting observation"):
+        Env(wrapped, controller, observation=u)
+
+
+def test_rewrapping_accepts_the_same_wires():
+    act, ob, u = (Var(Real([1, 1])) for _ in range(3))
+    wrapped = Env(_Sum(), action=act, observation=ob, attrs=Real([1, 1]))
+    controller = _Five(ctrl=(act,)).observe([act, u])
+    for kwargs in ({}, {"action": act, "observation": ob}):
+        e = Env(wrapped, controller, **kwargs)
+        e.reset()
+        assert e.step([1.0])[0].item() == 5.0
+        assert e.get(act).item() == 5.0
+
+
+def test_composing_envs_rejects_conflicting_wires():
+    m1, a1, o1 = _qnet()
+    m2, a2, o2 = _qnet()
+    with pytest.raises(ValueError, match="conflicting action"):
+        Env(Env(m1, action=a1, observation=o1), Env(m2, action=a2, observation=o2))
+
+
 def test_attrs_without_gym_env_rejected():
     with pytest.raises(TypeError, match="only applies when extracting"):
         Env(Module(SimpleQNet(1, 2, 2)), attrs=Real([1, 1]))
@@ -124,7 +239,8 @@ def test_undeclared_private_state_raises():
 def test_pure_symbolic_reset_needs_inputs():
     """Pure-symbolic Env(Module) has no source for the module's input wires;
     reset surfaces this as a KeyError rather than silently producing garbage."""
-    e = Env(Module(SimpleQNet(1, 2, 2)))
+    m, a, o = _qnet()
+    e = Env(m, action=a, observation=o)
     with pytest.raises(KeyError):
         e.reset()
 

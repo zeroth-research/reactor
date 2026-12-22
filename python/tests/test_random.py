@@ -289,7 +289,7 @@ def _update(m, lat, ext):
 def _walk(module, steps, inputs={}):
     """The positions of a walk, from its initial one through `steps` steps, with the
     external inputs fixed to `inputs`, by variable."""
-    x = module.ctrl[0]
+    (x,) = module.ctrl
     ext = {v.id: t for v, t in inputs.items()}
     state = _init(module, ext)
     positions = [state[x.id].item()]
