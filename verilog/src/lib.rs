@@ -21,17 +21,20 @@ use scope::{Entry, Global, Local};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use sv_parser::{
-    AnsiPortDeclaration, AnsiPortDeclarationNet, AnsiPortDeclarationVariable, ConstantExpression,
-    ConstantFunctionCall, ConstantMintypmaxExpression, ConstantParamExpression, ConstantPrimary,
-    ConstantPrimaryMintypmaxExpression, ConstantPrimaryPsParameter, DataDeclaration, DataType,
-    DataTypeOrImplicit, DecimalNumber, Expression, IntegralNumber, Iter, ListOfParamAssignments,
+    AlwaysKeyword, AnsiPortDeclaration, AnsiPortDeclarationNet, AnsiPortDeclarationVariable,
+    ConstantExpression, ConstantFunctionCall, ConstantMintypmaxExpression, ConstantParamExpression,
+    ConstantPrimary, ConstantPrimaryMintypmaxExpression, ConstantPrimaryPsParameter,
+    ContinuousAssign, DataDeclaration, DataType, DataTypeOrImplicit, DecimalNumber, EdgeIdentifier,
+    EventControl, EventExpression, Expression, IntegralNumber, Iter, ListOfParamAssignments,
     ListOfPortDeclarations, LocalParameterDeclaration, ModuleCommonItem, ModuleDeclaration,
     ModuleInstantiation, ModuleOrGenerateItem, ModuleOrGenerateItemDeclaration, NetDeclAssignment,
-    NetDeclaration, NetPortHeaderOrInterfacePortHeader, NetPortType, NetType, NonPortModuleItem,
-    Number, PackageOrGenerateItemDeclaration, PackedDimension, ParameterDeclaration,
-    ParameterPortDeclaration, ParameterPortList, PortDirection, PrimaryLiteral,
-    PsOrHierarchicalTfIdentifier, PsParameterIdentifier, RefNode, RefNodes, Signing,
-    SubroutineCall, SyntaxTree, VarDataType, VariableDeclAssignment, parse_sv,
+    NetDeclaration, NetLvalue, NetPortHeaderOrInterfacePortHeader, NetPortType, NetType,
+    NonPortModuleItem, Number, PackageOrGenerateItemDeclaration, PackedDimension,
+    ParameterDeclaration, ParameterPortDeclaration, ParameterPortList, PortDirection,
+    PrimaryLiteral, ProceduralTimingControl, PsOrHierarchicalNetIdentifier,
+    PsOrHierarchicalTfIdentifier, PsParameterIdentifier, RefNode, RefNodes, Signing, Statement,
+    StatementItem, StatementOrNull, SubroutineCall, SyntaxTree, VarDataType,
+    VariableDeclAssignment, VariableLvalue, parse_sv,
 };
 use theory::word::Word;
 
@@ -155,8 +158,12 @@ fn module_declaration(
 /// ```text
 /// ModuleCommonItem
 /// ├── ModuleOrGenerateItemDeclaration      → module_or_generate_item_declaration
-/// ├── ContinuousAssign                     assign y = a & b
-/// ├── AlwaysConstruct                      always_ff @(posedge clk) ..., always_comb ...
+/// ├── ContinuousAssign                     → continuous_assign
+/// ├── AlwaysConstruct  (AlwaysKeyword, Statement)
+/// │   ├── AlwaysComb                       always_comb y = a & b       → statement
+/// │   ├── AlwaysFf                         always_ff @(posedge clk) q <= d  → clocked_statement
+/// │   ├── AlwaysLatch                      always_latch if (en) q = d  ✗
+/// │   └── Always                           always @(*) ..., always @(posedge clk) ... ✗
 /// ├── LoopGenerateConstruct                for (genvar i = 0; i < N; i++) ...
 /// ├── ConditionalGenerateConstruct         if (N > 1) ..., case (M) ...
 /// ├── InterfaceInstantiation               bus_if b ()                 ✗
@@ -178,8 +185,22 @@ fn module_item(
         ModuleCommonItem::ModuleOrGenerateItemDeclaration(declaration) => {
             module_or_generate_item_declaration(global, local, tree, declaration)
         }
-        ModuleCommonItem::ContinuousAssign(_) => todo!(),
-        ModuleCommonItem::AlwaysConstruct(_) => todo!(),
+        ModuleCommonItem::ContinuousAssign(assign) => {
+            continuous_assign(global, local, tree, assign)
+        }
+        ModuleCommonItem::AlwaysConstruct(construct) => match &construct.nodes {
+            // awaiting what it reads, so that a variable it reads and writes is a loop
+            (AlwaysKeyword::AlwaysComb(_), body) => {
+                let (read, write, block) = statement(global, local, tree, body)?;
+                Module::combinatorial(write, read, block)
+            }
+            (AlwaysKeyword::AlwaysFf(_), body) => {
+                let (read, write, next) = clocked_statement(global, local, tree, body)?;
+                todo!()
+            }
+            (AlwaysKeyword::AlwaysLatch(_), _) => todo!(),
+            (AlwaysKeyword::Always(_), _) => todo!(),
+        },
         ModuleCommonItem::LoopGenerateConstruct(_) => todo!(),
         ModuleCommonItem::ConditionalGenerateConstruct(_) => todo!(),
         // `bus_if b ()`, `alias a = b`, `$error("bad N")`
@@ -187,6 +208,271 @@ fn module_item(
         | ModuleCommonItem::NetAlias(_)
         | ModuleCommonItem::ElaborationSystemTask(_) => todo!(),
         _ => Err(rejected(tree, item)),
+    }
+}
+
+/// The reactive module of the continuous assignment `assign`, in the syntax tree `tree`
+/// it belongs to, elaborated in the global scope `global` and the local scope `local`:
+/// the composition of a combinational module for each of its assignments, driving the
+/// variable on the left with the expression on the right.
+///
+/// ```text
+/// ContinuousAssign
+/// ├── Net  (assign, Option<DriveStrength>, Option<Delay3>, ListOfNetAssignments)
+/// │   ├── DriveStrength              (strong0, weak1)                not RTL
+/// │   ├── Delay3                     #2                              ✗
+/// │   └── List<NetAssignment>  (NetLvalue, =, Expression)
+/// │                                  assign y = a & b, z = a | b     → net_lvalue
+/// └── Variable  (assign, Option<DelayControl>, ListOfVariableAssignments)
+///     ├── DelayControl               #2                              ✗
+///     └── List<VariableAssignment>  (VariableLvalue, =, Expression)
+///                                    assign y = a & b                → variable_lvalue
+/// ```
+fn continuous_assign(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    assign: &ContinuousAssign,
+) -> Result<Module, String> {
+    match assign {
+        ContinuousAssign::Net(net) => match &net.nodes {
+            (_, None, None, assignments, _) => {
+                let mut modules = Vec::new();
+                for assignment in assignments.nodes.0.contents() {
+                    let (lvalue, _, driver) = &assignment.nodes;
+                    let var = net_lvalue(local, tree, lvalue)?;
+                    let (wait, assign) = expression(global, local, tree, driver)?;
+                    modules.push(Module::combinatorial([var], wait, assign)?);
+                }
+                Module::compose(modules)
+            }
+            // drive strengths
+            (_, Some(_), _, _, _) => Err(rejected(tree, assign)),
+            _ => todo!(),
+        },
+        ContinuousAssign::Variable(variable) => match &variable.nodes {
+            (_, None, assignments, _) => {
+                let mut modules = Vec::new();
+                for assignment in assignments.nodes.0.contents() {
+                    let (lvalue, _, driver) = &assignment.nodes;
+                    let var = variable_lvalue(local, tree, lvalue)?;
+                    let (wait, assign) = expression(global, local, tree, driver)?;
+                    modules.push(Module::combinatorial([var], wait, assign)?);
+                }
+                Module::compose(modules)
+            }
+            _ => todo!(),
+        },
+    }
+}
+
+/// The block of the body `body` of an `always_ff`, a statement under its clock edge, in
+/// the syntax tree `tree` it belongs to, elaborated in the global scope `global` and the
+/// local scope `local`, as [`statement`]: the variables it reads, those it writes, and
+/// the block from the values of the read to those of the written. The event control at
+/// the head is the clock, whose edges are the rounds, and is left out; anywhere else, a
+/// timing control is not RTL.
+///
+/// ```text
+/// Statement  (Option<(label, :)>, attributes, StatementItem)
+/// └── ProceduralTimingControlStatement  (ProceduralTimingControl, StatementOrNull)
+///     ├── ProceduralTimingControl
+///     │   ├── EventControl
+///     │   │   └── EventExpression  (@, Paren<EventExpression>)
+///     │   │       ├── Expression  (Option<EdgeIdentifier>, Expression, Option<iff>)
+///     │   │       │               posedge clk                     the clock
+///     │   │       │               negedge clk, clk, posedge clk iff en  ✗
+///     │   │       ├── Or          posedge clk or negedge rst      ✗
+///     │   │       └── ...                                         ✗
+///     │   ├── DelayControl        #2                              not RTL
+///     │   └── CycleDelay          ##2                             not RTL
+///     └── StatementOrNull
+///         ├── Statement                                           → statement
+///         └── Attribute           ;                               the empty block
+/// ```
+fn clocked_statement(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    body: &Statement,
+) -> Result<(Vec<Var>, Vec<Var>, Block), String> {
+    // the label names the statement, and the attributes are hints to tools
+    match &body.nodes.2 {
+        // `@(...) s`, `#2 s`
+        StatementItem::ProceduralTimingControlStatement(timed) => match &timed.nodes {
+            // `@(...) s`
+            (ProceduralTimingControl::EventControl(event), body) => match event.as_ref() {
+                // `@(posedge clk) s`
+                EventControl::EventExpression(event) => match &event.nodes.1.nodes.1 {
+                    // `posedge clk`
+                    EventExpression::Expression(edge) => match (&edge.nodes, body) {
+                        // `@(posedge clk) q <= d`, the clock and the statement under it
+                        (
+                            (Some(EdgeIdentifier::Posedge(_)), _, None),
+                            StatementOrNull::Statement(body),
+                        ) => statement(global, local, tree, body),
+                        // `@(posedge clk);`
+                        (
+                            (Some(EdgeIdentifier::Posedge(_)), _, None),
+                            StatementOrNull::Attribute(_),
+                        ) => Ok((Vec::new(), Vec::new(), Block::empty())),
+                        // `negedge clk`, `clk`, `posedge clk iff en`
+                        _ => todo!(),
+                    },
+                    // `posedge clk or negedge rst`, `(posedge clk)`
+                    _ => todo!(),
+                },
+                // `@e`, `@*`
+                _ => todo!(),
+            },
+            // `#2 s`, `##2 s`
+            (ProceduralTimingControl::DelayControl(_), _)
+            | (ProceduralTimingControl::CycleDelay(_), _) => Err(rejected(tree, timed.as_ref())),
+        },
+        // `begin @(...) s end`, `q <= d`
+        _ => Err(format!(
+            "no event control for always_ff {:?}",
+            tree.get_str_trim(body).unwrap_or_default()
+        )),
+    }
+}
+
+/// The block of the statement `statement` of an always block, in the syntax tree `tree`
+/// it belongs to, elaborated in the global scope `global` and the local scope `local`,
+/// the same in every kind of always block: the variables it reads, those it writes, and
+/// the block from the values of the read to those of the written. A variable written on
+/// some paths only is read too, and passes through on the others.
+///
+/// ```text
+/// Statement  (Option<(label, :)>, attributes, StatementItem)
+/// └── StatementItem
+///     ├── BlockingAssignment         y = a & b
+///     ├── SeqBlock                   begin ... end
+///     ├── ConditionalStatement       if (s) y = a; else y = b;
+///     ├── CaseStatement              case (s) 0: y = a; default: y = b; endcase
+///     ├── LoopStatement              for (int i = 0; i < 4; i++) ...    ✗
+///     ├── NonblockingAssignment      y <= a                             ✗
+///     ├── IncOrDecExpression         i++                                ✗
+///     ├── SubroutineCallStatement    f(a), $display(a)                  ✗
+///     ├── JumpStatement              break, continue, return            ✗
+///     ├── ProceduralContinuousAssignment  assign, force, release        not RTL
+///     ├── ProceduralTimingControlStatement  #2 y = a, @(e) y = a        not RTL
+///     ├── WaitStatement              wait (e) ...                       not RTL
+///     ├── EventTrigger               -> e                               not RTL
+///     ├── DisableStatement           disable blk                        not RTL
+///     ├── ParBlock                   fork ... join                      not RTL
+///     ├── ProceduralAssertionStatement  assert (a)                      not RTL
+///     ├── ClockingDrive              cb.y <= a                          not RTL
+///     ├── RandsequenceStatement      randsequence ...                   not RTL
+///     ├── RandcaseStatement          randcase ...                       not RTL
+///     └── ExpectPropertyStatement    expect (p)                         not RTL
+/// ```
+fn statement(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    statement: &Statement,
+) -> Result<(Vec<Var>, Vec<Var>, Block), String> {
+    // the label names the statement, and the attributes are hints to tools
+    let (_label, _attributes, item) = &statement.nodes;
+    match item {
+        StatementItem::BlockingAssignment(_) => todo!(),
+        StatementItem::SeqBlock(_) => todo!(),
+        StatementItem::ConditionalStatement(_) => todo!(),
+        StatementItem::CaseStatement(_) => todo!(),
+        StatementItem::LoopStatement(_) => todo!(),
+        StatementItem::NonblockingAssignment(_)
+        | StatementItem::IncOrDecExpression(_)
+        | StatementItem::SubroutineCallStatement(_)
+        | StatementItem::JumpStatement(_) => todo!(),
+        _ => Err(rejected(tree, item)),
+    }
+}
+
+/// The variable of the net on the left of an assignment, `lvalue`, in the syntax tree
+/// `tree` it belongs to, looked up in the local scope `local`: an interface or private
+/// variable, which the module controls.
+///
+/// ```text
+/// NetLvalue
+/// ├── Identifier  (PsOrHierarchicalNetIdentifier, ConstantSelect)
+/// │   ├── PackageScope  (Option<PackageScope>, NetIdentifier)
+/// │   │                 None                 y
+/// │   │                 Some                 pkg::y                  ✗
+/// │   ├── HierarchicalNetIdentifier          a.b.y                   ✗
+/// │   └── ConstantSelect                     y[0], y[3:0], y.a       ✗ if any
+/// ├── Lvalue                                 {y, z}                  ✗
+/// └── Pattern                                '{y, z}                 ✗
+/// ```
+fn net_lvalue(local: &Local, tree: &SyntaxTree, lvalue: &NetLvalue) -> Result<Var, String> {
+    match lvalue {
+        NetLvalue::Identifier(lvalue) => match &lvalue.nodes {
+            (PsOrHierarchicalNetIdentifier::PackageScope(identifier), select) => {
+                match (&identifier.nodes, &select.nodes) {
+                    ((None, identifier), (None, bits, None)) if bits.nodes.0.is_empty() => {
+                        let Some(name) = tree.get_str_trim(identifier) else {
+                            return Err(format!("no text for the name {:?}", identifier));
+                        };
+                        match local.get(name) {
+                            Some(Entry::Intf(var) | Entry::Prvt(var)) => Ok(*var),
+                            Some(Entry::Const(_) | Entry::Extl(_)) => {
+                                Err(format!("{:?} is not assignable", name))
+                            }
+                            None => Err(format!("undeclared name {:?}", name)),
+                        }
+                    }
+                    _ => todo!(),
+                }
+            }
+            _ => todo!(),
+        },
+        _ => todo!(),
+    }
+}
+
+/// The variable on the left of an assignment, `lvalue`, in the syntax tree `tree` it
+/// belongs to, looked up in the local scope `local`: an interface or private variable,
+/// which the module controls.
+///
+/// ```text
+/// VariableLvalue
+/// ├── Identifier  (Option<scope>, HierarchicalVariableIdentifier, Select)
+/// │   ├── Option<scope>                      this.y, pkg::y          ✗ if Some
+/// │   ├── HierarchicalVariableIdentifier
+/// │   │   └── (Option<$root>, Vec<(name, [i], .)>, name)
+/// │   │                                      y                       a.b.y ✗
+/// │   └── Select                             y[0], y[3:0], y.a       ✗ if any
+/// ├── Lvalue                                 {y, z}                  ✗
+/// ├── Pattern                                '{y, z}                 ✗
+/// └── StreamingConcatenation                 {>>{y, z}}              ✗
+/// ```
+fn variable_lvalue(
+    local: &Local,
+    tree: &SyntaxTree,
+    lvalue: &VariableLvalue,
+) -> Result<Var, String> {
+    match lvalue {
+        VariableLvalue::Identifier(lvalue) => match &lvalue.nodes {
+            (None, identifier, select) => match (&identifier.nodes.0.nodes, &select.nodes) {
+                ((None, path, identifier), (None, bits, None))
+                    if path.is_empty() && bits.nodes.0.is_empty() =>
+                {
+                    let Some(name) = tree.get_str_trim(identifier) else {
+                        return Err(format!("no text for the name {:?}", identifier));
+                    };
+                    match local.get(name) {
+                        Some(Entry::Intf(var) | Entry::Prvt(var)) => Ok(*var),
+                        Some(Entry::Const(_) | Entry::Extl(_)) => {
+                            Err(format!("{:?} is not assignable", name))
+                        }
+                        None => Err(format!("undeclared name {:?}", name)),
+                    }
+                }
+                _ => todo!(),
+            },
+            _ => todo!(),
+        },
+        _ => todo!(),
     }
 }
 
@@ -1352,6 +1638,21 @@ pub(crate) fn rejected<'a>(tree: &SyntaxTree, node: impl Into<RefNodes<'a>>) -> 
             | RefNode::FinalConstruct(_)
             // drive and charge strengths, and charge storage, at switch level
             | RefNode::Strength(_)
+            | RefNode::DriveStrength(_)
+            // procedural continuous assignments, timing controls, waits, events,
+            // disables, forks, procedural assertions, clocking drives, and
+            // randomisation, of simulation and verification
+            | RefNode::ProceduralContinuousAssignment(_)
+            | RefNode::ProceduralTimingControlStatement(_)
+            | RefNode::WaitStatement(_)
+            | RefNode::EventTrigger(_)
+            | RefNode::DisableStatement(_)
+            | RefNode::ParBlock(_)
+            | RefNode::ProceduralAssertionStatement(_)
+            | RefNode::ClockingDrive(_)
+            | RefNode::RandsequenceStatement(_)
+            | RefNode::RandcaseStatement(_)
+            | RefNode::ExpectPropertyStatement(_)
             | RefNode::NetType(NetType::Trireg(_))
             // ref ports
             | RefNode::PortDirection(PortDirection::Ref(_))
