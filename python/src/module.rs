@@ -1,7 +1,7 @@
 use crate::*;
 use pyo3::Py;
 use pyo3::exceptions::{PyException, PyIndexError, PyTypeError};
-use pyo3::types::{PyDict, PyTuple};
+use pyo3::types::{PyDict, PyIterator, PyTuple};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use theory::Any;
@@ -395,7 +395,7 @@ enum ModuleInterfaceType {
     Obs,
     Ctrl,
 }
-#[pyclass(module = "reactor", sequence)]
+#[pyclass(module = "reactor")]
 struct ModuleInterface {
     module: Py<Module>,
     interface: ModuleInterfaceType,
@@ -419,11 +419,9 @@ impl ModuleInterface {
         format!("{:?}", self.base().iter().collect::<Vec<_>>())
     }
 
-    fn __getitem__(&self, index: usize) -> PyResult<Var> {
-        self.base()
-            .nth(index)
-            .map(|v| Var::from(v.clone()))
-            .ok_or(PyIndexError::new_err("index out of bounds"))
+    fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {
+        let vars: Vec<Var> = self.base().iter().map(|v| Var::from(v.clone())).collect();
+        PyTuple::new(py, vars)?.try_iter()
     }
 
     fn __len__(&self) -> usize {
