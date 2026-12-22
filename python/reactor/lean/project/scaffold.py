@@ -1,7 +1,7 @@
 """The project on disk, written by `create_project`: the lakefile (which
 requires Cslib) and toolchain, the root module of each of its
-libraries, and the project's files, which it is handed as text and writes
-as they are.
+libraries, the Lean file of the operations of all theories, and the
+project's files, which it is handed as text and writes as they are.
 
 The lakefile and the toolchain are the templates `lakefile.toml.j2` and
 `lean-toolchain.j2` of `templates/`, static but for what is known
@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath
 
+from ...reactor import _lean
 from .lake_cache import MANIFEST, lake_cache, lakefile_requires, use_lake_cache
 from .templates import render
 
@@ -20,15 +21,25 @@ LAKEFILE = "lakefile.toml"
 TOOLCHAIN = "lean-toolchain"
 
 # The project's Lean libraries, each a `lean_lib` of the lakefile and one of
-# its default targets: the module (`System/`) and its certificate
-# (`Certificate/`). A library's root module, `System.lean` say, imports
-# every file of its directory. The lakefile's template spells them.
+# its default targets: what every project has (`Reactor/`), the module
+# (`System/`) and its certificate (`Certificate/`). A library's root module,
+# `System.lean` say, imports every file of its directory. The lakefile's
+# template spells them.
+REACTOR_LIB = "Reactor"
 SYSTEM_LIB = "System"
 CERT_LIB = "Certificate"
-LIBS = (SYSTEM_LIB, CERT_LIB)
+LIBS = (REACTOR_LIB, SYSTEM_LIB, CERT_LIB)
+
+# The Lean file of the operations of all theories (`reactor.lean.theory_file`),
+# the module `Reactor.Theory`, which the Lean code of the sorts and the
+# operations, and of the blocks, atoms and modules, uses: a file that holds
+# such code imports it.
+THEORY_FILE = f"{REACTOR_LIB}/Theory.lean"
 
 # What the project writes itself, and so is not handed.
-OWN_FILES = (LAKEFILE, TOOLCHAIN, MANIFEST, *(f"{lib}.lean" for lib in LIBS))
+OWN_FILES = (
+    LAKEFILE, TOOLCHAIN, MANIFEST, THEORY_FILE, *(f"{lib}.lean" for lib in LIBS),
+)
 
 
 def generate_lakefile(project_name: str) -> str:
@@ -113,6 +124,9 @@ def create_project(
 
     It builds against the Lake package cache `lake_cache()`. A bad one raises
     `ValueError`, as a bad file does, before any of the project is written.
+    It holds the Lean file of the operations of all theories as the module
+    `Reactor.Theory` (`THEORY_FILE`), the first that `Reactor` imports,
+    which a file holding the Lean code of a module imports.
 
     Args:
         `output_dir`:      Where to create the project folder.
@@ -124,6 +138,7 @@ def create_project(
                            imports it. Raises as `check_files` does.
     """
     check_files(files)
+    files = {THEORY_FILE: _lean.theory_file(), **files}
     lakefile = generate_lakefile(project_name)
     cache = lake_cache(lakefile_requires(lakefile))
     project_dir = output_dir / project_name

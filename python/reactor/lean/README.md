@@ -25,17 +25,22 @@ and the methods of its classes, which the crate `python` gives by the crate
 `reactor.lean.create_project(output_dir, name, files)`
 writes the Lake project `output_dir/name`:
 
-- `lakefile.toml`: the package `name`, with the libraries `System` and
-  `Certificate` (both default targets), requiring Cslib (and through it
+- `lakefile.toml`: the package `name`, with the libraries `Reactor` (what
+  every project has), `System` (the module) and `Certificate` (its
+  certificate), all default targets, requiring Cslib (and through it
   Mathlib) at `v4.34.0`;
 - `lean-toolchain`: the Lean that Cslib is built with;
-- `System.lean` and `Certificate.lean`: the root module of each library,
-  importing every Lean file of its directory, in the order given;
+- `Reactor/Theory.lean`: the Lean file of the operations of all theories,
+  `theory_file()`, as the module `Reactor.Theory`, which a file holding the
+  Lean code of a module imports;
+- `Reactor.lean`, `System.lean` and `Certificate.lean`: the root module of
+  each library, importing every Lean file of its directory, `Reactor.Theory`
+  first and the others in the order given;
 - `files`, a mapping from project-relative paths to text, written as given.
 
 A path outside the project, a file the project writes itself, and a Lean
-file in neither library's directory (which `lake build` would not check)
-raise a `ValueError` before anything is written.
+file in none of the libraries' directories (which `lake build` would not
+check) raise a `ValueError` before anything is written.
 
 The lakefile and `lean-toolchain` are written from the templates
 `project/templates/lakefile.toml.j2` and `lean-toolchain.j2`, which spell

@@ -17,8 +17,10 @@ from reactor.lean.project.lake_cache import (
     lake_cache,
     lakefile_requires,
 )
+from reactor.lean import theory_file
 from reactor.lean.project.scaffold import (
     LIBS,
+    THEORY_FILE,
     create_project,
     generate_lakefile,
     write_lakefile,
@@ -111,8 +113,16 @@ def test_the_project_has_its_files_as_given(tmp_path):
     assert (project / "lakefile.toml").read_text() == generate_lakefile("P")
 
 
-def test_each_root_imports_the_modules_of_its_library_in_order(tmp_path):
+def test_the_project_has_the_file_of_the_operations(tmp_path):
     project = create_project(tmp_path, "P", FILES)
+    assert THEORY_FILE == "Reactor/Theory.lean"
+    assert (project / THEORY_FILE).read_text() == theory_file()
+
+
+def test_each_root_imports_the_modules_of_its_library_in_order(tmp_path):
+    """`Reactor` imports the file of the operations first."""
+    project = create_project(tmp_path, "P", FILES)
+    assert (project / "Reactor.lean").read_text() == "import Reactor.Theory\n"
     assert (project / "System.lean").read_text() == (
         "import System.System\nimport System.Enc.Rel\n")
     assert (project / "Certificate.lean").read_text() == (
@@ -133,7 +143,7 @@ def test_the_project_can_be_written_again(tmp_path):
 @pytest.mark.parametrize("rel", [
     "Main.lean", "Other/X.lean", "../X.lean", "/tmp/X.lean", "System/../../X",
     "lakefile.toml", "lean-toolchain", "lake-manifest.json", "System.lean",
-    "./Certificate.lean",
+    "./Certificate.lean", "Reactor.lean", "Reactor/Theory.lean",
 ])
 def test_a_file_the_project_cannot_be_written_with_is_refused_before_it(
         tmp_path, rel):

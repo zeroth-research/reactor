@@ -8,10 +8,15 @@
 #}
 name = "{{ project_name }}"
 version = "0.1.0"
-defaultTargets = ["System", "Certificate"]
+defaultTargets = ["Reactor", "System", "Certificate"]
 
 # Each library's root module (`System.lean`) imports every file of its
-# directory (`System/`).
+# directory (`System/`). `Reactor` holds what every project has, the Lean
+# file of the operations of all theories (`Reactor.Theory`); `System` the
+# module, and `Certificate` its certificate.
+[[lean_lib]]
+name = "Reactor"
+
 [[lean_lib]]
 name = "System"
 

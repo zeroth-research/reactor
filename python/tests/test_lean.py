@@ -140,16 +140,16 @@ def test_a_module_holding_what_lean_does_not_have_is_refused():
 
 @pytest.mark.slow
 def test_a_module_after_the_file_of_the_operations_builds(tmp_path):
-    """The two files, in a project `create_project` writes, built by `lake`
-    against the cache `$REACTOR_LAKE_CACHE`, without a warning."""
+    """The module's file, importing the file of the operations, in a project
+    `create_project` writes with that one, built by `lake` against the cache
+    `$REACTOR_LAKE_CACHE`, without a warning."""
     if shutil.which("lake") is None:
         pytest.skip("no `lake` on PATH")
     if lake_cache() is None:
         pytest.skip(f"no Lake package cache: set ${LAKE_CACHE_ENV}")
     module, _, _ = counter()
     project = lean.create_project(tmp_path, "P", {
-        "System/Theory.lean": lean.theory_file(),
-        "System/Module.lean": "import System.Theory\n\n" + module.lean(),
+        "System/Module.lean": "import Reactor.Theory\n\n" + module.lean(),
     })
     r = subprocess.run(["lake", "build"], cwd=project, capture_output=True,
                        text=True, timeout=1800)
