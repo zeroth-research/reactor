@@ -158,6 +158,7 @@ impl<V, E> Hypergraph<V, E> {
     ///
     /// The iterator does not borrow the hypergraph, which can be changed
     /// while it is walked.
+    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     pub fn vertices(&self) -> impl ExactSizeIterator<Item = Vertex> + use<V, E> {
         (0..self.vertices.len()).map(Vertex)
     }
@@ -216,6 +217,7 @@ impl<V, E> Hypergraph<V, E> {
     /// Numbers and lists stay as they are. `f` is called on the vertices in
     /// order, then `g` on the hyperedges in order. The labels are moved, not
     /// copied, so this needs nothing of them.
+    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     #[must_use = "the hypergraph with the new labels is returned, and this one consumed"]
     pub fn map<V2, E2>(
         self,
@@ -289,6 +291,7 @@ impl<V, E> Hypergraph<V, E> {
     /// numbers shifted, so this takes time linear in the size of `other`. To build a hypergraph by
     /// repeated unions, keep the growing hypergraph as `self`.
     #[must_use = "the union is returned, and both hypergraphs consumed"]
+    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     pub fn disjoint_union(mut self, other: Self) -> Self {
         let n = self.vertices.len();
         let shift = |vertices: Vec<Vertex>| -> Vec<Vertex> {
@@ -325,6 +328,7 @@ impl<V, E> Hypergraph<V, E> {
     /// or gives a vertex that is not a vertex of `self`.
     #[must_use = "the hypergraph is returned, and both hypergraphs consumed"]
     #[track_caller]
+    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     pub fn attach(
         mut self,
         other: Self,
@@ -384,6 +388,7 @@ impl<V, E> Hypergraph<V, E> {
     /// # Panics
     ///
     /// If a vertex of a pair is not a vertex of the hypergraph.
+    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     #[must_use = "the quotient is returned, and the hypergraph consumed"]
     #[track_caller]
     pub fn quotient_with(
@@ -412,6 +417,7 @@ impl<V, E> Hypergraph<V, E> {
     /// # Panics
     ///
     /// If a vertex of a pair is not a vertex of the hypergraph.
+    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     #[track_caller]
     pub fn try_quotient_with(
         self,
@@ -440,6 +446,7 @@ impl<V, E> Hypergraph<V, E> {
     ///
     /// If a vertex of a pair is not a vertex of the hypergraph, whatever the
     /// labels.
+    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     #[track_caller]
     pub fn try_quotient(
         self,
@@ -479,6 +486,7 @@ impl<V, E> Hypergraph<V, E> {
     ///
     /// If a vertex of a pair is not a vertex of the hypergraph, or if a pair
     /// joins two vertices whose labels differ.
+    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     #[must_use = "the quotient is returned, and the hypergraph consumed"]
     #[track_caller]
     pub fn quotient(self, pairs: impl IntoIterator<Item = (Vertex, Vertex)>) -> (Self, Vec<Vertex>)
