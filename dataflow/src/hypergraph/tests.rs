@@ -439,6 +439,96 @@ mod map {
     }
 }
 
+/// Numbering vertices again.
+mod renumber {
+    use super::*;
+
+    #[test]
+    fn the_identity_changes_nothing() {
+        let g = graph("xyz", &[("f", &[0, 1], &[2]), ("g", &[2], &[])]);
+        assert_eq!(g.clone().renumber_vertices(vertices(&[0, 1, 2])), g);
+    }
+
+    #[test]
+    fn labels_move_with_their_vertices_and_lists_are_renamed() {
+        let g = graph("xyz", &[("f", &[0, 0], &[1]), ("g", &[2], &[0])]);
+        let expected = graph("yzx", &[("f", &[2, 2], &[0]), ("g", &[1], &[2])]);
+        assert_eq!(g.renumber_vertices(vertices(&[2, 0, 1])), expected);
+    }
+
+    #[test]
+    fn edges_keep_their_numbers_and_labels() {
+        let g = graph(
+            "xy",
+            &[("f", &[0], &[1]), ("g", &[1], &[0]), ("h", &[], &[])],
+        );
+        let r = g.renumber_vertices(vertices(&[1, 0]));
+        assert_eq!(r.edge_count(), 3);
+        assert_eq!(
+            r.edges().map(|e| *r.edge_label(e)).collect::<Vec<_>>(),
+            ["f", "g", "h"]
+        );
+    }
+
+    #[test]
+    fn renumbering_by_the_inverse_gives_the_graph_back() {
+        let g = graph("wxyz", &[("f", &[3, 1], &[0, 2]), ("g", &[0], &[3])]);
+        let map = vertices(&[2, 3, 1, 0]);
+        let inverse = vertices(&[3, 2, 0, 1]);
+        assert_eq!(
+            g.clone().renumber_vertices(map).renumber_vertices(inverse),
+            g
+        );
+    }
+
+    #[test]
+    fn renumbering_the_empty_graph_gives_it_back() {
+        assert_eq!(
+            TestHypergraph::new().renumber_vertices([]),
+            TestHypergraph::new()
+        );
+    }
+
+    #[test]
+    fn renumbering_needs_nothing_of_its_labels() {
+        struct Label(u8);
+        let mut g = Hypergraph::<Label, Label>::new();
+        let [x, y] = [g.add_vertex(Label(0)), g.add_vertex(Label(1))];
+        g.add_edge(Label(2), [x], [y]);
+        let r = g.renumber_vertices([y, x]);
+        assert_eq!(r.vertex_label(x).0, 1);
+        assert_eq!(r.vertex_label(y).0, 0);
+        assert_eq!(
+            (r.sources(Edge(0)), r.targets(Edge(0))),
+            (&[y][..], &[x][..])
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "the map renumbers 1 vertices, but the hypergraph has 2")]
+    fn a_short_map_panics() {
+        let _ = graph("xy", &[]).renumber_vertices(vertices(&[0]));
+    }
+
+    #[test]
+    #[should_panic(expected = "the map renumbers 3 vertices, but the hypergraph has 2")]
+    fn a_long_map_panics() {
+        let _ = graph("xy", &[]).renumber_vertices(vertices(&[0, 1, 2]));
+    }
+
+    #[test]
+    #[should_panic(expected = "Vertex(2) is out of range")]
+    fn a_vertex_out_of_range_panics() {
+        let _ = graph("xy", &[]).renumber_vertices(vertices(&[2, 0]));
+    }
+
+    #[test]
+    #[should_panic(expected = "Vertex(1) is the new number of two vertices")]
+    fn a_repeated_vertex_panics() {
+        let _ = graph("xy", &[]).renumber_vertices(vertices(&[1, 1]));
+    }
+}
+
 /// Disjoint unions.
 mod union {
     use super::*;

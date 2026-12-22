@@ -13,6 +13,9 @@
 //! hypergraph checks that every vertex it is given is in range, not that it
 //! was issued by the same hypergraph.
 //!
+//! [`renumber_vertices`](Hypergraph::renumber_vertices) numbers the vertices
+//! again, by a permutation.
+//!
 //! # Equality
 //!
 //! Two hypergraphs are equal when they have the same labels and the same
@@ -228,6 +231,47 @@ impl<V, E> Hypergraph<V, E> {
                 })
                 .collect(),
         }
+    }
+
+    /// The same hypergraph with vertex `v` numbered `map[v.0]`.
+    ///
+    /// Labels move with their vertices. Hyperedges keep their numbers and
+    /// labels, with their lists renumbered.
+    ///
+    /// # Panics
+    ///
+    /// If `map` is not a permutation of the vertices: if it has another
+    /// length than the number of vertices, or gives a vertex out of range,
+    /// or the same vertex twice.
+    #[must_use = "the renumbered hypergraph is returned, and this one consumed"]
+    #[track_caller]
+    pub fn renumber_vertices(self, map: impl IntoIterator<Item = Vertex>) -> Self {
+        let map: Vec<Vertex> = map.into_iter().collect();
+        let n = self.vertices.len();
+        assert!(
+            map.len() == n,
+            "the map renumbers {} vertices, but the hypergraph has {n}",
+            map.len()
+        );
+        let mut labels: Vec<Option<V>> = iter::repeat_with(|| None).take(n).collect();
+        for (label, &v) in self.vertices.into_iter().zip(&map) {
+            assert!(
+                v.0 < n,
+                "{v:?} is out of range: the hypergraph has {n} vertices"
+            );
+            let slot = &mut labels[v.0];
+            assert!(
+                slot.is_none(),
+                "{v:?} is the new number of two vertices: the map is not a permutation"
+            );
+            *slot = Some(label);
+        }
+        // `map` has `n` distinct numbers below `n`, so every slot is filled.
+        let labels = labels.into_iter().map(Option::unwrap).collect();
+        // A renumbering is a quotient whose classes are single vertices, the
+        // class of `v` numbered `map[v.0]`.
+        let class = map.into_iter().map(|v| v.0).collect();
+        Self::from_classes(labels, self.edges, class).0
     }
 
     /// The disjoint union of `self` and `other`: the vertices and hyperedges
