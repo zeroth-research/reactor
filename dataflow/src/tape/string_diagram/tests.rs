@@ -5,7 +5,7 @@
 use base::mono;
 use base::mono::Mono;
 
-use super::{NotADiagram, StringDiagram, Violation};
+use super::StringDiagram;
 use crate::hypergraph::{Edge, Hypergraph, Vertex};
 
 /// The sorts of the tests.
@@ -185,7 +185,7 @@ fn try_diagram(
     inputs: &[usize],
     edges: &[(Op, &[usize], &[usize])],
     outputs: &[usize],
-) -> Result<Diagram, NotADiagram<Sort, Op>> {
+) -> Result<Diagram, String> {
     let mut h = Hypergraph::new();
     h.add_vertices(sorts.iter().copied());
     for &(op, sources, targets) in edges {
@@ -213,16 +213,14 @@ fn vertices(numbers: &[usize]) -> Vec<Vertex> {
 mod new {
     use super::*;
 
-    /// The violation of these parts.
+    /// The message naming the violation of these parts.
     fn violation(
         sorts: &[Sort],
         inputs: &[usize],
         edges: &[(Op, &[usize], &[usize])],
         outputs: &[usize],
-    ) -> Violation {
-        try_diagram(sorts, inputs, edges, outputs)
-            .expect_err("not a string diagram")
-            .violation()
+    ) -> String {
+        try_diagram(sorts, inputs, edges, outputs).expect_err("not a string diagram")
     }
 
     #[test]
@@ -315,7 +313,7 @@ mod new {
     fn an_input_may_not_repeat() {
         assert_eq!(
             violation(&[Int], &[0, 0], &[], &[]),
-            Violation::InputTwice(Vertex(0))
+            "Vertex(0) is an input twice"
         );
     }
 
@@ -324,7 +322,7 @@ mod new {
         let edges: &[(Op, &[usize], &[usize])] = &[(Op::Neg, &[2], &[1]), (Op::Neg, &[0], &[2])];
         assert_eq!(
             violation(&[Int, Int, Int], &[0], edges, &[]),
-            Violation::ReadBeforeProduced(Edge(0), Vertex(2))
+            "Edge(0) reads Vertex(2) before it is produced"
         );
     }
 
@@ -333,7 +331,7 @@ mod new {
         let edges: &[(Op, &[usize], &[usize])] = &[(Op::Neg, &[1], &[1])];
         assert_eq!(
             violation(&[Int, Int], &[], edges, &[]),
-            Violation::ReadBeforeProduced(Edge(0), Vertex(1))
+            "Edge(0) reads Vertex(1) before it is produced"
         );
     }
 
@@ -342,7 +340,7 @@ mod new {
         let edges: &[(Op, &[usize], &[usize])] = &[(Op::Check, &[1], &[])];
         assert_eq!(
             violation(&[Bool, Bool], &[0], edges, &[]),
-            Violation::ReadBeforeProduced(Edge(0), Vertex(1))
+            "Edge(0) reads Vertex(1) before it is produced"
         );
     }
 
@@ -357,7 +355,7 @@ mod new {
         let edges: &[(Op, &[usize], &[usize])] = &[(Op::Const(1), &[], &[0])];
         assert_eq!(
             violation(&[Int], &[0], edges, &[]),
-            Violation::ProducedTwice(Edge(0), Vertex(0))
+            "Edge(0) produces Vertex(0), which is produced already"
         );
     }
 
@@ -366,7 +364,7 @@ mod new {
         let edges: &[(Op, &[usize], &[usize])] = &[(Op::Neg, &[0], &[1]), (Op::Neg, &[0], &[1])];
         assert_eq!(
             violation(&[Int, Int], &[0], edges, &[]),
-            Violation::ProducedTwice(Edge(1), Vertex(1))
+            "Edge(1) produces Vertex(1), which is produced already"
         );
     }
 
@@ -375,7 +373,7 @@ mod new {
         let edges: &[(Op, &[usize], &[usize])] = &[(Op::DivMod, &[0, 1], &[2, 2])];
         assert_eq!(
             violation(&[Int, Int, Int], &[0, 1], edges, &[]),
-            Violation::ProducedTwice(Edge(0), Vertex(2))
+            "Edge(0) produces Vertex(2), which is produced already"
         );
     }
 
@@ -383,7 +381,7 @@ mod new {
     fn every_vertex_must_be_produced() {
         assert_eq!(
             violation(&[Int, Int, Bool], &[0], &[], &[0]),
-            Violation::Unproduced(Vertex(1))
+            "Vertex(1) is never produced"
         );
     }
 
@@ -392,7 +390,7 @@ mod new {
         let edges: &[(Op, &[usize], &[usize])] = &[(Op::Neg, &[2], &[0])];
         assert_eq!(
             violation(&[Int, Int, Int], &[2], edges, &[0]),
-            Violation::Unproduced(Vertex(1))
+            "Vertex(1) is never produced"
         );
     }
 
@@ -401,7 +399,7 @@ mod new {
         let edges: &[(Op, &[usize], &[usize])] = &[(Op::Neg, &[0], &[1])];
         assert_eq!(
             violation(&[Bool, Int], &[0], edges, &[]),
-            Violation::Mistyped(Edge(0))
+            "the sorts of the sources and targets of Edge(0) are not the boundary of its operation"
         );
     }
 
@@ -410,7 +408,7 @@ mod new {
         let edges: &[(Op, &[usize], &[usize])] = &[(Op::Neg, &[0], &[1])];
         assert_eq!(
             violation(&[Int, Bool], &[0], edges, &[]),
-            Violation::Mistyped(Edge(0))
+            "the sorts of the sources and targets of Edge(0) are not the boundary of its operation"
         );
     }
 
@@ -419,7 +417,7 @@ mod new {
         let edges: &[(Op, &[usize], &[usize])] = &[(Op::Add, &[0], &[1])];
         assert_eq!(
             violation(&[Int, Int], &[0], edges, &[]),
-            Violation::Mistyped(Edge(0))
+            "the sorts of the sources and targets of Edge(0) are not the boundary of its operation"
         );
     }
 
@@ -428,12 +426,12 @@ mod new {
         let too_many: &[(Op, &[usize], &[usize])] = &[(Op::Neg, &[0], &[1, 2])];
         assert_eq!(
             violation(&[Int, Int, Int], &[0], too_many, &[]),
-            Violation::Mistyped(Edge(0))
+            "the sorts of the sources and targets of Edge(0) are not the boundary of its operation"
         );
         let too_few: &[(Op, &[usize], &[usize])] = &[(Op::DivMod, &[0, 1], &[2])];
         assert_eq!(
             violation(&[Int, Int, Int], &[0, 1], too_few, &[]),
-            Violation::Mistyped(Edge(0))
+            "the sorts of the sources and targets of Edge(0) are not the boundary of its operation"
         );
     }
 
@@ -443,13 +441,13 @@ mod new {
         let edges: &[(Op, &[usize], &[usize])] = &[(Op::Neg, &[2], &[2])];
         assert_eq!(
             violation(&[Int, Int, Int], &[0], edges, &[]),
-            Violation::ReadBeforeProduced(Edge(0), Vertex(2))
+            "Edge(0) reads Vertex(2) before it is produced"
         );
         // Hyperedge 0 produces an input again, and it is mistyped.
         let edges: &[(Op, &[usize], &[usize])] = &[(Op::Not, &[0], &[0])];
         assert_eq!(
             violation(&[Int], &[0], edges, &[]),
-            Violation::ProducedTwice(Edge(0), Vertex(0))
+            "Edge(0) produces Vertex(0), which is produced already"
         );
     }
 
@@ -460,86 +458,20 @@ mod new {
         let edges: &[(Op, &[usize], &[usize])] = &[(Op::Neg, &[2], &[1]), (Op::Not, &[0], &[2])];
         assert_eq!(
             violation(&[Int, Int, Int, Int], &[0], edges, &[]),
-            Violation::ReadBeforeProduced(Edge(0), Vertex(2))
+            "Edge(0) reads Vertex(2) before it is produced"
         );
         // The inputs come before the hyperedges.
         assert_eq!(
             violation(&[Int, Int, Int, Int], &[0, 0], edges, &[]),
-            Violation::InputTwice(Vertex(0))
+            "Vertex(0) is an input twice"
         );
-    }
-
-    #[test]
-    fn a_violation_gives_the_parts_back() {
-        let mut h = Hypergraph::new();
-        h.add_vertices([Int, Int]);
-        h.add_edge(Op::Not, [Vertex(0)], [Vertex(1)]);
-        let error = Diagram::new(h.clone(), [Vertex(0)], [Vertex(1)]).unwrap_err();
-        assert_eq!(error.violation(), Violation::Mistyped(Edge(0)));
-        assert_eq!(error.into_parts(), (h, vertices(&[0]), vertices(&[1])));
-    }
-
-    #[test]
-    fn a_violation_reads_as_its_reason() {
-        let error = try_diagram(&[Int, Int], &[0], &[], &[]).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "not a string diagram: Vertex(1) is never produced"
-        );
-        assert_eq!(
-            format!("{error:?}"),
-            "NotADiagram { violation: Unproduced(Vertex(1)), .. }"
-        );
-        let _: &dyn std::error::Error = &error;
-        let _: &dyn std::error::Error = &error.violation();
-    }
-
-    #[test]
-    fn each_violation_reads_as_its_reason() {
-        let cases = [
-            (
-                Violation::OutOfRange(Vertex(2)),
-                "Vertex(2) is not a vertex of the hypergraph",
-            ),
-            (
-                Violation::InputTwice(Vertex(1)),
-                "Vertex(1) is an input twice",
-            ),
-            (
-                Violation::ReadBeforeProduced(Edge(0), Vertex(2)),
-                "Edge(0) reads Vertex(2) before it is produced",
-            ),
-            (
-                Violation::ProducedTwice(Edge(1), Vertex(0)),
-                "Edge(1) produces Vertex(0), which is produced already",
-            ),
-            (
-                Violation::Mistyped(Edge(0)),
-                "the sorts of the sources and targets of Edge(0) are not the boundary of its operation",
-            ),
-            (
-                Violation::Unproduced(Vertex(3)),
-                "Vertex(3) is never produced",
-            ),
-        ];
-        for (violation, message) in cases {
-            assert_eq!(violation.to_string(), message);
-        }
-    }
-
-    #[test]
-    fn a_violation_lends_its_parts() {
-        let error = try_diagram(&[Int, Int], &[0], &[], &[1, 0]).unwrap_err();
-        assert_eq!(error.hypergraph().vertex_count(), 2);
-        assert_eq!(error.inputs(), vertices(&[0]));
-        assert_eq!(error.outputs(), vertices(&[1, 0]));
     }
 
     #[test]
     fn an_input_must_be_a_vertex() {
         assert_eq!(
             violation(&[Int], &[0, 1], &[], &[]),
-            Violation::OutOfRange(Vertex(1))
+            "Vertex(1) is not a vertex of the hypergraph"
         );
     }
 
@@ -547,7 +479,7 @@ mod new {
     fn an_output_must_be_a_vertex() {
         assert_eq!(
             violation(&[Int], &[0], &[], &[2]),
-            Violation::OutOfRange(Vertex(2))
+            "Vertex(2) is not a vertex of the hypergraph"
         );
     }
 
@@ -555,7 +487,7 @@ mod new {
     fn the_range_comes_before_the_inputs() {
         assert_eq!(
             violation(&[Int, Int], &[5, 5], &[], &[]),
-            Violation::OutOfRange(Vertex(5))
+            "Vertex(5) is not a vertex of the hypergraph"
         );
     }
 }

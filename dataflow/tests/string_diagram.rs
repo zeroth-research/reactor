@@ -4,7 +4,7 @@
 
 use base::mono;
 use base::mono::Mono;
-use dataflow::tape::{Mismatch, StringDiagram};
+use dataflow::tape::StringDiagram;
 
 /// The sorts of the tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -139,61 +139,24 @@ mod try_compose {
     }
 
     #[test]
-    fn of_different_lengths_gives_both_diagrams_back() {
-        let [f, g] = [Diagram::operation(Op::Neg), Diagram::operation(Op::Add)];
-        let error = f.clone().try_compose(g.clone()).unwrap_err();
+    fn of_different_lengths_says_so() {
+        let error = Diagram::operation(Op::Neg)
+            .try_compose(Diagram::operation(Op::Add))
+            .unwrap_err();
         assert_eq!(
-            error.mismatch(),
-            Mismatch::Lengths {
-                outputs: 1,
-                inputs: 2
-            }
+            error,
+            "the first diagram has 1 outputs, but the second has 2 inputs"
         );
-        assert_eq!(error.into_diagrams(), (f, g));
     }
 
     #[test]
     fn of_different_sorts_gives_the_first_position() {
         let f = Diagram::identity([Int, Bool, Int]);
         let g = Diagram::identity([Int, Int, Bool]);
-        let error = f.clone().try_compose(g.clone()).unwrap_err();
-        assert_eq!(error.mismatch(), Mismatch::Sorts(1));
-        assert_eq!(error.into_diagrams(), (f, g));
-    }
-
-    #[test]
-    fn a_failure_lends_both_diagrams() {
-        let [f, g] = [Diagram::operation(Op::Neg), Diagram::operation(Op::Add)];
-        let error = f.clone().try_compose(g.clone()).unwrap_err();
-        assert_eq!(error.diagrams(), (&f, &g));
-    }
-
-    #[test]
-    fn a_length_failure_reads_as_its_reason() {
-        let error = Diagram::operation(Op::Neg)
-            .try_compose(Diagram::operation(Op::Add))
-            .unwrap_err();
         assert_eq!(
-            error.to_string(),
-            "the composition failed: the first diagram has 1 outputs, but the second has 2 inputs"
+            f.try_compose(g).unwrap_err(),
+            "output 1 of the first diagram and input 1 of the second have different sorts"
         );
-    }
-
-    #[test]
-    fn a_failure_reads_as_its_reason() {
-        let error = Diagram::operation(Op::Neg)
-            .try_compose(Diagram::operation(Op::Not))
-            .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "the composition failed: output 0 of the first diagram and input 0 of the second have different sorts"
-        );
-        assert_eq!(
-            format!("{error:?}"),
-            "CompositionError { mismatch: Sorts(0), .. }"
-        );
-        let _: &dyn std::error::Error = &error;
-        let _: &dyn std::error::Error = &error.mismatch();
     }
 
     #[test]

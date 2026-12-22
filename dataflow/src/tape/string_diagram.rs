@@ -29,14 +29,12 @@
 //! vertices: when their [canonical forms](StringDiagram::canonicalize) have
 //! the same parts.
 
-use std::error::Error;
-use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::mem;
 
 use base::mono::{self, Mono};
 
-use crate::hypergraph::{Edge, Hypergraph, Vertex};
+use crate::hypergraph::{Hypergraph, Vertex};
 
 /// A string diagram: operations of type `O` applied to values whose sorts
 /// are of type `S`.
@@ -97,28 +95,21 @@ impl<S, O> StringDiagram<S, O> {
     ///
     /// # Errors
     ///
-    /// Returns the parts, unchanged, with the first [`Violation`] found: in
-    /// the inputs and outputs, then in each hyperedge in order, then among
-    /// the vertices left.
+    /// A message naming the first violation found: in the inputs and
+    /// outputs, then in each hyperedge in order, then among the vertices
+    /// left.
     pub(crate) fn new(
         hypergraph: Hypergraph<S, O>,
         inputs: impl IntoIterator<Item = Vertex>,
         outputs: impl IntoIterator<Item = Vertex>,
-    ) -> Result<Self, NotADiagram<S, O>>
+    ) -> Result<Self, String>
     where
         O: mono::Boundary<Gen = S>,
         S: PartialEq,
     {
         let inputs: Vec<Vertex> = inputs.into_iter().collect();
         let outputs: Vec<Vertex> = outputs.into_iter().collect();
-        if let Err(violation) = check(&hypergraph, &inputs, &outputs) {
-            return Err(NotADiagram {
-                hypergraph,
-                inputs,
-                outputs,
-                violation,
-            });
-        }
+        check(&hypergraph, &inputs, &outputs)?;
         Ok(Self {
             hypergraph,
             inputs,
@@ -326,49 +317,51 @@ impl<S: Clone, O> StringDiagram<S, O> {
 }
 
 /// Checks the invariants on `hypergraph` with the inputs `inputs` and the
-/// outputs `outputs`, and returns the first violation, in the order
-/// [`StringDiagram::new`] states.
+/// outputs `outputs`, and returns a message naming the first violation, in
+/// the order [`StringDiagram::new`] states.
 fn check<S, O>(
     hypergraph: &Hypergraph<S, O>,
     inputs: &[Vertex],
     outputs: &[Vertex],
-) -> Result<(), Violation>
+) -> Result<(), String>
 where
     O: mono::Boundary<Gen = S>,
     S: PartialEq,
 {
     let n = hypergraph.vertex_count();
     if let Some(&v) = inputs.iter().chain(outputs).find(|v| v.0 >= n) {
-        return Err(Violation::OutOfRange(v));
+        return Err(format!("{v:?} is not a vertex of the hypergraph"));
     }
     // Whether each vertex is produced yet: an input, or a target of a
     // hyperedge checked so far.
     let mut produced = vec![false; n];
     for &v in inputs {
         if mem::replace(&mut produced[v.0], true) {
-            return Err(Violation::InputTwice(v));
+            return Err(format!("{v:?} is an input twice"));
         }
     }
     for e in hypergraph.edges() {
         let sources = hypergraph.sources(e);
         let targets = hypergraph.targets(e);
         if let Some(&v) = sources.iter().find(|v| !produced[v.0]) {
-            return Err(Violation::ReadBeforeProduced(e, v));
+            return Err(format!("{e:?} reads {v:?} before it is produced"));
         }
         for &v in targets {
             if mem::replace(&mut produced[v.0], true) {
-                return Err(Violation::ProducedTwice(e, v));
+                return Err(format!("{e:?} produces {v:?}, which is produced already"));
             }
         }
         let op = hypergraph.edge_label(e);
         if !has_sorts(hypergraph, sources, op.dom().as_slice())
             || !has_sorts(hypergraph, targets, op.cod().as_slice())
         {
-            return Err(Violation::Mistyped(e));
+            return Err(format!(
+                "the sorts of the sources and targets of {e:?} are not the boundary of its operation"
+            ));
         }
     }
     match produced.iter().position(|&p| !p) {
-        Some(v) => Err(Violation::Unproduced(Vertex(v))),
+        Some(v) => Err(format!("{:?} is never produced", Vertex(v))),
         None => Ok(()),
     }
 }
@@ -385,105 +378,6 @@ fn has_sorts<S: PartialEq, O>(
             .zip(sorts)
             .all(|(&v, s)| hypergraph.vertex_label(v) == s)
 }
-
-/// Why a hypergraph with inputs and outputs is not a string diagram.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Violation {
-    /// An input or output is not a vertex of the hypergraph.
-    OutOfRange(Vertex),
-    /// A vertex is an input twice.
-    InputTwice(Vertex),
-    /// A hyperedge reads a vertex that is neither an input nor a target of
-    /// an earlier hyperedge.
-    ReadBeforeProduced(Edge, Vertex),
-    /// A hyperedge produces a vertex that is already an input or a target.
-    ProducedTwice(Edge, Vertex),
-    /// The sorts of a hyperedge's sources or targets are not the boundary of
-    /// its operation.
-    Mistyped(Edge),
-    /// A vertex is neither an input nor a target.
-    Unproduced(Vertex),
-}
-
-impl fmt::Display for Violation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Violation::OutOfRange(v) => write!(f, "{v:?} is not a vertex of the hypergraph"),
-            Violation::InputTwice(v) => write!(f, "{v:?} is an input twice"),
-            Violation::ReadBeforeProduced(e, v) => {
-                write!(f, "{e:?} reads {v:?} before it is produced")
-            }
-            Violation::ProducedTwice(e, v) => {
-                write!(f, "{e:?} produces {v:?}, which is produced already")
-            }
-            Violation::Mistyped(e) => write!(
-                f,
-                "the sorts of the sources and targets of {e:?} are not the boundary of its operation"
-            ),
-            Violation::Unproduced(v) => write!(f, "{v:?} is never produced"),
-        }
-    }
-}
-
-impl Error for Violation {}
-
-/// The error of [`StringDiagram::new`]: the parts it was given, unchanged,
-/// and the first violation found.
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct NotADiagram<S, O> {
-    hypergraph: Hypergraph<S, O>,
-    inputs: Vec<Vertex>,
-    outputs: Vec<Vertex>,
-    violation: Violation,
-}
-
-#[allow(
-    dead_code,
-    reason = "the parts given back, for the rest of the crate; not every item has a user besides the tests"
-)]
-impl<S, O> NotADiagram<S, O> {
-    /// The first violation found.
-    pub(crate) fn violation(&self) -> Violation {
-        self.violation
-    }
-
-    /// The hypergraph given.
-    pub(crate) fn hypergraph(&self) -> &Hypergraph<S, O> {
-        &self.hypergraph
-    }
-
-    /// The inputs given.
-    pub(crate) fn inputs(&self) -> &[Vertex] {
-        &self.inputs
-    }
-
-    /// The outputs given.
-    pub(crate) fn outputs(&self) -> &[Vertex] {
-        &self.outputs
-    }
-
-    /// Gives back the hypergraph, the inputs and the outputs.
-    pub(crate) fn into_parts(self) -> (Hypergraph<S, O>, Vec<Vertex>, Vec<Vertex>) {
-        (self.hypergraph, self.inputs, self.outputs)
-    }
-}
-
-/// Shows only the violation, so the labels need not be `Debug`.
-impl<S, O> fmt::Debug for NotADiagram<S, O> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("NotADiagram")
-            .field("violation", &self.violation)
-            .finish_non_exhaustive()
-    }
-}
-
-impl<S, O> fmt::Display for NotADiagram<S, O> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "not a string diagram: {}", self.violation)
-    }
-}
-
-impl<S, O> Error for NotADiagram<S, O> {}
 
 impl<S, O> StringDiagram<S, O> {
     /// The parallel composition `self ⊗ other`: the inputs and outputs of
@@ -526,19 +420,14 @@ impl<S, O> StringDiagram<S, O> {
     ///
     /// # Errors
     ///
-    /// If the outputs of `self` and the inputs of `other` differ in number
-    /// or in sorts, returns both diagrams, unchanged, with the first
-    /// [`Mismatch`].
-    pub fn try_compose(self, other: Self) -> Result<Self, CompositionError<S, O>>
+    /// If the outputs of `self` and the inputs of `other` differ in number,
+    /// or in sorts, a message saying so, with the first position whose
+    /// sorts differ.
+    pub fn try_compose(self, other: Self) -> Result<Self, String>
     where
         S: PartialEq,
     {
-        if let Some(mismatch) = self.mismatch(&other) {
-            return Err(CompositionError {
-                diagrams: Box::new((self, other)),
-                mismatch,
-            });
-        }
+        self.check_composable(&other)?;
         // The inputs of `other` are distinct, so each is glued to exactly one
         // output of `self`, and the other vertices of `other` are added.
         let mut glue = vec![None; other.hypergraph.vertex_count()];
@@ -553,95 +442,31 @@ impl<S, O> StringDiagram<S, O> {
         })
     }
 
-    /// The first reason the outputs of `self` cannot be the inputs of
-    /// `other`, if any.
-    fn mismatch(&self, other: &Self) -> Option<Mismatch>
+    /// Checks that the outputs of `self` can be the inputs of `other`, and
+    /// otherwise returns a message giving the first reason they cannot.
+    fn check_composable(&self, other: &Self) -> Result<(), String>
     where
         S: PartialEq,
     {
         let (outputs, inputs) = (self.outputs.len(), other.inputs.len());
         if outputs != inputs {
-            return Some(Mismatch::Lengths { outputs, inputs });
+            return Err(format!(
+                "the first diagram has {outputs} outputs, but the second has {inputs} inputs"
+            ));
         }
-        (self.outputs.iter())
+        let differ = (self.outputs.iter())
             .zip(&other.inputs)
             .position(|(&a, &b)| {
                 self.hypergraph.vertex_label(a) != other.hypergraph.vertex_label(b)
-            })
-            .map(Mismatch::Sorts)
-    }
-}
-
-/// Why two diagrams cannot be composed in sequence.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Mismatch {
-    /// The first has this many outputs, and the second this many inputs.
-    Lengths { outputs: usize, inputs: usize },
-    /// The output of the first and the input of the second at this position
-    /// have different sorts.
-    Sorts(usize),
-}
-
-impl fmt::Display for Mismatch {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Mismatch::Lengths { outputs, inputs } => write!(
-                f,
-                "the first diagram has {outputs} outputs, but the second has {inputs} inputs"
-            ),
-            Mismatch::Sorts(k) => write!(
-                f,
+            });
+        if let Some(k) = differ {
+            return Err(format!(
                 "output {k} of the first diagram and input {k} of the second have different sorts"
-            ),
+            ));
         }
+        Ok(())
     }
 }
-
-impl Error for Mismatch {}
-
-/// The error of [`StringDiagram::try_compose`]: both diagrams, unchanged,
-/// and the mismatch.
-#[derive(Clone, PartialEq, Eq)]
-pub struct CompositionError<S, O> {
-    /// Both diagrams, in order: boxed, so that the error is small.
-    diagrams: Box<(StringDiagram<S, O>, StringDiagram<S, O>)>,
-    mismatch: Mismatch,
-}
-
-impl<S, O> CompositionError<S, O> {
-    /// Why the composition failed.
-    pub fn mismatch(&self) -> Mismatch {
-        self.mismatch
-    }
-
-    /// Both diagrams, in order.
-    pub fn diagrams(&self) -> (&StringDiagram<S, O>, &StringDiagram<S, O>) {
-        let (first, second) = &*self.diagrams;
-        (first, second)
-    }
-
-    /// Both diagrams, given back in order.
-    pub fn into_diagrams(self) -> (StringDiagram<S, O>, StringDiagram<S, O>) {
-        *self.diagrams
-    }
-}
-
-/// Shows only the mismatch, so the labels need not be `Debug`.
-impl<S, O> fmt::Debug for CompositionError<S, O> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CompositionError")
-            .field("mismatch", &self.mismatch)
-            .finish_non_exhaustive()
-    }
-}
-
-impl<S, O> fmt::Display for CompositionError<S, O> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the composition failed: {}", self.mismatch)
-    }
-}
-
-impl<S, O> Error for CompositionError<S, O> {}
 
 impl<S, O> StringDiagram<S, O> {
     /// The copy `w → w ⊗ w`, where `w` are the sorts of `sorts`: the inputs
