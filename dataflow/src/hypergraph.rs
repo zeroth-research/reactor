@@ -38,7 +38,10 @@
 //!   saying why.
 //!
 //! Gluing two hypergraphs along some of their vertices is their disjoint
-//! union, then the quotient by the pairs of vertices to glue.
+//! union, then the quotient by the pairs of vertices to glue. When each
+//! vertex of the second is glued to at most one vertex of the first,
+//! [`attach`](Hypergraph::attach) does both at once, in time linear in the
+//! size of the second.
 //!
 //! # Visibility
 //!
@@ -299,6 +302,65 @@ impl<V, E> Hypergraph<V, E> {
                 targets: shift(e.targets),
             }));
         self
+    }
+
+    /// `other` added to `self`, with vertex `v` of `other` made one with
+    /// vertex `glue[v.0]` of `self` when that is `Some`.
+    ///
+    /// The vertices and hyperedges of `self` keep their numbers and labels.
+    /// The other vertices of `other`, then its hyperedges, follow in order.
+    /// A glued vertex keeps the label of `self`. Several vertices of `other`
+    /// may be glued to the same vertex of `self`.
+    ///
+    /// It is the [disjoint union](Self::disjoint_union) followed by the
+    /// [quotient](Self::quotient_with) by the glued pairs, and takes time
+    /// linear in the size of `other`.
+    ///
+    /// Returns the hypergraph, and the vertex each vertex of `other` became,
+    /// indexed by its number.
+    ///
+    /// # Panics
+    ///
+    /// If `glue` has another length than the number of vertices of `other`,
+    /// or gives a vertex that is not a vertex of `self`.
+    #[must_use = "the hypergraph is returned, and both hypergraphs consumed"]
+    #[track_caller]
+    pub fn attach(
+        mut self,
+        other: Self,
+        glue: impl IntoIterator<Item = Option<Vertex>>,
+    ) -> (Self, Vec<Vertex>) {
+        let glue: Vec<Option<Vertex>> = glue.into_iter().collect();
+        let n = self.vertices.len();
+        assert!(
+            glue.len() == other.vertices.len(),
+            "the glue has {} vertices, but the hypergraph attached has {}",
+            glue.len(),
+            other.vertices.len()
+        );
+        for v in glue.iter().flatten() {
+            assert!(
+                v.0 < n,
+                "{v:?} is out of range: the hypergraph has {n} vertices"
+            );
+        }
+        let mut map = Vec::with_capacity(glue.len());
+        for (label, glued) in other.vertices.into_iter().zip(glue) {
+            map.push(glued.unwrap_or_else(|| self.add_vertex(label)));
+        }
+        let rename = |mut list: Vec<Vertex>| -> Vec<Vertex> {
+            for v in &mut list {
+                *v = map[v.0];
+            }
+            list
+        };
+        self.edges
+            .extend(other.edges.into_iter().map(|e| Hyperedge {
+                label: e.label,
+                sources: rename(e.sources),
+                targets: rename(e.targets),
+            }));
+        (self, map)
     }
 
     /// The quotient of `self` by `pairs`, with its vertices labelled by

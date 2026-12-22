@@ -579,6 +579,100 @@ mod union {
     }
 }
 
+/// Attaching a hypergraph to another at some of its vertices.
+mod attach {
+    use super::*;
+
+    #[test]
+    fn glued_vertices_become_those_of_the_first_and_the_rest_follow() {
+        let first = graph("xy", &[("f", &[0], &[1])]);
+        let second = graph("abc", &[("g", &[0, 1], &[2]), ("h", &[2], &[0])]);
+        let (g, map) = first.attach(second, [Some(Vertex(1)), None, None]);
+        let expected = graph(
+            "xybc",
+            &[("f", &[0], &[1]), ("g", &[1, 2], &[3]), ("h", &[3], &[1])],
+        );
+        assert_eq!(g, expected);
+        assert_eq!(map, vertices(&[1, 2, 3]));
+    }
+
+    #[test]
+    fn a_glued_vertex_takes_the_label_of_the_first() {
+        let (g, _) = graph("x", &[]).attach(graph("a", &[]), [Some(Vertex(0))]);
+        assert_eq!(g, graph("x", &[]));
+    }
+
+    #[test]
+    fn several_vertices_may_be_glued_to_one() {
+        let second = graph("ab", &[("g", &[0, 1], &[])]);
+        let (g, map) = graph("x", &[]).attach(second, [Some(Vertex(0)); 2]);
+        assert_eq!(g, graph("x", &[("g", &[0, 0], &[])]));
+        assert_eq!(map, vertices(&[0, 0]));
+    }
+
+    #[test]
+    fn with_no_vertex_glued_is_the_disjoint_union() {
+        let first = graph("xy", &[("f", &[0], &[1])]);
+        let second = graph("zw", &[("g", &[1, 0], &[1]), ("h", &[], &[0])]);
+        let (g, map) = first.clone().attach(second.clone(), [None, None]);
+        assert_eq!(g, first.disjoint_union(second));
+        assert_eq!(map, vertices(&[2, 3]));
+    }
+
+    #[test]
+    fn is_the_union_then_the_quotient_keeping_the_labels_of_the_first() {
+        let first = graph("xyz", &[("f", &[0], &[1, 2])]);
+        let second = graph("abcd", &[("g", &[2, 0], &[1]), ("h", &[1, 3], &[])]);
+        let glue = [Some(Vertex(2)), None, Some(Vertex(0)), Some(Vertex(2))];
+        let (attached, map) = first.clone().attach(second.clone(), glue);
+        let pairs = glue
+            .iter()
+            .enumerate()
+            .filter_map(|(v, glued)| glued.map(|w| (w, Vertex(3 + v))));
+        let (quotient, quotient_map) = first
+            .disjoint_union(second)
+            .quotient_with(pairs, |members| members[0].1);
+        assert_eq!(attached, quotient);
+        assert_eq!(map, quotient_map[3..]);
+    }
+
+    #[test]
+    fn attaching_the_empty_graph_changes_nothing() {
+        let g = graph("xy", &[("f", &[0, 0], &[1])]);
+        let (attached, map) = g.clone().attach(TestHypergraph::new(), []);
+        assert_eq!(attached, g);
+        assert_eq!(map, vertices(&[]));
+    }
+
+    #[test]
+    fn attaching_needs_nothing_of_its_labels() {
+        struct Opaque;
+        let mut first = Hypergraph::<Opaque, Opaque>::new();
+        let x = first.add_vertex(Opaque);
+        let mut second = Hypergraph::<Opaque, Opaque>::new();
+        let [a, b] = [second.add_vertex(Opaque), second.add_vertex(Opaque)];
+        second.add_edge(Opaque, [a], [b]);
+        let (g, _) = first.attach(second, [Some(x), None]);
+        assert_eq!(g.vertex_count(), 2);
+        assert_eq!(
+            (g.sources(Edge(0)), g.targets(Edge(0))),
+            (&[x][..], &[Vertex(1)][..])
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "the glue has 1 vertices, but the hypergraph attached has 2")]
+    fn a_short_glue_panics() {
+        let _ = graph("x", &[]).attach(graph("ab", &[]), [None]);
+    }
+
+    #[test]
+    #[should_panic(expected = "Vertex(1) is out of range: the hypergraph has 1 vertices")]
+    fn a_glued_vertex_out_of_range_panics() {
+        let _ = graph("x", &[]).attach(graph("a", &[]), [Some(Vertex(1))]);
+    }
+}
+
 /// Quotients.
 mod quotient {
     use super::*;
