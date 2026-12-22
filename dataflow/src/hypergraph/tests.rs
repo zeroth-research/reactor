@@ -2,9 +2,7 @@
 //! them. Vertex labels are letters, and hyperedge labels the names of
 //! operations, except where the labels come from a boundary.
 
-use std::error::Error;
-
-use super::{Edge, Hypergraph, LabelMismatch, Vertex};
+use super::{Edge, Hypergraph, Vertex};
 use base::mono;
 use base::mono::Mono;
 use base::poly::Poly;
@@ -641,7 +639,7 @@ mod quotient {
     }
 }
 
-/// Quotients that may fail, and give the hypergraph back when they do.
+/// Quotients that may fail, with a message saying why.
 mod try_quotient {
     use super::*;
 
@@ -653,14 +651,13 @@ mod try_quotient {
     }
 
     #[test]
-    fn try_quotient_of_different_labels_gives_the_graph_back() {
+    fn try_quotient_of_different_labels_names_the_pair() {
         let g = graph("xxy", &[("f", &[0], &[2])]);
-        let error = g
-            .clone()
-            .try_quotient([(Vertex(0), Vertex(2))])
-            .unwrap_err();
-        assert_eq!(error.error(), &LabelMismatch(Vertex(0), Vertex(2)));
-        assert_eq!(error.into_hypergraph(), g);
+        let error = g.try_quotient([(Vertex(0), Vertex(2))]).unwrap_err();
+        assert_eq!(
+            error,
+            "the pair (Vertex(0), Vertex(2)) joins vertices whose labels differ"
+        );
     }
 
     #[test]
@@ -674,7 +671,10 @@ mod try_quotient {
             (Vertex(0), Vertex(2)),
         ];
         let error = g.try_quotient(pairs).unwrap_err();
-        assert_eq!(error.error(), &LabelMismatch(Vertex(1), Vertex(2)));
+        assert_eq!(
+            error,
+            "the pair (Vertex(1), Vertex(2)) joins vertices whose labels differ"
+        );
     }
 
     #[test]
@@ -687,59 +687,26 @@ mod try_quotient {
     }
 
     #[test]
-    fn a_failed_quotient_gives_its_parts() {
-        let g = graph("xy", &[("f", &[0], &[1])]);
-        let error = g
-            .clone()
-            .try_quotient([(Vertex(0), Vertex(1))])
-            .unwrap_err();
-        assert_eq!(error.hypergraph(), &g);
-        assert_eq!(error.into_parts(), (g, LabelMismatch(Vertex(0), Vertex(1))));
-    }
-
-    #[test]
-    fn a_failed_quotient_and_its_reason_are_errors() {
-        let error = graph("xy", &[])
-            .try_quotient([(Vertex(0), Vertex(1))])
-            .unwrap_err();
-        let reason: Box<dyn Error> = Box::new(*error.error());
-        let error: Box<dyn Error> = Box::new(error);
-        assert_eq!(error.to_string(), format!("the quotient failed: {reason}"));
-    }
-
-    #[test]
-    fn a_failed_quotient_reads_as_its_reason() {
+    fn the_message_names_the_pair_as_given() {
         let error = graph("xy", &[])
             .try_quotient([(Vertex(1), Vertex(0))])
             .unwrap_err();
         assert_eq!(
-            error.to_string(),
-            "the quotient failed: the pair (Vertex(1), Vertex(0)) joins vertices whose labels differ"
+            error,
+            "the pair (Vertex(1), Vertex(0)) joins vertices whose labels differ"
         );
     }
 
     #[test]
-    fn a_failed_quotient_shows_its_reason_only() {
-        let error = graph("xy", &[("f", &[0], &[1])])
-            .try_quotient([(Vertex(0), Vertex(1))])
-            .unwrap_err();
-        assert_eq!(
-            format!("{error:?}"),
-            "QuotientError { error: LabelMismatch(Vertex(0), Vertex(1)), .. }"
-        );
-    }
-
-    #[test]
-    fn a_failed_quotient_is_an_error_whatever_its_labels() {
+    fn a_quotient_fails_whatever_its_labels() {
         struct Opaque;
         let mut g = Hypergraph::<Opaque, Opaque>::new();
         let [x, y] = [g.add_vertex(Opaque), g.add_vertex(Opaque)];
         g.add_edge(Opaque, [x], [y]);
-        let Err(error) = g.try_quotient_with([(x, y)], |_| Err::<Opaque, _>("no label")) else {
+        let Err(error) = g.try_quotient_with([(x, y)], |_| Err("no label".to_string())) else {
             panic!("the quotient succeeded");
         };
-        let error: Box<dyn Error> = Box::new(error);
-        assert_eq!(error.to_string(), "the quotient failed: no label");
+        assert_eq!(error, "no label");
     }
 }
 
@@ -816,8 +783,9 @@ mod try_quotient_with {
     fn try_quotient_with_labels_that_succeed_is_quotient_with() {
         let g = graph("xyz", &[("f", &[0], &[1, 2])]);
         let pairs = [(Vertex(1), Vertex(2))];
-        let last =
-            |members: &[(Vertex, &char)]| -> Result<char, ()> { Ok(*members[members.len() - 1].1) };
+        let last = |members: &[(Vertex, &char)]| -> Result<char, String> {
+            Ok(*members[members.len() - 1].1)
+        };
         let expected = g
             .clone()
             .quotient_with(pairs, |members| members[members.len() - 1].1);
@@ -831,7 +799,7 @@ mod try_quotient_with {
         let mut classes = Vec::new();
         let _ = g.try_quotient_with(pairs, |members| {
             classes.push(members.iter().map(|&(v, &l)| (v, l)).collect::<Vec<_>>());
-            Ok::<char, ()>(*members[0].1)
+            Ok::<char, String>(*members[0].1)
         });
         assert_eq!(
             classes,
@@ -844,30 +812,28 @@ mod try_quotient_with {
     }
 
     #[test]
-    fn the_first_error_stops_the_quotient_and_gives_the_graph_back() {
+    fn the_first_error_stops_the_quotient() {
         // Classes {0, 1}, {2} and {3}: the second class fails, and the third
         // is never labelled.
         let g = graph("xxyz", &[("f", &[0, 1], &[2, 3])]);
         let mut calls = 0;
         let error = g
-            .clone()
             .try_quotient_with([(Vertex(0), Vertex(1))], |members| {
                 calls += 1;
                 match *members[0].1 {
-                    'y' => Err("no y"),
+                    'y' => Err("no y".to_string()),
                     label => Ok(label),
                 }
             })
             .unwrap_err();
         assert_eq!(calls, 2);
-        assert_eq!(error.error(), &"no y");
-        assert_eq!(error.into_hypergraph(), g);
+        assert_eq!(error, "no y");
     }
 
     #[test]
     #[should_panic(expected = "has a vertex out of range")]
     fn a_pair_with_an_unknown_vertex_panics() {
         let _ = graph("xx", &[])
-            .try_quotient_with([(Vertex(0), Vertex(2))], |m| Ok::<char, ()>(*m[0].1));
+            .try_quotient_with([(Vertex(0), Vertex(2))], |m| Ok::<char, String>(*m[0].1));
     }
 }

@@ -31,8 +31,8 @@
 //!   as the caller chooses, and [`quotient`](Hypergraph::quotient) requires
 //!   the vertices made one to have the same label, which they keep. Their
 //!   forms [`try_quotient_with`](Hypergraph::try_quotient_with) and
-//!   [`try_quotient`](Hypergraph::try_quotient) may fail, and give the
-//!   hypergraph back when they do.
+//!   [`try_quotient`](Hypergraph::try_quotient) may fail, with a message
+//!   saying why.
 //!
 //! Gluing two hypergraphs along some of their vertices is their disjoint
 //! union, then the quotient by the pairs of vertices to glue.
@@ -43,8 +43,6 @@
 //! outside the crate, a diagram is built only from the combinators of its
 //! type, which keep it well formed.
 
-use std::error::Error;
-use std::fmt;
 use std::iter;
 
 use union_find::{QuickUnionUf, UnionBySize, UnionFind};
@@ -299,30 +297,27 @@ impl<V, E> Hypergraph<V, E> {
     /// [`quotient_with`](Self::quotient_with), where labelling may fail.
     ///
     /// `label` is given the members with references to their labels, and
-    /// returns the label or an error. The first error is returned with
-    /// `self`, unchanged.
+    /// returns the label or a message saying why there is none.
+    ///
+    /// # Errors
+    ///
+    /// The first message `label` returns.
     ///
     /// # Panics
     ///
     /// If a vertex of a pair is not a vertex of the hypergraph.
     #[track_caller]
-    pub fn try_quotient_with<X>(
+    pub fn try_quotient_with(
         self,
         pairs: impl IntoIterator<Item = (Vertex, Vertex)>,
-        mut label: impl FnMut(&[(Vertex, &V)]) -> Result<V, X>,
-    ) -> Result<(Self, Vec<Vertex>), QuotientError<V, E, X>> {
+        mut label: impl FnMut(&[(Vertex, &V)]) -> Result<V, String>,
+    ) -> Result<(Self, Vec<Vertex>), String> {
         let (class, count) = self.classes(pairs);
-        let labels: Result<Vec<V>, X> = members(self.vertices.iter(), &class, count)
+        let labels = members(self.vertices.iter(), &class, count)
             .into_iter()
             .map(|m| label(&m))
-            .collect();
-        match labels {
-            Ok(labels) => Ok(Self::from_classes(labels, self.edges, class)),
-            Err(error) => Err(QuotientError {
-                hypergraph: self,
-                error,
-            }),
-        }
+            .collect::<Result<Vec<V>, String>>()?;
+        Ok(Self::from_classes(labels, self.edges, class))
     }
 
     /// The quotient of `self` by `pairs`, as
@@ -330,8 +325,10 @@ impl<V, E> Hypergraph<V, E> {
     /// must have the same label. Each class keeps the label of its vertex
     /// with the smallest number.
     ///
-    /// If a pair joins two vertices whose labels differ, returns an error
-    /// with the first such pair and `self`, unchanged.
+    /// # Errors
+    ///
+    /// If a pair joins two vertices whose labels differ, a message naming
+    /// the first such pair.
     ///
     /// # Panics
     ///
@@ -341,7 +338,7 @@ impl<V, E> Hypergraph<V, E> {
     pub fn try_quotient(
         self,
         pairs: impl IntoIterator<Item = (Vertex, Vertex)>,
-    ) -> Result<(Self, Vec<Vertex>), QuotientError<V, E, LabelMismatch>>
+    ) -> Result<(Self, Vec<Vertex>), String>
     where
         V: Eq,
     {
@@ -351,10 +348,9 @@ impl<V, E> Hypergraph<V, E> {
             .into_iter()
             .find(|&(a, b)| self.vertices[a.0] != self.vertices[b.0]);
         if let Some((a, b)) = mismatch {
-            return Err(QuotientError {
-                hypergraph: self,
-                error: LabelMismatch(a, b),
-            });
+            return Err(format!(
+                "the pair ({a:?}, {b:?}) joins vertices whose labels differ"
+            ));
         }
         // Each class keeps the label of its first vertex, the one with the
         // smallest number, which is the label of the whole class. The classes
@@ -385,7 +381,7 @@ impl<V, E> Hypergraph<V, E> {
     {
         match self.try_quotient(pairs) {
             Ok(quotient) => quotient,
-            Err(error) => panic!("{}", error.error()),
+            Err(error) => panic!("{error}"),
         }
     }
 
@@ -467,70 +463,6 @@ fn members<T>(
     }
     members
 }
-
-/// A quotient that failed: the hypergraph, unchanged, and the reason.
-#[derive(Clone, PartialEq, Eq)]
-pub struct QuotientError<V, E, X> {
-    hypergraph: Hypergraph<V, E>,
-    error: X,
-}
-
-impl<V, E, X> QuotientError<V, E, X> {
-    /// Why the quotient failed.
-    pub fn error(&self) -> &X {
-        &self.error
-    }
-
-    /// The hypergraph, unchanged.
-    pub fn hypergraph(&self) -> &Hypergraph<V, E> {
-        &self.hypergraph
-    }
-
-    /// The hypergraph, unchanged, given back.
-    pub fn into_hypergraph(self) -> Hypergraph<V, E> {
-        self.hypergraph
-    }
-
-    /// The hypergraph, unchanged, and why the quotient failed.
-    pub fn into_parts(self) -> (Hypergraph<V, E>, X) {
-        (self.hypergraph, self.error)
-    }
-}
-
-/// Shows the reason only, so the labels need not be `Debug`, and a large
-/// hypergraph is not printed with the error.
-impl<V, E, X: fmt::Debug> fmt::Debug for QuotientError<V, E, X> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("QuotientError")
-            .field("error", &self.error)
-            .finish_non_exhaustive()
-    }
-}
-
-impl<V, E, X: fmt::Display> fmt::Display for QuotientError<V, E, X> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the quotient failed: {}", self.error)
-    }
-}
-
-impl<V, E, X: fmt::Debug + fmt::Display> Error for QuotientError<V, E, X> {}
-
-/// Two vertices whose labels differ, joined by a pair of a quotient that
-/// keeps labels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct LabelMismatch(pub Vertex, pub Vertex);
-
-impl fmt::Display for LabelMismatch {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "the pair ({:?}, {:?}) joins vertices whose labels differ",
-            self.0, self.1
-        )
-    }
-}
-
-impl Error for LabelMismatch {}
 
 #[cfg(test)]
 mod tests;
