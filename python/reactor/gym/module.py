@@ -20,7 +20,6 @@ from ..analyzer import (
 )
 from ..eval import eval_itype, read_wire, getattr_wire
 
-
 # ============================================================================
 # The wires of the variables: minted here, a (latched, next) pair for each, over
 # which the methods are converted and the atoms are run
@@ -312,8 +311,9 @@ class Env(Module, gym.Wrapper):
         Env(gym_env)                        → extract Module, wrap env
         Env(gym_env, module1, module2)      → extract + compose
         Env(wrapped_env, module1)           → unwrap + compose
-        Env(module)                         → pure symbolic
-        Env(module1, module2)               → compose + pure symbolic
+        Env(module, action=a, observation=o) → pure symbolic, over the observable
+                                              wires `a` and `o`
+        Env(module1, module2, action=a, observation=o) → compose + pure symbolic
         Env(..., interpret=True)            → run every atom through the IR interpreter
                                               (no real-env delegation)
         Env(..., number_sort=Real|Int|Word) → the numeric sort of the env (default Real)
@@ -349,6 +349,14 @@ class Env(Module, gym.Wrapper):
         if "attrs" in kwargs and len(raw_envs) != 1:
             raise TypeError("attrs= only applies when extracting from a gym.Env")
 
+        # Without a gym.Env to extract from, `action=` and `observation=` name the
+        # observable wires of the module
+        explicit = {}
+        if len(raw_envs) == 0:
+            explicit = {k: kwargs.pop(k) for k in ("action", "observation") if k in kwargs}
+            if kwargs:
+                raise TypeError(f"unknown arguments: {sorted(kwargs)}")
+
         # Extract Module from raw gym.Env if present
         wire_names = {}
         env_ctrl_ids = set()
@@ -364,10 +372,14 @@ class Env(Module, gym.Wrapper):
         else:
             # Inherit wire_names and env atom ctrl IDs from source Env
             for a in args:
-                if isinstance(a, Env):
-                    wire_names.update(a._wire_names)
-                    if a._env_atom_idx is not None:
-                        env_ctrl_ids = {w for w in a.atoms[a._env_atom_idx].ctrl}
+                if isinstance(a, Env) and a._env_atom_idx is not None:
+                    env_ctrl_ids = {w for w in a.atoms[a._env_atom_idx].ctrl}
+            # the atoms read the wires they were built over: a name given twice must
+            # name the same wire
+            names = [n for a in args if isinstance(a, Env) for n in a._wire_names.items()]
+            for name, wire in names + list(explicit.items()):
+                if wire_names.setdefault(name, wire) != wire:
+                    raise ValueError(f"conflicting {name}: {wire!r} and {wire_names[name]!r}")
 
         if not modules:
             raise TypeError("Env requires at least 1 argument")
@@ -398,29 +410,16 @@ class Env(Module, gym.Wrapper):
         self._state = {}
         self._initialized = False
 
-        # Extract wire pairs from obs
-        n_obs = len(self.obs)
-        if n_obs >= 5:
-            self._pairs = {
-                "action": self._wire_names["action"],
-                "observation": self._wire_names["observation"],
-                "reward": self._wire_names["reward"],
-                "terminated": self._wire_names["terminated"],
-                "truncated": self._wire_names["truncated"],
-            }
-        elif n_obs >= 2:
-            self._pairs = {
-                # TODO this positional/dimensional logic is dangerous
-                "action": self.obs[0],
-                "observation": self.obs[1],
-                "reward": None,
-                "terminated": None,
-                "truncated": None,
-            }
-        else:
-            raise ValueError(
-                f"Module needs at least 2 observable wire pairs, got {n_obs}"
-            )
+        wire_names = self._wire_names
+        for name in ("action", "observation"):
+            if name not in wire_names:
+                raise TypeError(f"Env over a Module requires {name}=")
+            if wire_names[name] not in set(self.obs):
+                raise ValueError(f"{name}= {wire_names[name]!r} is not observable")
+        self._pairs = {
+            name: wire_names.get(name)
+            for name in ("action", "observation", "reward", "terminated", "truncated")
+        }
 
         # If a composed atom drives the action wire (e.g. a controller in a
         # closed loop), step()'s `action` argument is ignored — the controller's
