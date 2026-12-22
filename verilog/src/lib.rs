@@ -279,16 +279,10 @@ fn continuous_assign(
 ///     ├── ProceduralTimingControl
 ///     │   ├── EventControl
 ///     │   │   └── EventExpression  (@, Paren<EventExpression>)
-///     │   │       ├── Expression  (Option<EdgeIdentifier>, Expression, Option<iff>)
-///     │   │       │               posedge clk                     the clock
-///     │   │       │               negedge clk, clk, posedge clk iff en  ✗
-///     │   │       ├── Or          posedge clk or negedge rst      ✗
-///     │   │       └── ...                                         ✗
+///     │   │       └── EventExpression                             → event_expression
 ///     │   ├── DelayControl        #2                              not RTL
 ///     │   └── CycleDelay          ##2                             not RTL
-///     └── StatementOrNull
-///         ├── Statement                                           → statement
-///         └── Attribute           ;                               the empty block
+///     └── StatementOrNull                                         → statement_or_null
 /// ```
 fn clocked_statement(
     global: &Global,
@@ -302,26 +296,14 @@ fn clocked_statement(
         StatementItem::ProceduralTimingControlStatement(timed) => match &timed.nodes {
             // `@(...) s`
             (ProceduralTimingControl::EventControl(event), body) => match event.as_ref() {
-                // `@(posedge clk) s`
-                EventControl::EventExpression(event) => match &event.nodes.1.nodes.1 {
-                    // `posedge clk`
-                    EventExpression::Expression(edge) => match (&edge.nodes, body) {
-                        // `@(posedge clk) q <= d`, the clock and the statement under it
-                        (
-                            (Some(EdgeIdentifier::Posedge(_)), _, None),
-                            StatementOrNull::Statement(body),
-                        ) => statement(global, local, tree, body),
-                        // `@(posedge clk);`
-                        (
-                            (Some(EdgeIdentifier::Posedge(_)), _, None),
-                            StatementOrNull::Attribute(_),
-                        ) => Ok((Vec::new(), Vec::new(), Block::empty())),
-                        // `negedge clk`, `clk`, `posedge clk iff en`
-                        _ => todo!(),
-                    },
-                    // `posedge clk or negedge rst`, `(posedge clk)`
-                    _ => todo!(),
-                },
+                // `@(posedge clk) s`, the clock and the statement under it
+                EventControl::EventExpression(event) => {
+                    let e = event_expression(tree, &event.nodes.1.nodes.1)?;
+                    let s = statement_or_null(global, local, tree, body);
+                    // if e then s else skip,
+                    // even when s = skip, because here we make no simplification
+                    todo!()
+                }
                 // `@e`, `@*`
                 _ => todo!(),
             },
@@ -334,6 +316,63 @@ fn clocked_statement(
             "no event control for always_ff {:?}",
             tree.get_str_trim(body).unwrap_or_default()
         )),
+    }
+}
+
+/// Checks the event `event` at the head of an `always_ff`, in the syntax tree `tree` it
+/// belongs to, is a clock edge, whose occurrences are the rounds of the block.
+///
+/// ```text
+/// EventExpression
+/// ├── Expression  (Option<EdgeIdentifier>, Expression, Option<(iff, Expression)>)
+/// │               posedge clk                         the clock
+/// │               negedge clk, clk, posedge clk iff en  ✗
+/// ├── Or          posedge clk or negedge rst_n        ✗
+/// ├── Comma       posedge clk, negedge rst_n          ✗
+/// ├── Paren       (posedge clk)                       ✗
+/// └── Sequence    s                                   not RTL
+/// ```
+fn event_expression(tree: &SyntaxTree, event: &EventExpression) -> Result<(), String> {
+    match event {
+        // `posedge clk`, `negedge clk`, `clk`, `posedge clk iff en`
+        EventExpression::Expression(edge) => match &edge.nodes {
+            // `posedge clk`
+            (Some(EdgeIdentifier::Posedge(_)), _, None) => Ok(()),
+            // `negedge clk`, `clk`, `edge clk`, `posedge clk iff en`
+            _ => todo!(),
+        },
+        // `posedge clk or negedge rst_n`
+        EventExpression::Or(_) => todo!(),
+        // `posedge clk, negedge rst_n`
+        EventExpression::Comma(_) => todo!(),
+        // `(posedge clk)`
+        EventExpression::Paren(_) => todo!(),
+        // `s`, a sequence instance
+        EventExpression::Sequence(_) => Err(rejected(tree, event)),
+    }
+}
+
+/// The block of the statement or null `body`, in the syntax tree `tree` it belongs to,
+/// elaborated in the global scope `global` and the local scope `local`, as
+/// [`statement`]: the variables it reads, those it writes, and the block from the values
+/// of the read to those of the written. The null statement reads and writes nothing.
+///
+/// ```text
+/// StatementOrNull
+/// ├── Statement                q <= d              → statement
+/// └── Attribute  (attributes, ;)  ;                the empty block
+/// ```
+fn statement_or_null(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    body: &StatementOrNull,
+) -> Result<(Vec<Var>, Vec<Var>, Block), String> {
+    match body {
+        // `q <= d`
+        StatementOrNull::Statement(body) => statement(global, local, tree, body),
+        // `;`, with its attributes, hints to tools
+        StatementOrNull::Attribute(_) => Ok((Vec::new(), Vec::new(), Block::empty())),
     }
 }
 
@@ -737,6 +776,42 @@ fn net_decl_assignment(
 /// The value of the expression `expression`, in the syntax tree `tree` it belongs to,
 /// elaborated in the global scope `global` and the local scope `local`: the variables it
 /// awaits, and the block from their values to its value.
+///
+/// ```text
+/// Expression
+/// ├── Primary
+/// │   ├── PrimaryLiteral
+/// │   │   ├── Number                 8'hff, 3, 4'b10x1
+/// │   │   ├── UnbasedUnsizedLiteral  '0, '1
+/// │   │   ├── StringLiteral          "ab"                            ✗
+/// │   │   └── TimeLiteral            1ns                             not RTL
+/// │   ├── Hierarchical  (Option<package or class scope>, HierarchicalIdentifier, Select)
+/// │   │                 a
+/// │   │                 a[3], a[7:4], a[i+:4]                        ✗
+/// │   │                 p::a, top.u.a                                ✗
+/// │   ├── Concatenation              {a, b}
+/// │   ├── MultipleConcatenation      {4{a}}
+/// │   ├── MintypmaxExpression        (a + b)
+/// │   │                              (1:2:3)                         not RTL
+/// │   ├── FunctionSubroutineCall     f(a), $clog2(N), $signed(a)     ✗
+/// │   ├── Cast                       8'(a), signed'(a)               ✗
+/// │   ├── AssignmentPatternExpression  '{a, b}                       ✗
+/// │   ├── StreamingConcatenation     {<<{a}}                         ✗
+/// │   ├── EmptyUnpackedArrayConcatenation  {}                        ✗
+/// │   ├── LetExpression              l(a)                            ✗
+/// │   ├── SequenceMethodCall         s.triggered                     not RTL
+/// │   └── This, Dollar, Null         this, $, null                   not RTL
+/// ├── Unary  (UnaryOperator, attributes, Primary)
+/// │          ~a, !a, -a, &a, |a, ^a
+/// ├── Binary  (Expression, BinaryOperator, attributes, Expression)
+/// │           a & b, a + b, a == b, a < b, a << 2, a && b
+/// │           a ** b, a / b, a % b, a === b                          ✗
+/// ├── ConditionalExpression          s ? a : b
+/// ├── InsideExpression               a inside {1, [2:3]}             ✗
+/// ├── IncOrDecExpression             i++                             ✗
+/// ├── OperatorAssignment             (a += 1)                        ✗
+/// └── TaggedUnionExpression          tagged Valid 3                  ✗
+/// ```
 fn expression(
     global: &Global,
     local: &Local,
@@ -1644,6 +1719,7 @@ pub(crate) fn rejected<'a>(tree: &SyntaxTree, node: impl Into<RefNodes<'a>>) -> 
             // randomisation, of simulation and verification
             | RefNode::ProceduralContinuousAssignment(_)
             | RefNode::ProceduralTimingControlStatement(_)
+            | RefNode::EventExpressionSequence(_)
             | RefNode::WaitStatement(_)
             | RefNode::EventTrigger(_)
             | RefNode::DisableStatement(_)
