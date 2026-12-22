@@ -73,6 +73,14 @@ impl Block {
         self.base.len()
     }
 
+    /// Its Lean code, as the crate `lean` writes it: the Lean function of its
+    /// terms, from the values of its inputs to those of its outputs, which
+    /// uses the operations of `reactor.lean.theory_file()`. Raises a
+    /// `ValueError` where an operation has no counterpart in Lean.
+    fn lean(&self) -> PyResult<String> {
+        lean::python::code(&self.base)
+    }
+
     fn __repr__(&self) -> String {
         let read = wires_untyped_to_repr(self.base.read());
         let write = wires_untyped_to_repr(self.base.write());

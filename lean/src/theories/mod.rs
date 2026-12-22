@@ -59,7 +59,9 @@
 //! The matrices an operation holds, of its type `T`, are written by the
 //! [`Lean`] of `T`, which must write a term that needs no parentheses as an
 //! argument, such as Mathlib's literal `!![1, 2; 3, 4]`; Lean reads its entries
-//! as the entries of the sort. Their semantics is the same whatever `T`.
+//! as the entries of the sort. Their semantics is the same whatever `T`. With
+//! the feature `pyo3`, the torch tensors that Python's operations hold,
+//! `theory::torch::Tensor`, are written so.
 //!
 //! The probability distributions of [`random`](theory::random) have no
 //! counterpart in Lean yet: writing one fails, as does writing an [`Op`]
@@ -70,6 +72,8 @@ mod r#enum;
 mod event;
 mod int;
 mod real;
+#[cfg(feature = "pyo3")]
+mod torch;
 mod word;
 
 use crate::{Lean, semantics};

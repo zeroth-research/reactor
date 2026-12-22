@@ -339,6 +339,14 @@ impl Atom {
             .to_string()
     }
 
+    /// Its Lean code, as the crate `lean` writes it: the definitions `init`,
+    /// `next` and `flow` of its blocks, which use the operations of
+    /// `reactor.lean.theory_file()`. Raises a `ValueError` where an operation
+    /// has no counterpart in Lean.
+    fn lean(&self) -> PyResult<String> {
+        lean::python::code(&self.base)
+    }
+
     fn __repr__(&self) -> String {
         format!("{:?}", self.base)
     }

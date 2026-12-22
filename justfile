@@ -85,16 +85,16 @@ rebuild: clean build
 rs-build:
     {{ CARGO }} build {{ profile_flag }} {{ features_flag }}
 
-# Build the Rust workspace with all its targets and features. Split like `rs-test`:
-# `pyo3-tch` forces pyo3's `extension-module`, so no binary links libpython, and
-# only `theory` (via its build.rs) links it into its test binaries — with
-# `--all-features` the other crates' test binaries would pull in `torch` and fail to link.
+# Build the Rust workspace with all its targets and features. `lean`'s default feature
+# `pyo3` turns on `theory`'s `torch`, so this builds the torch backing too. `pyo3-tch`
+# forces pyo3's `extension-module`, so no binary links libpython: `theory` and `lean`
+# (via their build.rs) link it into their own test binaries, and the crates that do not
+# depend on `theory` link no torch.
 rs-build-all:
     {{ CARGO }} build --all-targets {{ profile_flag }}
-    {{ CARGO }} build --all-targets -p theory --features torch {{ profile_flag }}
 
-# The test binaries of `theory` with `torch` link libpython and libtorch (without
-# features the workspace uses no pyo3). `uv run` does not set up the dynamic-linker path, so we
+# The test binaries of `theory` and `lean` link libpython and libtorch (`lean`'s default
+# feature `pyo3` turns on `theory`'s `torch`). `uv run` does not set up the dynamic-linker path, so we
 # add both libdirs to it here, per-OS. Only a search path: on macOS, injecting libpython
 # with DYLD_INSERT_LIBRARIES would also reach the build scripts' `python -c "import torch"`
 # (torch-sys, theory), whose interpreter then crashes with a second libpython.
@@ -114,10 +114,9 @@ rs-test:
     else
         export LD_LIBRARY_PATH="$TORCH_LIB:$PY_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     fi
-    # Split by feature set: the `torch` feature is exclusive to `theory`, the rest of
-    # the workspace is exercised without it.
+    # `lean`'s default feature `pyo3` turns on `theory`'s `torch` across the workspace,
+    # so this runs the tests of the torch backing too.
     {{ CARGO }} test {{ profile_flag }}
-    {{ CARGO }} test -p theory --features torch {{ profile_flag }}
 
 # Run clippy on every crate of the workspace, the python crate included, on all targets
 # and with all features (warnings are errors)

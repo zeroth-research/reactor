@@ -17,12 +17,20 @@
 //! file of the operations, it is a Lean file. The parts of an atom need not
 //! be blocks: atoms and modules are written whatever their parts, each
 //! [`Lean`] and [`Sorts`].
+//!
+//! With the feature `pyo3`, on by default, the module `python` is the Python
+//! layer of the crate: the Lean code of the sorts, the operations and the file
+//! of the operations, as Python functions, and the Lean code of any value as a
+//! Python result, which the crate `python` gives its blocks, atoms and modules
+//! by.
 
 use base::mono::{Boundary, Mono};
 use std::fmt;
 use std::marker::PhantomData;
 
 mod dataflow;
+#[cfg(feature = "pyo3")]
+pub mod python;
 mod reactive;
 pub mod theories;
 

@@ -244,6 +244,15 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         namespaces.push(("random", random));
     }
 
+    // The translation to Lean, from the crate `lean`, in the private
+    // namespace `_lean`, which the Python package `reactor.lean` re-exports:
+    // a namespace `lean` would stand in for that package.
+    {
+        let lean = PyModule::new(py, "_lean")?;
+        lean::python::register(&lean)?;
+        m.add("_lean", &lean)?;
+    }
+
     // Each namespace takes its dotted name in the package that holds this
     // extension, `reactor.real` for the extension `reactor.reactor`,
     // the name its classes give as their module, and is entered in

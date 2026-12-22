@@ -1,6 +1,24 @@
 # reactor.lean
 
-Reactive modules into Lean 4, the pure-Python part lives here.
+Reactive modules into Lean 4: the translation, which the Rust crate `lean`
+does, as the native extension gives it, and the Lean project, in Python.
+
+## The translation
+
+- `reactor.lean.theory_file()`: the Lean file of the operations of all
+  theories, each a definition in the namespace of its theory (`NRA.Add`).
+- `reactor.lean.code(x)`: the Lean code of a sort, its Lean type, or of an
+  operation, its Lean term, which uses that file (`NRA.Add 1 2`). A constant
+  holds the Mathlib literal of its tensor, `!![0.1, -2.5]`.
+- `block.lean()`, `atom.lean()` and `module.lean()`: the Lean code of a
+  `Block`, an `Atom` and a `Module`. A module's, after the file of the
+  operations, is a Lean file.
+
+Each raises a `ValueError` where an operation has no counterpart in Lean,
+as a probability distribution, or a constant that holds an infinity or a
+NaN. They come from the extension's private namespace `reactor.reactor._lean`
+and the methods of its classes, which the crate `python` gives by the crate
+`lean`'s feature `pyo3`.
 
 ## The project
 
@@ -38,6 +56,7 @@ repository when there is one. See `reactor.lean.project.lake_cache`.
 
 ## Tests
 
-`python/tests/test_lean_project.py`, run by `just py-test`. The test that
-builds a project with `lake` (marked `slow`) needs `lake` and
-`$REACTOR_LAKE_CACHE`, and skips without them.
+`python/tests/test_lean.py` (the translation) and
+`python/tests/test_lean_project.py` (the project), run by `just py-test`.
+The tests that build a project with `lake` (marked `slow`) need `lake` and
+`$REACTOR_LAKE_CACHE`, and skip without them.

@@ -61,6 +61,9 @@ word: ModuleType
 event: ModuleType
 enum: ModuleType
 random: ModuleType
+# The translation to Lean, `theory_file()` and `code(x)`, re-exported by the
+# package `reactor.lean`.
+_lean: ModuleType
 
 
 class Skip:
@@ -210,6 +213,12 @@ class Block:
 
     def __len__(self) -> builtins.int: ...
 
+    def lean(self) -> str:
+        """Its Lean code: the Lean function of its terms, which uses the operations
+        of `reactor.lean.theory_file()`. Raises `ValueError` where an operation has
+        no counterpart in Lean."""
+        ...
+
     @override
     def __repr__(self) -> str: ...
 
@@ -320,6 +329,12 @@ class Atom:
     def flow(self) -> Block: ...
 
     def show(self, names: Mapping[Var, str]) -> str: ...
+
+    def lean(self) -> str:
+        """Its Lean code: the definitions `init`, `next` and `flow` of its blocks,
+        which use the operations of `reactor.lean.theory_file()`. Raises
+        `ValueError` where an operation has no counterpart in Lean."""
+        ...
 
     @override
     def __repr__(self) -> str: ...
@@ -457,6 +472,14 @@ class Module:
     def open(self) -> builtins.bool: ...
 
     def with_varnames(self, names: Mapping[Var, str]) -> str: ...
+
+    def lean(self) -> str:
+        """Its Lean code: the declarations of the enumerations it uses, the
+        definitions of its atoms, each in the namespace `atom{i}`, and those of its
+        rounds, `init`, `next` and `flow`; written after
+        `reactor.lean.theory_file()`, it is a Lean file. Raises `ValueError` where
+        an operation has no counterpart in Lean."""
+        ...
 
     @override
     def __str__(self) -> str: ...

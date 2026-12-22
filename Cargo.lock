@@ -434,7 +434,9 @@ version = "0.1.0"
 dependencies = [
  "base",
  "dataflow",
+ "pyo3",
  "reactive",
+ "tch",
  "theory",
 ]
 
@@ -763,6 +765,7 @@ version = "0.1.0"
 dependencies = [
  "base",
  "dataflow",
+ "lean",
  "pyo3",
  "pyo3-tch",
  "reactive",

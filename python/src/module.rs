@@ -300,6 +300,16 @@ impl Module {
             .to_string()
     }
 
+    /// Its Lean code, as the crate `lean` writes it: the declarations of the
+    /// enumerations it uses, the definitions of its atoms, each in the
+    /// namespace `atom{i}`, and those of its rounds, `init`, `next` and
+    /// `flow`. Written after `reactor.lean.theory_file()`, whose operations it
+    /// uses, it is a Lean file. Raises a `ValueError` where an operation has
+    /// no counterpart in Lean.
+    fn lean(&self) -> PyResult<String> {
+        lean::python::code(&self.base)
+    }
+
     fn __repr__(&self) -> String {
         format!("{:?}", self.base)
     }

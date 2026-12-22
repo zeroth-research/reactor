@@ -9,3 +9,12 @@ base = { path = "../base" }
 dataflow = { path = "../dataflow" }
 reactive = { path = "../reactive" }
 theory = { path = "../theory" }
+pyo3 = { version = "0.30.1", optional = true }
+tch = { version = "0.27", optional = true }
+
+[features]
+default = ["pyo3"]
+# `pyo3` builds the Python layer (the module `python`), on by default.
+# Python's operations hold their matrices as torch tensors, so it writes
+# those too, with the torch backing of `theory`, which links libtorch.
+pyo3 = ["dep:pyo3", "dep:tch", "theory/torch"]
