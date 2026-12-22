@@ -43,10 +43,6 @@ impl<S> Interface<S> {
         self.vars.iter()
     }
 
-    pub fn nth(&self, index: usize) -> Option<&Var<S>> {
-        self.vars.get(index)
-    }
-
     pub fn contains(&self, var: &Var<S>) -> bool {
         self.vars.binary_search(var).is_ok()
     }
