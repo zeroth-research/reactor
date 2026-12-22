@@ -28,6 +28,8 @@ enum Op {
     Not,
     /// `I → Int`: the constant.
     Const(i64),
+    /// `Int ⊗ Int → Int ⊗ Int`: the quotient and the remainder.
+    DivMod,
 }
 
 impl mono::Boundary for Op {
@@ -35,7 +37,7 @@ impl mono::Boundary for Op {
 
     fn dom(&self) -> Mono<Sort> {
         match self {
-            Op::Add | Op::Lt => mono![Int, Int],
+            Op::Add | Op::Lt | Op::DivMod => mono![Int, Int],
             Op::Neg => mono![Int],
             Op::Not => mono![Bool],
             Op::Const(_) => mono![],
@@ -46,6 +48,7 @@ impl mono::Boundary for Op {
         match self {
             Op::Add | Op::Neg | Op::Const(_) => mono![Int],
             Op::Lt | Op::Not => mono![Bool],
+            Op::DivMod => mono![Int, Int],
         }
     }
 }
@@ -197,5 +200,48 @@ mod try_compose {
     #[should_panic(expected = "the first diagram has 1 outputs, but the second has 2 inputs")]
     fn compose_panics_instead() {
         let _ = Diagram::operation(Op::Neg).compose(Diagram::operation(Op::Add));
+    }
+}
+
+/// The derived combinators: copy, discard, swap and whisker.
+mod derived {
+    use super::*;
+
+    #[test]
+    fn copy_of_no_sorts_is_the_empty_diagram() {
+        assert_eq!(Diagram::copy([]), Diagram::identity([]));
+    }
+
+    #[test]
+    fn swap_with_nothing_is_the_identity() {
+        assert_eq!(
+            Diagram::swap([Int, Bool], []),
+            Diagram::identity([Int, Bool])
+        );
+        assert_eq!(
+            Diagram::swap([], [Int, Bool]),
+            Diagram::identity([Int, Bool])
+        );
+    }
+
+    #[test]
+    fn swapping_back_is_the_identity() {
+        let d = Diagram::swap([Int], [Bool, Bool]).compose(Diagram::swap([Bool, Bool], [Int]));
+        assert_eq!(d, Diagram::identity([Int, Bool, Bool]));
+    }
+
+    #[test]
+    fn whisker_by_nothing_changes_nothing() {
+        let d = Diagram::operation(Op::DivMod);
+        assert_eq!(d.clone().whisker([]), d);
+    }
+
+    #[test]
+    fn whisker_twice_is_whisker_by_both() {
+        let d = Diagram::operation(Op::Neg);
+        assert_eq!(
+            d.clone().whisker([Int]).whisker([Bool]),
+            d.whisker([Int, Bool])
+        );
     }
 }

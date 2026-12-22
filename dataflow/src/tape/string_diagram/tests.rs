@@ -801,6 +801,7 @@ mod equality {
             diagram(&[Int, Int], &[0], &[(Op::Neg, &[0], &[1])], &[0, 1]),
             diagram(&[Int, Int], &[1], &[(Op::Neg, &[1], &[0])], &[1, 0]),
             Diagram::wiring([Int, Int], [1, 0]),
+            Diagram::swap([Int], [Int]),
             Diagram::identity([Int, Int]),
         ];
         for a in &diagrams {
@@ -1200,5 +1201,71 @@ mod compose {
         assert_ne!(left, right);
         assert!(same_up_to_edge_order(&left, &right));
         assert_eq!(left.run(&ints(&[1, 2, 3])), right.run(&ints(&[1, 2, 3])));
+    }
+}
+
+/// The derived combinators: copy, discard, swap and whisker.
+mod derived {
+    use super::*;
+
+    #[test]
+    fn copy_gives_the_list_back_twice() {
+        let d = Diagram::copy([Int, Bool]);
+        assert_eq!(d, Diagram::wiring([Int, Bool], [0, 1, 0, 1]));
+        let values = [Value::Int(1), Value::Bool(true)];
+        assert_eq!(d.run(&values), [values, values].concat());
+    }
+
+    #[test]
+    fn discard_gives_nothing_back() {
+        let d = Diagram::discard([Int, Bool]);
+        assert_eq!(d, Diagram::wiring([Int, Bool], []));
+        assert_eq!(d.run(&[Value::Int(1), Value::Bool(true)]), []);
+    }
+
+    #[test]
+    fn swap_gives_the_right_list_then_the_left() {
+        let d = Diagram::swap([Int, Bool], [Int]);
+        assert_eq!(d, Diagram::wiring([Int, Bool, Int], [2, 0, 1]));
+        let values = [Value::Int(1), Value::Bool(true), Value::Int(2)];
+        assert_eq!(
+            d.run(&values),
+            [Value::Int(2), Value::Int(1), Value::Bool(true)]
+        );
+    }
+
+    #[test]
+    fn swap_is_natural_up_to_the_order_of_hyperedges() {
+        let [f, g] = [Diagram::operation(Op::Lt), Diagram::operation(Op::Neg)];
+        let left = f
+            .clone()
+            .tensor(g.clone())
+            .compose(Diagram::swap([Bool], [Int]));
+        let right = Diagram::swap([Int, Int], [Int]).compose(g.tensor(f));
+        assert_ne!(left, right);
+        assert!(same_up_to_edge_order(&left, &right));
+    }
+
+    #[test]
+    fn an_operation_copied_is_not_two_operations() {
+        let op = || Diagram::operation(Op::Neg);
+        let once = op().compose(Diagram::copy([Int]));
+        let twice = Diagram::copy([Int]).compose(op().tensor(op()));
+        assert_eq!(once.hypergraph().edge_count(), 1);
+        assert_eq!(twice.hypergraph().edge_count(), 2);
+        assert!(!same_up_to_edge_order(&once, &twice));
+        assert_eq!(once.run(&ints(&[3])), twice.run(&ints(&[3])));
+    }
+
+    #[test]
+    fn whisker_passes_values_along_after_the_diagram() {
+        let d = Diagram::operation(Op::Add).whisker([Bool]);
+        assert_eq!(
+            d,
+            Diagram::operation(Op::Add).tensor(Diagram::identity([Bool]))
+        );
+        assert!(is_well_formed(&d));
+        let values = [Value::Int(1), Value::Int(2), Value::Bool(false)];
+        assert_eq!(d.run(&values), [Value::Int(3), Value::Bool(false)]);
     }
 }

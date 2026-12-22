@@ -69,7 +69,10 @@ use crate::hypergraph::{Edge, Hypergraph, Vertex};
 /// - [`identity`](Self::identity), [`wiring`](Self::wiring) and
 ///   [`operation`](Self::operation) build the basic diagrams;
 /// - [`compose`](Self::compose), [`try_compose`](Self::try_compose) and
-///   [`tensor`](Self::tensor) combine diagrams in sequence and in parallel.
+///   [`tensor`](Self::tensor) combine diagrams in sequence and in parallel;
+/// - [`copy`](Self::copy), [`discard`](Self::discard),
+///   [`swap`](Self::swap) and [`whisker`](Self::whisker) are shorthands for
+///   common wirings and tensors.
 #[derive(Clone, Debug)]
 pub struct StringDiagram<S, O> {
     /// The values, labelled by their sorts, and the operations applied to
@@ -639,6 +642,39 @@ impl<S, O> fmt::Display for CompositionError<S, O> {
 }
 
 impl<S, O> Error for CompositionError<S, O> {}
+
+impl<S, O> StringDiagram<S, O> {
+    /// The copy `w → w ⊗ w`, where `w` are the sorts of `sorts`: the inputs
+    /// given back twice, as `x, y, x, y` for `w = x ⊗ y`.
+    pub fn copy(sorts: impl IntoIterator<Item = S>) -> Self {
+        let sorts: Vec<S> = sorts.into_iter().collect();
+        let m = sorts.len();
+        Self::wiring(sorts, (0..m).chain(0..m))
+    }
+
+    /// The discard `w → I`, where `w` are the sorts of `sorts`: no output.
+    pub fn discard(sorts: impl IntoIterator<Item = S>) -> Self {
+        Self::wiring(sorts, [])
+    }
+
+    /// The symmetry `v ⊗ w → w ⊗ v`, where `v` are the sorts of `left` and
+    /// `w` those of `right`.
+    pub fn swap(left: impl IntoIterator<Item = S>, right: impl IntoIterator<Item = S>) -> Self {
+        let left: Vec<S> = left.into_iter().collect();
+        let right: Vec<S> = right.into_iter().collect();
+        let (m, n) = (left.len(), right.len());
+        Self::wiring(left.into_iter().chain(right), (m..m + n).chain(0..m))
+    }
+
+    /// The right whisker `self ⊗ id(r)`, where `r` are the sorts of `sorts`:
+    /// `self`, with values of `r` passed along after it.
+    ///
+    /// Takes time linear in the length of `r`.
+    #[must_use = "the whiskered diagram is returned, and this one consumed"]
+    pub fn whisker(self, sorts: impl IntoIterator<Item = S>) -> Self {
+        self.tensor(Self::identity(sorts))
+    }
+}
 
 #[cfg(test)]
 mod tests;
