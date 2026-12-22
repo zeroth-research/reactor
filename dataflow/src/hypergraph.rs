@@ -36,6 +36,12 @@
 //!
 //! Gluing two hypergraphs along some of their vertices is their disjoint
 //! union, then the quotient by the pairs of vertices to glue.
+//!
+//! # Visibility
+//!
+//! Hypergraphs are internal to this crate, as storage for its diagrams:
+//! outside the crate, a diagram is built only from the combinators of its
+//! type, which keep it well formed.
 
 use std::error::Error;
 use std::fmt;
@@ -525,3 +531,6 @@ impl fmt::Display for LabelMismatch {
 }
 
 impl Error for LabelMismatch {}
+
+#[cfg(test)]
+mod tests;

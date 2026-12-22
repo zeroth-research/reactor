@@ -4,10 +4,10 @@
 
 use std::error::Error;
 
+use super::{Edge, Hypergraph, LabelMismatch, Vertex};
 use base::mono;
 use base::mono::Mono;
 use base::poly::Poly;
-use dataflow::hypergraph::{Edge, Hypergraph, LabelMismatch, Vertex};
 
 /// The hypergraphs of most tests: vertices labelled by letters, hyperedges
 /// by names.
