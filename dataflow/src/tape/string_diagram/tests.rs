@@ -525,7 +525,7 @@ mod wiring {
 
     #[test]
     fn output_k_is_the_input_at_position_k() {
-        let d = Diagram::wiring([Int, Bool, Int], [2, 0, 0]);
+        let d = Diagram::wiring([Int, Bool, Int], [2, 0, 0]).unwrap();
         let expected = diagram(&[Int, Bool, Int], &[0, 1, 2], &[], &[2, 0, 0]);
         assert_eq!(parts(&d), parts(&expected));
         assert!(is_well_formed(&d));
@@ -535,7 +535,7 @@ mod wiring {
 
     #[test]
     fn may_give_back_nothing() {
-        let d = Diagram::wiring([Int, Int], []);
+        let d = Diagram::wiring([Int, Int], []).unwrap();
         assert_eq!(d, diagram(&[Int, Int], &[0, 1], &[], &[]));
     }
 }
@@ -732,7 +732,7 @@ mod equality {
             neg_keep(1),
             diagram(&[Int, Int], &[0], &[(Op::Neg, &[0], &[1])], &[0, 1]),
             diagram(&[Int, Int], &[1], &[(Op::Neg, &[1], &[0])], &[1, 0]),
-            Diagram::wiring([Int, Int], [1, 0]),
+            Diagram::wiring([Int, Int], [1, 0]).unwrap(),
             Diagram::swap([Int], [Int]),
             Diagram::identity([Int, Int]),
         ];
@@ -976,7 +976,7 @@ mod tensor {
 
     #[test]
     fn runs_the_two_diagrams_side_by_side() {
-        let d = Diagram::operation(Op::Lt).tensor(Diagram::wiring([Int, Bool], [1, 1, 0]));
+        let d = Diagram::operation(Op::Lt).tensor(Diagram::wiring([Int, Bool], [1, 1, 0]).unwrap());
         assert!(is_well_formed(&d));
         let values = [
             Value::Int(1),
@@ -1020,7 +1020,7 @@ mod tensor {
     fn is_associative() {
         let [f, g, h] = [
             Diagram::operation(Op::Add),
-            Diagram::wiring([Int], [0, 0]),
+            Diagram::wiring([Int], [0, 0]).unwrap(),
             Diagram::operation(Op::Const(2)),
         ];
         let left = f.clone().tensor(g.clone()).tensor(h.clone());
@@ -1069,7 +1069,7 @@ mod compose {
     #[test]
     fn runs_the_second_diagram_on_the_results_of_the_first() {
         let d = Diagram::operation(Op::DivMod)
-            .compose(Diagram::wiring([Int, Int], [1, 0]))
+            .compose(Diagram::wiring([Int, Int], [1, 0]).unwrap())
             .and_then(|d| d.compose(Diagram::operation(Op::Lt)))
             .unwrap();
         assert!(is_well_formed(&d));
@@ -1080,6 +1080,7 @@ mod compose {
     #[test]
     fn a_copy_then_an_operation_reads_one_vertex_twice() {
         let d = Diagram::wiring([Int], [0, 0])
+            .unwrap()
             .compose(Diagram::operation(Op::Add))
             .unwrap();
         let expected = diagram(&[Int, Int], &[0], &[(Op::Add, &[0, 0], &[1])], &[1]);
@@ -1089,7 +1090,7 @@ mod compose {
     #[test]
     fn a_result_discarded_keeps_its_hyperedge() {
         let d = Diagram::operation(Op::Neg)
-            .compose(Diagram::wiring([Int], []))
+            .compose(Diagram::wiring([Int], []).unwrap())
             .unwrap();
         let expected = diagram(&[Int, Int], &[0], &[(Op::Neg, &[0], &[1])], &[]);
         assert_eq!(parts(&d), parts(&expected));
@@ -1122,7 +1123,7 @@ mod compose {
     #[test]
     fn is_associative() {
         let f = Diagram::operation(Op::DivMod);
-        let g = Diagram::wiring([Int, Int], [1, 0, 1]);
+        let g = Diagram::wiring([Int, Int], [1, 0, 1]).unwrap();
         let h = Diagram::operation(Op::Add).tensor(Diagram::operation(Op::Neg));
         let left = (f.clone().compose(g.clone()))
             .and_then(|fg| fg.compose(h.clone()))
@@ -1155,7 +1156,7 @@ mod derived {
     #[test]
     fn copy_gives_the_list_back_twice() {
         let d = Diagram::copy([Int, Bool]);
-        assert_eq!(d, Diagram::wiring([Int, Bool], [0, 1, 0, 1]));
+        assert_eq!(d, Diagram::wiring([Int, Bool], [0, 1, 0, 1]).unwrap());
         let values = [Value::Int(1), Value::Bool(true)];
         assert_eq!(d.run(&values), [values, values].concat());
     }
@@ -1163,14 +1164,14 @@ mod derived {
     #[test]
     fn discard_gives_nothing_back() {
         let d = Diagram::discard([Int, Bool]);
-        assert_eq!(d, Diagram::wiring([Int, Bool], []));
+        assert_eq!(d, Diagram::wiring([Int, Bool], []).unwrap());
         assert_eq!(d.run(&[Value::Int(1), Value::Bool(true)]), []);
     }
 
     #[test]
     fn swap_gives_the_right_list_then_the_left() {
         let d = Diagram::swap([Int, Bool], [Int]);
-        assert_eq!(d, Diagram::wiring([Int, Bool, Int], [2, 0, 1]));
+        assert_eq!(d, Diagram::wiring([Int, Bool, Int], [2, 0, 1]).unwrap());
         let values = [Value::Int(1), Value::Bool(true), Value::Int(2)];
         assert_eq!(
             d.run(&values),

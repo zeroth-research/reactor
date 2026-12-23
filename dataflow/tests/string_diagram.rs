@@ -76,15 +76,17 @@ mod wiring {
     #[test]
     fn of_every_position_in_order_is_the_identity() {
         assert_eq!(
-            Diagram::wiring([Int, Bool], [0, 1]),
+            Diagram::wiring([Int, Bool], [0, 1]).unwrap(),
             Diagram::identity([Int, Bool])
         );
     }
 
     #[test]
-    #[should_panic(expected = "position 2 is out of range: the domain has 2 sorts")]
-    fn a_position_out_of_range_panics() {
-        let _ = Diagram::wiring([Int, Int], [0, 2]);
+    fn a_position_out_of_range_is_an_error() {
+        assert_eq!(
+            Diagram::wiring([Int, Int], [0, 2, 3]).unwrap_err(),
+            "position 2 is out of range: the domain has 2 sorts"
+        );
     }
 }
 
@@ -114,8 +116,8 @@ mod equality {
     fn different_sorts_are_not_equal() {
         assert_ne!(Diagram::identity([Int]), Diagram::identity([Bool]));
         assert_ne!(
-            Diagram::wiring([Int, Bool], []),
-            Diagram::wiring([Int, Int], [])
+            Diagram::wiring([Int, Bool], []).unwrap(),
+            Diagram::wiring([Int, Int], []).unwrap()
         );
     }
 

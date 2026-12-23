@@ -169,29 +169,39 @@ impl<S, O> StringDiagram<S, O> {
     /// An input may be given back several times or never, so identities,
     /// copies, discards and permutations are all wirings.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// If a position of `outputs` is not a position of `dom`.
-    #[track_caller]
+    /// If a position of `outputs` is not a position of `dom`, a message
+    /// giving the first such position.
     pub fn wiring(
+        dom: impl IntoIterator<Item = S>,
+        outputs: impl IntoIterator<Item = usize>,
+    ) -> Result<Self, String> {
+        let wiring = Self::wiring_unchecked(dom, outputs);
+        let m = wiring.inputs.len();
+        match wiring.outputs.iter().find(|v| v.0 >= m) {
+            Some(v) => Err(format!(
+                "position {} is out of range: the domain has {m} sorts",
+                v.0
+            )),
+            None => Ok(wiring),
+        }
+    }
+
+    /// The wiring from `dom` to its inputs at the positions `outputs`, as
+    /// [`wiring`](Self::wiring), for positions that are all positions of
+    /// `dom`: the inputs are numbered from 0, so a position is the number of
+    /// its input.
+    fn wiring_unchecked(
         dom: impl IntoIterator<Item = S>,
         outputs: impl IntoIterator<Item = usize>,
     ) -> Self {
         let mut hypergraph = Hypergraph::new();
         let inputs = hypergraph.add_vertices(dom);
-        let m = inputs.len();
-        let outputs: Vec<Vertex> = outputs.into_iter().map(Vertex).collect();
-        for v in &outputs {
-            assert!(
-                v.0 < m,
-                "position {} is out of range: the domain has {m} sorts",
-                v.0
-            );
-        }
         Self {
             hypergraph,
             inputs,
-            outputs,
+            outputs: outputs.into_iter().map(Vertex).collect(),
         }
     }
 
@@ -455,12 +465,12 @@ impl<S, O> StringDiagram<S, O> {
     pub fn copy(sorts: impl IntoIterator<Item = S>) -> Self {
         let sorts: Vec<S> = sorts.into_iter().collect();
         let m = sorts.len();
-        Self::wiring(sorts, (0..m).chain(0..m))
+        Self::wiring_unchecked(sorts, (0..m).chain(0..m))
     }
 
     /// The discard `w → I`, where `w` are the sorts of `sorts`: no output.
     pub fn discard(sorts: impl IntoIterator<Item = S>) -> Self {
-        Self::wiring(sorts, [])
+        Self::wiring_unchecked(sorts, [])
     }
 
     /// The symmetry `v ⊗ w → w ⊗ v`, where `v` are the sorts of `left` and
@@ -469,7 +479,7 @@ impl<S, O> StringDiagram<S, O> {
         let left: Vec<S> = left.into_iter().collect();
         let right: Vec<S> = right.into_iter().collect();
         let (m, n) = (left.len(), right.len());
-        Self::wiring(left.into_iter().chain(right), (m..m + n).chain(0..m))
+        Self::wiring_unchecked(left.into_iter().chain(right), (m..m + n).chain(0..m))
     }
 
     /// The right whisker `self ⊗ id(r)`, where `r` are the sorts of `sorts`:
