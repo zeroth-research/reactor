@@ -43,10 +43,10 @@ use std::fmt::Write;
 ///
 /// where a tuple of variables stands for the arguments of their types, as an
 /// argument, and for the product of their types, as the result (`Unit` for
-/// none). Each definition binds the values each atom writes, in turn, to the
-/// atom's definition applied to the values it reads, and gives those of the
-/// controlled variables; a value that no atom reads is bound as `_`, so that
-/// Lean warns of nothing.
+/// none), and `T` for the tangents, as in the atoms. Each definition binds
+/// the values each atom writes, in turn, to the atom's definition applied to
+/// the values it reads, and gives those of the controlled variables; a value
+/// that no atom reads is bound as `_`, so that Lean warns of nothing.
 ///
 /// The code uses the operations of [`theory_file`], which must precede it,
 /// and declares each enumeration that a variable has or that a part of its

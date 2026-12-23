@@ -2,12 +2,14 @@
 //!
 //! # Sorts
 //!
-//! Each sort is a type of Lean, with Mathlib, but for the enumerations and the
-//! events:
+//! Each sort is a type of Lean, with Mathlib, but for the enumerations, the
+//! events and the rates of change:
 //!
 //! | Sort | Lean type |
 //! |---|---|
-//! | `Real([m, n])`, of any degree | `Matrix (Fin m) (Fin n) ℝ` |
+//! | `Real([m, n])` | `Matrix (Fin m) (Fin n) ℝ` |
+//! | `T(Real([m, n]))`, of degree 1 | `Matrix (Fin m) (Fin n) (Tan ℝ)` |
+//! | `T^d(Real([m, n]))`, of the degree `d` | `Matrix (Fin m) (Fin n) (Tan (… (Tan ℝ)))`, of `d` tangents |
 //! | `Int([m, n])` | `Matrix (Fin m) (Fin n) ℤ` |
 //! | `Bool([m, n])` | `Matrix (Fin m) (Fin n) Bool` |
 //! | `Word(w, [m, n])` | `Matrix (Fin m) (Fin n) (BitVec w)` |
@@ -15,10 +17,15 @@
 //! | an [`Event`] | `Event`, the inductive type of its two values, `Event.even` and `Event.odd` |
 //! | [`Real0`] | `Unit` |
 //!
-//! A rate of change is a matrix of reals, as the value that changes is: the
-//! degree of a real sort is not in its type. The semantics of the events, by
-//! [`Lean::semantics`], declares the type `Event`, of every event; an
-//! enumeration's inductive type is declared by the code that uses it, which
+//! The rates of change of a real are its tangent, `Tan`, entry by entry, as
+//! they are in the theory, `T`: a structure of a value of the type it is the
+//! tangent of, so that the reals of each degree are a type of their own, and a
+//! rate of change is never taken for the value that changes, nor for a rate
+//! of another order. So the type of a flow says which of its values are rates
+//! of change, and of which order. The tangent of every other sort, [`Real0`],
+//! is `Unit`. The semantics of the reals, by [`Lean::semantics`], declares the
+//! structure `Tan`, and that of the events the type `Event`, of every event;
+//! an enumeration's inductive type is declared by the code that uses it, which
 //! [`Declare`] writes, and the other sorts have no semantics of their own.
 //!
 //! # Operations
@@ -42,19 +49,25 @@
 //! | [`Skip`], [`Drop`] and [`zero::Zero`], of [`Op`] | `Op` |
 //!
 //! An operation is written as its definition applied to the parameters that
-//! determine its boundary, in the order of the definition: the sizes `m n` of
-//! its matrices, and for the words their width `w`, after any indices, and
-//! the matrices it holds. Its Lean term then has the type `X₁ → … → Xₖ → Y`,
-//! from the types `X₁ … Xₖ` of the sorts it reads to the type `Y` of the sort
-//! it writes, or `Unit` when it writes none: `real::Add` of `[2, 3]` matrices
-//! is `NRA.Add 2 3`, of the type `Matrix (Fin 2) (Fin 3) ℝ → Matrix (Fin 2)
-//! (Fin 3) ℝ → Matrix (Fin 2) (Fin 3) ℝ`. The terms are applications, so that
-//! the values an operation reads can follow it as further arguments.
+//! determine its boundary, in the order of the definition: the degrees of its
+//! reals, the sizes `m n` of its matrices, and for the words their width `w`,
+//! after any indices, and the matrices it holds. Its Lean term then has the
+//! type `X₁ → … → Xₖ → Y`, from the types `X₁ … Xₖ` of the sorts it reads to
+//! the type `Y` of the sort it writes, or `Unit` when it writes none:
+//! `real::Add` of `[2, 3]` matrices is `NRA.Add 0 2 3`, of the type
+//! `Matrix (Fin 2) (Fin 3) ℝ → Matrix (Fin 2) (Fin 3) ℝ → Matrix (Fin 2) (Fin
+//! 3) ℝ`, and `real::Mul` of a plain `[2, 3]` matrix and a rate of change is
+//! `NRA.Mul 0 1 2 3`, which writes a `Matrix (Fin 2) (Fin 3) (Tan.iter (0 + 1)
+//! ℝ)`, that is, a `Matrix (Fin 2) (Fin 3) (Tan ℝ)`: the definitions' entries
+//! of the degree `d` are `Tan.iter d ℝ`, `Tan` applied `d` times to `ℝ`, which
+//! unfolds to the entries of the sorts. The terms are applications, so that the
+//! values an operation reads can follow it as further arguments.
 //!
 //! The definition and the term come from one statement of the operation, by
 //! `define!`: the definition's parameters are named, and the term gives
 //! their values, from one list, and the types of the definition are written as
-//! those of the sorts, of the names of the parameters for their sizes.
+//! those of the sorts, of the names of the parameters for their degrees and
+//! sizes.
 //!
 //! The matrices an operation holds, of its type `T`, are written by the
 //! [`Lean`] of `T`, which must write a term that needs no parentheses as an
@@ -116,9 +129,11 @@ import Mathlib.LinearAlgebra.Matrix.Notation
 
 Each operation of the theories of reactor, a definition in the namespace of its theory,
 named after its variant in the enum of the theory's operations: `real::Add`, the variant
-`Add` of `real::NRA`, is `NRA.Add`. A definition takes the sizes of its matrices first,
-then the matrices that the operation holds, then the values it reads, and gives the
-value it writes.
+`Add` of `real::NRA`, is `NRA.Add`. A definition takes the degrees of its reals and the
+sizes of its matrices first, then the matrices that the operation holds, then the values
+it reads, and gives the value it writes. A real `m × n` matrix of the degree `d`, a `d`-th
+order rate of change, is a `Matrix (Fin m) (Fin n) (Tan.iter d ℝ)`, of the entries of `ℝ`
+under `d` tangents, `Tan`.
 
 Written by the Rust crate `lean` (`lean::theory_file`), from the semantics that it gives
 each sort and each operation, with its Lean code.
@@ -523,8 +538,9 @@ impl<S: Declare + ?Sized> fmt::Display for Declaration<'_, S> {
     }
 }
 
-/// Lean has the type of every sort but an enumeration and an event, and the
-/// semantics of the events declares the type `Event`.
+/// Lean has the type of every sort but an enumeration, an event and a rate of
+/// change, and the semantics of the reals and of the events declare the types
+/// `Tan`, of the rates of change, and `Event`.
 macro_rules! declared_by_lean {
     ($($sort:ty),*) => {$(
         impl Declare for $sort {

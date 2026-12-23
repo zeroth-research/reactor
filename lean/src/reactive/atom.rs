@@ -15,7 +15,7 @@ use std::fmt::Write;
 /// /-- The initial action, from the awaited `v2'` to the controlled `v3'`. -/
 /// def init : Matrix (Fin 1) (Fin 1) ℝ → Matrix (Fin 1) (Fin 1) ℝ :=
 ///   fun (w7 : Matrix (Fin 1) (Fin 1) ℝ) =>
-///     let w8 := NRA.Neg 1 1 w7
+///     let w8 := NRA.Neg 0 1 1 w7
 ///     w8
 ///
 /// /-- The update, from the read `v3` and the awaited `v2'` to the controlled `v3'`. -/
@@ -38,8 +38,11 @@ use std::fmt::Write;
 ///
 /// where a tuple of sorts stands for the arguments of their types, as an
 /// argument, and for the product of their types, as the result (`Unit` for
-/// none). The definitions use the operations of [`theory_file`] and the
-/// enumerations' types, as [`Declare`] declares them; they are noncomputable
+/// none), and `T` for the tangents, the sorts of the rates of change: of a
+/// real, the real of one degree higher, as `Matrix (Fin 1) (Fin 1) (Tan ℝ)`
+/// of `Matrix (Fin 1) (Fin 1) ℝ`, and of every other sort `Unit`. The
+/// definitions use the operations of [`theory_file`] and the enumerations'
+/// types, as [`Declare`] declares them; they are noncomputable
 /// where they use the reals, so that Lean reads them in a `noncomputable
 /// section`, and are written in a namespace of the atom's own, as `init` is
 /// in that of every atom. A definition of a long block, of hundreds of terms

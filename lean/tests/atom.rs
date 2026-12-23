@@ -25,7 +25,11 @@ fn body(x: &impl Lean) -> String {
 fn an_atom_is_the_definitions_of_its_blocks() {
     let x = Var::new(Any::from(real()));
     let atom = flip(&x);
-    let (m, x) = ("Matrix (Fin 1) (Fin 1) ℝ", x.id());
+    let (m, dm, x) = (
+        "Matrix (Fin 1) (Fin 1) ℝ",
+        "Matrix (Fin 1) (Fin 1) (Tan ℝ)",
+        x.id(),
+    );
     let (init, next, flow) = (body(atom.init()), body(atom.next()), body(atom.flow()));
     let expected = format!(
         "/-- The initial action, from no variable to the controlled `v{x}'`. -/
@@ -37,7 +41,7 @@ def next : {m} → {m} :=
   {next}
 
 /-- The flow, from the read `v{x}` to the controlled `dv{x}`. -/
-def flow : {m} → {m} :=
+def flow : {m} → {dm} :=
   {flow}
 "
     );

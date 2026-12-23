@@ -66,38 +66,63 @@ fn samples() -> (Vec<Op<Lit>>, Enum) {
     use theory::{bool as b, r#enum as e, event as ev, int as i, real as r, word as w};
 
     let (r23, i23, b23, b11) = (real([2, 3]), int([2, 3]), boolean([2, 3]), boolean([1, 1]));
+    let d23 = r23.tangent();
     let w23 = word(8, [2, 3]);
     let status = Enum::new(["idle", "busy", "end"]).unwrap();
     let event = Event::new();
     let ops: Vec<Op<Lit>> = vec![
-        // real arithmetic, with a rate of change among them
+        // real arithmetic, of plain reals and of rates of change, of degree 1
+        // and 2, so that the degree each writes is checked
         r::Num::with_cod(lit("1.5", [2, 1]), [real([2, 1])])
+            .map(nra)
+            .unwrap(),
+        r::Num::with_cod(lit("1", [2, 1]), [real([2, 1]).tangent()])
             .map(nra)
             .unwrap(),
         r::Scale::with_dom(lit("-2", [2, 3]), [r23])
             .map(nra)
             .unwrap(),
+        r::Scale::with_dom(lit("-2", [2, 3]), [d23])
+            .map(nra)
+            .unwrap(),
         r::Add::with_dom([r23; 2]).map(nra).unwrap(),
-        r::Add::with_dom([r23.tangent(); 2]).map(nra).unwrap(),
+        r::Add::with_dom([d23; 2]).map(nra).unwrap(),
         r::Sub::with_dom([r23; 2]).map(nra).unwrap(),
-        r::Mul::with_dom([r23, r23.tangent()]).map(nra).unwrap(),
+        r::Mul::with_dom([r23, d23]).map(nra).unwrap(),
+        r::Mul::with_dom([d23, d23]).map(nra).unwrap(),
         r::Div::with_dom([r23; 2]).map(nra).unwrap(),
+        r::Div::with_dom([d23, r23]).map(nra).unwrap(),
+        r::Div::with_dom([d23, d23]).map(nra).unwrap(),
         r::Linear::with_dom(lit("0.25", [4, 2]), [r23])
+            .map(nra)
+            .unwrap(),
+        r::Linear::with_dom(lit("0.25", [4, 2]), [d23])
             .map(nra)
             .unwrap(),
         r::Affine::with_dom(lit("1", [4, 2]), lit("2", [4, 3]), [r23])
             .map(nra)
             .unwrap(),
+        r::Affine::with_dom(lit("1", [4, 2]), lit("2", [4, 3]), [d23])
+            .map(nra)
+            .unwrap(),
         r::ReLU::with_dom([r23]).map(nra).unwrap(),
         r::Abs::with_dom([r23]).map(nra).unwrap(),
         r::Neg::with_dom([r23]).map(nra).unwrap(),
-        r::Zero::with_cod([r23.tangent()]).map(nra).unwrap(),
+        r::Neg::with_dom([d23]).map(nra).unwrap(),
+        r::Zero::with_cod([r23]).map(nra).unwrap(),
+        r::Zero::with_cod([d23]).map(nra).unwrap(),
         r::Argmax::with_dom([r23]).map(nra).unwrap(),
+        r::Argmax::with_dom([d23]).map(nra).unwrap(),
         r::Min::with_dom([r23; 2]).map(nra).unwrap(),
         r::Max::with_dom([r23; 2]).map(nra).unwrap(),
         r::Transpose::with_dom([r23]).map(nra).unwrap(),
+        r::Transpose::with_dom([d23]).map(nra).unwrap(),
         r::MatMul::with_dom([r23, real([3, 4])]).map(nra).unwrap(),
+        r::MatMul::with_dom([d23, real([3, 4]).tangent()])
+            .map(nra)
+            .unwrap(),
         r::Lt::with_dom([r23; 2]).map(nra).unwrap(),
+        r::Lt::with_dom([d23; 2]).map(nra).unwrap(),
         r::Le::with_dom([r23; 2]).map(nra).unwrap(),
         r::Gt::with_dom([r23; 2]).map(nra).unwrap(),
         r::Ge::with_dom([r23; 2]).map(nra).unwrap(),
@@ -106,7 +131,13 @@ fn samples() -> (Vec<Op<Lit>>, Enum) {
         r::Ite::with_dom([b23.into(), r23.into(), r23.into()])
             .map(nra)
             .unwrap(),
+        r::Ite::with_dom([b23.into(), d23.into(), d23.into()])
+            .map(nra)
+            .unwrap(),
         r::broadcast::Ite::with_dom([Reals::Bool(b11), r23.into(), r23.into()])
+            .map(nra)
+            .unwrap(),
+        r::broadcast::Ite::with_dom([Reals::Bool(b11), d23.into(), d23.into()])
             .map(nra)
             .unwrap(),
         // integer arithmetic
@@ -243,7 +274,14 @@ fn lean(x: &impl Lean) -> String {
 fn sorts_are_written_as_their_lean_types() {
     let cases: Vec<(Any, &str)> = vec![
         (real([2, 3]).into(), "Matrix (Fin 2) (Fin 3) ℝ"),
-        (real([2, 3]).tangent().into(), "Matrix (Fin 2) (Fin 3) ℝ"),
+        (
+            real([2, 3]).tangent().into(),
+            "Matrix (Fin 2) (Fin 3) (Tan ℝ)",
+        ),
+        (
+            real([2, 3]).tangent().tangent().into(),
+            "Matrix (Fin 2) (Fin 3) (Tan (Tan ℝ))",
+        ),
         (int([1, 4]).into(), "Matrix (Fin 1) (Fin 4) ℤ"),
         (boolean([3, 1]).into(), "Matrix (Fin 3) (Fin 1) Bool"),
         (word(8, [2, 2]).into(), "Matrix (Fin 2) (Fin 2) (BitVec 8)"),
@@ -258,6 +296,60 @@ fn sorts_are_written_as_their_lean_types() {
     assert_eq!(lean(&Reals::from(real([1, 1]))), "Matrix (Fin 1) (Fin 1) ℝ");
 }
 
+/// The reals of each degree are a type of their own: Lean takes neither a
+/// rate of change for the value that changes, nor that value for its rate of
+/// change, nor a rate of one order for one of another; but it takes the
+/// entries of the operations' definitions, `Tan.iter d ℝ`, of a degree that
+/// an operation adds up, `0 + 1`, for those of the sort.
+#[test]
+fn the_reals_of_each_degree_are_a_type_of_their_own() {
+    let (x, dx) = (real([2, 3]), real([2, 3]).tangent());
+    let mut source = theory_file();
+    for (from, to) in [(x, dx), (dx, x), (dx, dx.tangent())] {
+        let (from, to) = (from.lean(), to.lean());
+        writeln!(
+            source,
+            "\n#guard_msgs (drop info) in\n#check_failure (fun x => x : {from} → {to})"
+        )
+        .unwrap();
+    }
+    writeln!(
+        source,
+        "\nexample : Matrix (Fin 2) (Fin 3) (Tan.iter (0 + 1) ℝ) → {} :=\n  fun x => x",
+        dx.lean()
+    )
+    .unwrap();
+    check::lean(&source);
+}
+
+/// The operations of plain reals are, to `simp`, Mathlib's, and `simp` sees
+/// the entries of the operations' definitions, `Tan.iter d ℝ`, as those of
+/// the sorts, which a statement is written with, so that it proves what is
+/// stated of rates of change too.
+#[test]
+fn simp_takes_the_operations_of_plain_reals_for_mathlibs() {
+    let (x22, x23, x34) = (real([2, 2]), real([2, 3]), real([3, 4]));
+    let dx = real([1, 1]).tangent();
+    let (x22, x23, x34, dx) = (x22.lean(), x23.lean(), x34.lean(), dx.lean());
+    let mut source = theory_file();
+    write!(
+        source,
+        "
+example (x y : {x22}) : NRA.Add 0 2 2 x y = x + y := by
+  simp [NRA.Add]
+
+example (x : {x23}) (y : {x34}) : NRA.MatMul 0 0 2 3 4 x y = x * y := by
+  simp [NRA.MatMul]
+
+example (x : {dx}) : NRA.Add 1 1 1 x (NRA.Zero 1 1 1) = x := by
+  ext i j
+  simp [NRA.Add, NRA.Zero]
+"
+    )
+    .unwrap();
+    check::lean(&source);
+}
+
 #[test]
 fn an_enumeration_is_declared_as_the_inductive_type_of_its_members() {
     let e = Enum::new(["idle", "end"]).unwrap();
@@ -268,39 +360,61 @@ fn an_enumeration_is_declared_as_the_inductive_type_of_its_members() {
 }
 
 #[test]
-fn operations_are_their_definitions_applied_to_their_sizes() {
+fn operations_are_their_definitions_applied_to_their_degrees_and_sizes() {
     use theory::{bool as b, real as r, word as w};
 
-    let r23 = real([2, 3]);
+    let (r23, d23) = (real([2, 3]), real([2, 3]).tangent());
     let cases: Vec<(Op<Lit>, &str)> = vec![
-        (r::Add::with_dom([r23; 2]).map(nra).unwrap(), "NRA.Add 2 3"),
+        (
+            r::Add::with_dom([r23; 2]).map(nra).unwrap(),
+            "NRA.Add 0 2 3",
+        ),
+        (
+            r::Add::with_dom([d23; 2]).map(nra).unwrap(),
+            "NRA.Add 1 2 3",
+        ),
         (
             r::Num::with_cod(lit("1.5", [2, 1]), [real([2, 1])])
                 .map(nra)
                 .unwrap(),
-            "NRA.Num 2 1 !![1.5; 1.5]",
+            "NRA.Num 0 2 1 !![1.5; 1.5]",
         ),
         (
-            r::Linear::with_dom(lit("1", [4, 2]), [r23])
+            r::Num::with_cod(lit("1", [2, 1]), [real([2, 1]).tangent()])
                 .map(nra)
                 .unwrap(),
-            "NRA.Linear 4 2 3 !![1, 1; 1, 1; 1, 1; 1, 1]",
+            "NRA.Num 1 2 1 !![1; 1]",
+        ),
+        (r::Zero::with_cod([d23]).map(nra).unwrap(), "NRA.Zero 1 2 3"),
+        (
+            r::Mul::with_dom([r23, d23]).map(nra).unwrap(),
+            "NRA.Mul 0 1 2 3",
+        ),
+        (
+            r::Div::with_dom([d23, d23]).map(nra).unwrap(),
+            "NRA.Div 1 1 2 3",
+        ),
+        (
+            r::Linear::with_dom(lit("1", [4, 2]), [d23])
+                .map(nra)
+                .unwrap(),
+            "NRA.Linear 1 4 2 3 !![1, 1; 1, 1; 1, 1; 1, 1]",
         ),
         (
             r::Affine::with_dom(lit("1", [1, 2]), lit("0", [1, 3]), [r23])
                 .map(nra)
                 .unwrap(),
-            "NRA.Affine 1 2 3 !![1, 1] !![0, 0, 0]",
+            "NRA.Affine 0 1 2 3 !![1, 1] !![0, 0, 0]",
         ),
         (
-            r::MatMul::with_dom([r23, real([3, 4])]).map(nra).unwrap(),
-            "NRA.MatMul 2 3 4",
+            r::MatMul::with_dom([d23, real([3, 4])]).map(nra).unwrap(),
+            "NRA.MatMul 1 0 2 3 4",
         ),
         (
             r::broadcast::Ite::with_dom([Reals::Bool(boolean([1, 1])), r23.into(), r23.into()])
                 .map(nra)
                 .unwrap(),
-            "NRA.BroadcastIte 2 3",
+            "NRA.BroadcastIte 0 2 3",
         ),
         (
             b::reduce::Or::with_dom(1, [boolean([2, 3])])

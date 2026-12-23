@@ -11,8 +11,8 @@ use std::fmt::Write;
 ///
 /// ```lean
 /// fun (w0 : Matrix (Fin 2) (Fin 3) ℝ) (w1 : Matrix (Fin 2) (Fin 3) ℝ) =>
-///   let w2 := NRA.Add 2 3 w0 w1
-///   let w3 := NRA.Neg 2 3 w2
+///   let w2 := NRA.Add 0 2 3 w0 w1
+///   let w3 := NRA.Neg 0 2 3 w2
 ///   (w2, w3)
 /// ```
 ///

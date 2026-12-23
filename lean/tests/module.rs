@@ -171,7 +171,8 @@ impl Sorts for Code {
 
 /// The hybrid atom of `x`, of parts that are no blocks: it starts at 0, is
 /// negated at each step unless two members of `status` are equal, which they
-/// are not, and flows as `ẋ = x`. Only its update uses `status`, inside.
+/// are not, and flows as `ẋ = x`, the product of `x` and the constant rate of
+/// change 1, of degree 1. Only its update uses `status`, inside.
 fn coded(x: &Var<Any>, status: &Enum) -> Atom<Code, Code, Code, Any> {
     let (r, m) = (Any::from(real()), "Matrix (Fin 1) (Fin 1) ℝ");
     let init = Code {
@@ -190,7 +191,7 @@ fn coded(x: &Var<Any>, status: &Enum) -> Atom<Code, Code, Code, Any> {
         dom: vec![r.clone()],
         cod: vec![r.clone().tangent()],
         inside: vec![],
-        code: format!("fun (x : {m}) => x"),
+        code: format!("fun (x : {m}) => NRA.Mul 1 0 1 1 (NRA.Num 1 1 1 !![1]) x"),
     };
     Atom::hybrid([x.clone()], [x.clone()], [], init, next, flow).unwrap()
 }
@@ -209,7 +210,11 @@ fn a_module_runs_its_atoms_in_each_round() {
     );
     let code = lean(&open(&x, &positive, &y, true));
     let rounds = &code[code.rfind("end atom1\n").unwrap() + "end atom1\n".len()..];
-    let (r, b) = ("Matrix (Fin 1) (Fin 1) ℝ", "Matrix (Fin 1) (Fin 1) Bool");
+    let (r, dr, b) = (
+        "Matrix (Fin 1) (Fin 1) ℝ",
+        "Matrix (Fin 1) (Fin 1) (Tan ℝ)",
+        "Matrix (Fin 1) (Fin 1) Bool",
+    );
     let (x, p, y) = (x.id(), positive.id(), y.id());
     let expected = format!(
         "
@@ -228,8 +233,8 @@ def next : {r} → {b} → {r} → {r} → {b} × {r} :=
     (v{p}', v{y}')
 
 /-- The flow of the module, from the external `v{x}`, the controlled `v{p}`, `v{y}` and the external `dv{x}` to the controlled `dv{p}`, `dv{y}`, of which `dv{y}` is private. -/
-def flow : {r} → {b} → {r} → {r} → Unit × {r} :=
-  fun (_ : {r}) (_ : {b}) (v{y} : {r}) (dv{x} : {r}) =>
+def flow : {r} → {b} → {r} → {dr} → Unit × {dr} :=
+  fun (_ : {r}) (_ : {b}) (v{y} : {r}) (dv{x} : {dr}) =>
     let dv{p} := atom0.flow dv{x}
     let dv{y} := atom1.flow v{y} dv{x}
     (dv{p}, dv{y})

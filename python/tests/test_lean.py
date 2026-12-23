@@ -7,7 +7,7 @@ import subprocess
 import pytest
 import torch
 
-from reactor import Atom, Block, Module, Term, Var, Wire, lean
+from reactor import T, Atom, Block, Module, Term, Var, Wire, lean
 from reactor import bool as rbool
 from reactor import event, random, real, word
 from reactor import int as rint
@@ -26,21 +26,25 @@ def num(entries, sort=R11, dtype=torch.float32):
 # ══════════════════════════════════════════════════════════════════════
 
 def test_a_sort_is_its_lean_type():
+    """A real as a matrix of reals, and a rate of change as one of their
+    tangents, `Tan ℝ`: a type apart from the value that changes."""
     assert lean.code(R12) == "Matrix (Fin 1) (Fin 2) ℝ"
+    assert lean.code(T(R12)) == "Matrix (Fin 1) (Fin 2) (Tan ℝ)"
     assert lean.code(word.Word(8, [2, 2])) == "Matrix (Fin 2) (Fin 2) (BitVec 8)"
     assert lean.code(event.Event()) == "Event"
 
 
-def test_an_operation_is_its_definition_applied_to_its_sizes():
-    assert lean.code(real.Add([R12, R12])) == "NRA.Add 1 2"
+def test_an_operation_is_its_definition_applied_to_its_degrees_and_sizes():
+    assert lean.code(real.Add([R12, R12])) == "NRA.Add 0 1 2"
+    assert lean.code(real.Zero(T(R12))) == "NRA.Zero 1 1 2"
     assert lean.code(event.Even(event.Event())) == "Event.Even"
 
 
 @pytest.mark.parametrize("op, expected", [
     # a float as the shortest decimal that reads back as it, in its precision
-    (num([[0.1, -2.5]], R12), "NRA.Num 1 2 !![0.1, -2.5]"),
-    (num([[0.1, -2.5]], R12, torch.float64), "NRA.Num 1 2 !![0.1, -2.5]"),
-    (num([[3.0], [1e-7]], real.Real([2, 1])), "NRA.Num 2 1 !![3; 0.0000001]"),
+    (num([[0.1, -2.5]], R12), "NRA.Num 0 1 2 !![0.1, -2.5]"),
+    (num([[0.1, -2.5]], R12, torch.float64), "NRA.Num 0 1 2 !![0.1, -2.5]"),
+    (num([[3.0], [1e-7]], real.Real([2, 1])), "NRA.Num 0 2 1 !![3; 0.0000001]"),
     (rint.Num(torch.tensor([[3, -4]]), rint.Int([1, 2])), "NIA.Num 1 2 !![3, -4]"),
     (rbool.Truth(torch.tensor([[True, False]]), rbool.Bool([1, 2])),
      "Prop.Truth 1 2 !![true, false]"),
@@ -98,6 +102,20 @@ def counter():
     return Module(growing, comparing), update, (latched, step, grown)
 
 
+def decay():
+    """The module of a real `x`, which starts at 1 and flows as `ẋ = -x`: the
+    product of the constant rate of change -1, of degree 1, and `x`, a rate of
+    change, of degree 1, too."""
+    x, x0 = Var(R11), Wire(R11)
+    init = Block([], [x0], [Term.constant(num([[1.0]]), [x0])])
+    latched, rate, dx = Wire(R11), Wire(T(R11)), Wire(T(R11))
+    flow = Block([latched], [dx], [
+        Term.constant(num([[-1.0]], T(R11)), [rate]),
+        Term(real.Mul([T(R11), R11]), [dx], [rate, latched]),
+    ])
+    return Module(Atom.differential([x], [x], [], init, flow))
+
+
 def layer():
     """The module of a real `y`, a [10, 1] matrix, the image of an external
     real `x`, a [784, 1] matrix, by the linear map of a [10, 784] weight: a
@@ -115,8 +133,8 @@ def test_a_block_is_the_lean_function_of_its_terms():
     r = "Matrix (Fin 1) (Fin 1) ℝ"
     assert update.lean() == (
         f"fun (w{latched.id} : {r}) =>\n"
-        f"  let w{step.id} := NRA.Num 1 1 !![0.1]\n"
-        f"  let w{grown.id} := NRA.Add 1 1 w{latched.id} w{step.id}\n"
+        f"  let w{step.id} := NRA.Num 0 1 1 !![0.1]\n"
+        f"  let w{grown.id} := NRA.Add 0 1 1 w{latched.id} w{step.id}\n"
         f"  w{grown.id}"
     )
 
@@ -126,7 +144,15 @@ def test_an_atom_is_the_definitions_of_its_blocks():
     code = module.atoms[0].lean()
     for name in ("init", "next", "flow"):
         assert f"\ndef {name} : " in f"\n{code}"
-    assert "NRA.Num 1 1 !![0.5]" in code
+    assert "NRA.Num 0 1 1 !![0.5]" in code
+
+
+def test_a_flow_is_from_values_to_their_rates_of_change():
+    code = decay().atoms[0].lean()
+    r, dr = "Matrix (Fin 1) (Fin 1) ℝ", "Matrix (Fin 1) (Fin 1) (Tan ℝ)"
+    assert f"\ndef flow : {r} → {dr} :=\n" in code
+    assert "NRA.Num 1 1 1 !![-1]" in code
+    assert "NRA.Mul 1 0 1 1 " in code
 
 
 def test_a_module_is_the_definitions_of_its_atoms_and_rounds():
@@ -159,13 +185,14 @@ def test_a_module_holding_what_lean_does_not_have_is_refused():
 
 @pytest.mark.slow
 @pytest.mark.usefixtures("lake")
-@pytest.mark.parametrize("make", [lambda: counter()[0], layer],
-                         ids=["counter", "layer"])
+@pytest.mark.parametrize("make", [lambda: counter()[0], decay, layer],
+                         ids=["counter", "decay", "layer"])
 def test_a_module_after_the_file_of_the_operations_builds(tmp_path, make):
     """The module's file, importing the file of the operations, in a project
     `create_project` writes with that one, built by `lake` against the cache
-    `$REACTOR_LAKE_CACHE`, without a warning: the module `counter()`, and
-    `layer()`, of a weight of more entries than Lean elaborates by default."""
+    `$REACTOR_LAKE_CACHE`, without a warning: the module `counter()`,
+    `decay()`, whose flow is of rates of change, and `layer()`, of a weight of
+    more entries than Lean elaborates by default."""
     module = make()
     project = lean.create_project(tmp_path, "P", {
         "System/Module.lean": "import Reactor.Theory\n\n" + module.lean(),

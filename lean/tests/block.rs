@@ -137,10 +137,10 @@ fn a_block_is_the_function_of_its_lets() {
     let [a, b, c, d, g] = [a, b, c, d, g].map(|w| format!("w{}", w.id()));
     let expected = format!(
         "fun ({a} : {m}) ({b} : {m}) (_ : {m}) (_ : {m}) =>
-  let {c} := NRA.Add 2 3 {a} {b}
-  let {d} := NRA.Neg 2 3 {c}
+  let {c} := NRA.Add 0 2 3 {a} {b}
+  let {d} := NRA.Neg 0 2 3 {c}
   let _ := Op.Drop ({m}) {b}
-  let _ := NRA.Neg 2 3 {a}
+  let _ := NRA.Neg 0 2 3 {a}
   let (_, {g}) := Test.Dup ({m}) {d}
   ({g}, {c})"
     );
@@ -155,7 +155,7 @@ fn a_block_of_no_inputs_is_its_lets() {
     let x = format!("w{}", x.id());
     assert_eq!(
         lean(&block),
-        format!("let {x} := NRA.Num 1 2 !![1, 2]\n{x}")
+        format!("let {x} := NRA.Num 0 1 2 !![1, 2]\n{x}")
     );
 }
 
