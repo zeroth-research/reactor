@@ -5,7 +5,7 @@
 use base::mono;
 use base::mono::Mono;
 
-use super::StringDiagram;
+use super::{Boolean, StringDiagram};
 use crate::hypergraph::Vertex;
 
 /// The sorts of the tests.
@@ -16,6 +16,13 @@ pub(super) enum Sort {
 }
 
 pub(super) use Sort::{Bool, Int};
+
+/// `Bool` is the sort that splits branch on.
+impl Boolean for Sort {
+    fn boolean() -> Self {
+        Bool
+    }
+}
 
 /// The operations of the tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

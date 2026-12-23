@@ -1,0 +1,474 @@
+//! Tapes, stored as hypergraphs.
+//!
+//! A [`Tape`] is a [`Hypergraph`] with a list of input vertices and a list of
+//! output vertices. Each vertex is a point that a run may reach, labelled by
+//! the summand of the values it holds there: a word of sorts. Each hyperedge
+//! is a step from the point of its one source to the points of its targets,
+//! labelled by a [`TapeEdge`]: a diagram, run on the values, or a split on a
+//! boolean among them.
+//!
+//! # Invariants
+//!
+//! - **Shaped and typed**: a hyperedge labelled `Diagram(d)` has one source,
+//!   labelled `d.dom()`, and one target, labelled `d.cod()` (see
+//!   [`mono::Boundary`]). A hyperedge labelled `Split(p)` has one source,
+//!   whose label has the [boolean](Boolean) sort at position `p`, and two
+//!   targets, each labelled by the source without that position.
+//! - **One consumer**: every vertex is either an output or the source of one
+//!   hyperedge, exactly once.
+//! - **In order**: a hyperedge writes only outputs and sources of later
+//!   hyperedges, so a run visits hyperedges in their order.
+//!
+//! The vertices may be numbered in any order. An input may repeat, which
+//! joins the paths of two summands of the domain; a vertex that is no input
+//! and no target of a hyperedge is reached by no run; an input may be a
+//! target, or an output. Each vertex is read exactly once, so a tape has as
+//! many vertices as hyperedges and outputs together.
+//!
+//! Outside the crate, a tape is built only from the basic tapes and the
+//! combinators, which keep the invariants. Inside it,
+//! [`new`](Tape::new) also builds one from its parts, and checks them.
+//!
+//! # Equality
+//!
+//! Two tapes are equal when they differ only in the numbering of their
+//! vertices: when their [canonical forms](Tape::canonicalize) have the same
+//! parts.
+
+use std::hash::{Hash, Hasher};
+use std::mem;
+
+use base::mono::{self, Mono};
+use base::poly::{self, Poly};
+
+use crate::hypergraph::{Edge, Hypergraph, Vertex};
+
+/// Sorts with a boolean sort: the sort of the values that a
+/// [split](Tape::split) branches on.
+pub trait Boolean {
+    /// The boolean sort.
+    fn boolean() -> Self;
+}
+
+/// A step of a tape: the label of a hyperedge.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum TapeEdge<D> {
+    /// Runs the diagram on the values of its source, and goes to its target
+    /// with the results.
+    Diagram(D),
+    /// Reads the boolean at this position of its source, and goes, with the
+    /// other values in order, to its first target if it is true and to its
+    /// second if it is false.
+    Split(usize),
+}
+
+/// A tape: a program that runs diagrams of type `D` on values whose sorts
+/// are of type `S`, and branches on booleans.
+///
+/// A run enters the tape at one summand of its domain, with a value of each
+/// sort of that summand. It runs diagrams on its values and branches on
+/// booleans, and leaves the tape at one summand of its codomain, with the
+/// values it holds then. Several paths may join and go on as one, and a
+/// summand of the codomain may be reached by no path.
+///
+/// # Equality
+///
+/// Two tapes are equal when they take the same steps, in the same order,
+/// between the same points, entered and left at the same summands. Steps
+/// are compared in order, so tapes that differ only in the order of
+/// independent steps are not equal. Comparing and hashing take linear time.
+///
+/// # Building
+///
+/// A tape is built only from these, which keep it well formed:
+///
+/// - [`identity`](Self::identity), [`route`](Self::route),
+///   [`diagram`](Self::diagram) and [`split`](Self::split) build the basic
+///   tapes.
+#[derive(Clone, Debug)]
+pub struct Tape<S, D> {
+    /// The points, labelled by their summands, and the steps between them.
+    hypergraph: Hypergraph<Mono<S>, TapeEdge<D>>,
+    /// The vertex at which each summand of the domain enters, in order: any
+    /// vertices, repeats allowed.
+    inputs: Vec<Vertex>,
+    /// The vertex at which each summand of the codomain leaves, in order:
+    /// distinct, and read by no hyperedge.
+    outputs: Vec<Vertex>,
+}
+
+/// What the crate alone may do: build a tape from its parts, read them, and
+/// number them canonically.
+#[allow(
+    dead_code,
+    reason = "the parts of a tape, for the rest of the crate; not every item has a user besides the tests"
+)]
+impl<S, D> Tape<S, D> {
+    /// The tape of `hypergraph` with the vertices `inputs` and `outputs`, if
+    /// they satisfy the [invariants](self#invariants).
+    ///
+    /// # Errors
+    ///
+    /// A message naming the first violation found: in the inputs and
+    /// outputs, then in each hyperedge from the last, then among the
+    /// vertices left.
+    pub(crate) fn new(
+        hypergraph: Hypergraph<Mono<S>, TapeEdge<D>>,
+        inputs: impl IntoIterator<Item = Vertex>,
+        outputs: impl IntoIterator<Item = Vertex>,
+    ) -> Result<Self, String>
+    where
+        D: mono::Boundary<Gen = S>,
+        S: PartialEq + Boolean,
+    {
+        let inputs: Vec<Vertex> = inputs.into_iter().collect();
+        let outputs: Vec<Vertex> = outputs.into_iter().collect();
+        check(&hypergraph, &inputs, &outputs)?;
+        Ok(Self {
+            hypergraph,
+            inputs,
+            outputs,
+        })
+    }
+
+    /// The hypergraph of points and steps.
+    pub(crate) fn hypergraph(&self) -> &Hypergraph<Mono<S>, TapeEdge<D>> {
+        &self.hypergraph
+    }
+
+    /// The input vertices, in order.
+    pub(crate) fn inputs(&self) -> &[Vertex] {
+        &self.inputs
+    }
+
+    /// The output vertices, in order.
+    pub(crate) fn outputs(&self) -> &[Vertex] {
+        &self.outputs
+    }
+
+    /// The same tape with its vertices numbered canonically, by what reads
+    /// them: the source of each hyperedge, in order, then the outputs, in
+    /// order. So vertex `e` is the source of hyperedge `e`, and vertex
+    /// `n + k` is output `k`, where `n` is the number of hyperedges.
+    /// Hyperedges keep their numbers.
+    ///
+    /// The result is equal to `self`. Two tapes are equal exactly when their
+    /// canonical forms have the same hypergraph, inputs and outputs.
+    #[must_use = "the tape numbered canonically is returned, and this one consumed"]
+    pub(crate) fn canonicalize(self) -> Self {
+        let map = self.canonical_numbers();
+        let inputs = self.inputs.iter().map(|v| map[v.0]).collect();
+        let n = self.hypergraph.edge_count();
+        let outputs = (n..n + self.outputs.len()).map(Vertex).collect();
+        Self {
+            hypergraph: self.hypergraph.renumber_vertices(map),
+            inputs,
+            outputs,
+        }
+    }
+}
+
+impl<S, D> Tape<S, D> {
+    /// The identity on `summands`: each summand of the domain leaves at its
+    /// position.
+    pub fn identity(summands: impl IntoIterator<Item = Mono<S>>) -> Self {
+        let summands: Vec<Mono<S>> = summands.into_iter().collect();
+        let n = summands.len();
+        Self::route_unchecked(summands, 0..n)
+    }
+
+    /// The tape to `cod` that sends summand `j` of its domain to the summand
+    /// of `cod` at position `inputs[j]`, and takes no step. Its domain is
+    /// made of the summands of `cod` at the positions of `inputs`.
+    ///
+    /// Several summands may be sent to the same one, which merges their
+    /// paths, and a summand of `cod` may be reached by none, so identities,
+    /// merges, initials and permutations are all routes.
+    ///
+    /// # Errors
+    ///
+    /// If a position of `inputs` is not a position of `cod`, a message giving
+    /// the first such position.
+    pub fn route(
+        cod: impl IntoIterator<Item = Mono<S>>,
+        inputs: impl IntoIterator<Item = usize>,
+    ) -> Result<Self, String> {
+        let route = Self::route_unchecked(cod, inputs);
+        let n = route.outputs.len();
+        match route.inputs.iter().find(|v| v.0 >= n) {
+            Some(v) => Err(format!(
+                "position {} is out of range: the codomain has {n} summands",
+                v.0
+            )),
+            None => Ok(route),
+        }
+    }
+
+    /// The route to `cod` from its summands at the positions `inputs`, as
+    /// [`route`](Self::route), for positions that are all positions of
+    /// `cod`: the outputs are numbered from 0, so a position is the number of
+    /// its output.
+    fn route_unchecked(
+        cod: impl IntoIterator<Item = Mono<S>>,
+        inputs: impl IntoIterator<Item = usize>,
+    ) -> Self {
+        let mut hypergraph = Hypergraph::new();
+        let outputs = hypergraph.add_vertices(cod);
+        Self {
+            hypergraph,
+            inputs: inputs.into_iter().map(Vertex).collect(),
+            outputs,
+        }
+    }
+
+    /// The tape of `d` alone, from the summand `d.dom()` to the summand
+    /// `d.cod()`.
+    pub fn diagram(d: D) -> Self
+    where
+        D: mono::Boundary<Gen = S>,
+    {
+        let mut hypergraph = Hypergraph::new();
+        let source = hypergraph.add_vertex(d.dom());
+        let target = hypergraph.add_vertex(d.cod());
+        hypergraph.add_edge(TapeEdge::Diagram(d), [source], [target]);
+        Self {
+            hypergraph,
+            inputs: vec![source],
+            outputs: vec![target],
+        }
+    }
+
+    /// The split on a boolean at `position`, `l ⊗ B ⊗ r → m ⊕ m`, where `m =
+    /// l ⊗ r` are the sorts of `sorts`, `l` the first `position` of them, and
+    /// `B` the boolean sort. It reads the boolean, and leaves with the other
+    /// values, in order, at the first summand if the boolean is true, and at
+    /// the second if it is false.
+    ///
+    /// # Errors
+    ///
+    /// If `position` is greater than the number of sorts, a message saying
+    /// so.
+    pub fn split(sorts: impl IntoIterator<Item = S>, position: usize) -> Result<Self, String>
+    where
+        S: Clone + Boolean,
+    {
+        let sorts: Vec<S> = sorts.into_iter().collect();
+        if position > sorts.len() {
+            return Err(format!(
+                "position {position} is out of range: the boolean goes at a position from 0 to {}",
+                sorts.len()
+            ));
+        }
+        let mut read = sorts.clone();
+        read.insert(position, S::boolean());
+        let mut hypergraph = Hypergraph::new();
+        let source = hypergraph.add_vertex(read.into_iter().collect());
+        let if_true = hypergraph.add_vertex(sorts.iter().cloned().collect());
+        let if_false = hypergraph.add_vertex(sorts.into_iter().collect());
+        hypergraph.add_edge(TapeEdge::Split(position), [source], [if_true, if_false]);
+        Ok(Self {
+            hypergraph,
+            inputs: vec![source],
+            outputs: vec![if_true, if_false],
+        })
+    }
+}
+
+impl<S, D> Tape<S, D> {
+    /// The canonical number of each vertex, indexed by its number.
+    fn canonical_numbers(&self) -> Vec<Vertex> {
+        let h = &self.hypergraph;
+        // Every vertex is read exactly once, and every hyperedge has one
+        // source, so each slot is set once.
+        let mut map = vec![Vertex(0); h.vertex_count()];
+        let read = h.edges().flat_map(|e| h.sources(e)).chain(&self.outputs);
+        for (k, v) in read.enumerate() {
+            map[v.0] = Vertex(k);
+        }
+        map
+    }
+}
+
+/// Equal up to the numbering of the vertices.
+impl<S: PartialEq, D: PartialEq> PartialEq for Tape<S, D> {
+    fn eq(&self, other: &Self) -> bool {
+        let (h, k) = (&self.hypergraph, &other.hypergraph);
+        if h.vertex_count() != k.vertex_count()
+            || h.edge_count() != k.edge_count()
+            || self.inputs.len() != other.inputs.len()
+            || self.outputs.len() != other.outputs.len()
+        {
+            return false;
+        }
+        let (f, g) = (self.canonical_numbers(), other.canonical_numbers());
+        let same_numbers = |a: &[Vertex], b: &[Vertex]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| f[x.0] == g[y.0])
+        };
+        let same_summands = |a: &[Vertex], b: &[Vertex]| {
+            a.iter()
+                .zip(b)
+                .all(|(&x, &y)| h.vertex_label(x) == k.vertex_label(y))
+        };
+        // Every vertex is a source or an output, so this compares the
+        // summands of all of them. The source of hyperedge `e` is canonical
+        // vertex `e` in both.
+        h.edges().zip(k.edges()).all(|(d, e)| {
+            h.edge_label(d) == k.edge_label(e)
+                && same_summands(h.sources(d), k.sources(e))
+                && same_numbers(h.targets(d), k.targets(e))
+        }) && same_summands(&self.outputs, &other.outputs)
+            && same_numbers(&self.inputs, &other.inputs)
+    }
+}
+
+impl<S: Eq, D: Eq> Eq for Tape<S, D> {}
+
+/// Agrees with equality.
+impl<S: Hash, D: Hash> Hash for Tape<S, D> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let h = &self.hypergraph;
+        let f = self.canonical_numbers();
+        let hash_numbers = |vertices: &[Vertex], state: &mut H| {
+            vertices.len().hash(state);
+            for v in vertices {
+                f[v.0].hash(state);
+            }
+        };
+        let hash_summands = |vertices: &[Vertex], state: &mut H| {
+            vertices.len().hash(state);
+            for &v in vertices {
+                let summand = h.vertex_label(v);
+                summand.len().hash(state);
+                for sort in summand {
+                    sort.hash(state);
+                }
+            }
+        };
+        h.edge_count().hash(state);
+        for e in h.edges() {
+            h.edge_label(e).hash(state);
+            hash_summands(h.sources(e), state);
+            hash_numbers(h.targets(e), state);
+        }
+        hash_summands(&self.outputs, state);
+        hash_numbers(&self.inputs, state);
+    }
+}
+
+/// The summands of the inputs and of the outputs.
+impl<S: Clone, D> poly::Boundary for Tape<S, D> {
+    type Gen = S;
+
+    fn dom(&self) -> Poly<S> {
+        self.summands(&self.inputs)
+    }
+
+    fn cod(&self) -> Poly<S> {
+        self.summands(&self.outputs)
+    }
+}
+
+impl<S: Clone, D> Tape<S, D> {
+    /// The summands of `vertices`, in order.
+    fn summands(&self, vertices: &[Vertex]) -> Poly<S> {
+        vertices
+            .iter()
+            .map(|&v| self.hypergraph.vertex_label(v).clone())
+            .collect()
+    }
+}
+
+/// Checks the invariants on `hypergraph` with the inputs `inputs` and the
+/// outputs `outputs`, and returns a message naming the first violation, in
+/// the order [`Tape::new`] states.
+fn check<S, D>(
+    hypergraph: &Hypergraph<Mono<S>, TapeEdge<D>>,
+    inputs: &[Vertex],
+    outputs: &[Vertex],
+) -> Result<(), String>
+where
+    D: mono::Boundary<Gen = S>,
+    S: PartialEq + Boolean,
+{
+    let n = hypergraph.vertex_count();
+    if let Some(&v) = inputs.iter().chain(outputs).find(|v| v.0 >= n) {
+        return Err(format!("{v:?} is not a vertex of the hypergraph"));
+    }
+    // Whether each vertex is read yet: an output, or the source of a
+    // hyperedge checked so far, from the last.
+    let mut read = vec![false; n];
+    for &v in outputs {
+        if mem::replace(&mut read[v.0], true) {
+            return Err(format!("{v:?} is an output twice"));
+        }
+    }
+    for e in (0..hypergraph.edge_count()).rev().map(Edge) {
+        let sources = hypergraph.sources(e);
+        let targets = hypergraph.targets(e);
+        let step = hypergraph.edge_label(e);
+        let (count, shape) = match step {
+            TapeEdge::Diagram(_) => (1, "a diagram has one source and one target"),
+            TapeEdge::Split(_) => (2, "a split has one source and two targets"),
+        };
+        if sources.len() != 1 || targets.len() != count {
+            return Err(format!(
+                "{e:?} has {} sources and {} targets, but {shape}",
+                sources.len(),
+                targets.len()
+            ));
+        }
+        if let Some(&v) = targets.iter().find(|v| !read[v.0]) {
+            return Err(format!(
+                "{e:?} writes {v:?}, which no output or later hyperedge reads"
+            ));
+        }
+        let source = sources[0];
+        if mem::replace(&mut read[source.0], true) {
+            return Err(format!("{e:?} reads {source:?}, which is read already"));
+        }
+        if !is_typed(hypergraph, step, source, targets) {
+            return Err(format!(
+                "the summands of the source and targets of {e:?} are not those of its step"
+            ));
+        }
+    }
+    match read.iter().position(|&r| !r) {
+        Some(v) => Err(format!("{:?} is never read", Vertex(v))),
+        None => Ok(()),
+    }
+}
+
+/// Whether the vertices `source` and `targets` are labelled as `step` needs:
+/// the boundary of a diagram, or a summand with the boolean at the position
+/// of a split, then that summand without it, twice.
+fn is_typed<S, D>(
+    hypergraph: &Hypergraph<Mono<S>, TapeEdge<D>>,
+    step: &TapeEdge<D>,
+    source: Vertex,
+    targets: &[Vertex],
+) -> bool
+where
+    D: mono::Boundary<Gen = S>,
+    S: PartialEq + Boolean,
+{
+    let summand = |v: Vertex| hypergraph.vertex_label(v).as_slice();
+    match *step {
+        TapeEdge::Diagram(ref d) => {
+            summand(source) == d.dom().as_slice() && summand(targets[0]) == d.cod().as_slice()
+        }
+        TapeEdge::Split(p) => {
+            let read = summand(source);
+            p < read.len()
+                && read[p] == S::boolean()
+                && targets.iter().all(|&t| {
+                    let left = summand(t);
+                    left.len() + 1 == read.len()
+                        && left[..p] == read[..p]
+                        && left[p..] == read[p + 1..]
+                })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

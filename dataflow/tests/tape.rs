@@ -1,0 +1,176 @@
+//! Tests for tapes through their public API: what equality, the boundary and
+//! the errors show of the combinators. The tests that read the parts of a
+//! tape, or run it, are unit tests of its module.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use base::mono;
+use base::mono::Mono;
+use base::poly::{self, Poly};
+use dataflow::tape::{Boolean, StringDiagram, Tape};
+
+/// The sorts of the tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Sort {
+    Int,
+    Bool,
+}
+
+use Sort::{Bool, Int};
+
+/// `Bool` is the sort that splits branch on.
+impl Boolean for Sort {
+    fn boolean() -> Self {
+        Bool
+    }
+}
+
+/// The operations of the tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Op {
+    /// `Int ⊗ Int → Int`: the sum.
+    Add,
+    /// `Int ⊗ Int → Bool`: whether the first is less than the second.
+    Lt,
+}
+
+impl mono::Boundary for Op {
+    type Gen = Sort;
+
+    fn dom(&self) -> Mono<Sort> {
+        match self {
+            Op::Add | Op::Lt => mono![Int, Int],
+        }
+    }
+
+    fn cod(&self) -> Mono<Sort> {
+        match self {
+            Op::Add => mono![Int],
+            Op::Lt => mono![Bool],
+        }
+    }
+}
+
+/// The diagrams of the tests.
+type Diagram = StringDiagram<Sort, Op>;
+
+/// The tapes of the tests.
+type T = Tape<Sort, Diagram>;
+
+/// The domain and codomain of `t`.
+fn boundary(t: &T) -> (Poly<Sort>, Poly<Sort>) {
+    (poly::Boundary::dom(t), poly::Boundary::cod(t))
+}
+
+/// The hash of `t`.
+fn hash(t: &T) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    t.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The tape of one operation.
+fn op(op: Op) -> T {
+    T::diagram(Diagram::operation(op))
+}
+
+/// The identity on a list of summands.
+mod identity {
+    use super::*;
+
+    #[test]
+    fn takes_the_summands_of_a_polynomial() {
+        assert_eq!(
+            T::identity(mono![Int] + mono![Bool, Int]),
+            T::identity([mono![Int], mono![Bool, Int]])
+        );
+    }
+
+    #[test]
+    fn is_the_route_of_every_position_in_order() {
+        let summands = mono![Int] + mono![Bool];
+        assert_eq!(
+            T::route(summands.clone(), [0, 1]).unwrap(),
+            T::identity(summands)
+        );
+    }
+}
+
+/// Tapes that send summands to positions.
+mod route {
+    use super::*;
+
+    #[test]
+    fn its_domain_is_the_summands_at_the_positions() {
+        let t = T::route(mono![Int] + mono![Bool], [1, 1, 0]).unwrap();
+        assert_eq!(
+            boundary(&t),
+            (
+                Poly::from_iter([mono![Bool], mono![Bool], mono![Int]]),
+                mono![Int] + mono![Bool]
+            )
+        );
+    }
+
+    #[test]
+    fn a_position_out_of_range_is_an_error() {
+        assert_eq!(
+            T::route(mono![Int] + mono![Bool], [2]).unwrap_err(),
+            "position 2 is out of range: the codomain has 2 summands"
+        );
+    }
+}
+
+/// The tapes of a single diagram and of a split.
+mod steps {
+    use super::*;
+
+    #[test]
+    fn a_diagram_goes_from_its_domain_to_its_codomain() {
+        assert_eq!(
+            boundary(&op(Op::Lt)),
+            (mono![Int, Int].into(), mono![Bool].into())
+        );
+    }
+
+    #[test]
+    fn a_split_reads_a_boolean_at_its_position() {
+        let t = T::split([Int, Int], 1).unwrap();
+        assert_eq!(
+            boundary(&t),
+            (
+                mono![Int, Bool, Int].into(),
+                mono![Int, Int] + mono![Int, Int]
+            )
+        );
+    }
+
+    #[test]
+    fn a_split_past_the_end_is_an_error() {
+        assert_eq!(
+            T::split([Int], 2).unwrap_err(),
+            "position 2 is out of range: the boolean goes at a position from 0 to 1"
+        );
+    }
+}
+
+/// Equality, which looks past how a tape is stored.
+mod equality {
+    use super::*;
+
+    #[test]
+    fn the_same_tape_built_twice_is_equal_and_hashes_alike() {
+        assert_eq!(op(Op::Add), op(Op::Add));
+        assert_eq!(hash(&op(Op::Add)), hash(&op(Op::Add)));
+    }
+
+    #[test]
+    fn different_diagrams_are_not_equal() {
+        assert_ne!(op(Op::Add), op(Op::Lt));
+    }
+
+    #[test]
+    fn splits_at_different_positions_are_not_equal() {
+        assert_ne!(T::split([Bool], 0).unwrap(), T::split([Bool], 1).unwrap());
+    }
+}
