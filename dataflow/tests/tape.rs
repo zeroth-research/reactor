@@ -174,3 +174,82 @@ mod equality {
         assert_ne!(T::split([Bool], 0).unwrap(), T::split([Bool], 1).unwrap());
     }
 }
+
+/// The test of `Int ⊗ Int` that leaves at the first summand if the first
+/// integer is less than the second, and at the second otherwise:
+/// `Int ⊗ Int → I ⊕ I`.
+fn less_than() -> T {
+    op(Op::Lt).compose(T::split([], 0).unwrap()).unwrap()
+}
+
+/// Tapes side by side.
+mod sum {
+    use super::*;
+
+    #[test]
+    fn puts_the_summands_of_the_second_after_those_of_the_first() {
+        let t = op(Op::Add).sum(less_than());
+        assert_eq!(
+            boundary(&t),
+            (
+                mono![Int, Int] + mono![Int, Int],
+                Poly::from_iter([mono![Int], mono![], mono![]])
+            )
+        );
+    }
+
+    #[test]
+    fn the_empty_tape_is_its_unit() {
+        assert_eq!(op(Op::Add).sum(T::identity([])), op(Op::Add));
+        assert_eq!(T::identity([]).sum(op(Op::Add)), op(Op::Add));
+    }
+
+    #[test]
+    fn is_associative() {
+        let (a, b, c) = (op(Op::Add), less_than(), op(Op::Lt));
+        assert_eq!(a.clone().sum(b.clone()).sum(c.clone()), a.sum(b.sum(c)));
+    }
+}
+
+/// Tapes in sequence.
+mod compose {
+    use super::*;
+
+    #[test]
+    fn the_identity_is_its_unit_on_either_side() {
+        let t = less_than();
+        let (dom, cod) = boundary(&t);
+        assert_eq!(T::identity(dom).compose(t.clone()).unwrap(), t);
+        assert_eq!(t.clone().compose(T::identity(cod)).unwrap(), t);
+    }
+
+    #[test]
+    fn is_associative() {
+        let merge = T::route([mono![]], [0, 0]).unwrap();
+        let (a, b) = (op(Op::Lt), T::split([], 0).unwrap());
+        assert_eq!(
+            a.clone()
+                .compose(b.clone())
+                .unwrap()
+                .compose(merge.clone())
+                .unwrap(),
+            a.compose(b.compose(merge).unwrap()).unwrap()
+        );
+    }
+
+    #[test]
+    fn of_different_lengths_says_so() {
+        assert_eq!(
+            less_than().compose(op(Op::Add)).unwrap_err(),
+            "the first tape has 2 outputs, but the second has 1 inputs"
+        );
+    }
+
+    #[test]
+    fn of_different_summands_says_so() {
+        assert_eq!(
+            op(Op::Add).compose(op(Op::Add)).unwrap_err(),
+            "output 0 of the first tape and input 0 of the second have different summands"
+        );
+    }
+}

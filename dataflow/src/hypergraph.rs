@@ -386,7 +386,6 @@ impl<V, E> Hypergraph<V, E> {
     /// # Panics
     ///
     /// If a vertex of a pair is not a vertex of the hypergraph.
-    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     #[must_use = "the quotient is returned, and the hypergraph consumed"]
     #[track_caller]
     pub fn quotient_with(

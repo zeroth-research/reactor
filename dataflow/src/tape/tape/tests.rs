@@ -929,3 +929,367 @@ mod equality {
         assert_eq!(hash(&a), hash(&b));
     }
 }
+
+/// Whether `a` and `b` differ at most in the numbering of their vertices and
+/// the order of their hyperedges: whether a matching of their hyperedges
+/// with equal steps makes them the same.
+///
+/// Each vertex is named by what reads it, so the hyperedges are matched from
+/// the last, starting from the outputs: the targets of a hyperedge are read
+/// by later hyperedges or outputs, matched already, and its source is then
+/// matched with the source of the hyperedge it is matched with.
+fn same_up_to_edge_order<S: PartialEq, D: PartialEq>(a: &Tape<S, D>, b: &Tape<S, D>) -> bool {
+    let (ha, hb) = (a.hypergraph(), b.hypergraph());
+    if ha.vertex_count() != hb.vertex_count()
+        || ha.edge_count() != hb.edge_count()
+        || a.inputs().len() != b.inputs().len()
+        || a.outputs().len() != b.outputs().len()
+        || (a.outputs().iter().zip(b.outputs()))
+            .any(|(&x, &y)| ha.vertex_label(x) != hb.vertex_label(y))
+    {
+        return false;
+    }
+    let mut image: Vec<Option<Vertex>> = vec![None; ha.vertex_count()];
+    for (&x, &y) in a.outputs().iter().zip(b.outputs()) {
+        image[x.0] = Some(y);
+    }
+    let mut used = vec![false; hb.edge_count()];
+    match_before(a, b, ha.edge_count(), &mut image, &mut used)
+}
+
+/// Whether the hyperedges of `a` before `e` can be matched to the unused
+/// hyperedges of `b`, given the images of the vertices matched so far, and
+/// the inputs then match.
+fn match_before<S: PartialEq, D: PartialEq>(
+    a: &Tape<S, D>,
+    b: &Tape<S, D>,
+    e: usize,
+    image: &mut [Option<Vertex>],
+    used: &mut [bool],
+) -> bool {
+    let (ha, hb) = (a.hypergraph(), b.hypergraph());
+    if e == 0 {
+        return (a.inputs().iter().zip(b.inputs())).all(|(&x, &y)| image[x.0] == Some(y));
+    }
+    let d = Edge(e - 1);
+    let (source, targets) = (ha.sources(d)[0], ha.targets(d));
+    for f in hb.edges() {
+        let matches = !used[f.0]
+            && ha.edge_label(d) == hb.edge_label(f)
+            && targets.len() == hb.targets(f).len()
+            && (targets.iter().zip(hb.targets(f))).all(|(&x, &y)| image[x.0] == Some(y))
+            && ha.vertex_label(source) == hb.vertex_label(hb.sources(f)[0]);
+        if !matches {
+            continue;
+        }
+        used[f.0] = true;
+        image[source.0] = Some(hb.sources(f)[0]);
+        if match_before(a, b, e - 1, image, used) {
+            return true;
+        }
+        used[f.0] = false;
+        image[source.0] = None;
+    }
+    false
+}
+
+/// The check the laws that hold only up to the order of hyperedges use.
+mod same_up_to_edge_order {
+    use super::*;
+
+    /// A split, then a negation on its first target, a negation and a
+    /// negation on its second, with the last two hyperedges in either order.
+    fn branches(swapped: bool) -> T {
+        let summands: &[&[Sort]] = &[&[Bool, Int], &[Int], &[Int], &[Int], &[Int]];
+        let mut edges = vec![
+            (TapeEdge::Split(0), &[0][..], &[1, 2][..]),
+            (neg(), &[1], &[3]),
+            (keep(), &[2], &[4]),
+        ];
+        if swapped {
+            edges.swap(1, 2);
+        }
+        tape(summands, &[0], &edges, &[3, 4])
+    }
+
+    #[test]
+    fn equal_tapes_are_the_same() {
+        assert!(same_up_to_edge_order(&branches(false), &branches(false)));
+    }
+
+    #[test]
+    fn independent_hyperedges_in_either_order_are_the_same() {
+        let (a, b) = (branches(false), branches(true));
+        assert_ne!(a, b);
+        assert!(same_up_to_edge_order(&a, &b));
+        assert!(same_up_to_edge_order(&b, &a));
+    }
+
+    #[test]
+    fn matching_backtracks_when_a_first_choice_fails() {
+        // Two negations in a row on each branch: the last negation of `a`
+        // may first be matched to the wrong negation of `b`.
+        let summands: &[&[Sort]] = &[&[Bool, Int], &[Int], &[Int], &[Int], &[Int], &[Int], &[Int]];
+        let edges = |order: [usize; 4]| {
+            let all = [
+                (neg(), &[1][..], &[3][..]),
+                (neg(), &[3], &[5]),
+                (neg(), &[2], &[4]),
+                (neg(), &[4], &[6]),
+            ];
+            let mut edges = vec![(TapeEdge::Split(0), &[0][..], &[1, 2][..])];
+            edges.extend(order.map(|k| all[k].clone()));
+            edges
+        };
+        let a = tape(summands, &[0], &edges([0, 1, 2, 3]), &[5, 6]);
+        let b = tape(summands, &[0], &edges([2, 0, 3, 1]), &[5, 6]);
+        assert!(same_up_to_edge_order(&a, &b));
+    }
+
+    #[test]
+    fn a_different_step_is_not_the_same() {
+        let t = tape(&[&[Int], &[Int]], &[0], &[(keep(), &[0], &[1])], &[1]);
+        let u = tape(&[&[Int], &[Int]], &[0], &[(neg(), &[0], &[1])], &[1]);
+        assert!(!same_up_to_edge_order(&t, &u));
+    }
+
+    #[test]
+    fn different_targets_are_not_the_same() {
+        let summands: &[&[Sort]] = &[&[Bool, Int], &[Int], &[Int]];
+        let a = tape(
+            summands,
+            &[0],
+            &[(TapeEdge::Split(0), &[0], &[1, 2])],
+            &[1, 2],
+        );
+        let b = tape(
+            summands,
+            &[0],
+            &[(TapeEdge::Split(0), &[0], &[2, 1])],
+            &[1, 2],
+        );
+        assert!(!same_up_to_edge_order(&a, &b));
+    }
+
+    #[test]
+    fn different_inputs_are_not_the_same() {
+        let a = tape(&[&[Int], &[Int]], &[0, 1], &[], &[0, 1]);
+        let b = tape(&[&[Int], &[Int]], &[1, 0], &[], &[0, 1]);
+        assert!(!same_up_to_edge_order(&a, &b));
+    }
+
+    #[test]
+    fn different_output_summands_are_not_the_same() {
+        let a = tape(&[&[Int]], &[0], &[], &[0]);
+        let b = tape(&[&[Bool]], &[0], &[], &[0]);
+        assert!(!same_up_to_edge_order(&a, &b));
+    }
+}
+
+/// The negation as a tape.
+fn negate() -> T {
+    T::diagram(op(Op::Neg))
+}
+
+/// The tape that keeps an integer as it is.
+fn keep_int() -> T {
+    T::diagram(Diagram::identity([Int]))
+}
+
+/// The merge of two integer summands into one, as a route.
+fn merge_int() -> T {
+    T::route(poly(&[&[Int]]), [0, 0]).expect("positions in range")
+}
+
+/// `a ; b`, which must compose.
+fn then(a: T, b: T) -> T {
+    a.compose(b).expect("composable tapes")
+}
+
+/// The sum of tapes, side by side.
+mod sum {
+    use super::*;
+
+    #[test]
+    fn appends_the_second_tape_to_the_first() {
+        let t = negate().sum(split_int());
+        let edges = &[
+            (neg(), &[0][..], &[1][..]),
+            (TapeEdge::Split(0), &[2], &[3, 4]),
+        ];
+        let expected = tape(
+            &[&[Int], &[Int], &[Bool, Int], &[Int], &[Int]],
+            &[0, 2],
+            edges,
+            &[1, 3, 4],
+        );
+        assert_eq!(parts(&t), parts(&expected));
+        assert!(is_well_formed(&t));
+    }
+
+    #[test]
+    fn runs_the_tape_of_the_summand_entered() {
+        let t = negate().sum(split_int());
+        assert_eq!(run(&t, 0, &ints(&[3])), (0, ints(&[-3])));
+        assert_eq!(run(&t, 1, &[bool(false), Value::Int(3)]), (2, ints(&[3])));
+    }
+
+    #[test]
+    fn of_canonical_tapes_need_not_be_canonical() {
+        let t = negate().sum(negate());
+        assert!(!is_canonical(&t));
+        assert!(is_canonical(&t.canonicalize()));
+    }
+
+    #[test]
+    fn of_an_iterator_sums_in_order() {
+        let total: T = [negate(), split_int(), merge_int()].into_iter().sum();
+        let chained = negate().sum(split_int()).sum(merge_int());
+        assert_eq!(parts(&total), parts(&chained));
+        let empty: T = std::iter::empty().sum();
+        assert_eq!(parts(&empty), parts(&T::identity([])));
+    }
+
+    #[test]
+    fn the_empty_tape_is_its_unit() {
+        assert_eq!(parts(&negate().sum(T::identity([]))), parts(&negate()));
+        assert_eq!(parts(&T::identity([]).sum(negate())), parts(&negate()));
+    }
+
+    #[test]
+    fn is_associative() {
+        let left = negate().sum(split_int()).sum(merge_int());
+        let right = negate().sum(split_int().sum(merge_int()));
+        assert_eq!(parts(&left), parts(&right));
+    }
+}
+
+/// The composition of tapes in sequence.
+mod compose {
+    use super::*;
+
+    #[test]
+    fn glues_the_outputs_of_the_first_to_the_inputs_of_the_second() {
+        let t = then(negate(), negate());
+        let edges = &[(neg(), &[0][..], &[1][..]), (neg(), &[1], &[2])];
+        let expected = tape(&[&[Int], &[Int], &[Int]], &[0], edges, &[2]);
+        assert_eq!(parts(&t), parts(&expected));
+    }
+
+    #[test]
+    fn runs_the_second_tape_where_the_first_leaves() {
+        let t = then(split_int(), negate().sum(keep_int()));
+        assert!(is_well_formed(&t));
+        assert_eq!(run(&t, 0, &[bool(true), Value::Int(3)]), (0, ints(&[-3])));
+        assert_eq!(run(&t, 0, &[bool(false), Value::Int(3)]), (1, ints(&[3])));
+    }
+
+    #[test]
+    fn a_merge_in_the_second_makes_outputs_of_the_first_one() {
+        let t = then(split_int(), merge_int());
+        let edges = &[(TapeEdge::Split(0), &[0][..], &[1, 1][..])];
+        let expected = tape(&[&[Bool, Int], &[Int]], &[0], edges, &[1]);
+        assert_eq!(parts(&t), parts(&expected));
+        assert_eq!(run(&t, 0, &[bool(true), Value::Int(3)]), (0, ints(&[3])));
+        assert_eq!(run(&t, 0, &[bool(false), Value::Int(3)]), (0, ints(&[3])));
+    }
+
+    #[test]
+    fn a_merge_after_two_branches_joins_them() {
+        let t = then(then(split_int(), negate().sum(keep_int())), merge_int());
+        assert!(is_well_formed(&t));
+        assert_eq!(cod(&t), poly(&[&[Int]]));
+        assert_eq!(run(&t, 0, &[bool(true), Value::Int(3)]), (0, ints(&[-3])));
+        assert_eq!(run(&t, 0, &[bool(false), Value::Int(3)]), (0, ints(&[3])));
+    }
+
+    #[test]
+    fn a_merge_renames_the_inputs_of_the_first() {
+        let t = then(T::identity(poly(&[&[Int], &[Int]])), merge_int());
+        assert_eq!(parts(&t), parts(&tape(&[&[Int]], &[0, 0], &[], &[0])));
+    }
+
+    #[test]
+    fn a_merge_of_three_outputs_makes_them_one() {
+        let three = T::route(poly(&[&[Int]]), [0, 0, 0]).expect("positions in range");
+        let t = then(negate().sum(negate()).sum(keep_int()), three);
+        assert!(is_well_formed(&t));
+        assert_eq!(t.hypergraph().vertex_count(), 4);
+        assert_eq!(run(&t, 1, &ints(&[3])), (0, ints(&[-3])));
+        assert_eq!(run(&t, 2, &ints(&[3])), (0, ints(&[3])));
+    }
+
+    #[test]
+    fn a_merge_of_some_outputs_keeps_the_others_apart() {
+        // The two exits of the split merge, and the exit of the negation,
+        // numbered after them, stays an exit of its own.
+        let join = T::route(poly(&[&[Int], &[Int]]), [0, 0, 1]).expect("positions in range");
+        let t = then(split_int().sum(negate()), join);
+        assert!(is_well_formed(&t));
+        assert_eq!(t.hypergraph().vertex_count(), 4);
+        assert_eq!(run(&t, 0, &[bool(true), Value::Int(3)]), (0, ints(&[3])));
+        assert_eq!(run(&t, 0, &[bool(false), Value::Int(3)]), (0, ints(&[3])));
+        assert_eq!(run(&t, 1, &ints(&[3])), (1, ints(&[-3])));
+    }
+
+    #[test]
+    fn a_summand_the_second_reaches_from_nothing_stays() {
+        let initial = T::route(poly(&[&[Int], &[Bool]]), [0]).expect("positions in range");
+        let t = then(negate(), initial);
+        assert!(is_well_formed(&t));
+        assert_eq!(cod(&t), poly(&[&[Int], &[Bool]]));
+        assert_eq!(run(&t, 0, &ints(&[3])), (0, ints(&[-3])));
+    }
+
+    #[test]
+    fn of_different_lengths_is_an_error() {
+        assert_eq!(
+            split_int().compose(negate()).expect_err("not composable"),
+            "the first tape has 2 outputs, but the second has 1 inputs"
+        );
+    }
+
+    #[test]
+    fn of_different_summands_is_an_error() {
+        let bools = T::identity(poly(&[&[Int], &[Bool]]));
+        assert_eq!(
+            split_int().compose(bools).expect_err("not composable"),
+            "output 1 of the first tape and input 1 of the second have different summands"
+        );
+    }
+
+    #[test]
+    fn the_identity_is_its_unit_on_either_side() {
+        let t = then(split_int(), negate().sum(keep_int()));
+        let (dom, cod) = (dom(&t), cod(&t));
+        assert_eq!(then(T::identity(dom), t.clone()), t);
+        assert_eq!(then(t.clone(), T::identity(cod)), t);
+    }
+
+    #[test]
+    fn is_associative() {
+        let (a, b, c) = (split_int(), negate().sum(keep_int()), merge_int());
+        let left = then(then(a.clone(), b.clone()), c.clone());
+        let right = then(a, then(b, c));
+        assert_eq!(left, right);
+    }
+
+    #[test]
+    fn a_diagram_then_a_diagram_is_two_steps() {
+        let t = then(negate(), negate());
+        assert_eq!(t.hypergraph().edge_count(), 2);
+        let both = op(Op::Neg)
+            .compose(op(Op::Neg))
+            .expect("composable diagrams");
+        assert_ne!(t, T::diagram(both));
+    }
+
+    #[test]
+    fn interchanges_with_sum_up_to_the_order_of_hyperedges() {
+        let (f, g, h, k) = (negate(), split_int(), keep_int(), negate().sum(keep_int()));
+        let sum_then = then(f.clone().sum(g.clone()), h.clone().sum(k.clone()));
+        let then_sum = then(f, h).sum(then(g, k));
+        assert_ne!(sum_then, then_sum);
+        assert!(same_up_to_edge_order(&sum_then, &then_sum));
+    }
+}

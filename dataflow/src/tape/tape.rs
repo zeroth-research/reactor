@@ -84,7 +84,9 @@ pub(crate) enum TapeEdge<D> {
 ///
 /// - [`identity`](Self::identity), [`route`](Self::route),
 ///   [`diagram`](Self::diagram) and [`split`](Self::split) build the basic
-///   tapes.
+///   tapes;
+/// - [`sum`](Self::sum) and [`compose`](Self::compose) combine tapes side by
+///   side and in sequence.
 #[derive(Clone, Debug)]
 pub struct Tape<S, D> {
     /// The points, labelled by their summands, and the steps between them.
@@ -467,6 +469,116 @@ where
                         && left[p..] == read[p + 1..]
                 })
         }
+    }
+}
+
+/// The sum of tapes, in order. The empty sum is the empty tape, from no
+/// summands to none.
+impl<S, D> std::iter::Sum for Tape<S, D> {
+    fn sum<I: Iterator<Item = Self>>(tapes: I) -> Self {
+        tapes.fold(Self::identity([]), |sum, tape| sum.sum(tape))
+    }
+}
+
+impl<S, D> Tape<S, D> {
+    /// The sum `self ⊕ other`: the summands of the domain and of the
+    /// codomain of `self`, then those of `other`. A run that enters `self`
+    /// stays in `self`, and likewise for `other`.
+    ///
+    /// Takes time linear in the size of `other`.
+    #[must_use = "the sum is returned, and both tapes consumed"]
+    pub fn sum(mut self, other: Self) -> Self {
+        let n = self.hypergraph.vertex_count();
+        let shift = |v: &Vertex| Vertex(n + v.0);
+        self.inputs.extend(other.inputs.iter().map(shift));
+        self.outputs.extend(other.outputs.iter().map(shift));
+        self.hypergraph = self.hypergraph.disjoint_union(other.hypergraph);
+        self
+    }
+
+    /// The sequential composition `self ; other`: `other` run from the
+    /// summand at which `self` leaves.
+    ///
+    /// Takes time linear in the size of `other`, and also in the size of
+    /// `self` when `other` merges some summands of its domain.
+    ///
+    /// # Errors
+    ///
+    /// If the codomain of `self` and the domain of `other` differ in number
+    /// of summands, or in summands, a message saying so, with the first
+    /// position whose summands differ.
+    pub fn compose(self, other: Self) -> Result<Self, String>
+    where
+        S: PartialEq,
+    {
+        self.check_composable(&other)?;
+        // Output `k` of `self` is made one with input `k` of `other`. The
+        // outputs of `self` are distinct, but an input of `other` may be at
+        // several positions: the outputs of `self` at those positions are
+        // made one first. `glue` holds the vertex of `self` each vertex of
+        // `other` is made one with.
+        let mut glue = vec![None; other.hypergraph.vertex_count()];
+        let mut pairs = Vec::new();
+        for (&a, &b) in self.outputs.iter().zip(&other.inputs) {
+            match glue[b.0] {
+                None => glue[b.0] = Some(a),
+                Some(first) => pairs.push((first, a)),
+            }
+        }
+        let (hypergraph, inputs) = if pairs.is_empty() {
+            (self.hypergraph, self.inputs)
+        } else {
+            // The outputs made one all have the summand of one input of
+            // `other`, so the first label of each class will do. No class is
+            // empty: the unit only makes the closure total, and is never
+            // taken.
+            let (hypergraph, map) = self.hypergraph.quotient_with(pairs, |members| {
+                members
+                    .into_iter()
+                    .next()
+                    .map_or_else(Mono::unit, |(_, label)| label)
+            });
+            for v in glue.iter_mut().flatten() {
+                *v = map[v.0];
+            }
+            let inputs = self.inputs.iter().map(|v| map[v.0]).collect();
+            (hypergraph, inputs)
+        };
+        // Each output of `self` was read by its output position only, and is
+        // now read by what reads the matching input of `other`; the
+        // hyperedges of `other` come after those of `self`. So the
+        // invariants hold.
+        let (hypergraph, map) = hypergraph.attach(other.hypergraph, glue);
+        Ok(Self {
+            hypergraph,
+            inputs,
+            outputs: other.outputs.iter().map(|v| map[v.0]).collect(),
+        })
+    }
+
+    /// Checks that the codomain of `self` is the domain of `other`, and
+    /// otherwise returns a message giving the first reason it is not.
+    fn check_composable(&self, other: &Self) -> Result<(), String>
+    where
+        S: PartialEq,
+    {
+        let (outputs, inputs) = (self.outputs.len(), other.inputs.len());
+        if outputs != inputs {
+            return Err(format!(
+                "the first tape has {outputs} outputs, but the second has {inputs} inputs"
+            ));
+        }
+        let differ = (self.outputs.iter())
+            .zip(&other.inputs)
+            .position(|(&a, &b)| {
+                self.hypergraph.vertex_label(a) != other.hypergraph.vertex_label(b)
+            });
+        if let Some(k) = differ {
+            return Err(format!(
+                "output {k} of the first tape and input {k} of the second have different summands"
+            ));
+        }
+        Ok(())
     }
 }
 
