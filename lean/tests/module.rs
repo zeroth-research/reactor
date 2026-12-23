@@ -184,7 +184,7 @@ fn coded(x: &Var<Any>, status: &Enum) -> Atom<Code, Code, Code, Any> {
         dom: vec![r.clone()],
         cod: vec![r.clone()],
         inside: vec![status.clone().into()],
-        code: format!("fun (x : {m}) =>\n  if {status}.«idle» = {status}.«busy» then x else -x"),
+        code: format!("fun (x : {m}) =>\n  if {status}.m_idle = {status}.m_busy then x else -x"),
     };
     let flow = Code {
         dom: vec![r.clone()],
@@ -327,7 +327,7 @@ fn a_module_of_parts_other_than_blocks_declares_the_sorts_they_use() {
     assert_eq!(code.matches(&declaration).count(), 1);
     assert!(code.find(&declaration).unwrap() < code.find("namespace atom0").unwrap());
     let m = "Matrix (Fin 1) (Fin 1) ℝ";
-    let next = format!("def next : {m} → {m} :=\n  fun (x : {m}) =>\n    if {status}.«idle»");
+    let next = format!("def next : {m} → {m} :=\n  fun (x : {m}) =>\n    if {status}.m_idle");
     assert!(code.contains(&next), "{next}\nnot in\n{code}");
     let mut source = theory_file();
     writeln!(source, "\n{code}").unwrap();

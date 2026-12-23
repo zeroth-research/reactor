@@ -261,7 +261,7 @@ fn sorts_are_written_as_their_lean_types() {
 #[test]
 fn an_enumeration_is_declared_as_the_inductive_type_of_its_members() {
     let e = Enum::new(["idle", "end"]).unwrap();
-    let expected = format!("inductive {e} where\n  | «idle»\n  | «end»\n  deriving DecidableEq\n");
+    let expected = format!("inductive {e} where\n  | m_idle\n  | m_end\n  deriving DecidableEq\n");
     assert_eq!(e.declaration().to_string(), expected);
     assert_eq!(Any::from(e).declaration().to_string(), expected);
     assert_eq!(Any::from(real([1, 1])).declaration().to_string(), "");
@@ -351,7 +351,7 @@ fn operations_are_their_definitions_applied_to_their_sizes() {
 fn enumerations_and_events_are_written_by_name() {
     let e = Enum::new(["idle", "busy"]).unwrap();
     let member: Op<Lit> = theory::r#enum::Op::from(e.get("busy").unwrap()).into();
-    assert_eq!(lean(&member), format!("Enum.Member {e} {e}.«busy»"));
+    assert_eq!(lean(&member), format!("Enum.Member {e} {e}.m_busy"));
     let eq: Op<Lit> =
         theory::r#enum::Op::from(theory::r#enum::Eq::with_dom([e.clone(), e.clone()]).unwrap())
             .into();
@@ -395,6 +395,46 @@ example (e : Event) : Event.Diff e e 0 0 = false := by cases e <;> rfl
 example : Event.Even = Event.even := rfl
 ",
     );
+    check::lean(&source);
+}
+
+/// An enumeration whose members are named as the keywords of Lean, and as the
+/// declarations that Lean adds to an inductive type and to its derived
+/// equality, is a type of Lean all the same, of members all different.
+#[test]
+fn an_enumeration_of_members_named_as_lean_names_its_own_is_a_type() {
+    let names = [
+        "rec",
+        "recOn",
+        "casesOn",
+        "noConfusion",
+        "noConfusionType",
+        "below",
+        "brecOn",
+        "ctorIdx",
+        "toCtorIdx",
+        "ofNat",
+        "end",
+        "def",
+    ];
+    let e = Enum::new(names).unwrap();
+    let member = |name: &str| -> Op<Lit> { theory::r#enum::Op::from(e.get(name).unwrap()).into() };
+    let mut source = theory_file();
+    writeln!(source, "\n{}", e.declaration()).unwrap();
+    writeln!(
+        source,
+        "example : Enum.Eq {e} ({}) ({}) = !![false] := by decide",
+        member("rec").lean(),
+        member("casesOn").lean()
+    )
+    .unwrap();
+    writeln!(
+        source,
+        "example : Enum.Eq {e} ({}) ({}) = !![true] := by decide",
+        member("ofNat").lean(),
+        member("ofNat").lean()
+    )
+    .unwrap();
     check::lean(&source);
 }
 

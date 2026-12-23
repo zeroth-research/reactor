@@ -1,6 +1,7 @@
 //! Enumerations, `theory::enum`: each an inductive type of its members,
 //! which the code using it declares, and the operations of [`Op`], each a
-//! definition in the namespace `Enum`, of the type of its enumeration.
+//! definition in the namespace `Enum`, of the type of its enumeration. A
+//! member is the constructor named `m_` and its name, `Enum3.m_idle`.
 
 use super::bool::boolean;
 use super::{Declare, TYPE, argument, define, namespaced, sort_in};
@@ -31,21 +32,31 @@ impl Lean for Enum {
 ///
 /// ```lean
 /// inductive Enum3 where
-///   | «idle»
-///   | «end»
+///   | m_idle
+///   | m_end
 ///   deriving DecidableEq
 /// ```
 ///
-/// Each member is named in `«»`, as its name, an identifier, may be a keyword
-/// of Lean, as `end` is.
+/// Each member is the constructor named `m_` and its name, so that a member
+/// named as a keyword of Lean, as `end` is, or as a declaration that Lean adds
+/// to every inductive type, as `rec` and `casesOn` are, or that the derived
+/// equality adds, as `ofNat` is, is a constructor of its own all the same.
 impl Declare for Enum {
     fn declare(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "inductive {self} where")?;
         for member in self.members() {
-            writeln!(f, "  | «{}»", member.name())?;
+            writeln!(f, "  | {}", constructor(member.name()))?;
         }
         writeln!(f, "  deriving DecidableEq")
     }
+}
+
+/// The constructor of the member named `name`, `m_` and its name, `m_idle`:
+/// no keyword of Lean, nor any name of the declarations that Lean adds to an
+/// inductive type, starts with `m_`, and as the names of the members are
+/// identifiers, so are their constructors, none the same as another.
+fn constructor(name: &str) -> String {
+    format!("m_{name}")
 }
 
 /// The enumeration that the `i`-th sort `op` reads.
@@ -59,11 +70,11 @@ fn enumeration<O: Boundary<Gen = Enums>>(op: &O, i: usize) -> Enum {
     }
 }
 
-/// The type of `member`'s enumeration and the member, `Enum3.«busy»`, named
-/// in `«»` as in the declaration of the enumeration.
+/// The type of `member`'s enumeration and the member, `Enum3.m_busy`, its
+/// constructor, as the declaration of the enumeration names it.
 fn member(member: &Member) -> Result<(String, String), fmt::Error> {
     let e = argument(&Boundary::cod(member).as_slice()[0])?;
-    let name = format!("{e}.«{}»", member.name());
+    let name = format!("{e}.{}", constructor(member.name()));
     Ok((e, name))
 }
 

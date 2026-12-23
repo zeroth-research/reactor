@@ -11,7 +11,7 @@
 //! | `Int([m, n])` | `Matrix (Fin m) (Fin n) ℤ` |
 //! | `Bool([m, n])` | `Matrix (Fin m) (Fin n) Bool` |
 //! | `Word(w, [m, n])` | `Matrix (Fin m) (Fin n) (BitVec w)` |
-//! | an [`Enum`] | the inductive type of its members, named as the enumeration: `Enum3` |
+//! | an [`Enum`] | the inductive type of its members, named as the enumeration: `Enum3`, whose member `idle` is `Enum3.m_idle` |
 //! | an [`Event`] | `Event`, the inductive type of its two values, `Event.even` and `Event.odd` |
 //! | [`Real0`] | `Unit` |
 //!
