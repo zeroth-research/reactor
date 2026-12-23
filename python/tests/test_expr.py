@@ -18,7 +18,7 @@ from reactor.enum import Enum
 from reactor import enum as _en
 from reactor.eval import eval_itype
 from reactor.sugar.expr import ite, collecting, num, word, IExpr, RExpr, BExpr, SExpr, UExpr
-from reactor.sugar.expr import EExpr, NExpr
+from reactor.sugar.expr import EExpr, NExpr, sqrt, atan2, sin, cos, tan, asin, acos, atan, exp, log
 from reactor import sugar
 from reactor.sugar import X, d
 from reactor.sugar.var import _expr
@@ -353,6 +353,46 @@ def test_neg_and_abs():
     assert isinstance(terms[0].itype, _rl.Neg) and isinstance(terms[1].itype, _rl.Abs)
     state = _run(terms, {r._emit().id: torch.tensor([[-2.5]])})
     assert state[m._emit().id].item() == 2.5 and state[b._emit().id].item() == 2.5
+
+
+def test_sqrt_and_atan2():
+    y, x = Real(), Real()
+    r, a = sqrt(y), atan2(y, x)
+    terms = _terms(r, a)
+    assert isinstance(terms[0].itype, _rl.Sqrt) and isinstance(terms[1].itype, _rl.Atan2)
+    state = _run(terms, {y._emit().id: torch.tensor([[4.0]]), x._emit().id: torch.tensor([[-4.0]])})
+    assert state[r._emit().id].item() == 2.0
+    assert state[a._emit().id].item() == pytest.approx(3 * torch.pi / 4)
+
+
+@pytest.mark.parametrize(
+    "f, op, ref",
+    [
+        (sin, _rl.Sin, torch.sin),
+        (cos, _rl.Cos, torch.cos),
+        (tan, _rl.Tan, torch.tan),
+        (asin, _rl.Asin, torch.asin),
+        (acos, _rl.Acos, torch.acos),
+        (atan, _rl.Atan, torch.atan),
+        (exp, _rl.Exp, torch.exp),
+        (log, _rl.Log, torch.log),
+    ],
+)
+def test_pointwise_functions(f, op, ref):
+    x = Real((1, 3))
+    e = f(x)
+    terms = _terms(e)
+    assert isinstance(terms[-1].itype, op) and e.dtype == x.dtype
+    vals = torch.tensor([[0.1, 0.5, 0.9]])
+    assert torch.allclose(_run(terms, {x._emit().id: vals})[e._emit().id], ref(vals))
+
+
+def test_sqrt_and_atan2_need_reals():
+    i = Int()
+    with pytest.raises(TypeError):
+        sqrt(i)
+    with pytest.raises(TypeError):
+        atan2(i, 1)
 
 
 def test_real_operations_take_the_degree_of_their_operands():

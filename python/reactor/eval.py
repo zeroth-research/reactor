@@ -202,6 +202,26 @@ def eval_itype(itype, read):
             return [r[0] * r[1]]
         case _rl.Div():
             return [r[0] / r[1]]
+        case _rl.Sqrt():
+            return [r[0].sqrt()]
+        case _rl.Sin():
+            return [r[0].sin()]
+        case _rl.Cos():
+            return [r[0].cos()]
+        case _rl.Tan():
+            return [r[0].tan()]
+        case _rl.Asin():
+            return [r[0].asin()]
+        case _rl.Acos():
+            return [r[0].acos()]
+        case _rl.Atan():
+            return [r[0].atan()]
+        case _rl.Exp():
+            return [r[0].exp()]
+        case _rl.Log():
+            return [r[0].log()]
+        case _rl.Atan2():
+            return [torch.atan2(r[0], r[1])]
         case _ii.Div():
             return [_euclid(r[0], r[1])[0]]
         case _ii.Mod():

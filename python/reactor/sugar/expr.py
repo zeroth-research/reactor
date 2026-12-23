@@ -173,6 +173,36 @@ class Expr:
     def _argmax(self) -> "Expr":
         raise TypeError(f"the expressions of {self.dtype} have no argmax")
 
+    def _sqrt(self) -> "Expr":
+        raise TypeError(f"the expressions of {self.dtype} have no sqrt")
+
+    def _atan2(self, o) -> "Expr":
+        raise TypeError(f"the expressions of {self.dtype} have no atan2")
+
+    def _sin(self) -> "Expr":
+        raise TypeError(f"the expressions of {self.dtype} have no sin")
+
+    def _cos(self) -> "Expr":
+        raise TypeError(f"the expressions of {self.dtype} have no cos")
+
+    def _tan(self) -> "Expr":
+        raise TypeError(f"the expressions of {self.dtype} have no tan")
+
+    def _asin(self) -> "Expr":
+        raise TypeError(f"the expressions of {self.dtype} have no asin")
+
+    def _acos(self) -> "Expr":
+        raise TypeError(f"the expressions of {self.dtype} have no acos")
+
+    def _atan(self) -> "Expr":
+        raise TypeError(f"the expressions of {self.dtype} have no atan")
+
+    def _exp(self) -> "Expr":
+        raise TypeError(f"the expressions of {self.dtype} have no exp")
+
+    def _log(self) -> "Expr":
+        raise TypeError(f"the expressions of {self.dtype} have no log")
+
     # Helper for the predicates, which return a boolean; the constructor raises if the
     # operation writes another sort.
     def _predicate(self, op, o: "Expr") -> "BExpr":
@@ -381,6 +411,47 @@ class RExpr(MExpr):
         """The index of a maximal entry, as a [1, 1] real."""
         op = _rl.Argmax(self.dtype)
         return RExpr(op=op, args=(self,))
+
+    def _sqrt(self) -> "RExpr":
+        """The square root, entrywise."""
+        return self._unary(_rl.Sqrt(self.dtype))
+
+    def _atan2(self, o) -> "RExpr":
+        """The angle of the point `(o, self)`, entrywise."""
+        o = self._coerce(o)
+        return self._binary(_rl.Atan2([self.dtype, o.dtype]), o)
+
+    def _sin(self) -> "RExpr":
+        """The sine, entrywise."""
+        return self._unary(_rl.Sin(self.dtype))
+
+    def _cos(self) -> "RExpr":
+        """The cosine, entrywise."""
+        return self._unary(_rl.Cos(self.dtype))
+
+    def _tan(self) -> "RExpr":
+        """The tangent, entrywise."""
+        return self._unary(_rl.Tan(self.dtype))
+
+    def _asin(self) -> "RExpr":
+        """The arcsine, entrywise."""
+        return self._unary(_rl.Asin(self.dtype))
+
+    def _acos(self) -> "RExpr":
+        """The arccosine, entrywise."""
+        return self._unary(_rl.Acos(self.dtype))
+
+    def _atan(self) -> "RExpr":
+        """The arctangent, entrywise."""
+        return self._unary(_rl.Atan(self.dtype))
+
+    def _exp(self) -> "RExpr":
+        """The exponential, entrywise."""
+        return self._unary(_rl.Exp(self.dtype))
+
+    def _log(self) -> "RExpr":
+        """The natural logarithm, entrywise."""
+        return self._unary(_rl.Log(self.dtype))
 
     def __add__(self, o):
         o = self._coerce(o)
@@ -945,6 +1016,56 @@ def relu(e: Expr) -> Expr:
 def argmax(e: Expr) -> Expr:
     """The index of a maximal entry, as a [1, 1] matrix of the operand's sort."""
     return e._argmax()
+
+
+def sqrt(e: Expr) -> Expr:
+    """The square root of `e`, entrywise."""
+    return e._sqrt()
+
+
+def atan2(y: Expr, x) -> Expr:
+    """The angle of the point `(x, y)`, in `(-π, π]`, entrywise."""
+    return y._atan2(x)
+
+
+def sin(e: Expr) -> Expr:
+    """The sine of `e`, entrywise."""
+    return e._sin()
+
+
+def cos(e: Expr) -> Expr:
+    """The cosine of `e`, entrywise."""
+    return e._cos()
+
+
+def tan(e: Expr) -> Expr:
+    """The tangent of `e`, entrywise."""
+    return e._tan()
+
+
+def asin(e: Expr) -> Expr:
+    """The arcsine of `e`, entrywise."""
+    return e._asin()
+
+
+def acos(e: Expr) -> Expr:
+    """The arccosine of `e`, entrywise."""
+    return e._acos()
+
+
+def atan(e: Expr) -> Expr:
+    """The arctangent of `e`, entrywise."""
+    return e._atan()
+
+
+def exp(e: Expr) -> Expr:
+    """The exponential of `e`, entrywise."""
+    return e._exp()
+
+
+def log(e: Expr) -> Expr:
+    """The natural logarithm of `e`, entrywise."""
+    return e._log()
 
 
 def bernoulli(p) -> "BExpr":
