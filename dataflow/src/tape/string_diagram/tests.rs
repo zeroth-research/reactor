@@ -1036,7 +1036,9 @@ mod compose {
 
     #[test]
     fn glues_the_outputs_of_the_first_to_the_inputs_of_the_second() {
-        let d = Diagram::operation(Op::Add).compose(Diagram::operation(Op::Neg));
+        let d = Diagram::operation(Op::Add)
+            .compose(Diagram::operation(Op::Neg))
+            .unwrap();
         let expected = diagram(
             &[Int; 4],
             &[0, 1],
@@ -1053,7 +1055,7 @@ mod compose {
         // keep their numbers, and those of the second come after.
         let first = diagram(&[Int, Int], &[1], &[(Op::Neg, &[1], &[0])], &[0, 1]);
         let second = Diagram::operation(Op::Add);
-        let d = first.compose(second);
+        let d = first.compose(second).unwrap();
         let expected = diagram(
             &[Int; 3],
             &[1],
@@ -1068,7 +1070,8 @@ mod compose {
     fn runs_the_second_diagram_on_the_results_of_the_first() {
         let d = Diagram::operation(Op::DivMod)
             .compose(Diagram::wiring([Int, Int], [1, 0]))
-            .compose(Diagram::operation(Op::Lt));
+            .and_then(|d| d.compose(Diagram::operation(Op::Lt)))
+            .unwrap();
         assert!(is_well_formed(&d));
         // 7 = 2 · 3 + 1, and 1 < 3.
         assert_eq!(d.run(&ints(&[7, 2])), [Value::Bool(true)]);
@@ -1076,14 +1079,18 @@ mod compose {
 
     #[test]
     fn a_copy_then_an_operation_reads_one_vertex_twice() {
-        let d = Diagram::wiring([Int], [0, 0]).compose(Diagram::operation(Op::Add));
+        let d = Diagram::wiring([Int], [0, 0])
+            .compose(Diagram::operation(Op::Add))
+            .unwrap();
         let expected = diagram(&[Int, Int], &[0], &[(Op::Add, &[0, 0], &[1])], &[1]);
         assert_eq!(parts(&d), parts(&expected));
     }
 
     #[test]
     fn a_result_discarded_keeps_its_hyperedge() {
-        let d = Diagram::operation(Op::Neg).compose(Diagram::wiring([Int], []));
+        let d = Diagram::operation(Op::Neg)
+            .compose(Diagram::wiring([Int], []))
+            .unwrap();
         let expected = diagram(&[Int, Int], &[0], &[(Op::Neg, &[0], &[1])], &[]);
         assert_eq!(parts(&d), parts(&expected));
     }
@@ -1092,7 +1099,7 @@ mod compose {
     fn an_input_given_back_by_the_second_is_the_output_of_the_first() {
         let first = Diagram::operation(Op::Neg);
         let second = diagram(&[Int, Int], &[0], &[(Op::Neg, &[0], &[1])], &[0, 1]);
-        let d = first.compose(second);
+        let d = first.compose(second).unwrap();
         assert_eq!(d.outputs(), vertices(&[1, 2]));
         assert_eq!(d.run(&ints(&[3])), ints(&[-3, 3]));
     }
@@ -1101,11 +1108,13 @@ mod compose {
     fn the_identity_is_its_unit_on_either_side() {
         let f = Diagram::operation(Op::Neg).tensor(Diagram::operation(Op::Lt));
         // On the right, the identity adds nothing.
-        let right = f.clone().compose(Diagram::identity([Int, Bool]));
+        let right = f.clone().compose(Diagram::identity([Int, Bool])).unwrap();
         assert_eq!(parts(&right), parts(&f));
         // On the left, the vertices of the identity come first, so the
         // unit holds up to the numbering.
-        let left = Diagram::identity([Int, Int, Int]).compose(f.clone());
+        let left = Diagram::identity([Int, Int, Int])
+            .compose(f.clone())
+            .unwrap();
         assert_eq!(left, f);
         assert_ne!(parts(&left), parts(&f));
     }
@@ -1115,8 +1124,10 @@ mod compose {
         let f = Diagram::operation(Op::DivMod);
         let g = Diagram::wiring([Int, Int], [1, 0, 1]);
         let h = Diagram::operation(Op::Add).tensor(Diagram::operation(Op::Neg));
-        let left = f.clone().compose(g.clone()).compose(h.clone());
-        let right = f.compose(g.compose(h));
+        let left = (f.clone().compose(g.clone()))
+            .and_then(|fg| fg.compose(h.clone()))
+            .unwrap();
+        let right = (g.compose(h)).and_then(|gh| f.compose(gh)).unwrap();
         assert_eq!(parts(&left), parts(&right));
         assert!(is_well_formed(&left));
     }
@@ -1128,8 +1139,9 @@ mod compose {
         let left = f
             .clone()
             .tensor(g.clone())
-            .compose(h.clone().tensor(k.clone()));
-        let right = f.compose(h).tensor(g.compose(k));
+            .compose(h.clone().tensor(k.clone()))
+            .unwrap();
+        let right = (f.compose(h).unwrap()).tensor(g.compose(k).unwrap());
         assert_ne!(left, right);
         assert!(same_up_to_edge_order(&left, &right));
         assert_eq!(left.run(&ints(&[1, 2, 3])), right.run(&ints(&[1, 2, 3])));
@@ -1172,8 +1184,11 @@ mod derived {
         let left = f
             .clone()
             .tensor(g.clone())
-            .compose(Diagram::swap([Bool], [Int]));
-        let right = Diagram::swap([Int, Int], [Int]).compose(g.tensor(f));
+            .compose(Diagram::swap([Bool], [Int]))
+            .unwrap();
+        let right = Diagram::swap([Int, Int], [Int])
+            .compose(g.tensor(f))
+            .unwrap();
         assert_ne!(left, right);
         assert!(same_up_to_edge_order(&left, &right));
     }
@@ -1181,8 +1196,8 @@ mod derived {
     #[test]
     fn an_operation_copied_is_not_two_operations() {
         let op = || Diagram::operation(Op::Neg);
-        let once = op().compose(Diagram::copy([Int]));
-        let twice = Diagram::copy([Int]).compose(op().tensor(op()));
+        let once = op().compose(Diagram::copy([Int])).unwrap();
+        let twice = Diagram::copy([Int]).compose(op().tensor(op())).unwrap();
         assert_eq!(once.hypergraph().edge_count(), 1);
         assert_eq!(twice.hypergraph().edge_count(), 2);
         assert!(!same_up_to_edge_order(&once, &twice));
