@@ -11,11 +11,11 @@ pub type Words = theory::Words;
 /// A variable of a design.
 pub type Var = reactive::Var<Words>;
 
-/// A block of a design: its init, update, or flow.
-pub type Block = dataflow::diagram::Block<BV, Words>;
+/// A string diagram of a design: its init, update, or flow.
+pub type StringDiagram = dataflow::tape::StringDiagram<Words, BV>;
 
 /// A reactive module of a design.
-pub type Module = reactive::Module<Block, Block, Block, Words>;
+pub type Module = reactive::Module<StringDiagram, StringDiagram, StringDiagram, Words>;
 
 use scope::{Entry, Global, Local};
 use std::collections::HashMap;
@@ -384,7 +384,7 @@ fn event_control_with_edge(
     local: &mut Local,
     tree: &SyntaxTree,
     body: &Statement,
-) -> Result<(Vec<Var>, Vec<Var>, Block), String> {
+) -> Result<(Vec<Var>, Vec<Var>, StringDiagram), String> {
     // the label names the statement, and the attributes are hints to tools
     match &body.nodes.2 {
         // `@(...) s`, `#2 s`
@@ -456,7 +456,7 @@ fn event_control_without_edge(
     local: &mut Local,
     tree: &SyntaxTree,
     body: &Statement,
-) -> Result<(Vec<Var>, Vec<Var>, Block), String> {
+) -> Result<(Vec<Var>, Vec<Var>, StringDiagram), String> {
     // the label names the statement, and the attributes are hints to tools
     match &body.nodes.2 {
         // `@(...) s`, `#2 s`
@@ -518,7 +518,7 @@ fn event_expression_with_edge(
     local: &Local,
     tree: &SyntaxTree,
     event: &EventExpression,
-) -> Result<(Vec<Var>, Block), String> {
+) -> Result<(Vec<Var>, StringDiagram), String> {
     match event {
         // `posedge clk`, `negedge clk`, `posedge clk iff en`, `a`
         EventExpression::Expression(edge) => match &edge.nodes {
@@ -662,12 +662,12 @@ fn statement_or_null(
     local: &mut Local,
     tree: &SyntaxTree,
     body: &StatementOrNull,
-) -> Result<(Vec<Var>, Vec<Var>, Block), String> {
+) -> Result<(Vec<Var>, Vec<Var>, StringDiagram), String> {
     match body {
         // `q <= d`
         StatementOrNull::Statement(body) => statement(global, local, tree, body),
         // `;`, with its attributes, hints to tools
-        StatementOrNull::Attribute(_) => Ok((Vec::new(), Vec::new(), Block::empty())),
+        StatementOrNull::Attribute(_) => Ok((Vec::new(), Vec::new(), StringDiagram::identity([]))),
     }
 }
 
@@ -706,7 +706,7 @@ fn statement(
     local: &mut Local,
     tree: &SyntaxTree,
     statement: &Statement,
-) -> Result<(Vec<Var>, Vec<Var>, Block), String> {
+) -> Result<(Vec<Var>, Vec<Var>, StringDiagram), String> {
     // the label names the statement, and the attributes are hints to tools
     let (_label, _attributes, item) = &statement.nodes;
     match item {
@@ -1112,7 +1112,7 @@ fn expression(
     local: &Local,
     tree: &SyntaxTree,
     expression: &Expression,
-) -> Result<(Vec<Var>, Block), String> {
+) -> Result<(Vec<Var>, StringDiagram), String> {
     todo!()
 }
 

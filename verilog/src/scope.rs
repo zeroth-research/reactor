@@ -1,6 +1,6 @@
 //! Scopes: the global tables of declarations, and the local scopes of an instance.
 
-use crate::{Block, Var, rejected};
+use crate::{StringDiagram, Var, rejected};
 use std::collections::HashMap;
 use sv_parser::{Description, ModuleDeclaration, RefNode, SyntaxTree};
 
@@ -73,7 +73,7 @@ pub enum Entry {
 /// declares, until the register that controls each takes its own.
 pub struct Frame {
     pub names: HashMap<String, Entry>,
-    pub inits: HashMap<Var, Block>,
+    pub inits: HashMap<Var, StringDiagram>,
 }
 
 /// The local scopes of one instance: the module's scope at the bottom, and a scope for
@@ -123,7 +123,7 @@ impl Local {
         &mut self,
         name: &str,
         entry: Entry,
-        init: Block,
+        init: StringDiagram,
     ) -> Result<(), String> {
         let (Entry::Intf(var) | Entry::Prvt(var)) = entry else {
             return Err(format!(
