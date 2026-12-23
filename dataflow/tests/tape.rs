@@ -253,3 +253,42 @@ mod compose {
         );
     }
 }
+
+/// The right whisker, which carries values along every summand.
+mod whisker {
+    use super::*;
+
+    #[test]
+    fn appends_the_sorts_to_every_summand_of_the_boundary() {
+        let t = less_than().whisker([Bool]);
+        assert_eq!(
+            boundary(&t),
+            (mono![Int, Int, Bool].into(), mono![Bool] + mono![Bool])
+        );
+    }
+
+    #[test]
+    fn of_a_split_keeps_its_position() {
+        assert_eq!(
+            T::split([Int], 1).unwrap().whisker([Bool]),
+            T::split([Int, Bool], 1).unwrap()
+        );
+    }
+
+    #[test]
+    fn of_a_diagram_whiskers_the_diagram() {
+        assert_eq!(
+            op(Op::Add).whisker([Bool]),
+            T::diagram(Diagram::operation(Op::Add).whisker([Bool]))
+        );
+    }
+
+    #[test]
+    fn distributes_over_compose() {
+        let (a, b) = (op(Op::Lt), T::split([], 0).unwrap());
+        assert_eq!(
+            a.clone().compose(b.clone()).unwrap().whisker([Int]),
+            a.whisker([Int]).compose(b.whisker([Int])).unwrap()
+        );
+    }
+}

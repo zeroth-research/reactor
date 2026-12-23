@@ -217,7 +217,6 @@ impl<V, E> Hypergraph<V, E> {
     /// Numbers and lists stay as they are. `f` is called on the vertices in
     /// order, then `g` on the hyperedges in order. The labels are moved, not
     /// copied, so this needs nothing of them.
-    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     #[must_use = "the hypergraph with the new labels is returned, and this one consumed"]
     pub fn map<V2, E2>(
         self,

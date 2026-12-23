@@ -50,6 +50,29 @@ pub trait Boolean {
     fn boolean() -> Self;
 }
 
+/// Diagrams with a right whisker: `d ⊗ id(r)`, the diagram `d` with values
+/// of the sorts `r` carried along on its right, after its own values,
+/// unchanged. It is the right whisker only: nothing is added before the
+/// values of `d`.
+///
+/// A right whisker must satisfy these laws:
+///
+/// - **Boundary**: `dom(d.whisker(r)) = dom(d) ⊗ r` and
+///   `cod(d.whisker(r)) = cod(d) ⊗ r`.
+/// - **Unit**: `d.whisker(I)` is `d`.
+/// - **Product**: `d.whisker(r).whisker(s)` is `d.whisker(r ⊗ s)`.
+/// - **Composition**, for diagrams that compose: the right whisker of an
+///   identity is an identity, and the right whisker of `d ; e` is
+///   `d.whisker(r) ; e.whisker(r)`.
+///
+/// Implementations must satisfy them; nothing checks them.
+pub trait Whisker: mono::Boundary {
+    /// The right whisker `self ⊗ id(r)`, where `r` are the sorts of
+    /// `sorts`: `self`, with values of `r` passed along after its own.
+    #[must_use = "the whiskered diagram is returned, and this one consumed"]
+    fn whisker(self, sorts: impl IntoIterator<Item = Self::Gen>) -> Self;
+}
+
 /// A step of a tape: the label of a hyperedge.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum TapeEdge<D> {
@@ -86,7 +109,8 @@ pub(crate) enum TapeEdge<D> {
 ///   [`diagram`](Self::diagram) and [`split`](Self::split) build the basic
 ///   tapes;
 /// - [`sum`](Self::sum) and [`compose`](Self::compose) combine tapes side by
-///   side and in sequence.
+///   side and in sequence;
+/// - [`whisker`](Self::whisker) carries values along every summand.
 #[derive(Clone, Debug)]
 pub struct Tape<S, D> {
     /// The points, labelled by their summands, and the steps between them.
@@ -579,6 +603,38 @@ impl<S, D> Tape<S, D> {
             ));
         }
         Ok(())
+    }
+}
+
+impl<S, D> Tape<S, D> {
+    /// The right whisker `self ⊗ r`, where `r` are the sorts of `sorts`:
+    /// `self`, with values of `r` carried along after the values of every
+    /// summand, unchanged. Every diagram is whiskered by `r`, and every split
+    /// reads its boolean where it did.
+    ///
+    /// Takes time linear in the size of `self` times the length of `r`, plus
+    /// the time of whiskering each diagram.
+    #[must_use = "the whiskered tape is returned, and this one consumed"]
+    pub fn whisker(self, sorts: impl IntoIterator<Item = S>) -> Self
+    where
+        D: Whisker<Gen = S>,
+        S: Clone,
+    {
+        let r: Mono<S> = sorts.into_iter().collect();
+        // The sorts of `r` come after those of every summand, so a split
+        // keeps its position, and the whisker of each diagram keeps it typed.
+        let hypergraph = self.hypergraph.map(
+            |summand| summand * r.clone(),
+            |step| match step {
+                TapeEdge::Diagram(d) => TapeEdge::Diagram(d.whisker(r.iter().cloned())),
+                TapeEdge::Split(p) => TapeEdge::Split(p),
+            },
+        );
+        Self {
+            hypergraph,
+            inputs: self.inputs,
+            outputs: self.outputs,
+        }
     }
 }
 

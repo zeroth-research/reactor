@@ -36,6 +36,7 @@ use std::mem;
 use base::differentiable::Differentiable;
 use base::mono::{self, Mono, Rest};
 
+use super::Whisker;
 use crate::hypergraph::{Hypergraph, Vertex};
 
 /// A string diagram: operations of type `O` applied to values whose sorts
@@ -524,6 +525,14 @@ impl<S, O> StringDiagram<S, O> {
     #[must_use = "the whiskered diagram is returned, and this one consumed"]
     pub fn whisker(self, sorts: impl IntoIterator<Item = S>) -> Self {
         self.tensor(Self::identity(sorts))
+    }
+}
+
+/// The right whisker, as [`whisker`](StringDiagram::whisker), so that tapes
+/// of string diagrams can be whiskered.
+impl<S: Clone, O> Whisker for StringDiagram<S, O> {
+    fn whisker(self, sorts: impl IntoIterator<Item = S>) -> Self {
+        StringDiagram::whisker(self, sorts)
     }
 }
 

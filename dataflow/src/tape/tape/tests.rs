@@ -1293,3 +1293,121 @@ mod compose {
         assert!(same_up_to_edge_order(&sum_then, &then_sum));
     }
 }
+
+/// The right whisker, which carries values along every summand.
+mod whisker {
+    use super::*;
+    use crate::tape::Whisker;
+
+    /// A split, then a negation if true and nothing if false.
+    fn branches() -> T {
+        then(split_int(), negate().sum(keep_int()))
+    }
+
+    #[test]
+    fn appends_the_sorts_to_every_summand_and_whiskers_every_diagram() {
+        let t = negate().whisker([Bool]);
+        let edges = &[(
+            TapeEdge::Diagram(op(Op::Neg).whisker([Bool])),
+            &[0][..],
+            &[1][..],
+        )];
+        let expected = tape(&[&[Int, Bool], &[Int, Bool]], &[0], edges, &[1]);
+        assert_eq!(parts(&t), parts(&expected));
+    }
+
+    #[test]
+    fn leaves_splits_as_they_are() {
+        let t = split_int().whisker([Int]);
+        let edges = &[(TapeEdge::Split(0), &[0][..], &[1, 2][..])];
+        let expected = tape(
+            &[&[Bool, Int, Int], &[Int, Int], &[Int, Int]],
+            &[0],
+            edges,
+            &[1, 2],
+        );
+        assert_eq!(parts(&t), parts(&expected));
+    }
+
+    #[test]
+    fn a_split_still_reads_its_own_boolean_when_the_sorts_hold_booleans() {
+        let t = T::split([Int], 1)
+            .expect("a position in range")
+            .whisker([Bool]);
+        assert_eq!(dom(&t), poly(&[&[Int, Bool, Bool]]));
+        let values = [Value::Int(3), bool(true), bool(false)];
+        assert_eq!(run(&t, 0, &values), (0, vec![Value::Int(3), bool(false)]));
+    }
+
+    #[test]
+    fn keeps_the_numbering() {
+        let t = branches();
+        let whiskered = t.clone().whisker([Bool]);
+        assert_eq!(whiskered.inputs(), t.inputs());
+        assert_eq!(whiskered.outputs(), t.outputs());
+        let canonical = t.canonicalize();
+        assert!(is_canonical(&canonical.whisker([Bool])));
+    }
+
+    #[test]
+    fn keeps_the_tape_well_formed() {
+        assert!(is_well_formed(&branches().whisker([Bool, Int])));
+    }
+
+    #[test]
+    fn appends_the_sorts_to_the_boundary() {
+        let t = branches().whisker([Bool]);
+        assert_eq!(dom(&t), poly(&[&[Bool, Int, Bool]]));
+        assert_eq!(cod(&t), poly(&[&[Int, Bool], &[Int, Bool]]));
+    }
+
+    #[test]
+    fn runs_passing_the_values_along() {
+        let t = branches().whisker([Bool]);
+        let values = [bool(true), Value::Int(3), bool(false)];
+        assert_eq!(run(&t, 0, &values), (0, vec![Value::Int(-3), bool(false)]));
+        let values = [bool(false), Value::Int(3), bool(true)];
+        assert_eq!(run(&t, 0, &values), (1, vec![Value::Int(3), bool(true)]));
+    }
+
+    #[test]
+    fn by_no_sorts_changes_nothing() {
+        let t = branches();
+        assert_eq!(parts(&t.clone().whisker([])), parts(&t));
+    }
+
+    #[test]
+    fn twice_is_once_by_the_product() {
+        let t = branches();
+        assert_eq!(
+            t.clone().whisker([Int]).whisker([Bool]),
+            t.whisker([Int, Bool])
+        );
+    }
+
+    #[test]
+    fn distributes_over_sum() {
+        let (a, b) = (negate(), split_int());
+        let whole = a.clone().sum(b.clone()).whisker([Bool]);
+        assert_eq!(
+            parts(&whole),
+            parts(&a.whisker([Bool]).sum(b.whisker([Bool])))
+        );
+    }
+
+    #[test]
+    fn distributes_over_compose() {
+        let (a, b) = (split_int(), negate().sum(keep_int()));
+        let whole = then(a.clone(), b.clone()).whisker([Bool]);
+        assert_eq!(whole, then(a.whisker([Bool]), b.whisker([Bool])));
+    }
+
+    #[test]
+    fn of_a_string_diagram_is_its_right_whisker() {
+        let d = op(Op::Add);
+        let whiskered = Whisker::whisker(d.clone(), [Bool]);
+        assert_eq!(whiskered, d.whisker([Bool]));
+        assert_eq!(mono::Boundary::dom(&whiskered), summand(&[Int, Int, Bool]));
+        assert_eq!(mono::Boundary::cod(&whiskered), summand(&[Int, Bool]));
+    }
+}
