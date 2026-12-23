@@ -16,4 +16,4 @@ mod tape;
 mod fixtures;
 
 pub use string_diagram::StringDiagram;
-pub use tape::{Boolean, Tape, Whisker};
+pub use tape::{Boolean, Symmetric, Tape, Whisker};

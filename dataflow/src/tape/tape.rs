@@ -35,6 +35,7 @@
 //! vertices: when their [canonical forms](Tape::canonicalize) have the same
 //! parts.
 
+use std::fmt::Debug;
 use std::hash::{Hash, Hasher};
 use std::mem;
 
@@ -71,6 +72,29 @@ pub trait Whisker: mono::Boundary {
     /// `sorts`: `self`, with values of `r` passed along after its own.
     #[must_use = "the whiskered diagram is returned, and this one consumed"]
     fn whisker(self, sorts: impl IntoIterator<Item = Self::Gen>) -> Self;
+}
+
+/// Diagrams with every permutation of a word of sorts: the symmetries of a
+/// symmetric monoidal category.
+///
+/// The permutation of `sorts` by `order` must go from the sorts of `sorts`
+/// to the sorts at the positions of `order`, in that order. Implementations
+/// must satisfy this; nothing checks it.
+pub trait Symmetric: mono::Boundary + Sized {
+    /// The failure of [`permutation`](Self::permutation).
+    type Error;
+
+    /// The permutation from the sorts of `sorts` that gives back the input at
+    /// position `order[k]` as output `k`.
+    ///
+    /// # Errors
+    ///
+    /// If `order` is not a permutation of the positions of `sorts`, an error
+    /// saying why.
+    fn permutation(
+        sorts: impl IntoIterator<Item = Self::Gen>,
+        order: impl IntoIterator<Item = usize>,
+    ) -> Result<Self, Self::Error>;
 }
 
 /// A step of a tape: the label of a hyperedge.
@@ -112,7 +136,9 @@ pub(crate) enum TapeEdge<D> {
 ///   side and in sequence;
 /// - [`whisker`](Self::whisker) carries values along every summand;
 /// - [`merge`](Self::merge), [`initial`](Self::initial) and
-///   [`swap`](Self::swap) are shorthands for common routes.
+///   [`swap`](Self::swap) are shorthands for common routes, and
+///   [`case`](Self::case) for splits on several booleans whose branches
+///   merge.
 #[derive(Clone, Debug)]
 pub struct Tape<S, D> {
     /// The points, labelled by their summands, and the steps between them.
@@ -665,6 +691,126 @@ impl<S, D> Tape<S, D> {
         let right: Vec<Mono<S>> = right.into_iter().collect();
         let (m, n) = (left.len(), right.len());
         Self::route_unchecked(right.into_iter().chain(left), (n..n + m).chain(0..n))
+    }
+}
+
+impl<S, D> Tape<S, D> {
+    /// The case on the booleans at the positions `conditions` of the summand
+    /// `m` of `sorts`, `m → q`: it reads the booleans, the first condition
+    /// first, and runs the branch of `cases` chosen by their values on the
+    /// values at the positions `inputs`, in that order. Every branch leaves
+    /// at the same summand `q`, where their paths merge.
+    ///
+    /// With `k` conditions there are `2^k` cases, true before false and the
+    /// first condition outermost: `cases[0]` runs when every boolean is true,
+    /// `cases[1]` when only the last one is false, and `cases[2^k - 1]` when
+    /// every one is false. So `case(m, [c], inputs, [t, f])` is the
+    /// if-then-else on the boolean at `c`. Each case goes from the one
+    /// summand of the sorts at the positions of `inputs` to the one summand
+    /// `q`.
+    ///
+    /// The conditions and the inputs together give every position of `m`
+    /// once. When they give them in order, the values stay where they are;
+    /// otherwise the tape starts with the [permutation](Symmetric) that puts
+    /// the booleans first, then the inputs.
+    ///
+    /// # Errors
+    ///
+    /// A message naming the first problem found: a position out of range,
+    /// given twice, or given neither as a condition nor as an input; a
+    /// condition whose sort is not the boolean one; a number of cases other
+    /// than `2^k`; then, case by case, one that does not go from the summand
+    /// of the inputs to one summand, the summand of the first case.
+    pub fn case(
+        sorts: impl IntoIterator<Item = S>,
+        conditions: impl IntoIterator<Item = usize>,
+        inputs: impl IntoIterator<Item = usize>,
+        cases: impl IntoIterator<Item = Self>,
+    ) -> Result<Self, String>
+    where
+        D: Symmetric<Gen = S>,
+        D::Error: Debug,
+        S: Clone + PartialEq + Boolean,
+    {
+        let sorts: Vec<S> = sorts.into_iter().collect();
+        let conditions: Vec<usize> = conditions.into_iter().collect();
+        let inputs: Vec<usize> = inputs.into_iter().collect();
+        let cases: Vec<Self> = cases.into_iter().collect();
+        let n = sorts.len();
+        let order: Vec<usize> = conditions.iter().chain(&inputs).copied().collect();
+        let mut given = vec![false; n];
+        for &p in &order {
+            if p >= n {
+                return Err(format!(
+                    "position {p} is out of range: the summand has {n} sorts"
+                ));
+            }
+            if mem::replace(&mut given[p], true) {
+                return Err(format!("position {p} is given twice"));
+            }
+        }
+        if let Some(p) = given.iter().position(|&g| !g) {
+            return Err(format!(
+                "position {p} is given neither as a condition nor as an input"
+            ));
+        }
+        if let Some(&p) = conditions.iter().find(|&&p| sorts[p] != S::boolean()) {
+            return Err(format!(
+                "position {p} is a condition, but its sort is not the boolean one"
+            ));
+        }
+        let k = conditions.len();
+        let count = u32::try_from(k).ok().and_then(|k| 1_usize.checked_shl(k));
+        if count != Some(cases.len()) {
+            return Err(format!(
+                "{k} conditions need 2^{k} cases, but there are {}",
+                cases.len()
+            ));
+        }
+        let rest: Mono<S> = inputs.iter().map(|&p| sorts[p].clone()).collect();
+        for (i, case) in cases.iter().enumerate() {
+            let enters =
+                case.inputs.len() == 1 && *case.hypergraph.vertex_label(case.inputs[0]) == rest;
+            if !enters {
+                return Err(format!(
+                    "case {i} does not go from the one summand of the inputs"
+                ));
+            }
+            let [output] = case.outputs[..] else {
+                return Err(format!("case {i} does not go to one summand"));
+            };
+            // Case 0 has passed these checks, so it has one output.
+            let first = &cases[0];
+            if case.hypergraph.vertex_label(output)
+                != first.hypergraph.vertex_label(first.outputs[0])
+            {
+                return Err(format!("case {i} goes to another summand than case 0"));
+            }
+        }
+        let q = cases[0]
+            .hypergraph
+            .vertex_label(cases[0].outputs[0])
+            .clone();
+        // The booleans first, in the order of the conditions, then the inputs.
+        let mut tape = if order.iter().enumerate().all(|(i, &p)| i == p) {
+            Self::identity([sorts.into_iter().collect()])
+        } else {
+            Self::diagram(D::permutation(sorts, order).map_err(|e| format!("{e:?}"))?)
+        };
+        // Level `j` splits each of the `2^j` paths on its first boolean.
+        for j in 0..k {
+            let remaining: Vec<S> = (std::iter::repeat_n(S::boolean(), k - j - 1))
+                .chain(rest.iter().cloned())
+                .collect();
+            let level = (0..1_usize << j)
+                .map(|_| Self::split(remaining.iter().cloned(), 0))
+                .sum::<Result<Self, String>>()?;
+            tape = tape.compose(level)?;
+        }
+        let paths = cases.len();
+        let branches: Self = cases.into_iter().sum();
+        let merge = Self::route_unchecked([q], std::iter::repeat_n(0, paths));
+        tape.compose(branches)?.compose(merge)
     }
 }
 

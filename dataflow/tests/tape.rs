@@ -433,3 +433,52 @@ mod example {
         assert_ne!(from_the_left(), exchanged);
     }
 }
+
+/// The case on several booleans, whose branches merge.
+mod case {
+    use super::*;
+    use dataflow::tape::Symmetric;
+
+    #[test]
+    fn on_one_boolean_is_the_split_then_the_branches_then_the_merge() {
+        let (f, g) = (op(Op::F), op(Op::G));
+        let t = T::case([Bool, Int, Int], [0], [1, 2], [f.clone(), g.clone()]).unwrap();
+        let expected = T::split([Int, Int], 0)
+            .unwrap()
+            .compose(f.sum(g))
+            .unwrap()
+            .compose(T::merge([mono![Int]]))
+            .unwrap();
+        assert_eq!(t, expected);
+    }
+
+    #[test]
+    fn goes_from_its_summand_to_the_summand_of_its_cases() {
+        let cases = [op(Op::Add), op(Op::Sub), op(Op::Mul), op(Op::F)];
+        let t = T::case([Int, Bool, Int, Bool], [3, 1], [2, 0], cases).unwrap();
+        assert_eq!(
+            boundary(&t),
+            (mono![Int, Bool, Int, Bool].into(), mono![Int].into())
+        );
+    }
+
+    #[test]
+    fn with_the_positions_out_of_order_permutes_the_values_first() {
+        let (f, g) = (op(Op::F), op(Op::G));
+        let t = T::case([Int, Bool, Int], [1], [2, 0], [f.clone(), g.clone()]).unwrap();
+        let permutation = Diagram::permutation([Int, Bool, Int], [1, 2, 0]).unwrap();
+        let expected = T::diagram(permutation)
+            .compose(T::case([Bool, Int, Int], [0], [1, 2], [f, g]).unwrap())
+            .unwrap();
+        assert_eq!(t, expected);
+    }
+
+    #[test]
+    fn needs_two_to_the_number_of_conditions_cases() {
+        let t = T::case([Bool, Bool, Int, Int], [0, 1], [2, 3], [op(Op::F)]);
+        assert_eq!(
+            t.unwrap_err(),
+            "2 conditions need 2^2 cases, but there are 1"
+        );
+    }
+}

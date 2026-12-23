@@ -1496,3 +1496,210 @@ mod derived {
         assert!(same_up_to_edge_order(&before, &after));
     }
 }
+
+/// The case on several booleans, whose branches merge.
+mod case {
+    use super::*;
+    use crate::tape::Symmetric;
+
+    /// The tape that adds `n` to an integer.
+    fn add(n: i64) -> T {
+        let d = Diagram::identity([Int])
+            .tensor(op(Op::Const(n)))
+            .compose(op(Op::Add))
+            .expect("composable diagrams");
+        T::diagram(d)
+    }
+
+    /// The four branches of a case on two booleans, each adding its number
+    /// plus one to an integer, so that a run shows the branch it took.
+    fn four() -> [T; 4] {
+        [add(1), add(2), add(3), add(4)]
+    }
+
+    #[test]
+    fn on_one_boolean_is_the_if_then_else() {
+        let t = T::case([Bool, Int], [0], [1], [negate(), keep_int()]).expect("a case");
+        let expected = then(then(split_int(), negate().sum(keep_int())), merge_int());
+        assert_eq!(parts(&t), parts(&expected));
+    }
+
+    #[test]
+    fn runs_the_branch_of_the_values_read_true_first_and_the_first_condition_outermost() {
+        let t = T::case([Bool, Bool, Int], [0, 1], [2], four()).expect("a case");
+        let branch = |a, b| run(&t, 0, &[bool(a), bool(b), Value::Int(10)]);
+        assert_eq!(branch(true, true), (0, ints(&[11])));
+        assert_eq!(branch(true, false), (0, ints(&[12])));
+        assert_eq!(branch(false, true), (0, ints(&[13])));
+        assert_eq!(branch(false, false), (0, ints(&[14])));
+    }
+
+    #[test]
+    fn nests_one_split_per_condition_on_each_path() {
+        let t = T::case([Bool, Bool, Int], [0, 1], [2], four()).expect("a case");
+        let h = t.hypergraph();
+        let splits = h
+            .edges()
+            .filter(|&e| matches!(h.edge_label(e), TapeEdge::Split(_)))
+            .count();
+        assert_eq!(splits, 3);
+        assert!(is_well_formed(&t));
+    }
+
+    #[test]
+    fn merges_every_branch_into_one_summand() {
+        let t = T::case([Bool, Bool, Int], [0, 1], [2], four()).expect("a case");
+        assert_eq!(dom(&t), poly(&[&[Bool, Bool, Int]]));
+        assert_eq!(cod(&t), poly(&[&[Int]]));
+    }
+
+    #[test]
+    fn with_the_positions_in_order_moves_no_value() {
+        let t = T::case([Bool, Int], [0], [1], [negate(), keep_int()]).expect("a case");
+        assert_eq!(*t.hypergraph().edge_label(Edge(0)), TapeEdge::Split(0));
+    }
+
+    #[test]
+    fn with_the_positions_out_of_order_starts_with_a_permutation() {
+        let t = T::case([Int, Bool, Bool], [2, 1], [0], four()).expect("a case");
+        let permutation =
+            Diagram::permutation([Int, Bool, Bool], [2, 1, 0]).expect("a permutation");
+        assert_eq!(
+            *t.hypergraph().edge_label(Edge(0)),
+            TapeEdge::Diagram(permutation)
+        );
+        assert!(is_well_formed(&t));
+    }
+
+    #[test]
+    fn reads_the_conditions_where_they_are() {
+        let t = T::case([Int, Bool, Bool], [2, 1], [0], four()).expect("a case");
+        let branch = |b1, b2| run(&t, 0, &[Value::Int(10), bool(b1), bool(b2)]);
+        // The condition at position 2 is outermost.
+        assert_eq!(branch(true, false), (0, ints(&[13])));
+        assert_eq!(branch(false, true), (0, ints(&[12])));
+    }
+
+    #[test]
+    fn gives_the_branches_the_inputs_in_their_order() {
+        let divmod = || T::diagram(op(Op::DivMod));
+        let t = T::case([Int, Bool, Int], [1], [2, 0], [divmod(), divmod()]).expect("a case");
+        assert_eq!(cod(&t), poly(&[&[Int, Int]]));
+        let values = [Value::Int(3), bool(true), Value::Int(7)];
+        assert_eq!(run(&t, 0, &values), (0, ints(&[2, 1])));
+    }
+
+    #[test]
+    fn on_no_boolean_is_its_one_branch() {
+        let t = T::case([Int], [], [0], [negate()]).expect("a case");
+        assert_eq!(t, negate());
+    }
+
+    #[test]
+    fn on_no_boolean_still_reorders_the_inputs() {
+        let divmod = T::diagram(op(Op::DivMod));
+        let t = T::case([Int, Int], [], [1, 0], [divmod]).expect("a case");
+        assert_eq!(run(&t, 0, &ints(&[3, 7])), (0, ints(&[2, 1])));
+    }
+
+    #[test]
+    fn a_position_out_of_range_is_an_error() {
+        assert_eq!(
+            T::case([Bool, Int], [0], [1, 2], [negate(), keep_int()]).expect_err("not a case"),
+            "position 2 is out of range: the summand has 2 sorts"
+        );
+    }
+
+    #[test]
+    fn a_position_given_twice_is_an_error() {
+        assert_eq!(
+            T::case([Bool, Int], [0], [0, 1], [negate(), keep_int()]).expect_err("not a case"),
+            "position 0 is given twice"
+        );
+    }
+
+    #[test]
+    fn a_position_left_out_is_an_error() {
+        assert_eq!(
+            T::case([Bool, Int, Int], [0], [1], [negate(), keep_int()]).expect_err("not a case"),
+            "position 2 is given neither as a condition nor as an input"
+        );
+    }
+
+    #[test]
+    fn a_condition_must_be_a_boolean() {
+        assert_eq!(
+            T::case([Bool, Int], [1], [0], [negate(), keep_int()]).expect_err("not a case"),
+            "position 1 is a condition, but its sort is not the boolean one"
+        );
+    }
+
+    #[test]
+    fn needs_two_to_the_number_of_conditions_cases() {
+        assert_eq!(
+            T::case([Bool, Bool, Int], [0, 1], [2], [negate(), keep_int()])
+                .expect_err("not a case"),
+            "2 conditions need 2^2 cases, but there are 2"
+        );
+    }
+
+    #[test]
+    fn a_case_goes_from_the_summand_of_the_inputs() {
+        let wrong = T::diagram(op(Op::Not));
+        assert_eq!(
+            T::case([Bool, Int], [0], [1], [negate(), wrong]).expect_err("not a case"),
+            "case 1 does not go from the one summand of the inputs"
+        );
+        let two = negate().sum(negate());
+        assert_eq!(
+            T::case([Bool, Int], [0], [1], [two, negate()]).expect_err("not a case"),
+            "case 0 does not go from the one summand of the inputs"
+        );
+    }
+
+    #[test]
+    fn a_case_goes_to_one_summand() {
+        assert_eq!(
+            T::case([Bool, Bool], [0], [1], [split_bool(), split_bool()]).expect_err("not a case"),
+            "case 0 does not go to one summand"
+        );
+    }
+
+    #[test]
+    fn every_case_goes_to_the_summand_of_the_first() {
+        let lt = T::diagram(op(Op::Lt));
+        let pair = T::identity(poly(&[&[Int, Int]]));
+        assert_eq!(
+            T::case([Bool, Int, Int], [0], [1, 2], [pair, lt]).expect_err("not a case"),
+            "case 1 goes to another summand than case 0"
+        );
+    }
+
+    /// The split on a boolean alone, `Bool → I ⊕ I`: a branch from `Bool`
+    /// with two exits.
+    fn split_bool() -> T {
+        T::split([], 0).expect("a position in range")
+    }
+
+    #[test]
+    fn permutation_of_a_string_diagram_is_the_wiring_that_gives_back_each_input_once() {
+        let p = Diagram::permutation([Int, Bool], [1, 0]).expect("a permutation");
+        assert_eq!(p, Diagram::swap([Int], [Bool]));
+    }
+
+    #[test]
+    fn permutation_must_give_back_each_input_once() {
+        let error = |order: &[usize]| {
+            Diagram::permutation([Int, Bool], order.iter().copied()).expect_err("not a permutation")
+        };
+        assert_eq!(
+            error(&[0, 2]),
+            "position 2 is out of range: there are 2 sorts"
+        );
+        assert_eq!(error(&[1, 1]), "position 1 is given twice");
+        assert_eq!(
+            error(&[1]),
+            "the order gives 1 positions, but there are 2 sorts"
+        );
+    }
+}

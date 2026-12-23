@@ -36,7 +36,7 @@ use std::mem;
 use base::differentiable::Differentiable;
 use base::mono::{self, Mono, Rest};
 
-use super::Whisker;
+use super::{Symmetric, Whisker};
 use crate::hypergraph::{Hypergraph, Vertex};
 
 /// A string diagram: operations of type `O` applied to values whose sorts
@@ -525,6 +525,39 @@ impl<S, O> StringDiagram<S, O> {
     #[must_use = "the whiskered diagram is returned, and this one consumed"]
     pub fn whisker(self, sorts: impl IntoIterator<Item = S>) -> Self {
         self.tensor(Self::identity(sorts))
+    }
+}
+
+/// The permutations of string diagrams: the wirings that give back each
+/// input once, so that tapes of string diagrams can case.
+impl<S: Clone, O> Symmetric for StringDiagram<S, O> {
+    type Error = String;
+
+    fn permutation(
+        sorts: impl IntoIterator<Item = S>,
+        order: impl IntoIterator<Item = usize>,
+    ) -> Result<Self, String> {
+        let wiring = Self::wiring_unchecked(sorts, order);
+        let n = wiring.inputs.len();
+        let mut given = vec![false; n];
+        for v in &wiring.outputs {
+            if v.0 >= n {
+                return Err(format!(
+                    "position {} is out of range: there are {n} sorts",
+                    v.0
+                ));
+            }
+            if mem::replace(&mut given[v.0], true) {
+                return Err(format!("position {} is given twice", v.0));
+            }
+        }
+        if wiring.outputs.len() != n {
+            return Err(format!(
+                "the order gives {} positions, but there are {n} sorts",
+                wiring.outputs.len()
+            ));
+        }
+        Ok(wiring)
     }
 }
 
