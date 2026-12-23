@@ -130,3 +130,55 @@ fn inherited_duplicate_ports_are_rejected() {
     let err = invalid("inherited_duplicate");
     assert!(err.contains("duplicate declaration \"a\""), "{err}");
 }
+
+/// A plain always under a delay is not RTL.
+#[test]
+fn always_under_delays_are_rejected() {
+    let err = invalid("always_delay");
+    assert!(err.contains("not RTL \"#5 clk = ~clk;\""), "{err}");
+}
+
+/// A plain always without an event control at its head is rejected.
+#[test]
+fn always_without_event_controls_are_rejected() {
+    let err = invalid("always_without_event");
+    assert!(
+        err.contains("no event control for always \"y = a;\""),
+        "{err}"
+    );
+}
+
+/// An always_ff under `@*` has no clock edge, and is rejected.
+#[test]
+fn always_ff_under_stars_are_rejected() {
+    let err = invalid("always_ff_star");
+    assert!(err.contains("no clock edge in \"@*\""), "{err}");
+}
+
+/// An always_ff under a level has no clock edge, and is rejected.
+#[test]
+fn always_ff_under_levels_are_rejected() {
+    let err = invalid("always_ff_level");
+    assert!(err.contains("no clock edge in \"@a\""), "{err}");
+}
+
+/// An always_ff under a level in parentheses has no clock edge, and is rejected.
+#[test]
+fn always_ff_under_parenthesised_levels_are_rejected() {
+    let err = invalid("always_ff_paren_level");
+    assert!(err.contains("no clock edge in \"a\""), "{err}");
+}
+
+/// An always_ff under a list of levels has no clock edge, and is rejected.
+#[test]
+fn always_ff_under_lists_of_levels_are_rejected() {
+    let err = invalid("always_ff_levels");
+    assert!(err.contains("no clock edge in \"a\""), "{err}");
+}
+
+/// An always_ff under a list mixing an edge with a level is rejected, at the level.
+#[test]
+fn always_ff_under_mixed_lists_are_rejected() {
+    let err = invalid("always_ff_mixed");
+    assert!(err.contains("no clock edge in \"rst\""), "{err}");
+}
