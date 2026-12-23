@@ -1,124 +1,13 @@
 //! Tests for string diagrams that read their parts, rule by rule as the
-//! documentation states them. The operations are a few on integers and
-//! booleans, run by a small evaluator.
+//! documentation states them. The operations are the few on integers and
+//! booleans of the shared fixtures, run by their small evaluator.
 
 use base::mono;
 use base::mono::Mono;
 
 use super::StringDiagram;
 use crate::hypergraph::{Edge, Hypergraph, Vertex};
-
-/// The sorts of the tests.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Sort {
-    Int,
-    Bool,
-}
-
-use Sort::{Bool, Int};
-
-/// The operations of the tests.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Op {
-    /// `Int ⊗ Int → Int`: the sum.
-    Add,
-    /// `Int → Int`: the opposite.
-    Neg,
-    /// `Int ⊗ Int → Bool`: whether the first is less than the second.
-    Lt,
-    /// `Bool → Bool`: the negation.
-    Not,
-    /// `I → Int`: the constant.
-    Const(i64),
-    /// `Int ⊗ Int → Int ⊗ Int`: the quotient and the remainder.
-    DivMod,
-    /// `Bool → I`: checks a condition, and gives nothing back.
-    Check,
-}
-
-impl mono::Boundary for Op {
-    type Gen = Sort;
-
-    fn dom(&self) -> Mono<Sort> {
-        match self {
-            Op::Add | Op::Lt | Op::DivMod => mono![Int, Int],
-            Op::Neg => mono![Int],
-            Op::Not | Op::Check => mono![Bool],
-            Op::Const(_) => mono![],
-        }
-    }
-
-    fn cod(&self) -> Mono<Sort> {
-        match self {
-            Op::Add | Op::Neg | Op::Const(_) => mono![Int],
-            Op::Lt | Op::Not => mono![Bool],
-            Op::DivMod => mono![Int, Int],
-            Op::Check => mono![],
-        }
-    }
-}
-
-/// The diagrams of most tests.
-type Diagram = StringDiagram<Sort, Op>;
-
-/// A value of a sort.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Value {
-    Int(i64),
-    Bool(bool),
-}
-
-/// Runs an operation or a diagram on values.
-trait Run {
-    fn run(&self, values: &[Value]) -> Vec<Value>;
-}
-
-impl Run for Op {
-    fn run(&self, values: &[Value]) -> Vec<Value> {
-        use Value::{Bool as B, Int as I};
-        match (self, values) {
-            (Op::Add, &[I(x), I(y)]) => vec![I(x + y)],
-            (Op::Neg, &[I(x)]) => vec![I(-x)],
-            (Op::Lt, &[I(x), I(y)]) => vec![B(x < y)],
-            (Op::Not, &[B(b)]) => vec![B(!b)],
-            (Op::Const(n), &[]) => vec![I(*n)],
-            (Op::DivMod, &[I(x), I(y)]) => vec![I(x.div_euclid(y)), I(x.rem_euclid(y))],
-            (Op::Check, &[B(b)]) => {
-                assert!(b, "the check failed");
-                vec![]
-            }
-            _ => panic!("{self:?} cannot read {values:?}"),
-        }
-    }
-}
-
-/// Runs the hyperedges in order, keeping the value of each vertex once it
-/// is known: the inputs first, then the results of each hyperedge.
-impl<O: Run> Run for StringDiagram<Sort, O> {
-    fn run(&self, values: &[Value]) -> Vec<Value> {
-        let h = self.hypergraph();
-        assert_eq!(values.len(), self.inputs().len());
-        let mut known: Vec<Option<Value>> = vec![None; h.vertex_count()];
-        let value = |known: &[Option<Value>], v: &Vertex| {
-            known[v.0].expect("a value is known before it is read")
-        };
-        for (v, &x) in self.inputs().iter().zip(values) {
-            known[v.0] = Some(x);
-        }
-        for e in h.edges() {
-            let read: Vec<Value> = h.sources(e).iter().map(|v| value(&known, v)).collect();
-            for (v, x) in h.targets(e).iter().zip(h.edge_label(e).run(&read)) {
-                known[v.0] = Some(x);
-            }
-        }
-        self.outputs().iter().map(|v| value(&known, v)).collect()
-    }
-}
-
-/// Integer values.
-fn ints(values: &[i64]) -> Vec<Value> {
-    values.iter().map(|&x| Value::Int(x)).collect()
-}
+use crate::tape::fixtures::{Bool, Diagram, Int, Op, Run, Sort, Value, ints};
 
 /// Whether `d` satisfies the invariants, read from its public parts and
 /// checked otherwise than `new` does: the producers of each vertex first,
