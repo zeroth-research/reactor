@@ -13,6 +13,9 @@
 //! hypergraph checks that every vertex it is given is in range, not that it
 //! was issued by the same hypergraph.
 //!
+//! [`renumber_vertices`](Hypergraph::renumber_vertices) numbers the vertices
+//! again, by a permutation.
+//!
 //! # Equality
 //!
 //! Two hypergraphs are equal when they have the same labels and the same
@@ -35,7 +38,10 @@
 //!   saying why.
 //!
 //! Gluing two hypergraphs along some of their vertices is their disjoint
-//! union, then the quotient by the pairs of vertices to glue.
+//! union, then the quotient by the pairs of vertices to glue. When each
+//! vertex of the second is glued to at most one vertex of the first,
+//! [`attach`](Hypergraph::attach) does both at once, in time linear in the
+//! size of the second.
 //!
 //! # Visibility
 //!
@@ -152,6 +158,7 @@ impl<V, E> Hypergraph<V, E> {
     ///
     /// The iterator does not borrow the hypergraph, which can be changed
     /// while it is walked.
+    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     pub fn vertices(&self) -> impl ExactSizeIterator<Item = Vertex> + use<V, E> {
         (0..self.vertices.len()).map(Vertex)
     }
@@ -210,6 +217,7 @@ impl<V, E> Hypergraph<V, E> {
     /// Numbers and lists stay as they are. `f` is called on the vertices in
     /// order, then `g` on the hyperedges in order. The labels are moved, not
     /// copied, so this needs nothing of them.
+    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     #[must_use = "the hypergraph with the new labels is returned, and this one consumed"]
     pub fn map<V2, E2>(
         self,
@@ -228,6 +236,47 @@ impl<V, E> Hypergraph<V, E> {
                 })
                 .collect(),
         }
+    }
+
+    /// The same hypergraph with vertex `v` numbered `map[v.0]`.
+    ///
+    /// Labels move with their vertices. Hyperedges keep their numbers and
+    /// labels, with their lists renumbered.
+    ///
+    /// # Panics
+    ///
+    /// If `map` is not a permutation of the vertices: if it has another
+    /// length than the number of vertices, or gives a vertex out of range,
+    /// or the same vertex twice.
+    #[must_use = "the renumbered hypergraph is returned, and this one consumed"]
+    #[track_caller]
+    pub fn renumber_vertices(self, map: impl IntoIterator<Item = Vertex>) -> Self {
+        let map: Vec<Vertex> = map.into_iter().collect();
+        let n = self.vertices.len();
+        assert!(
+            map.len() == n,
+            "the map renumbers {} vertices, but the hypergraph has {n}",
+            map.len()
+        );
+        let mut labels: Vec<Option<V>> = iter::repeat_with(|| None).take(n).collect();
+        for (label, &v) in self.vertices.into_iter().zip(&map) {
+            assert!(
+                v.0 < n,
+                "{v:?} is out of range: the hypergraph has {n} vertices"
+            );
+            let slot = &mut labels[v.0];
+            assert!(
+                slot.is_none(),
+                "{v:?} is the new number of two vertices: the map is not a permutation"
+            );
+            *slot = Some(label);
+        }
+        // `map` has `n` distinct numbers below `n`, so every slot is filled.
+        let labels = labels.into_iter().map(Option::unwrap).collect();
+        // A renumbering is a quotient whose classes are single vertices, the
+        // class of `v` numbered `map[v.0]`.
+        let class = map.into_iter().map(|v| v.0).collect();
+        Self::from_classes(labels, self.edges, class).0
     }
 
     /// The disjoint union of `self` and `other`: the vertices and hyperedges
@@ -257,6 +306,65 @@ impl<V, E> Hypergraph<V, E> {
         self
     }
 
+    /// `other` added to `self`, with vertex `v` of `other` made one with
+    /// vertex `glue[v.0]` of `self` when that is `Some`.
+    ///
+    /// The vertices and hyperedges of `self` keep their numbers and labels.
+    /// The other vertices of `other`, then its hyperedges, follow in order.
+    /// A glued vertex keeps the label of `self`. Several vertices of `other`
+    /// may be glued to the same vertex of `self`.
+    ///
+    /// It is the [disjoint union](Self::disjoint_union) followed by the
+    /// [quotient](Self::quotient_with) by the glued pairs, and takes time
+    /// linear in the size of `other`.
+    ///
+    /// Returns the hypergraph, and the vertex each vertex of `other` became,
+    /// indexed by its number.
+    ///
+    /// # Panics
+    ///
+    /// If `glue` has another length than the number of vertices of `other`,
+    /// or gives a vertex that is not a vertex of `self`.
+    #[must_use = "the hypergraph is returned, and both hypergraphs consumed"]
+    #[track_caller]
+    pub fn attach(
+        mut self,
+        other: Self,
+        glue: impl IntoIterator<Item = Option<Vertex>>,
+    ) -> (Self, Vec<Vertex>) {
+        let glue: Vec<Option<Vertex>> = glue.into_iter().collect();
+        let n = self.vertices.len();
+        assert!(
+            glue.len() == other.vertices.len(),
+            "the glue has {} vertices, but the hypergraph attached has {}",
+            glue.len(),
+            other.vertices.len()
+        );
+        for v in glue.iter().flatten() {
+            assert!(
+                v.0 < n,
+                "{v:?} is out of range: the hypergraph has {n} vertices"
+            );
+        }
+        let mut map = Vec::with_capacity(glue.len());
+        for (label, glued) in other.vertices.into_iter().zip(glue) {
+            map.push(glued.unwrap_or_else(|| self.add_vertex(label)));
+        }
+        let rename = |mut list: Vec<Vertex>| -> Vec<Vertex> {
+            for v in &mut list {
+                *v = map[v.0];
+            }
+            list
+        };
+        self.edges
+            .extend(other.edges.into_iter().map(|e| Hyperedge {
+                label: e.label,
+                sources: rename(e.sources),
+                targets: rename(e.targets),
+            }));
+        (self, map)
+    }
+
     /// The quotient of `self` by `pairs`, with its vertices labelled by
     /// `label`.
     ///
@@ -278,6 +386,7 @@ impl<V, E> Hypergraph<V, E> {
     /// # Panics
     ///
     /// If a vertex of a pair is not a vertex of the hypergraph.
+    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     #[must_use = "the quotient is returned, and the hypergraph consumed"]
     #[track_caller]
     pub fn quotient_with(
@@ -306,6 +415,7 @@ impl<V, E> Hypergraph<V, E> {
     /// # Panics
     ///
     /// If a vertex of a pair is not a vertex of the hypergraph.
+    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     #[track_caller]
     pub fn try_quotient_with(
         self,
@@ -334,6 +444,7 @@ impl<V, E> Hypergraph<V, E> {
     ///
     /// If a vertex of a pair is not a vertex of the hypergraph, whatever the
     /// labels.
+    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     #[track_caller]
     pub fn try_quotient(
         self,
@@ -373,6 +484,7 @@ impl<V, E> Hypergraph<V, E> {
     ///
     /// If a vertex of a pair is not a vertex of the hypergraph, or if a pair
     /// joins two vertices whose labels differ.
+    #[allow(dead_code, reason = "general, and used by no diagram of the crate")]
     #[must_use = "the quotient is returned, and the hypergraph consumed"]
     #[track_caller]
     pub fn quotient(self, pairs: impl IntoIterator<Item = (Vertex, Vertex)>) -> (Self, Vec<Vertex>)
