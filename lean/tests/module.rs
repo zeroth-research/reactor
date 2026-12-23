@@ -333,3 +333,24 @@ fn a_module_of_parts_other_than_blocks_declares_the_sorts_they_use() {
     writeln!(source, "\n{code}").unwrap();
     check::lean(&source);
 }
+
+/// The rounds of a module of 300 atoms, more `let`s, binders and items of the
+/// tuple of their results than Lean elaborates by default, each raise
+/// `maxRecDepth` for themselves, and Lean says nothing of them.
+#[test]
+fn the_rounds_of_many_atoms_raise_the_depth_of_recursion() {
+    let vars: Vec<Var<Any>> = (0..300).map(|_| Var::new(Any::from(real()))).collect();
+    let module: M = Module::observable(vars.iter().map(flip)).unwrap();
+    let code = lean(&module);
+    let rounds = &code[code.rfind("end atom299\n").unwrap()..];
+    for round in ["initial action", "update", "flow"] {
+        let raised = format!(" in\n/-- The {round} of the module,");
+        let at = rounds.find(&raised).expect(&raised);
+        let line = &rounds[rounds[..at].rfind('\n').unwrap() + 1..at];
+        assert!(line.starts_with("set_option maxRecDepth "), "{line}");
+    }
+    assert_eq!(code.matches("set_option").count(), 3);
+    let mut source = theory_file();
+    writeln!(source, "\n{code}").unwrap();
+    check::lean(&source);
+}

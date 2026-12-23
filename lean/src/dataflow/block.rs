@@ -32,6 +32,10 @@ use std::fmt::Write;
 /// `Unit` for none, the type for one, and the product `Y₁ × … × Yₗ` for
 /// several. It fails where an instruction or a sort does.
 ///
+/// Lean elaborates a block of about 500 terms or more, or of hundreds of wires
+/// that it reads or writes, only where its option `maxRecDepth` is raised
+/// above the default, as an atom's definitions do.
+///
 /// It has no semantics of its own: its code is made of those of its
 /// instructions and its sorts, whose semantics give it its meaning.
 impl<T: Lean, S: Lean> Lean for Block<T, S> {

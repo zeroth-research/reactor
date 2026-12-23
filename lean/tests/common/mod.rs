@@ -105,21 +105,27 @@ fn zero(w: &Wire<Any>) -> Term<Op<Lit>, Any> {
     )
 }
 
-/// The block `a ↦ -a` of `real()`.
-fn negation() -> B {
-    let (a, b) = (wire(real()), wire(real()));
-    block(
-        &[&a],
-        &b,
-        vec![term(Neg::with_dom([real()]).unwrap(), &b, &[&a])],
-    )
+/// The block `a ↦ -⋯-a` of `real()`, of `n` negations in a chain, each of the
+/// value of the one before.
+pub fn negations(n: usize) -> B {
+    let wires: Vec<Wire<Any>> = (0..=n).map(|_| wire(real())).collect();
+    let neg = || Neg::with_dom([real()]).unwrap();
+    let terms = (wires.windows(2))
+        .map(|pair| term(neg(), &pair[1], &[&pair[0]]))
+        .collect();
+    block(&[&wires[0]], &wires[n], terms)
+}
+
+/// The sequential atom of `x`, which starts at 0 and is updated by `next`.
+pub fn sequential(x: &Var<Any>, next: B) -> Atom<B, B, B, Any> {
+    let x0 = wire(real());
+    let init = block(&[], &x0, vec![zero(&x0)]);
+    Atom::sequential([x.clone()], [x.clone()], [], init, next).unwrap()
 }
 
 /// The sequential atom of `x`, which starts at 0 and is negated at each step.
 pub fn flip(x: &Var<Any>) -> Atom<B, B, B, Any> {
-    let x0 = wire(real());
-    let init = block(&[], &x0, vec![zero(&x0)]);
-    Atom::sequential([x.clone()], [x.clone()], [], init, negation()).unwrap()
+    sequential(x, negations(1))
 }
 
 /// The combinatorial atom of `positive`, whether `x` is positive, of its next
@@ -140,5 +146,5 @@ pub fn follow(y: &Var<Any>, x: &Var<Any>) -> Atom<B, B, B, Any> {
         &dy,
         vec![term(mul, &dy, &[&latched, &dx])],
     );
-    Atom::differential([y.clone()], [y.clone()], [x.clone()], negation(), flow).unwrap()
+    Atom::differential([y.clone()], [y.clone()], [x.clone()], negations(1), flow).unwrap()
 }

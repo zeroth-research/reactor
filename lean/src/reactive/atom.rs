@@ -1,6 +1,6 @@
 //! Atoms of the crate `reactive`, each the Lean definitions of its blocks.
 
-use crate::{FunctionType, Indented, Lean};
+use crate::{FunctionType, Lean, definition};
 use base::mono::Boundary;
 use reactive::Atom;
 use reactive::atom::Interface;
@@ -42,8 +42,10 @@ use std::fmt::Write;
 /// enumerations' types, as [`Declare`] declares them; they are noncomputable
 /// where they use the reals, so that Lean reads them in a `noncomputable
 /// section`, and are written in a namespace of the atom's own, as `init` is
-/// in that of every atom. It writes lines, each ended, and fails where a
-/// block does.
+/// in that of every atom. A definition of a long block, of hundreds of terms
+/// or of wires that it reads or writes, raises Lean's `maxRecDepth` for
+/// itself, which it would exceed, by `set_option maxRecDepth N in` before it.
+/// It writes lines, each ended, and fails where a block does.
 ///
 /// The parts need not be blocks: each is written as its Lean code, which
 /// must be a term of the type of its boundary, as [`Sorts`] says.
@@ -128,7 +130,7 @@ fn documentation<S>(
 }
 
 /// Writes the definition `name` of `block`, of the type of its boundary,
-/// documented by `doc`, with its body indented by two spaces.
+/// documented by `doc`, as [`definition`] does.
 fn def<B, S>(f: &mut fmt::Formatter<'_>, doc: &str, name: &str, block: &B) -> fmt::Result
 where
     B: Lean + Boundary<Gen = S>,
@@ -138,9 +140,7 @@ where
         dom: block.dom(),
         cod: block.cod(),
     };
-    writeln!(f, "/-- {doc} -/")?;
-    writeln!(f, "def {name} : {} :=", ty.lean())?;
-    f.write_str("  ")?;
-    write!(Indented { f, pad: "  " }, "{}", block.lean())?;
-    f.write_char('\n')
+    let mut body = String::new();
+    write!(body, "{}", block.lean())?;
+    definition(f, doc, name, &ty, &body)
 }

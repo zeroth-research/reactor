@@ -1,7 +1,7 @@
 //! Modules of the crate `reactive`, each the Lean definitions of its atoms and
 //! of its rounds.
 
-use crate::{Declare, FunctionType, Lean, Sorts};
+use crate::{Declare, FunctionType, Lean, Sorts, definition};
 use base::differentiable::Differentiable;
 use reactive::{Atom, Module, Var};
 use std::collections::HashSet;
@@ -51,8 +51,11 @@ use std::fmt::Write;
 /// The code uses the operations of [`theory_file`], which must precede it,
 /// and declares each enumeration that a variable has or that a part of its
 /// atoms uses, as [`Sorts`] gives them: a block, on any of its wires. The
-/// parts may be of any type that is [`Lean`] and [`Sorts`]. It writes lines,
-/// each ended, and fails where an atom does.
+/// parts may be of any type that is [`Lean`] and [`Sorts`]. A round of
+/// hundreds of atoms, or of variables, raises Lean's `maxRecDepth` for itself,
+/// which it would exceed, by `set_option maxRecDepth N in` before it, as an
+/// atom's definition of a long block does. It writes lines, each ended, and
+/// fails where an atom does.
 ///
 /// It has no semantics of its own: its code declares the enumerations it
 /// uses, as their types are its own, and is otherwise made of the code of its
@@ -228,33 +231,39 @@ impl Round {
             dom: args.iter().map(|(_, sort)| sort.clone()).collect(),
             cod: ctrl.iter().map(|v| out.sort(v)).collect(),
         };
-        writeln!(f, "\n/-- {} -/", self.documentation(module))?;
-        writeln!(f, "def {} : {} :=", self.name, ty.lean())?;
         let read: HashSet<&String> = calls.iter().flat_map(|(read, _)| read).collect();
+        let mut body = String::new();
         let indent = if args.is_empty() {
-            "  "
+            ""
         } else {
-            f.write_str("  fun")?;
+            body.push_str("fun");
             for (name, sort) in &args {
                 let name = if read.contains(name) { name } else { "_" };
-                write!(f, " ({name} : {})", sort.lean())?;
+                write!(body, " ({name} : {})", sort.lean())?;
             }
-            f.write_str(" =>\n")?;
-            "    "
+            body.push_str(" =>\n");
+            "  "
         };
         for (i, (read, write)) in calls.iter().enumerate() {
-            write!(f, "{indent}let {} := atom{i}.{}", pattern(write), self.name)?;
+            write!(
+                body,
+                "{indent}let {} := atom{i}.{}",
+                pattern(write),
+                self.name
+            )?;
             for name in read {
-                write!(f, " {name}")?;
+                write!(body, " {name}")?;
             }
-            f.write_char('\n')?;
+            body.push('\n');
         }
         let results: Vec<String> = ctrl.iter().map(|v| out.name(v)).collect();
         match results.as_slice() {
-            [] => writeln!(f, "{indent}()"),
-            [one] => writeln!(f, "{indent}{one}"),
-            many => writeln!(f, "{indent}({})", many.join(", ")),
+            [] => write!(body, "{indent}()")?,
+            [one] => write!(body, "{indent}{one}")?,
+            many => write!(body, "{indent}({})", many.join(", "))?,
         }
+        f.write_char('\n')?;
+        definition(f, &self.documentation(module), self.name, &ty, &body)
     }
 
     /// `The update of the module, from the external `v1`, … to the controlled

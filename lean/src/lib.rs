@@ -26,6 +26,7 @@
 
 use base::mono::{Boundary, Mono};
 use std::fmt;
+use std::fmt::Write;
 use std::marker::PhantomData;
 
 mod dataflow;
@@ -160,6 +161,73 @@ impl<S: Lean> Lean for FunctionType<S> {
     fn semantics(_: &mut fmt::Formatter<'_>) -> fmt::Result {
         Ok(())
     }
+}
+
+/// Lean's default of the option `maxRecDepth`: the depth of recursion at which
+/// it gives up elaborating a command.
+const MAX_REC_DEPTH: usize = 512;
+
+/// Writes the definition `name`, of the type `ty`, documented by `doc`, whose
+/// body is `body`, each line after the first indented as the first is:
+///
+/// ```lean
+/// /-- {doc} -/
+/// def {name} : {ty} :=
+///   {body}
+/// ```
+///
+/// preceded by `set_option maxRecDepth N in` where it needs more than Lean's
+/// default (see [`max_rec_depth`]), so that it raises it for the definition
+/// alone. It writes lines, each ended, and fails where `ty` does.
+pub(crate) fn definition<S: Lean>(
+    f: &mut fmt::Formatter<'_>,
+    doc: &str,
+    name: &str,
+    ty: &FunctionType<S>,
+    body: &str,
+) -> fmt::Result {
+    let mut ty_code = String::new();
+    write!(ty_code, "{}", ty.lean())?;
+    if let Some(depth) = max_rec_depth(&[&ty_code, body]) {
+        writeln!(f, "set_option maxRecDepth {depth} in")?;
+    }
+    writeln!(f, "/-- {doc} -/")?;
+    writeln!(f, "def {name} : {ty_code} :=")?;
+    f.write_str("  ")?;
+    write!(Indented { f, pad: "  " }, "{body}")?;
+    f.write_char('\n')
+}
+
+/// The levels of recursion that Lean's elaborator takes, at the most, for an
+/// item of a sequence (see [`max_rec_depth`]).
+const LEVELS_PER_ITEM: usize = 3;
+
+/// The `maxRecDepth` that a definition of the parts `code` (its type and its
+/// body) needs, where Lean's default does not do: none for at most 128 items
+/// of their sequences, and otherwise the default and [`LEVELS_PER_ITEM`] per
+/// item.
+///
+/// Lean's elaborator takes a level of recursion, or a few, for each item of a
+/// sequence, as it elaborates the rest of the sequence under it: each `let`
+/// of a body, a line each, as a block writes a term and a round an atom; each
+/// binder of a `fun`, after a `(`; each item of a tuple, or of the pattern of
+/// one, after a `,`; and each factor of a function type, after a `→` or a
+/// `×`. With Lean 4.34, none takes more than 2.5 levels: a block of about 500
+/// terms exceeds the default, as does a round of a module of a few hundred
+/// atoms, or of variables. Counting the lines and those characters bounds the
+/// items, and the default leaves room for the rest, of a few levels, after
+/// 128 of them.
+fn max_rec_depth(code: &[&str]) -> Option<usize> {
+    let items: usize = (code.iter())
+        .map(|code| {
+            code.lines().count()
+                + code
+                    .chars()
+                    .filter(|c| matches!(c, '(' | ',' | '→' | '×'))
+                    .count()
+        })
+        .sum();
+    (items > 128).then_some(MAX_REC_DEPTH + LEVELS_PER_ITEM * items)
 }
 
 /// A writer into `f` that indents by `pad` each line it writes but the first:

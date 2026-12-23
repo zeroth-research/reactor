@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{check, flip, follow, real, sign};
+use common::{check, flip, follow, negations, real, sequential, sign};
 use lean::{Lean, theory_file};
 use reactive::Var;
 use std::fmt::Write;
@@ -81,5 +81,22 @@ fn an_atom_has_the_lean_types_of_its_blocks() {
         .unwrap();
     }
     writeln!(source, "end").unwrap();
+    check::lean(&source);
+}
+
+/// The definition of a block of 600 terms, more `let`s than Lean elaborates
+/// by default, raises `maxRecDepth` for itself; that of a short block does
+/// not, and Lean says nothing of either.
+#[test]
+fn the_definition_of_a_long_block_raises_the_depth_of_recursion() {
+    let x = Var::new(Any::from(real()));
+    let code = lean(&sequential(&x, negations(600)));
+    let (init, update) = code.split_once("\n\n").unwrap();
+    assert!(!init.contains("set_option"), "{init}");
+    assert!(update.starts_with("set_option maxRecDepth "), "{update}");
+    assert!(update.contains(" in\n/-- The update,"), "{update}");
+    assert_eq!(code.matches("set_option").count(), 1);
+    let mut source = theory_file();
+    writeln!(source, "\nnoncomputable section\n\n{code}\nend").unwrap();
     check::lean(&source);
 }
