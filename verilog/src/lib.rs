@@ -11,12 +11,10 @@ pub type Words = theory::Words;
 /// A variable of a design.
 pub type Var = reactive::Var<Words>;
 
-/// A block of a design: its init, update, or flow.
-pub type Block = dataflow::diagram::Block<BV, Words>;
-
 /// A reactive module of a design.
-pub type Module = reactive::Module<Block, Block, Block, Words>;
+pub type Module = reactive::Module<String<Words, BV>, String<Words, BV>, String<Words, BV>, Words>;
 
+use dataflow::string::String;
 use scope::{Entry, Global, Local};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -45,7 +43,7 @@ use theory::word::Word;
 /// the include directories, searched by `` `include``, and the predefined macros, as
 /// `+define+` on a command line, and would thread the macros through the files in
 /// order, passing those `parse_sv` returns for one file to the next.
-pub fn parse<P: AsRef<Path>>(paths: &[P]) -> Result<Vec<SyntaxTree>, String> {
+pub fn parse<P: AsRef<Path>>(paths: &[P]) -> Result<Vec<SyntaxTree>, std::string::String> {
     let includes: Vec<PathBuf> = Vec::new();
     let mut trees = Vec::new();
     for path in paths {
@@ -58,7 +56,7 @@ pub fn parse<P: AsRef<Path>>(paths: &[P]) -> Result<Vec<SyntaxTree>, String> {
 
 /// The reactive module of the design in the files `paths`, elaborated from the module
 /// named `top`.
-pub fn module<P: AsRef<Path>>(paths: &[P], top: &str) -> Result<Module, String> {
+pub fn module<P: AsRef<Path>>(paths: &[P], top: &str) -> Result<Module, std::string::String> {
     let trees = parse(paths)?;
     let global = Global::new(&trees)?;
     let Some(&(tree, declaration)) = global.modules.get(top) else {
@@ -101,7 +99,7 @@ fn module_declaration(
     local: &mut Local,
     tree: &SyntaxTree,
     declaration: &ModuleDeclaration,
-) -> Result<Module, String> {
+) -> Result<Module, std::string::String> {
     let ModuleDeclaration::Ansi(declaration) = declaration else {
         todo!()
     };
@@ -180,7 +178,7 @@ fn module_item(
     local: &mut Local,
     tree: &SyntaxTree,
     item: &ModuleCommonItem,
-) -> Result<Module, String> {
+) -> Result<Module, std::string::String> {
     match item {
         ModuleCommonItem::ModuleOrGenerateItemDeclaration(declaration) => {
             module_or_generate_item_declaration(global, local, tree, declaration)
@@ -213,7 +211,7 @@ fn always_comb(
     local: &mut Local,
     tree: &SyntaxTree,
     body: &Statement,
-) -> Result<Module, String> {
+) -> Result<Module, std::string::String> {
     let (read, write, block) = statement(global, local, tree, body)?;
     Module::combinatorial(write, read, block)
 }
@@ -228,7 +226,7 @@ fn always_latch(
     local: &mut Local,
     tree: &SyntaxTree,
     body: &Statement,
-) -> Result<Module, String> {
+) -> Result<Module, std::string::String> {
     let (read, write, block) = statement(global, local, tree, body)?;
     // awaiting `read`, but reading latched the variables `write` keeps on some paths
     todo!()
@@ -243,7 +241,7 @@ fn always_ff(
     local: &mut Local,
     tree: &SyntaxTree,
     body: &Statement,
-) -> Result<Module, String> {
+) -> Result<Module, std::string::String> {
     let (read, write, next) = event_control_with_edge(global, local, tree, body)?;
     todo!()
 }
@@ -265,7 +263,7 @@ fn always(
     local: &mut Local,
     tree: &SyntaxTree,
     body: &Statement,
-) -> Result<Module, String> {
+) -> Result<Module, std::string::String> {
     if has_control_edge(body) {
         return always_ff(global, local, tree, body);
     }
@@ -323,7 +321,7 @@ fn continuous_assign(
     local: &mut Local,
     tree: &SyntaxTree,
     assign: &ContinuousAssign,
-) -> Result<Module, String> {
+) -> Result<Module, std::string::String> {
     match assign {
         ContinuousAssign::Net(net) => match &net.nodes {
             (_, None, None, assignments, _) => {
@@ -384,7 +382,7 @@ fn event_control_with_edge(
     local: &mut Local,
     tree: &SyntaxTree,
     body: &Statement,
-) -> Result<(Vec<Var>, Vec<Var>, Block), String> {
+) -> Result<(Vec<Var>, Vec<Var>, String<Words, BV>), std::string::String> {
     // the label names the statement, and the attributes are hints to tools
     match &body.nodes.2 {
         // `@(...) s`, `#2 s`
@@ -456,7 +454,7 @@ fn event_control_without_edge(
     local: &mut Local,
     tree: &SyntaxTree,
     body: &Statement,
-) -> Result<(Vec<Var>, Vec<Var>, Block), String> {
+) -> Result<(Vec<Var>, Vec<Var>, String<Words, BV>), std::string::String> {
     // the label names the statement, and the attributes are hints to tools
     match &body.nodes.2 {
         // `@(...) s`, `#2 s`
@@ -518,7 +516,7 @@ fn event_expression_with_edge(
     local: &Local,
     tree: &SyntaxTree,
     event: &EventExpression,
-) -> Result<(Vec<Var>, Block), String> {
+) -> Result<(Vec<Var>, String<Words, BV>), std::string::String> {
     match event {
         // `posedge clk`, `negedge clk`, `posedge clk iff en`, `a`
         EventExpression::Expression(edge) => match &edge.nodes {
@@ -576,7 +574,10 @@ fn event_expression_with_edge(
 /// ├── Paren       (a)                                 → event_expression_without_edge
 /// └── Sequence    s                                   not RTL
 /// ```
-fn event_expression_without_edge(tree: &SyntaxTree, event: &EventExpression) -> Result<(), String> {
+fn event_expression_without_edge(
+    tree: &SyntaxTree,
+    event: &EventExpression,
+) -> Result<(), std::string::String> {
     match event {
         // `a`, `a iff en`, `posedge clk`
         EventExpression::Expression(expression) => match &expression.nodes {
@@ -628,7 +629,7 @@ fn event_identifier(
     local: &Local,
     tree: &SyntaxTree,
     event: &HierarchicalEventIdentifier,
-) -> Result<Var, String> {
+) -> Result<Var, std::string::String> {
     let (identifier,) = &event.nodes;
     match &identifier.nodes {
         // `e`
@@ -662,12 +663,12 @@ fn statement_or_null(
     local: &mut Local,
     tree: &SyntaxTree,
     body: &StatementOrNull,
-) -> Result<(Vec<Var>, Vec<Var>, Block), String> {
+) -> Result<(Vec<Var>, Vec<Var>, String<Words, BV>), std::string::String> {
     match body {
         // `q <= d`
         StatementOrNull::Statement(body) => statement(global, local, tree, body),
         // `;`, with its attributes, hints to tools
-        StatementOrNull::Attribute(_) => Ok((Vec::new(), Vec::new(), Block::empty())),
+        StatementOrNull::Attribute(_) => Ok((Vec::new(), Vec::new(), String::identity([]))),
     }
 }
 
@@ -706,7 +707,7 @@ fn statement(
     local: &mut Local,
     tree: &SyntaxTree,
     statement: &Statement,
-) -> Result<(Vec<Var>, Vec<Var>, Block), String> {
+) -> Result<(Vec<Var>, Vec<Var>, String<Words, BV>), std::string::String> {
     // the label names the statement, and the attributes are hints to tools
     let (_label, _attributes, item) = &statement.nodes;
     match item {
@@ -738,7 +739,11 @@ fn statement(
 /// ├── Lvalue                                 {y, z}                  ✗
 /// └── Pattern                                '{y, z}                 ✗
 /// ```
-fn net_lvalue(local: &Local, tree: &SyntaxTree, lvalue: &NetLvalue) -> Result<Var, String> {
+fn net_lvalue(
+    local: &Local,
+    tree: &SyntaxTree,
+    lvalue: &NetLvalue,
+) -> Result<Var, std::string::String> {
     match lvalue {
         NetLvalue::Identifier(lvalue) => match &lvalue.nodes {
             (PsOrHierarchicalNetIdentifier::PackageScope(identifier), select) => {
@@ -784,7 +789,7 @@ fn variable_lvalue(
     local: &Local,
     tree: &SyntaxTree,
     lvalue: &VariableLvalue,
-) -> Result<Var, String> {
+) -> Result<Var, std::string::String> {
     match lvalue {
         VariableLvalue::Identifier(lvalue) => match &lvalue.nodes {
             (None, identifier, select) => match (&identifier.nodes.0.nodes, &select.nodes) {
@@ -845,7 +850,7 @@ fn module_or_generate_item_declaration(
     local: &mut Local,
     tree: &SyntaxTree,
     declaration: &ModuleOrGenerateItemDeclaration,
-) -> Result<Module, String> {
+) -> Result<Module, std::string::String> {
     match declaration {
         ModuleOrGenerateItemDeclaration::PackageOrGenerateItemDeclaration(declaration) => {
             match declaration.as_ref() {
@@ -904,7 +909,7 @@ fn data_declaration(
     local: &mut Local,
     tree: &SyntaxTree,
     declaration: &DataDeclaration,
-) -> Result<Module, String> {
+) -> Result<Module, std::string::String> {
     match declaration {
         // a variable, neither constant nor of a given lifetime; `var` only says it is one
         DataDeclaration::Variable(declaration) => match &declaration.nodes {
@@ -947,7 +952,7 @@ fn variable_decl_assignment(
     tree: &SyntaxTree,
     dtype: Words,
     assignment: &VariableDeclAssignment,
-) -> Result<Module, String> {
+) -> Result<Module, std::string::String> {
     match assignment {
         // a name, without dimensions
         VariableDeclAssignment::Variable(variable) => match &variable.nodes {
@@ -1003,7 +1008,7 @@ fn net_declaration(
     local: &mut Local,
     tree: &SyntaxTree,
     declaration: &NetDeclaration,
-) -> Result<Module, String> {
+) -> Result<Module, std::string::String> {
     match declaration {
         // a `wire`, without strength or delay; `vectored` and `scalared` only restrict
         // the selects of the net
@@ -1046,7 +1051,7 @@ fn net_decl_assignment(
     tree: &SyntaxTree,
     dtype: Words,
     assignment: &NetDeclAssignment,
-) -> Result<Module, String> {
+) -> Result<Module, std::string::String> {
     match &assignment.nodes {
         // a name, without unpacked dimensions
         (identifier, unpacked, driver) if unpacked.is_empty() => {
@@ -1112,7 +1117,7 @@ fn expression(
     local: &Local,
     tree: &SyntaxTree,
     expression: &Expression,
-) -> Result<(Vec<Var>, Block), String> {
+) -> Result<(Vec<Var>, String<Words, BV>), std::string::String> {
     todo!()
 }
 
@@ -1142,7 +1147,7 @@ fn module_instantiation(
     local: &Local,
     tree: &SyntaxTree,
     instantiation: &ModuleInstantiation,
-) -> Result<Module, String> {
+) -> Result<Module, std::string::String> {
     todo!()
 }
 
@@ -1173,7 +1178,7 @@ fn parameter_port_list(
     local: &mut Local,
     tree: &SyntaxTree,
     parameters: &ParameterPortList,
-) -> Result<(), String> {
+) -> Result<(), std::string::String> {
     let (assignments, declarations) = match parameters {
         ParameterPortList::Empty(_) => (None, Vec::new()),
         ParameterPortList::Declaration(list) => {
@@ -1223,7 +1228,7 @@ fn parameter_declaration(
     local: &mut Local,
     tree: &SyntaxTree,
     declaration: &ParameterDeclaration,
-) -> Result<(), String> {
+) -> Result<(), std::string::String> {
     match declaration {
         ParameterDeclaration::Param(param) => {
             let (_, _, assignments) = &param.nodes;
@@ -1248,7 +1253,7 @@ fn local_parameter_declaration(
     local: &mut Local,
     tree: &SyntaxTree,
     declaration: &LocalParameterDeclaration,
-) -> Result<(), String> {
+) -> Result<(), std::string::String> {
     match declaration {
         LocalParameterDeclaration::Param(param) => {
             let (_, _, assignments) = &param.nodes;
@@ -1281,7 +1286,7 @@ fn param_assignments(
     local: &mut Local,
     tree: &SyntaxTree,
     assignments: &ListOfParamAssignments,
-) -> Result<(), String> {
+) -> Result<(), std::string::String> {
     let (assignments,) = &assignments.nodes;
     for assignment in assignments.contents() {
         let (identifier, dimensions, default) = &assignment.nodes;
@@ -1333,7 +1338,7 @@ fn list_of_port_declarations(
     local: &mut Local,
     tree: &SyntaxTree,
     ports: &ListOfPortDeclarations,
-) -> Result<(Vec<Var>, Vec<Var>), String> {
+) -> Result<(Vec<Var>, Vec<Var>), std::string::String> {
     let (ports,) = &ports.nodes;
     let (_, ports, _) = &ports.nodes;
     let mut inputs = Vec::new();
@@ -1388,7 +1393,7 @@ fn net_port<'a>(
     tree: &SyntaxTree,
     previous: Option<(&'a PortDirection, Var)>,
     port: &'a AnsiPortDeclarationNet,
-) -> Result<(&'a PortDirection, Var), String> {
+) -> Result<(&'a PortDirection, Var), std::string::String> {
     let (header, identifier, unpacked, default) = &port.nodes;
     let Some(name) = tree.get_str_trim(identifier) else {
         return Err(format!("no text for the port name {:?}", identifier));
@@ -1465,7 +1470,7 @@ fn variable_port<'a>(
     tree: &SyntaxTree,
     previous: Option<(&'a PortDirection, Var)>,
     port: &'a AnsiPortDeclarationVariable,
-) -> Result<(&'a PortDirection, Var), String> {
+) -> Result<(&'a PortDirection, Var), std::string::String> {
     let (header, identifier, unpacked, default) = &port.nodes;
     let Some(name) = tree.get_str_trim(identifier) else {
         return Err(format!("no text for the port name {:?}", identifier));
@@ -1533,7 +1538,7 @@ fn data_type_or_implicit(
     local: &Local,
     tree: &SyntaxTree,
     dtype: &DataTypeOrImplicit,
-) -> Result<Words, String> {
+) -> Result<Words, std::string::String> {
     match dtype {
         DataTypeOrImplicit::DataType(dtype) => data_type(global, local, tree, dtype),
         DataTypeOrImplicit::ImplicitDataType(dtype) => {
@@ -1576,7 +1581,7 @@ fn data_type(
     local: &Local,
     tree: &SyntaxTree,
     dtype: &DataType,
-) -> Result<Words, String> {
+) -> Result<Words, std::string::String> {
     match dtype {
         DataType::Vector(vector) => {
             let (_, signing, dimensions) = &vector.nodes;
@@ -1617,7 +1622,7 @@ fn packed_dimensions(
     local: &Local,
     tree: &SyntaxTree,
     dimensions: &Vec<PackedDimension>,
-) -> Result<Words, String> {
+) -> Result<Words, std::string::String> {
     let width = match dimensions.as_slice() {
         [] => 1,
         [PackedDimension::Range(range)] => {
@@ -1665,7 +1670,7 @@ fn constant_expression(
     local: &Local,
     tree: &SyntaxTree,
     expression: &ConstantExpression,
-) -> Result<i64, String> {
+) -> Result<i64, std::string::String> {
     match expression {
         ConstantExpression::ConstantPrimary(primary) => {
             constant_primary(global, local, tree, primary)
@@ -1762,7 +1767,7 @@ fn constant_primary(
     local: &Local,
     tree: &SyntaxTree,
     primary: &ConstantPrimary,
-) -> Result<i64, String> {
+) -> Result<i64, std::string::String> {
     match primary {
         ConstantPrimary::PrimaryLiteral(literal) => primary_literal(tree, literal),
         ConstantPrimary::PsParameter(parameter) => {
@@ -1802,7 +1807,10 @@ fn constant_primary(
 /// ├── UnbasedUnsizedLiteral                    '0 '1 'x 'z        ✗
 /// └── StringLiteral                            "abc"              ✗
 /// ```
-fn primary_literal(tree: &SyntaxTree, literal: &PrimaryLiteral) -> Result<i64, String> {
+fn primary_literal(
+    tree: &SyntaxTree,
+    literal: &PrimaryLiteral,
+) -> Result<i64, std::string::String> {
     let number = match literal {
         PrimaryLiteral::Number(number) => number,
         // `10ns`
@@ -1849,7 +1857,7 @@ fn constant_primary_ps_parameter(
     local: &Local,
     tree: &SyntaxTree,
     parameter: &ConstantPrimaryPsParameter,
-) -> Result<i64, String> {
+) -> Result<i64, std::string::String> {
     let (identifier, select) = &parameter.nodes;
     let identifier = match identifier {
         PsParameterIdentifier::Scope(identifier) => match &identifier.nodes {
@@ -1904,7 +1912,7 @@ fn constant_function_call(
     local: &Local,
     tree: &SyntaxTree,
     call: &ConstantFunctionCall,
-) -> Result<i64, String> {
+) -> Result<i64, std::string::String> {
     let (function,) = &call.nodes;
     let (subroutine,) = &function.nodes;
     let (identifier, attributes, arguments) = match subroutine {
@@ -1954,7 +1962,7 @@ fn constant_primary_mintypmax_expression(
     local: &Local,
     tree: &SyntaxTree,
     expression: &ConstantPrimaryMintypmaxExpression,
-) -> Result<i64, String> {
+) -> Result<i64, std::string::String> {
     let (parenthesised,) = &expression.nodes;
     let (_, inner, _) = &parenthesised.nodes;
     match inner {
@@ -1970,7 +1978,10 @@ fn constant_primary_mintypmax_expression(
 /// not RTL: it contains a construct that describes timing, verification, or simulation,
 /// which synthesis does not take. Unreachable for RTL, which the matches leave to a
 /// `todo!` until it is supported.
-pub(crate) fn rejected<'a>(tree: &SyntaxTree, node: impl Into<RefNodes<'a>>) -> String {
+pub(crate) fn rejected<'a>(
+    tree: &SyntaxTree,
+    node: impl Into<RefNodes<'a>>,
+) -> std::string::String {
     let RefNodes(nodes) = node.into();
     let text = tree
         .get_str_trim(RefNodes(nodes.clone()))
@@ -2053,7 +2064,7 @@ pub(crate) fn rejected<'a>(tree: &SyntaxTree, node: impl Into<RefNodes<'a>>) -> 
 
 /// The error of an overflow in the constant expression `node`, in the syntax tree
 /// `tree` it belongs to.
-fn overflow<'a>(tree: &SyntaxTree, node: impl Into<RefNodes<'a>>) -> String {
+fn overflow<'a>(tree: &SyntaxTree, node: impl Into<RefNodes<'a>>) -> std::string::String {
     format!(
         "overflow in constant expression {:?}",
         tree.get_str_trim(node).unwrap_or_default()

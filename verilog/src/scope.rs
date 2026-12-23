@@ -1,6 +1,7 @@
 //! Scopes: the global tables of declarations, and the local scopes of an instance.
 
-use crate::{Block, Var, rejected};
+use crate::{BV, Var, Words, rejected};
+use dataflow::string::String;
 use std::collections::HashMap;
 use sv_parser::{Description, ModuleDeclaration, RefNode, SyntaxTree};
 
@@ -8,14 +9,14 @@ use sv_parser::{Description, ModuleDeclaration, RefNode, SyntaxTree};
 /// syntax tree it belongs to. Modules are looked up only where an instantiation names
 /// them, never in expressions.
 pub struct Global<'a> {
-    pub modules: HashMap<String, (&'a SyntaxTree, &'a ModuleDeclaration)>,
+    pub modules: HashMap<std::string::String, (&'a SyntaxTree, &'a ModuleDeclaration)>,
 }
 
 impl<'a> Global<'a> {
     /// The global scope of the syntax trees `trees`, one per file: each module
     /// declaration, by its name. Fails on a duplicate name, and on any other
     /// description.
-    pub fn new(trees: &'a [SyntaxTree]) -> Result<Self, String> {
+    pub fn new(trees: &'a [SyntaxTree]) -> Result<Self, std::string::String> {
         let mut modules = HashMap::new();
         for tree in trees {
             // the root, the first node of the tree
@@ -72,8 +73,8 @@ pub enum Entry {
 /// One local scope: the names it declares, and the initial values of the variables it
 /// declares, until the register that controls each takes its own.
 pub struct Frame {
-    pub names: HashMap<String, Entry>,
-    pub inits: HashMap<Var, Block>,
+    pub names: HashMap<std::string::String, Entry>,
+    pub inits: HashMap<Var, String<Words, BV>>,
 }
 
 /// The local scopes of one instance: the module's scope at the bottom, and a scope for
@@ -94,7 +95,7 @@ impl Local {
 
 impl Local {
     /// Leaves the current scope: its frame, taken off the top. Fails if there is none.
-    pub fn pop(&mut self) -> Result<Frame, String> {
+    pub fn pop(&mut self) -> Result<Frame, std::string::String> {
         self.frames
             .pop()
             .ok_or_else(|| "no scope to leave".to_string())
@@ -104,7 +105,7 @@ impl Local {
 impl Local {
     /// Declares `name` as `entry` in the current scope. Fails if the current scope
     /// declares it already; an outer scope may, as the new declaration shadows it.
-    pub fn insert(&mut self, name: &str, entry: Entry) -> Result<(), String> {
+    pub fn insert(&mut self, name: &str, entry: Entry) -> Result<(), std::string::String> {
         let Some(frame) = self.frames.last_mut() else {
             return Err(format!("no scope to declare {:?}", name));
         };
@@ -123,8 +124,8 @@ impl Local {
         &mut self,
         name: &str,
         entry: Entry,
-        init: Block,
-    ) -> Result<(), String> {
+        init: String<Words, BV>,
+    ) -> Result<(), std::string::String> {
         let (Entry::Intf(var) | Entry::Prvt(var)) = entry else {
             return Err(format!(
                 "{:?} is not a variable of the module to initialise",

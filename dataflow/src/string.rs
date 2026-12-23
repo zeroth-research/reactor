@@ -28,6 +28,7 @@ use std::mem;
 
 use base::differentiable::Differentiable;
 use base::mono::{self, Mono, Rest};
+use base::poly;
 
 use crate::hypergraph::{Hypergraph, Vertex};
 
@@ -262,6 +263,15 @@ impl<S: Clone, O> mono::Boundary for String<S, O> {
     }
 }
 
+/// The tensor product `self ⊗ other`, as [`tensor`](Self::tensor).
+impl<S, O> std::ops::Mul for String<S, O> {
+    type Output = Self;
+
+    fn mul(self, other: Self) -> Self {
+        self.tensor(other)
+    }
+}
+
 /// The tensor product of diagrams, in order. The empty product is the identity on no
 /// sorts.
 impl<S, O> std::iter::Product for String<S, O> {
@@ -322,6 +332,46 @@ where
 
     fn drop(x: S) -> Result<Self, Self::Error> {
         O::drop(x).map(Self::lift).map_err(|e| format!("{:?}", e))
+    }
+}
+
+// The structural diagrams of a whole summand `x`: the tensor product of the structural
+// diagrams of its sorts, in order, failing where the first of them does.
+
+/// The identity of `x`, which is no operation, and never fails.
+impl<S: Clone, O> poly::Skip for String<S, O> {
+    type Error = std::string::String;
+
+    fn skip(x: Mono<S>) -> Result<Self, Self::Error> {
+        Ok(Self::identity(x))
+    }
+}
+
+/// The diagram `I -> T(x)` of the rates at rest of `x`.
+impl<S, O> poly::Rest for String<S, O>
+where
+    O: Rest<Gen = S>,
+    O::Error: Debug,
+    S: Clone + Differentiable<Tangent = S>,
+{
+    type Error = std::string::String;
+
+    fn rest(x: Mono<S>) -> Result<Self, Self::Error> {
+        x.into_iter().map(<Self as Rest>::rest).product()
+    }
+}
+
+/// The diagram `x -> I` of the dropping of `x`.
+impl<S, O> poly::Drop for String<S, O>
+where
+    O: mono::Drop<Gen = S>,
+    O::Error: Debug,
+    S: Clone,
+{
+    type Error = std::string::String;
+
+    fn drop(x: Mono<S>) -> Result<Self, Self::Error> {
+        x.into_iter().map(<Self as mono::Drop>::drop).product()
     }
 }
 
