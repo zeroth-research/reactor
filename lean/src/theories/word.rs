@@ -4,7 +4,7 @@
 //! by zero included.
 
 use super::bool::boolean;
-use super::{NAT, Shaped, define, matrix, namespaced, shapeless};
+use super::{NAT, Shaped, define, matrix, namespaced, shapeless, tangent};
 use crate::Lean;
 use base::mono::Boundary;
 use std::fmt;
@@ -24,15 +24,24 @@ fn word(w: impl fmt::Display, m: impl fmt::Display, n: impl fmt::Display) -> Str
     matrix(m, n, format!("(BitVec {w})"))
 }
 
-/// `Matrix (Fin m) (Fin n) (BitVec w)`, which Lean has, with Mathlib.
+/// `Matrix (Fin m) (Fin n) (BitVec w)`, which Lean has, with Mathlib. Its
+/// semantics gives it its tangent, `Unit`.
 impl Lean for Word {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let [m, n] = self.shape();
         f.write_str(&word(self.width(), m, n))
     }
 
-    fn semantics(_: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Ok(())
+    fn semantics(f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let doc =
+            "The tangent of the matrices of words, which do not change continuously, is `Real0`.";
+        tangent(
+            f,
+            doc,
+            &format!("(w m n : {NAT})"),
+            &word("w", "m", "n"),
+            "Unit",
+        )
     }
 }
 

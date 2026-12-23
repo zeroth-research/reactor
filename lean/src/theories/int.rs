@@ -2,7 +2,9 @@
 //! operations of [`NIA`], each a definition in the namespace `NIA`.
 
 use super::bool::boolean;
-use super::{NAT, Shaped, define, matrix, namespaced, shape_in, shapeless, sizes, sizes_out};
+use super::{
+    NAT, Shaped, define, matrix, namespaced, shape_in, shapeless, sizes, sizes_out, tangent,
+};
 use crate::Lean;
 use std::fmt;
 use theory::Ints;
@@ -20,15 +22,18 @@ pub(super) fn int(m: impl fmt::Display, n: impl fmt::Display) -> String {
     matrix(m, n, "ℤ")
 }
 
-/// `Matrix (Fin m) (Fin n) ℤ`, which Lean has, with Mathlib.
+/// `Matrix (Fin m) (Fin n) ℤ`, which Lean has, with Mathlib. Its semantics
+/// gives it its tangent, `Unit`.
 impl Lean for Int {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let [m, n] = self.shape();
         f.write_str(&int(m, n))
     }
 
-    fn semantics(_: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Ok(())
+    fn semantics(f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let doc =
+            "The tangent of the integer matrices, which do not change continuously, is `Real0`.";
+        tangent(f, doc, &format!("(m n : {NAT})"), &int("m", "n"), "Unit")
     }
 }
 

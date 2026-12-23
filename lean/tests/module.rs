@@ -210,11 +210,8 @@ fn a_module_runs_its_atoms_in_each_round() {
     );
     let code = lean(&open(&x, &positive, &y, true));
     let rounds = &code[code.rfind("end atom1\n").unwrap() + "end atom1\n".len()..];
-    let (r, dr, b) = (
-        "Matrix (Fin 1) (Fin 1) ℝ",
-        "Matrix (Fin 1) (Fin 1) (Tan ℝ)",
-        "Matrix (Fin 1) (Fin 1) Bool",
-    );
+    let (r, b) = ("Matrix (Fin 1) (Fin 1) ℝ", "Matrix (Fin 1) (Fin 1) Bool");
+    let (dr, db) = (format!("Tangent ({r})"), format!("Tangent ({b})"));
     let (x, p, y) = (x.id(), positive.id(), y.id());
     let expected = format!(
         "
@@ -233,7 +230,7 @@ def next : {r} → {b} → {r} → {r} → {b} × {r} :=
     (v{p}', v{y}')
 
 /-- The flow of the module, from the external `v{x}`, the controlled `v{p}`, `v{y}` and the external `dv{x}` to the controlled `dv{p}`, `dv{y}`, of which `dv{y}` is private. -/
-def flow : {r} → {b} → {r} → {dr} → Unit × {dr} :=
+def flow : {r} → {b} → {r} → {dr} → {db} × {dr} :=
   fun (_ : {r}) (_ : {b}) (v{y} : {r}) (dv{x} : {dr}) =>
     let dv{p} := atom0.flow dv{x}
     let dv{y} := atom1.flow v{y} dv{x}

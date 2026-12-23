@@ -149,7 +149,8 @@ def test_an_atom_is_the_definitions_of_its_blocks():
 
 def test_a_flow_is_from_values_to_their_rates_of_change():
     code = decay().atoms[0].lean()
-    r, dr = "Matrix (Fin 1) (Fin 1) ℝ", "Matrix (Fin 1) (Fin 1) (Tan ℝ)"
+    r = "Matrix (Fin 1) (Fin 1) ℝ"
+    dr = f"Tangent ({r})"
     assert f"\ndef flow : {r} → {dr} :=\n" in code
     assert "NRA.Num 1 1 1 !![-1]" in code
     assert "NRA.Mul 1 0 1 1 " in code

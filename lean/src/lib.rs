@@ -24,7 +24,7 @@
 //! Python result, which the crate `python` gives its blocks, atoms and modules
 //! by.
 
-use base::mono::{Boundary, Mono};
+use base::mono::Boundary;
 use std::fmt;
 use std::fmt::Write;
 use std::marker::PhantomData;
@@ -131,17 +131,54 @@ pub trait Sorts: Boundary {
     fn sorts(&self) -> Vec<Self::Gen>;
 }
 
-/// The Lean type of a function from the sorts of `dom` to those of `cod`:
-/// `X₁ → … → Xₖ → Y`, where the result `Y` is `Unit` for no sort, the type of
-/// the sort for one, and the product `Y₁ × … × Yₗ` for several. It fails
-/// where a sort does. Lean has the functions and the products, so that it has
-/// no semantics of its own.
-pub(crate) struct FunctionType<S> {
-    pub(crate) dom: Mono<S>,
-    pub(crate) cod: Mono<S>,
+/// The Lean type of a function from the types `dom` to the types `cod`:
+/// `X₁ → … → Xₖ → Y`, where the result `Y` is `Unit` for no type, the type for
+/// one, and the product `Y₁ × … × Yₗ` for several. It fails where a type
+/// does. Lean has the functions and the products, so that it has no semantics
+/// of its own.
+pub(crate) struct FunctionType<T> {
+    pub(crate) dom: Vec<T>,
+    pub(crate) cod: Vec<T>,
 }
 
-impl<S: Lean> Lean for FunctionType<S> {
+/// The type of a value of a variable of the sort `S`, which a definition of an
+/// atom or of a module reads or writes: that of the sort, for its latched or
+/// its next value, or that of the tangent of the sort, for its rate of change.
+/// It has no semantics of its own: the semantics of the sorts declare
+/// `Tangent`, and the types of the sorts.
+pub(crate) enum VarType<'a, S> {
+    /// The type of the sort.
+    Sort(&'a S),
+    /// The type of the tangent of the sort, `Tangent X`, of the type `X` of
+    /// the sort: the file of the operations gives each type of a sort its
+    /// tangent, by an instance of `HasTangent`, and Lean takes `Tangent X` for
+    /// the type of the tangent sort.
+    Tangent(&'a S),
+}
+
+/// Copied as the reference it holds, whatever the sort.
+impl<S> Clone for VarType<'_, S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S> Copy for VarType<'_, S> {}
+
+impl<S: Lean> Lean for VarType<'_, S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            VarType::Sort(s) => Lean::fmt(*s, f),
+            VarType::Tangent(s) => write!(f, "Tangent {}", theories::argument(*s)?),
+        }
+    }
+
+    fn semantics(_: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Ok(())
+    }
+}
+
+impl<T: Lean> Lean for FunctionType<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for x in &self.dom {
             write!(f, "{} → ", x.lean())?;
@@ -179,11 +216,11 @@ const MAX_REC_DEPTH: usize = 512;
 /// preceded by `set_option maxRecDepth N in` where it needs more than Lean's
 /// default (see [`max_rec_depth`]), so that it raises it for the definition
 /// alone. It writes lines, each ended, and fails where `ty` does.
-pub(crate) fn definition<S: Lean>(
+pub(crate) fn definition<T: Lean>(
     f: &mut fmt::Formatter<'_>,
     doc: &str,
     name: &str,
-    ty: &FunctionType<S>,
+    ty: &FunctionType<T>,
     body: &str,
 ) -> fmt::Result {
     let mut ty_code = String::new();

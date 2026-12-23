@@ -1,15 +1,14 @@
 //! Atoms of the crate `reactive`, each the Lean definitions of its blocks.
 
-use crate::{FunctionType, Lean, definition};
-use base::mono::Boundary;
+use crate::{FunctionType, Lean, VarType, definition};
 use reactive::Atom;
 use reactive::atom::Interface;
 use std::fmt;
 use std::fmt::Write;
 
 /// The definitions `init`, `next` and `flow` of its blocks, in order, each of
-/// the type of its block's boundary, and documented by the variables it reads
-/// and writes:
+/// the type that the atom's interfaces give it, and documented by the
+/// variables it reads and writes:
 ///
 /// ```lean
 /// /-- The initial action, from the awaited `v2'` to the controlled `v3'`. -/
@@ -23,7 +22,8 @@ use std::fmt::Write;
 ///   …
 ///
 /// /-- The flow, from the read `v3` and the awaited `dv2` to the controlled `dv3`. -/
-/// def flow : … :=
+/// def flow : Matrix (Fin 1) (Fin 1) ℝ → Tangent (Matrix (Fin 1) (Fin 1) ℝ) →
+///     Tangent (Matrix (Fin 1) (Fin 1) ℝ) :=
 ///   …
 /// ```
 ///
@@ -38,14 +38,17 @@ use std::fmt::Write;
 ///
 /// where a tuple of sorts stands for the arguments of their types, as an
 /// argument, and for the product of their types, as the result (`Unit` for
-/// none), and `T` for the tangents, the sorts of the rates of change: of a
-/// real, the real of one degree higher, as `Matrix (Fin 1) (Fin 1) (Tan ℝ)`
-/// of `Matrix (Fin 1) (Fin 1) ℝ`, and of every other sort `Unit`. The
-/// definitions use the operations of [`theory_file`] and the enumerations'
-/// types, as [`Declare`] declares them; they are noncomputable
-/// where they use the reals, so that Lean reads them in a `noncomputable
-/// section`, and are written in a namespace of the atom's own, as `init` is
-/// in that of every atom. A definition of a long block, of hundreds of terms
+/// none), and `T` for their tangents, the sorts of their rates of change,
+/// written `Tangent X` of the type `X` of each sort: Lean takes it for the
+/// type of the tangent sort, which the file of the operations gives each type
+/// of a sort, as `Matrix (Fin 1) (Fin 1) (Tan ℝ)` of `Matrix (Fin 1) (Fin 1)
+/// ℝ`, of one degree higher, and `Unit` of every sort but the reals. The
+/// blocks match the interfaces port by port, so that each is of the type of
+/// its boundary. The definitions use the operations of [`theory_file`] and
+/// the enumerations' types, as [`Declare`] declares them; they are
+/// noncomputable where they use the reals, so that Lean reads them in a
+/// `noncomputable section`, and are written in a namespace of the atom's own,
+/// as `init` is in that of every atom. A definition of a long block, of hundreds of terms
 /// or of wires that it reads or writes, or of a block holding a constant of
 /// hundreds of entries in a row or a column, raises Lean's `maxRecDepth` for
 /// itself, which it would exceed, by `set_option maxRecDepth N in` before it.
@@ -62,9 +65,9 @@ use std::fmt::Write;
 /// [`Sorts`]: crate::Sorts
 impl<I, X, F, S> Lean for Atom<I, X, F, S>
 where
-    I: Lean + Boundary<Gen = S>,
-    X: Lean + Boundary<Gen = S>,
-    F: Lean + Boundary<Gen = S>,
+    I: Lean,
+    X: Lean,
+    F: Lean,
     S: Lean,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -79,28 +82,43 @@ where
             ctrl,
             &next,
         );
-        def(f, &doc, "init", self.init())?;
+        let ty = FunctionType {
+            dom: sorts(wait).collect(),
+            cod: sorts(ctrl).collect(),
+        };
+        def(f, &doc, "init", &ty, self.init())?;
         f.write_char('\n')?;
         let from: [Role<'_, S>; 2] = [("read", read, &latched), ("awaited", wait, &next)];
-        def(
-            f,
-            &documentation("The update", &from, ctrl, &next),
-            "next",
-            self.next(),
-        )?;
+        let ty = FunctionType {
+            dom: sorts(read).chain(sorts(wait)).collect(),
+            cod: sorts(ctrl).collect(),
+        };
+        let doc = documentation("The update", &from, ctrl, &next);
+        def(f, &doc, "next", &ty, self.next())?;
         f.write_char('\n')?;
         let from: [Role<'_, S>; 2] = [("read", read, &latched), ("awaited", wait, &rate)];
-        def(
-            f,
-            &documentation("The flow", &from, ctrl, &rate),
-            "flow",
-            self.flow(),
-        )
+        let ty = FunctionType {
+            dom: sorts(read).chain(tangents(wait)).collect(),
+            cod: tangents(ctrl).collect(),
+        };
+        let doc = documentation("The flow", &from, ctrl, &rate);
+        def(f, &doc, "flow", &ty, self.flow())
     }
 
     fn semantics(_: &mut fmt::Formatter<'_>) -> fmt::Result {
         Ok(())
     }
+}
+
+/// The types of the sorts of the variables of `vars`, in order.
+fn sorts<S>(vars: &Interface<S>) -> impl Iterator<Item = VarType<'_, S>> {
+    vars.iter().map(|v| VarType::Sort(v.dtype()))
+}
+
+/// The types of the tangents of the sorts of the variables of `vars`, in
+/// order: those of their rates of change.
+fn tangents<S>(vars: &Interface<S>) -> impl Iterator<Item = VarType<'_, S>> {
+    vars.iter().map(|v| VarType::Tangent(v.dtype()))
 }
 
 /// The variables of an interface in the role named, and how a value of each
@@ -133,18 +151,16 @@ fn documentation<S>(
     format!("{what}, from {from} to {to}.")
 }
 
-/// Writes the definition `name` of `block`, of the type of its boundary,
-/// documented by `doc`, as [`definition`] does.
-fn def<B, S>(f: &mut fmt::Formatter<'_>, doc: &str, name: &str, block: &B) -> fmt::Result
-where
-    B: Lean + Boundary<Gen = S>,
-    S: Lean,
-{
-    let ty = FunctionType {
-        dom: block.dom(),
-        cod: block.cod(),
-    };
+/// Writes the definition `name` of `part`, of the type `ty`, documented by
+/// `doc`, as [`definition`] does.
+fn def<T: Lean>(
+    f: &mut fmt::Formatter<'_>,
+    doc: &str,
+    name: &str,
+    ty: &FunctionType<T>,
+    part: &impl Lean,
+) -> fmt::Result {
     let mut body = String::new();
-    write!(body, "{}", block.lean())?;
-    definition(f, doc, name, &ty, &body)
+    write!(body, "{}", part.lean())?;
+    definition(f, doc, name, ty, &body)
 }

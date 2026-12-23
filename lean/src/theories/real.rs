@@ -2,7 +2,7 @@
 //! and the operations of [`NRA`], each a definition in the namespace `NRA`.
 
 use super::bool::boolean;
-use super::{NAT, Shaped, define, matrix, namespaced, shapeless};
+use super::{NAT, Shaped, TYPE, define, matrix, namespaced, shapeless, tangent};
 use crate::Lean;
 use base::mono::Boundary;
 use std::fmt;
@@ -36,7 +36,8 @@ fn graded(d: impl fmt::Display, m: impl fmt::Display, n: impl fmt::Display) -> S
 /// operations' definitions, which unfolds to it.
 ///
 /// Its semantics declares what Lean does not have: the structure `Tan` and
-/// the type `Tan.iter d ℝ` of the entries of the degree `d`.
+/// the type `Tan.iter d ℝ` of the entries of the degree `d`. It gives the
+/// real matrices of each degree their tangent, those of one degree higher.
 impl Lean for Real {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let ([m, n], d) = (self.shape(), usize::from(self.degree()));
@@ -45,7 +46,23 @@ impl Lean for Real {
     }
 
     fn semantics(f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(TAN)
+        f.write_str(TAN)?;
+        let sizes = format!("(m n : {NAT})");
+        let doc = "The tangent of the plain real matrices: their rates of change, of degree 1.";
+        tangent(
+            f,
+            doc,
+            &sizes,
+            &real("m", "n"),
+            &matrix("m", "n", "(Tan ℝ)"),
+        )?;
+        let doc =
+            "The tangent of the rates of change of a degree `d > 0`: those of the degree `d + 1`.";
+        let (x, tx) = (
+            matrix("m", "n", "(Tan α)"),
+            matrix("m", "n", "(Tan (Tan α))"),
+        );
+        tangent(f, doc, &format!("{sizes} (α : {TYPE})"), &x, &tx)
     }
 }
 

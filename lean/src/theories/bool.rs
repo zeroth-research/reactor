@@ -4,7 +4,7 @@
 //! `Prop` is a keyword of Lean, so the namespace is declared as `«Prop»`; its
 //! names need no `«»`, as a dotted name is no keyword: `Prop.And`.
 
-use super::{NAT, Shaped, define, matrix, namespaced, sizes, sizes_out};
+use super::{NAT, Shaped, define, matrix, namespaced, sizes, sizes_out, tangent};
 use crate::Lean;
 use std::fmt;
 use theory::bool::{And, Bool, Eq, Ite, Ne, Not, Or, Prop, Truth, Xor, broadcast, reduce};
@@ -18,15 +18,24 @@ pub(super) fn boolean(m: impl fmt::Display, n: impl fmt::Display) -> String {
     matrix(m, n, "Bool")
 }
 
-/// `Matrix (Fin m) (Fin n) Bool`, which Lean has, with Mathlib.
+/// `Matrix (Fin m) (Fin n) Bool`, which Lean has, with Mathlib. Its semantics
+/// gives it its tangent, `Unit`.
 impl Lean for Bool {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let [m, n] = self.shape();
         f.write_str(&boolean(m, n))
     }
 
-    fn semantics(_: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Ok(())
+    fn semantics(f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let doc =
+            "The tangent of the boolean matrices, which do not change continuously, is `Real0`.";
+        tangent(
+            f,
+            doc,
+            &format!("(m n : {NAT})"),
+            &boolean("m", "n"),
+            "Unit",
+        )
     }
 }
 

@@ -1,8 +1,7 @@
 //! Modules of the crate `reactive`, each the Lean definitions of its atoms and
 //! of its rounds.
 
-use crate::{Declare, FunctionType, Lean, Sorts, definition};
-use base::differentiable::Differentiable;
+use crate::{Declare, FunctionType, Lean, Sorts, VarType, definition};
 use reactive::{Atom, Module, Var};
 use std::collections::HashSet;
 use std::fmt;
@@ -43,10 +42,11 @@ use std::fmt::Write;
 ///
 /// where a tuple of variables stands for the arguments of their types, as an
 /// argument, and for the product of their types, as the result (`Unit` for
-/// none), and `T` for the tangents, as in the atoms. Each definition binds
-/// the values each atom writes, in turn, to the atom's definition applied to
-/// the values it reads, and gives those of the controlled variables; a value
-/// that no atom reads is bound as `_`, so that Lean warns of nothing.
+/// none), and `T` for their tangents, `Tangent X`, as in the atoms. Each
+/// definition binds the values each atom writes, in turn, to the atom's
+/// definition applied to the values it reads, and gives those of the
+/// controlled variables; a value that no atom reads is bound as `_`, so that
+/// Lean warns of nothing.
 ///
 /// The code uses the operations of [`theory_file`], which must precede it,
 /// and declares each enumeration that a variable has or that a part of its
@@ -67,7 +67,7 @@ where
     I: Lean + Sorts<Gen = S>,
     X: Lean + Sorts<Gen = S>,
     F: Lean + Sorts<Gen = S>,
-    S: Lean + Declare + Clone + Differentiable<Tangent = S>,
+    S: Lean + Declare + Clone,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use Value::{Latched, Next, Rate};
@@ -132,11 +132,12 @@ impl Value {
         }
     }
 
-    /// The sort of this value of `v`.
-    fn sort<S: Clone + Differentiable<Tangent = S>>(self, v: &Var<S>) -> S {
+    /// The type of this value of `v`: that of its sort, or of the tangent of
+    /// its sort for its derivative.
+    fn ty<S>(self, v: &Var<S>) -> VarType<'_, S> {
         match self {
-            Value::Rate => v.dtype().clone().tangent(),
-            Value::Latched | Value::Next => v.dtype().clone(),
+            Value::Rate => VarType::Tangent(v.dtype()),
+            Value::Latched | Value::Next => VarType::Sort(v.dtype()),
         }
     }
 }
@@ -200,16 +201,15 @@ impl Round {
         module: &Module<I, X, F, S>,
     ) -> fmt::Result
     where
-        S: Lean + Clone + Differentiable<Tangent = S>,
+        S: Lean,
     {
         let out = self.write_value();
-        let args: Vec<(String, S)> = self
+        let args: Vec<(String, VarType<'_, S>)> = self
             .args
             .iter()
             .flat_map(|&(role, value)| {
                 let vars = role.vars(module);
-                vars.into_iter()
-                    .map(move |v| (value.name(v), value.sort(v)))
+                vars.into_iter().map(move |v| (value.name(v), value.ty(v)))
             })
             .collect();
         let ctrl = Ctrl.vars(module);
@@ -228,8 +228,8 @@ impl Round {
             .collect();
 
         let ty = FunctionType {
-            dom: args.iter().map(|(_, sort)| sort.clone()).collect(),
-            cod: ctrl.iter().map(|v| out.sort(v)).collect(),
+            dom: args.iter().map(|&(_, ty)| ty).collect(),
+            cod: ctrl.iter().map(|v| out.ty(v)).collect(),
         };
         let read: HashSet<&String> = calls.iter().flat_map(|(read, _)| read).collect();
         let mut body = String::new();
@@ -237,9 +237,9 @@ impl Round {
             ""
         } else {
             body.push_str("fun");
-            for (name, sort) in &args {
+            for (name, ty) in &args {
                 let name = if read.contains(name) { name } else { "_" };
-                write!(body, " ({name} : {})", sort.lean())?;
+                write!(body, " ({name} : {})", ty.lean())?;
             }
             body.push_str(" =>\n");
             "  "

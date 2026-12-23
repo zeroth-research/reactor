@@ -4,7 +4,7 @@
 //! member is the constructor named `m_` and its name, `Enum3.m_idle`.
 
 use super::bool::boolean;
-use super::{Declare, TYPE, argument, define, namespaced, sort_in};
+use super::{Declare, TYPE, argument, define, namespaced, sort_in, tangent};
 use crate::Lean;
 use base::mono::Boundary;
 use std::fmt;
@@ -28,13 +28,18 @@ impl Lean for Enum {
 }
 
 /// The inductive type of its members, in the order of their declaration, with
-/// decidable equality, which `Enum.Eq` and `Enum.Ne` need:
+/// decidable equality, which `Enum.Eq` and `Enum.Ne` need, and its tangent,
+/// `Unit`, of `Real0`, as an enumeration does not change continuously:
 ///
 /// ```lean
 /// inductive Enum3 where
 ///   | m_idle
 ///   | m_end
 ///   deriving DecidableEq
+///
+/// /-- The tangent of `Enum3`, which does not change continuously, is `Real0`. -/
+/// instance : HasTangent Enum3 Unit :=
+///   ⟨⟩
 /// ```
 ///
 /// Each member is the constructor named `m_` and its name, so that a member
@@ -47,7 +52,10 @@ impl Declare for Enum {
         for member in self.members() {
             writeln!(f, "  | {}", constructor(member.name()))?;
         }
-        writeln!(f, "  deriving DecidableEq")
+        writeln!(f, "  deriving DecidableEq")?;
+        let doc =
+            format!("The tangent of `{self}`, which does not change continuously, is `Real0`.");
+        tangent(f, &doc, "", &self.to_string(), "Unit")
     }
 }
 

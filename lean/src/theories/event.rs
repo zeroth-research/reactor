@@ -13,7 +13,7 @@
 //! does not repeat.
 
 use super::bool::boolean;
-use super::{Definition, define, namespaced};
+use super::{Definition, define, namespaced, tangent};
 use crate::Lean;
 use base::mono::Boundary;
 use std::fmt;
@@ -27,14 +27,17 @@ const NS: &str = "Event";
 const EVENT: &str = "Event";
 
 /// `Event`, the inductive type of the two values of every event, which its
-/// semantics declares, with the only operation on its values, `Event.toggle`.
+/// semantics declares, with the only operation on its values, `Event.toggle`,
+/// and its tangent, `Unit`.
 impl Lean for Event {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(EVENT)
     }
 
     fn semantics(f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(SEMANTICS)
+        f.write_str(SEMANTICS)?;
+        let doc = "The tangent of an event, which does not change continuously, is `Real0`.";
+        tangent(f, doc, "", EVENT, "Unit")
     }
 }
 

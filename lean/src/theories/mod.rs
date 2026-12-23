@@ -21,12 +21,23 @@
 //! they are in the theory, `T`: a structure of a value of the type it is the
 //! tangent of, so that the reals of each degree are a type of their own, and a
 //! rate of change is never taken for the value that changes, nor for a rate
-//! of another order. So the type of a flow says which of its values are rates
-//! of change, and of which order. The tangent of every other sort, [`Real0`],
-//! is `Unit`. The semantics of the reals, by [`Lean::semantics`], declares the
-//! structure `Tan`, and that of the events the type `Event`, of every event;
-//! an enumeration's inductive type is declared by the code that uses it, which
-//! [`Declare`] writes, and the other sorts have no semantics of their own.
+//! of another order. The tangent of every other sort, [`Real0`], is `Unit`.
+//!
+//! The tangent itself is `Tangent X`, of the type `X` of a sort: the type of
+//! the tangent sort, as an instance of the class `HasTangent X Y` gives it,
+//! `Y`, for each type of a sort, which Lean takes `Tangent X` for, and so does
+//! `simp`. A flow is typed by it, from the values of the variables it reads
+//! and the rates of change of those it awaits, `Tangent X`, to the rates of
+//! change of those it controls, so that its type says which of its values are
+//! rates of change, and of which variables.
+//!
+//! The semantics of the sorts, by [`Lean::semantics`], declare what Lean does
+//! not have: that of each set of sorts, as [`Any`], the class `HasTangent`,
+//! and that of each sort the tangent of its type, by an instance of the class;
+//! the semantics of the reals declares the structure `Tan` too, and that of
+//! the events the type `Event`, of every event. An enumeration's inductive
+//! type, with its tangent, is declared by the code that uses it, which
+//! [`Declare`] writes.
 //!
 //! # Operations
 //!
@@ -193,13 +204,17 @@ fn code(x: &impl fmt::Display) -> Result<String, fmt::Error> {
 
 /// The Lean code of `x`, as an argument: in parentheses, unless it is a
 /// single token, as `Unit` and `Enum3` are.
-fn argument(x: &impl Lean) -> Result<String, fmt::Error> {
-    let code = code(&x.lean())?;
-    Ok(if code.contains(char::is_whitespace) {
+pub(crate) fn argument(x: &impl Lean) -> Result<String, fmt::Error> {
+    Ok(parenthesized(code(&x.lean())?))
+}
+
+/// `code` as an argument: in parentheses, unless it is a single token.
+fn parenthesized(code: String) -> String {
+    if code.contains(char::is_whitespace) {
         format!("({code})")
     } else {
         code
-    })
+    }
 }
 
 /// The sorts of the matrix theories, each of a shape.
@@ -512,8 +527,9 @@ use define;
 
 /// The Lean declarations of the types of sorts that Lean does not have, which
 /// the code that uses them declares: the inductive type of an
-/// [enumeration](Enum). They are those of each sort, as the semantics of the
-/// sorts, by [`Lean::semantics`], are those of each type of sorts.
+/// [enumeration](Enum), with its tangent. They are those of each sort, as the
+/// semantics of the sorts, by [`Lean::semantics`], are those of each type of
+/// sorts.
 pub trait Declare {
     /// Writes the Lean declaration of the type of `self`, as a command, if
     /// Lean has no such type, and nothing otherwise. Two sorts of the same
@@ -560,19 +576,67 @@ declared_by_lean!(
     Real0
 );
 
-/// `ℝ⁰` has exactly one value, as `Unit` does, which Lean has.
+/// `ℝ⁰` has exactly one value, as `Unit` does, which Lean has. Its semantics
+/// gives `Unit` its tangent, `Unit` itself.
 impl Lean for Real0 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Unit")
     }
 
-    fn semantics(_: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Ok(())
+    fn semantics(f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let doc = "The tangent of `Real0`, of the type `Unit`, is `Real0` itself.";
+        tangent(f, doc, "", "Unit", "Unit")
     }
 }
 
+/// The tangent `T` of the sorts in Lean, as
+/// [`Differentiable`](base::differentiable::Differentiable) states it in
+/// Rust: `Tangent α`, the type of the rates of change of the values of the
+/// type `α` of a sort, which an instance `HasTangent α β` gives as `β`, the
+/// type of the tangent sort. `Tangent α` is reducible, so that Lean, and
+/// `simp`, take it for `β`. The semantics of each set of sorts declares it,
+/// before the instances that those of its sorts give.
+const TANGENT: &str = r"
+/-- The sorts of the type `α`, whose tangent, the sort of their rates of change, is of the
+type `β`. -/
+class HasTangent (α : Type) (β : outParam Type) : Prop
+
+/-- `T(s)`: the type of the rates of change of the values of the type `α` of the sort `s`,
+the type of its tangent sort. -/
+@[reducible]
+def Tangent (α : Type) {β : Type} [HasTangent α β] : Type :=
+  β
+";
+
+/// Writes the instance of `HasTangent` that gives the type `x` of a sort its
+/// tangent, of the type `tx`, for all values of `binders`, which may be none
+/// (`""`), documented by `doc`, as a command after a blank line, its header
+/// wrapped at [`WIDTH`] as a definition's is:
+///
+/// ```lean
+/// /-- {doc} -/
+/// instance (m n : ℕ) : HasTangent (Matrix (Fin m) (Fin n) ℤ) Unit :=
+///   ⟨⟩
+/// ```
+fn tangent(f: &mut fmt::Formatter<'_>, doc: &str, binders: &str, x: &str, tx: &str) -> fmt::Result {
+    let head = match binders {
+        "" => "instance :".to_string(),
+        _ => format!("instance {binders} :"),
+    };
+    let (x, tx) = (parenthesized(x.to_string()), parenthesized(tx.to_string()));
+    let class = format!("HasTangent {x} {tx} :=");
+    writeln!(f, "\n/-- {doc} -/")?;
+    if width(&head) + 1 + width(&class) <= WIDTH {
+        writeln!(f, "{head} {class}")?;
+    } else {
+        writeln!(f, "{head}\n    {class}")?;
+    }
+    writeln!(f, "  ⟨⟩")
+}
+
 /// The sorts of each subset are written, and declared, as those of `Any`, and
-/// its semantics are those of the types of its sorts, in order.
+/// its semantics are the tangent of the sorts, [`TANGENT`], and the semantics
+/// of the types of its sorts, in order, which give those types their tangents.
 macro_rules! subset {
     ($($subset:ident: $($variant:ident($sort:ty)),+);* $(;)?) => {$(
         impl Lean for $subset {
@@ -583,6 +647,7 @@ macro_rules! subset {
             }
 
             fn semantics(f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(TANGENT)?;
                 $(<$sort as Lean>::semantics(f)?;)+
                 Ok(())
             }

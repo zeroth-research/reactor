@@ -353,10 +353,45 @@ example (x : {dx}) : NRA.Add 1 1 1 x (NRA.Zero 1 1 1) = x := by
 #[test]
 fn an_enumeration_is_declared_as_the_inductive_type_of_its_members() {
     let e = Enum::new(["idle", "end"]).unwrap();
-    let expected = format!("inductive {e} where\n  | m_idle\n  | m_end\n  deriving DecidableEq\n");
+    let expected = format!(
+        "inductive {e} where\n  | m_idle\n  | m_end\n  deriving DecidableEq\n\n\
+         /-- The tangent of `{e}`, which does not change continuously, is `Real0`. -/\n\
+         instance : HasTangent {e} Unit :=\n  ⟨⟩\n"
+    );
     assert_eq!(e.declaration().to_string(), expected);
     assert_eq!(Any::from(e).declaration().to_string(), expected);
     assert_eq!(Any::from(real([1, 1])).declaration().to_string(), "");
+}
+
+/// The tangent of the type of each sort, `Tangent X`, is, to Lean and to
+/// `simp`, the type of the tangent of the sort, `T(s)`, as the crate `theory`
+/// gives it: the real matrices of one degree higher, and `Real0`, `Unit`, of
+/// every other sort, an enumeration's with its declaration.
+#[test]
+fn the_tangent_of_each_type_of_a_sort_is_that_of_the_tangent_sort() {
+    let e = Enum::new(["idle", "end"]).unwrap();
+    let sorts: Vec<Any> = vec![
+        real([2, 3]).into(),
+        real([2, 3]).tangent().into(),
+        real([2, 3]).tangent().tangent().into(),
+        int([1, 4]).into(),
+        boolean([3, 1]).into(),
+        word(8, [2, 2]).into(),
+        e.clone().into(),
+        Event::new().into(),
+        Real0.into(),
+    ];
+    let mut source = theory_file();
+    writeln!(source, "\n{}", e.declaration()).unwrap();
+    for sort in sorts {
+        let (x, tx) = (sort.lean().to_string(), sort.tangent().lean().to_string());
+        writeln!(
+            source,
+            "example : Tangent ({x}) = {tx} := by\n  with_reducible rfl\n"
+        )
+        .unwrap();
+    }
+    check::lean(&source);
 }
 
 #[test]

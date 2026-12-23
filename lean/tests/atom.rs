@@ -27,7 +27,7 @@ fn an_atom_is_the_definitions_of_its_blocks() {
     let atom = flip(&x);
     let (m, dm, x) = (
         "Matrix (Fin 1) (Fin 1) ℝ",
-        "Matrix (Fin 1) (Fin 1) (Tan ℝ)",
+        "Tangent (Matrix (Fin 1) (Fin 1) ℝ)",
         x.id(),
     );
     let (init, next, flow) = (body(atom.init()), body(atom.next()), body(atom.flow()));
