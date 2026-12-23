@@ -30,8 +30,16 @@ impl Boolean for Sort {
 enum Op {
     /// `Int ⊗ Int → Int`: the sum.
     Add,
+    /// `Int ⊗ Int → Int`: the first less the second.
+    Sub,
+    /// `Int ⊗ Int → Int`: the product.
+    Mul,
     /// `Int ⊗ Int → Bool`: whether the first is less than the second.
     Lt,
+    /// `Int ⊗ Int → Int`: some function, opaque.
+    F,
+    /// `Int ⊗ Int → Int`: some other function, opaque.
+    G,
 }
 
 impl mono::Boundary for Op {
@@ -39,13 +47,13 @@ impl mono::Boundary for Op {
 
     fn dom(&self) -> Mono<Sort> {
         match self {
-            Op::Add | Op::Lt => mono![Int, Int],
+            Op::Add | Op::Sub | Op::Mul | Op::Lt | Op::F | Op::G => mono![Int, Int],
         }
     }
 
     fn cod(&self) -> Mono<Sort> {
         match self {
-            Op::Add => mono![Int],
+            Op::Add | Op::Sub | Op::Mul | Op::F | Op::G => mono![Int],
             Op::Lt => mono![Bool],
         }
     }
@@ -290,5 +298,138 @@ mod whisker {
             a.clone().compose(b.clone()).unwrap().whisker([Int]),
             a.whisker([Int]).compose(b.whisker([Int])).unwrap()
         );
+    }
+}
+
+/// The shorthands for common routes.
+mod derived {
+    use super::*;
+
+    #[test]
+    fn merge_is_the_route_of_both_copies_to_one() {
+        let p = mono![Int] + mono![Bool];
+        assert_eq!(T::merge(p.clone()), T::route(p, [0, 1, 0, 1]).unwrap());
+    }
+
+    #[test]
+    fn initial_is_the_route_from_no_summand() {
+        let t = T::initial(mono![Int] + mono![Bool]);
+        assert_eq!(boundary(&t), (Poly::zero(), mono![Int] + mono![Bool]));
+    }
+
+    #[test]
+    fn swap_exchanges_the_two_lists_of_summands() {
+        let t = T::swap([mono![Int]], [mono![Bool], mono![]]);
+        assert_eq!(
+            boundary(&t),
+            (
+                Poly::from_iter([mono![Int], mono![Bool], mono![]]),
+                Poly::from_iter([mono![Bool], mono![], mono![Int]])
+            )
+        );
+    }
+
+    #[test]
+    fn merge_and_initial_are_a_commutative_monoid() {
+        let p = || [mono![Int]];
+        let id = || T::identity(p());
+        let merge = || T::merge(p());
+        let initial = || T::initial(p());
+        let then = |a: T, b: T| a.compose(b).unwrap();
+        assert_eq!(
+            then(merge().sum(id()), merge()),
+            then(id().sum(merge()), merge())
+        );
+        assert_eq!(then(initial().sum(id()), merge()), id());
+        assert_eq!(then(T::swap(p(), p()), merge()), merge());
+    }
+}
+
+/// A whole program: `y − x < x · x ? f(y, x) : g(y, x)` on a pair `(x, y)`,
+/// with a second way in, a pair `(y, x)` that goes straight to `f`.
+mod example {
+    use super::*;
+
+    /// The diagram of one operation.
+    fn d(op: Op) -> Diagram {
+        Diagram::operation(op)
+    }
+
+    /// `(x, y) ↦ (y − x < x · x, y, x)`: the condition, then the pair the
+    /// branches read.
+    fn condition() -> Diagram {
+        let spread = Diagram::wiring([Int, Int], [1, 0, 0, 0, 1, 0]).unwrap();
+        let compute = d(Op::Sub).tensor(d(Op::Mul)).whisker([Int, Int]);
+        let compare = d(Op::Lt).whisker([Int, Int]);
+        spread.compose(compute).unwrap().compose(compare).unwrap()
+    }
+
+    /// The pair of integers.
+    fn pair() -> Mono<Sort> {
+        mono![Int, Int]
+    }
+
+    /// The program, built step after step from the left.
+    fn from_the_left() -> T {
+        let enter = T::diagram(condition()).sum(T::identity([pair()]));
+        let split = T::split([Int, Int], 0).unwrap().sum(T::identity([pair()]));
+        let join_f = T::route([pair(), pair()], [0, 1, 0]).unwrap();
+        let branches = T::diagram(d(Op::F)).sum(T::diagram(d(Op::G)));
+        let merge = T::merge([mono![Int]]);
+        enter
+            .compose(split)
+            .unwrap()
+            .compose(join_f)
+            .unwrap()
+            .compose(branches)
+            .unwrap()
+            .compose(merge)
+            .unwrap()
+    }
+
+    /// The same program, with its parts grouped otherwise: the test and the
+    /// split first, the branches with their merge last.
+    fn grouped() -> T {
+        let test = T::diagram(condition())
+            .compose(T::split([Int, Int], 0).unwrap())
+            .unwrap();
+        let entered = test.sum(T::identity([pair()]));
+        let join_f = T::route([pair(), pair()], [0, 1, 0]).unwrap();
+        let branches = T::diagram(d(Op::F))
+            .sum(T::diagram(d(Op::G)))
+            .compose(T::merge([mono![Int]]))
+            .unwrap();
+        entered.compose(join_f.compose(branches).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn goes_from_two_pairs_to_an_integer() {
+        assert_eq!(
+            boundary(&from_the_left()),
+            (pair() + pair(), mono![Int].into())
+        );
+    }
+
+    #[test]
+    fn does_not_depend_on_how_its_parts_are_grouped() {
+        assert_eq!(from_the_left(), grouped());
+    }
+
+    #[test]
+    fn differs_from_the_program_with_its_branches_exchanged() {
+        let enter = T::diagram(condition()).sum(T::identity([pair()]));
+        let split = T::split([Int, Int], 0).unwrap().sum(T::identity([pair()]));
+        let join_f = T::route([pair(), pair()], [0, 1, 0]).unwrap();
+        let branches = T::diagram(d(Op::G)).sum(T::diagram(d(Op::F)));
+        let exchanged = enter
+            .compose(split)
+            .unwrap()
+            .compose(join_f)
+            .unwrap()
+            .compose(branches)
+            .unwrap()
+            .compose(T::merge([mono![Int]]))
+            .unwrap();
+        assert_ne!(from_the_left(), exchanged);
     }
 }

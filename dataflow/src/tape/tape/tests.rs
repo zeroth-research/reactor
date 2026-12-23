@@ -1411,3 +1411,88 @@ mod whisker {
         assert_eq!(mono::Boundary::cod(&whiskered), summand(&[Int, Bool]));
     }
 }
+
+/// The shorthands for common routes.
+mod derived {
+    use super::*;
+
+    /// The identity on one integer summand.
+    fn id_int() -> T {
+        T::identity(poly(&[&[Int]]))
+    }
+
+    #[test]
+    fn merge_sends_both_copies_to_one() {
+        let t = T::merge(poly(&[&[Int], &[Bool]]));
+        assert_eq!(
+            parts(&t),
+            parts(&tape(&[&[Int], &[Bool]], &[0, 1, 0, 1], &[], &[0, 1]))
+        );
+        assert_eq!(run(&t, 3, &[bool(true)]), (1, vec![bool(true)]));
+    }
+
+    #[test]
+    fn initial_has_no_summand_to_enter() {
+        let t = T::initial(poly(&[&[Int], &[Bool]]));
+        assert_eq!(
+            parts(&t),
+            parts(&tape(&[&[Int], &[Bool]], &[], &[], &[0, 1]))
+        );
+        assert_eq!(dom(&t), Poly::zero());
+    }
+
+    #[test]
+    fn swap_sends_the_left_summands_after_the_right_ones() {
+        let t = T::swap(poly(&[&[Int]]), poly(&[&[Bool], &[]]));
+        assert_eq!(dom(&t), poly(&[&[Int], &[Bool], &[]]));
+        assert_eq!(cod(&t), poly(&[&[Bool], &[], &[Int]]));
+        assert_eq!(run(&t, 0, &ints(&[3])), (2, ints(&[3])));
+        assert_eq!(run(&t, 1, &[bool(true)]), (0, vec![bool(true)]));
+        assert_eq!(run(&t, 2, &[]), (1, vec![]));
+    }
+
+    #[test]
+    fn are_canonical_as_built() {
+        let p = poly(&[&[Int], &[Bool]]);
+        assert!(is_canonical(&T::merge(p.clone())));
+        assert!(is_canonical(&T::initial(p.clone())));
+        assert!(is_canonical(&T::swap(p.clone(), p)));
+    }
+
+    #[test]
+    fn merge_is_associative() {
+        let left = then(T::merge(poly(&[&[Int]])).sum(id_int()), merge_int());
+        let right = then(id_int().sum(T::merge(poly(&[&[Int]]))), merge_int());
+        assert_eq!(left, right);
+    }
+
+    #[test]
+    fn initial_is_the_unit_of_merge() {
+        let initial = T::initial(poly(&[&[Int]]));
+        assert_eq!(then(initial.clone().sum(id_int()), merge_int()), id_int());
+        assert_eq!(then(id_int().sum(initial), merge_int()), id_int());
+    }
+
+    #[test]
+    fn merge_is_commutative() {
+        let swap = T::swap(poly(&[&[Int]]), poly(&[&[Int]]));
+        assert_eq!(then(swap, merge_int()), merge_int());
+    }
+
+    #[test]
+    fn swap_twice_is_the_identity() {
+        let (p, q) = (poly(&[&[Int]]), poly(&[&[Bool], &[]]));
+        let twice = then(T::swap(p.clone(), q.clone()), T::swap(q.clone(), p.clone()));
+        let p_q: Poly<Sort> = p.into_iter().chain(q).collect();
+        assert_eq!(twice, T::identity(p_q));
+    }
+
+    #[test]
+    fn swap_is_natural_up_to_the_order_of_hyperedges() {
+        let (f, g) = (negate(), split_int());
+        let before = then(f.clone().sum(g.clone()), T::swap(cod(&f), cod(&g)));
+        let after = then(T::swap(dom(&f), dom(&g)), g.sum(f));
+        assert_ne!(before, after);
+        assert!(same_up_to_edge_order(&before, &after));
+    }
+}

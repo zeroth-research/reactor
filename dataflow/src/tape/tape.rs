@@ -110,7 +110,9 @@ pub(crate) enum TapeEdge<D> {
 ///   tapes;
 /// - [`sum`](Self::sum) and [`compose`](Self::compose) combine tapes side by
 ///   side and in sequence;
-/// - [`whisker`](Self::whisker) carries values along every summand.
+/// - [`whisker`](Self::whisker) carries values along every summand;
+/// - [`merge`](Self::merge), [`initial`](Self::initial) and
+///   [`swap`](Self::swap) are shorthands for common routes.
 #[derive(Clone, Debug)]
 pub struct Tape<S, D> {
     /// The points, labelled by their summands, and the steps between them.
@@ -635,6 +637,34 @@ impl<S, D> Tape<S, D> {
             inputs: self.inputs,
             outputs: self.outputs,
         }
+    }
+}
+
+impl<S, D> Tape<S, D> {
+    /// The merge `p ⊕ p → p`, where `p` are the summands of `summands`: a run
+    /// that enters summand `k` of either copy of `p` leaves at summand `k`.
+    pub fn merge(summands: impl IntoIterator<Item = Mono<S>>) -> Self {
+        let summands: Vec<Mono<S>> = summands.into_iter().collect();
+        let n = summands.len();
+        Self::route_unchecked(summands, (0..n).chain(0..n))
+    }
+
+    /// The initial tape `0 → p`, where `p` are the summands of `summands`: it
+    /// has no summand to enter, so no run reaches any summand of `p`.
+    pub fn initial(summands: impl IntoIterator<Item = Mono<S>>) -> Self {
+        Self::route_unchecked(summands, [])
+    }
+
+    /// The symmetry `p ⊕ q → q ⊕ p`, where `p` are the summands of `left` and
+    /// `q` those of `right`.
+    pub fn swap(
+        left: impl IntoIterator<Item = Mono<S>>,
+        right: impl IntoIterator<Item = Mono<S>>,
+    ) -> Self {
+        let left: Vec<Mono<S>> = left.into_iter().collect();
+        let right: Vec<Mono<S>> = right.into_iter().collect();
+        let (m, n) = (left.len(), right.len());
+        Self::route_unchecked(right.into_iter().chain(left), (n..n + m).chain(0..n))
     }
 }
 
