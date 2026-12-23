@@ -1,10 +1,11 @@
 {#
   The lakefile of every project, all of it static but for what is known only
-  when a project is written: the package's name (`scaffold.generate_lakefile`
-  fills it in).
+  when a project is written: the package's name, and the ReactLib checkout
+  that `$REACTLIB` names, if it is set (`scaffold.generate_lakefile` fills
+  them in).
 
   The libraries are `scaffold.LIBS`. Cslib's revision is the Lean of
-  `lean-toolchain.j2`, which the tests check.
+  `lean-toolchain.j2`, which the tests check, and the one ReactLib requires.
 #}
 name = "{{ project_name }}"
 version = "0.1.0"
@@ -28,3 +29,18 @@ name = "Certificate"
 name = "cslib"
 scope = "leanprover"
 rev = "v4.34.0"
+
+# ReactLib's package `ReactLib`: `Relational.*`, reactive modules and the
+# transition systems and proof rules they are reasoned about with, and
+# `Spec.*`, the LTL the proof rules are stated in. It requires the Cslib
+# above. From git at a commit, not a branch, so that a project cannot drift
+# from the generator that wrote it; or by path from the checkout `$REACTLIB`.
+[[require]]
+name = "ReactLib"
+{% if reactlib_dir %}
+path = "{{ reactlib_dir }}"
+{% else %}
+git = "git@github.com:zeroth-research/ReactLib.git"
+rev = "8c126e370a79a0ec16277a7aed8ff620aac326b8"
+subDir = "ReactLib"
+{% endif %}

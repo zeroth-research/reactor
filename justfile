@@ -49,6 +49,13 @@ RUFF := "uvx ruff@0.15.13"
 # the environment wins.
 export REACTOR_LAKE_CACHE := env("REACTOR_LAKE_CACHE", if path_exists(justfile_directory() / ".lake" / "lake-manifest.json") == "true" { justfile_directory() / ".lake" } else { "" })
 
+# The ReactLib checkout every Lean project here requires ReactLib from, by path
+# rather than from git (see `reactor.lean.project.scaffold.reactlib_checkout`):
+# `ReactLib` beside this repository. A project builds against a cache that does
+# not hold ReactLib only so. It is left unset where there is none, and a value
+# already in the environment wins.
+export REACTLIB := env("REACTLIB", if path_exists(justfile_directory() / ".." / "ReactLib" / "ReactLib" / "lakefile.toml") == "true" { justfile_directory() / ".." / "ReactLib" } else { "" })
+
 # Convert FEATURES into a flag only if set
 
 profile_flag := if PROFILE == "" { "" } else { "--profile " + PROFILE }

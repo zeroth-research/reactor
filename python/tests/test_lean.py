@@ -2,7 +2,6 @@
 the operations, `reactor.lean.theory_file`, and the method `lean()` of the
 blocks, atoms and modules, all written by the Rust crate `lean`."""
 
-import shutil
 import subprocess
 
 import pytest
@@ -12,7 +11,6 @@ from reactor import Atom, Block, Module, Term, Var, Wire, lean
 from reactor import bool as rbool
 from reactor import event, random, real, word
 from reactor import int as rint
-from reactor.lean.project.lake_cache import LAKE_CACHE_ENV, lake_cache
 
 R11 = real.Real([1, 1])
 R12 = real.Real([1, 2])
@@ -160,6 +158,7 @@ def test_a_module_holding_what_lean_does_not_have_is_refused():
 
 
 @pytest.mark.slow
+@pytest.mark.usefixtures("lake")
 @pytest.mark.parametrize("make", [lambda: counter()[0], layer],
                          ids=["counter", "layer"])
 def test_a_module_after_the_file_of_the_operations_builds(tmp_path, make):
@@ -167,10 +166,6 @@ def test_a_module_after_the_file_of_the_operations_builds(tmp_path, make):
     `create_project` writes with that one, built by `lake` against the cache
     `$REACTOR_LAKE_CACHE`, without a warning: the module `counter()`, and
     `layer()`, of a weight of more entries than Lean elaborates by default."""
-    if shutil.which("lake") is None:
-        pytest.skip("no `lake` on PATH")
-    if lake_cache() is None:
-        pytest.skip(f"no Lake package cache: set ${LAKE_CACHE_ENV}")
     module = make()
     project = lean.create_project(tmp_path, "P", {
         "System/Module.lean": "import Reactor.Theory\n\n" + module.lean(),

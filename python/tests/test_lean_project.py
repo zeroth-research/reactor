@@ -1,10 +1,9 @@
 """The Lean project `create_project` writes: its lakefile, which requires
-Cslib, the Lake package cache it builds against, its root modules
+Cslib and ReactLib, the Lake package cache it builds against, its root modules
 and the files it is handed."""
 
 import json
 import re
-import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -20,17 +19,23 @@ from reactor.lean.project.lake_cache import (
 from reactor.lean import theory_file
 from reactor.lean.project.scaffold import (
     LIBS,
+    REACTLIB_ENV,
     THEORY_FILE,
     create_project,
     generate_lakefile,
+    reactlib_checkout,
     write_lakefile,
 )
 from reactor.lean.project.templates import TEMPLATES_DIR, render
 
 # The requires of the lakefile every project is written with, as its
-# template has them, and the revision of Cslib among them.
-REQUIRES = lakefile_requires(generate_lakefile("P"))
+# template has them, ReactLib from git (`$REACTLIB` unset), and the revisions
+# of Cslib and ReactLib among them.
+with pytest.MonkeyPatch.context() as env:
+    env.delenv(REACTLIB_ENV, raising=False)
+    REQUIRES = lakefile_requires(generate_lakefile("P"))
 CSLIB_REV = next(r["rev"] for r in REQUIRES if r["name"] == "cslib")
+REACTLIB_REV = next(r["rev"] for r in REQUIRES if r["name"] == "ReactLib")
 TOOLCHAIN = render("lean-toolchain.j2")
 
 FILES = {
@@ -44,9 +49,18 @@ FILES = {
 @pytest.fixture(autouse=True)
 def no_cache(request, monkeypatch):
     """Only the tests that build with `lake` (`slow`) build against the
-    cache `just` points at; the others set up the one they need."""
+    cache and the ReactLib checkout `just` points at; the others set up the
+    ones they need."""
     if request.node.get_closest_marker("slow") is None:
         monkeypatch.delenv(LAKE_CACHE_ENV, raising=False)
+        monkeypatch.delenv(REACTLIB_ENV, raising=False)
+
+
+def _checkout(root: Path) -> Path:
+    """A ReactLib checkout at `root`: its package `ReactLib`, a lakefile."""
+    (root / "ReactLib").mkdir(parents=True)
+    (root / "ReactLib" / "lakefile.toml").write_text('name = "ReactLib"\n')
+    return root
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -76,12 +90,12 @@ def test_every_project_template_is_rendered():
 
 
 # ══════════════════════════════════════════════════════════════════════
-#  The lakefile: the libraries, and Cslib required
+#  The lakefile: the libraries, and Cslib and ReactLib required
 # ══════════════════════════════════════════════════════════════════════
 
 def test_the_toolchain_is_the_one_cslib_is_built_with():
-    """A project and the Cslib it requires are built by one Lean: the two
-    templates agree."""
+    """A project and the Cslib it requires, which ReactLib requires too, are
+    built by one Lean: the two templates agree."""
     assert TOOLCHAIN.strip().endswith(f":{CSLIB_REV}")
 
 
@@ -94,10 +108,41 @@ def test_the_lakefile_builds_every_library_by_default():
     assert lakefile["defaultTargets"] == list(LIBS)
 
 
-def test_the_lakefile_requires_cslib():
+def test_the_lakefile_requires_cslib_and_reactlib_from_git():
+    """ReactLib's package `ReactLib`, in its directory of the repository, at
+    a commit rather than a branch, so that a project cannot drift from the
+    generator that wrote it."""
     assert REQUIRES == (
         {"name": "cslib", "scope": "leanprover", "rev": CSLIB_REV},
+        {"name": "ReactLib", "git": "git@github.com:zeroth-research/ReactLib.git",
+         "rev": REACTLIB_REV, "subDir": "ReactLib"},
     )
+    assert re.fullmatch("[0-9a-f]{40}", REACTLIB_REV)
+
+
+def test_reactlib_is_required_by_path_from_the_checkout_reactlib(
+        monkeypatch, tmp_path):
+    checkout = _checkout(tmp_path / "RL").resolve()
+    monkeypatch.setenv(REACTLIB_ENV, str(checkout))
+    assert reactlib_checkout() == checkout
+    assert lakefile_requires(generate_lakefile("P")) == (
+        {"name": "cslib", "scope": "leanprover", "rev": CSLIB_REV},
+        {"name": "ReactLib", "path": str(checkout / "ReactLib")},
+    )
+
+
+def test_a_reactlib_that_is_no_checkout_is_refused_before_the_project(
+        monkeypatch, tmp_path):
+    """As when it names the package's directory rather than the
+    repository's: the lakefile would point at nothing, and lake would say
+    so only when it is asked to build, long after the project was
+    written."""
+    package = _checkout(tmp_path / "RL") / "ReactLib"
+    monkeypatch.setenv(REACTLIB_ENV, str(package))
+    out = tmp_path / "out"
+    with pytest.raises(ValueError, match="is not a ReactLib checkout"):
+        create_project(out, "P", FILES)
+    assert not out.exists()
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -166,6 +211,7 @@ def _git(name: str, rev: str, input_rev: str = "") -> dict:
 
 CACHED = (
     _git("cslib", "990e65a", CSLIB_REV),
+    _git("ReactLib", REACTLIB_REV),
     {**_git("mathlib", "5ed2965", "v4.34.0"), "inherited": True},
     # The path package of the project the cache was made from.
     {"type": "path", "name": "Made", "dir": "../../elsewhere"},
@@ -202,7 +248,7 @@ def test_a_manifest_that_is_none_is_refused(tmp_path, text):
     cache = _cache(tmp_path / "c")
     (cache / "lake-manifest.json").write_text(text)
     with pytest.raises(ValueError, match="is not a Lake manifest"):
-        cached_manifest(cache, REQUIRES, name="P")
+        cached_manifest(cache, REQUIRES, name="P", project=tmp_path)
 
 
 def test_the_manifest_holds_the_cached_packages(tmp_path):
@@ -210,15 +256,29 @@ def test_the_manifest_holds_the_cached_packages(tmp_path):
     package of the project the cache was made from, which is that
     project's own."""
     cache = _cache(tmp_path / "c")
-    m = cached_manifest(cache, REQUIRES, name="P")
+    m = cached_manifest(cache, REQUIRES, name="P", project=tmp_path / "P")
     assert m["name"] == "P" and m["version"] == "1.2.0"
-    assert [e["name"] for e in m["packages"]] == ["cslib", "mathlib"]
+    assert [e["name"] for e in m["packages"]] == ["cslib", "ReactLib", "mathlib"]
+
+
+def test_reactlib_from_a_checkout_is_the_projects_own(monkeypatch, tmp_path):
+    """Required by path, it is no package of the cache, which need not hold
+    it: its manifest entry is made from the require."""
+    cache = _cache(tmp_path / "c", [p for p in CACHED if p["name"] != "ReactLib"])
+    checkout = _checkout(tmp_path / "RL").resolve()
+    monkeypatch.setenv(REACTLIB_ENV, str(checkout))
+    requires = lakefile_requires(generate_lakefile("P"))
+    m = cached_manifest(cache, requires, name="P", project=tmp_path / "P")
+    git = [e["name"] for e in m["packages"] if e["type"] == "git"]
+    assert git == ["cslib", "mathlib"]
+    dirs = {e["name"]: e["dir"] for e in m["packages"] if e["type"] == "path"}
+    assert dirs == {"ReactLib": str(checkout / "ReactLib")}
 
 
 def test_a_git_require_the_cache_does_not_hold_is_refused(tmp_path):
     cache = _cache(tmp_path / "c", CACHED[1:])
     with pytest.raises(ValueError, match="does not hold cslib"):
-        cached_manifest(cache, REQUIRES, name="P")
+        cached_manifest(cache, REQUIRES, name="P", project=tmp_path)
 
 
 def test_a_package_cached_at_another_revision_is_refused(tmp_path):
@@ -227,7 +287,7 @@ def test_a_package_cached_at_another_revision_is_refused(tmp_path):
     cache = _cache(tmp_path / "c")
     newer = ({"name": "cslib", "scope": "leanprover", "rev": "v4.35.0"},)
     with pytest.raises(ValueError, match=f"holds cslib at {CSLIB_REV}"):
-        cached_manifest(cache, newer, name="P")
+        cached_manifest(cache, newer, name="P", project=tmp_path)
 
 
 def test_the_lakefile_written_with_a_cache_brings_the_manifest_and_packages(
@@ -282,16 +342,14 @@ def test_a_cache_without_the_required_revision_is_refused_before_the_project(
 # ══════════════════════════════════════════════════════════════════════
 
 @pytest.mark.slow
-def test_the_project_builds_against_cslib(tmp_path):
-    """Built against the cache `$REACTOR_LAKE_CACHE`: without one, the
-    first build fetches Cslib and Mathlib, and compiles what it imports."""
-    if shutil.which("lake") is None:
-        pytest.skip("no `lake` on PATH")
-    if lake_cache() is None:
-        pytest.skip(f"no Lake package cache: set ${LAKE_CACHE_ENV}")
+@pytest.mark.usefixtures("lake")
+def test_the_project_builds_against_cslib_and_reactlib(tmp_path):
+    """Built against the cache `$REACTOR_LAKE_CACHE`, with ReactLib from the
+    checkout `$REACTLIB` or the cache: the module imports both."""
     project = create_project(tmp_path, "P", {
         "System/System.lean": (
-            "import Cslib.Init\n\ndef answer : Nat := 42\n"),
+            "import Cslib.Init\nimport Relational.ReactiveTS\n\n"
+            "def answer : Nat := 42\n"),
         "Certificate/Certificate.lean": (
             "import System\n\ntheorem answer_eq : answer = 42 := rfl\n"),
     })

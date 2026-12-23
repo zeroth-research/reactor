@@ -1,15 +1,17 @@
 """The project on disk, written by `create_project`: the lakefile (which
-requires Cslib) and toolchain, the root module of each of its
+requires Cslib and ReactLib) and toolchain, the root module of each of its
 libraries, the Lean file of the operations of all theories, and the
 project's files, which it is handed as text and writes as they are.
 
 The lakefile and the toolchain are the templates `lakefile.toml.j2` and
 `lean-toolchain.j2` of `templates/`, static but for what is known
-only when a project is written: the package's name.
+only when a project is written: the package's name, and the ReactLib
+checkout `$REACTLIB`, if it is set.
 """
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath
 
@@ -42,10 +44,44 @@ OWN_FILES = (
 )
 
 
+# A ReactLib checkout to require ReactLib's package from by path, rather than
+# from git at the commit the lakefile's template pins: to work on the library
+# and the generator together, or to build against a Lake package cache that
+# does not hold ReactLib.
+REACTLIB_ENV = "REACTLIB"
+# The directory of the checkout that holds the package `ReactLib`.
+REACTLIB_PACKAGE = "ReactLib"
+
+
+def reactlib_checkout() -> Path | None:
+    """`$REACTLIB` as a ReactLib checkout, or None when it is unset.
+
+    Raises `ValueError` when it is set to something that is not a checkout:
+    the lakefile would require a package that is not there, and lake would
+    say so only at build time, long after the project was written.
+    """
+    value = os.environ.get(REACTLIB_ENV)
+    if not value:
+        return None
+    root = Path(value).expanduser().resolve()
+    if not (root / REACTLIB_PACKAGE / LAKEFILE).is_file():
+        raise ValueError(
+            f"${REACTLIB_ENV}: {root} is not a ReactLib checkout: it has no "
+            f"{REACTLIB_PACKAGE}/{LAKEFILE}",
+        )
+    return root
+
+
 def generate_lakefile(project_name: str) -> str:
     """The lakefile of the project `project_name`: its template, with the
-    package's name filled in."""
-    return render("lakefile.toml.j2", project_name=project_name)
+    package's name filled in, and ReactLib's package required by path from
+    `reactlib_checkout()`, when `$REACTLIB` is set."""
+    checkout = reactlib_checkout()
+    return render(
+        "lakefile.toml.j2",
+        project_name=project_name,
+        reactlib_dir=checkout and str(checkout / REACTLIB_PACKAGE),
+    )
 
 
 def check_files(files: Iterable[str]) -> None:
@@ -122,8 +158,10 @@ def create_project(
     """
     Create a full Lean4 project.
 
-    It builds against the Lake package cache `lake_cache()`. A bad one raises
-    `ValueError`, as a bad file does, before any of the project is written.
+    Its lakefile requires ReactLib from git, or by path from
+    `reactlib_checkout()`, and it builds against the Lake package cache
+    `lake_cache()`. A bad one of either raises `ValueError`, as a bad file
+    does, before any of the project is written.
     It holds the Lean file of the operations of all theories as the module
     `Reactor.Theory` (`THEORY_FILE`), the first that `Reactor` imports,
     which a file holding the Lean code of a module imports.
