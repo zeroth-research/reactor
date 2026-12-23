@@ -43,7 +43,8 @@ use std::fmt::Write;
 /// where they use the reals, so that Lean reads them in a `noncomputable
 /// section`, and are written in a namespace of the atom's own, as `init` is
 /// in that of every atom. A definition of a long block, of hundreds of terms
-/// or of wires that it reads or writes, raises Lean's `maxRecDepth` for
+/// or of wires that it reads or writes, or of a block holding a constant of
+/// hundreds of entries in a row or a column, raises Lean's `maxRecDepth` for
 /// itself, which it would exceed, by `set_option maxRecDepth N in` before it.
 /// It writes lines, each ended, and fails where a block does.
 ///

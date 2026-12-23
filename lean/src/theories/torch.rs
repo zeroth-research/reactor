@@ -21,6 +21,10 @@ use theory::torch::Tensor;
 /// It fails for an infinity or a NaN, which the reals do not have, and for an
 /// element kind that no sort holds, as a complex one. Mathlib has the
 /// literals, so that it has no semantics of its own.
+///
+/// Lean elaborates a literal of a few hundred entries in a row, or of as many
+/// rows, only where its option `maxRecDepth` is raised above the default, as
+/// the definitions of atoms and modules do for the constants they hold.
 impl Lean for Tensor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let [m, n] = self.shape();

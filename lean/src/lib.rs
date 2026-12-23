@@ -211,19 +211,21 @@ const LEVELS_PER_ITEM: usize = 3;
 /// sequence, as it elaborates the rest of the sequence under it: each `let`
 /// of a body, a line each, as a block writes a term and a round an atom; each
 /// binder of a `fun`, after a `(`; each item of a tuple, or of the pattern of
-/// one, after a `,`; and each factor of a function type, after a `→` or a
-/// `×`. With Lean 4.34, none takes more than 2.5 levels: a block of about 500
-/// terms exceeds the default, as does a round of a module of a few hundred
-/// atoms, or of variables. Counting the lines and those characters bounds the
-/// items, and the default leaves room for the rest, of a few levels, after
-/// 128 of them.
+/// one, after a `,`; each factor of a function type, after a `→` or a `×`;
+/// and each entry of a matrix literal, as a constant holds, after a `,` in
+/// its row or a `;` between its rows. With Lean 4.34, none takes more than
+/// 2.5 levels: a block of about 500 terms exceeds the default, as does a
+/// round of a module of a few hundred atoms, or of variables, and a constant
+/// of a few hundred entries in a row, or rows. Counting the lines and those
+/// characters bounds the items, and the default leaves room for the rest, of
+/// a few levels, after 128 of them.
 fn max_rec_depth(code: &[&str]) -> Option<usize> {
     let items: usize = (code.iter())
         .map(|code| {
             code.lines().count()
                 + code
                     .chars()
-                    .filter(|c| matches!(c, '(' | ',' | '→' | '×'))
+                    .filter(|c| matches!(c, '(' | ',' | ';' | '→' | '×'))
                     .count()
         })
         .sum();

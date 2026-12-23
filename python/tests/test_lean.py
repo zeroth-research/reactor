@@ -100,6 +100,18 @@ def counter():
     return Module(growing, comparing), update, (latched, step, grown)
 
 
+def layer():
+    """The module of a real `y`, a [10, 1] matrix, the image of an external
+    real `x`, a [784, 1] matrix, by the linear map of a [10, 784] weight: a
+    layer of a network that reads an image of 28 × 28 pixels."""
+    x, y = Var(real.Real([784, 1])), Var(real.Real([10, 1]))
+    a, b = Wire(real.Real([784, 1])), Wire(real.Real([10, 1]))
+    weight = torch.linspace(-1, 1, 7840).reshape(10, 784)
+    linear = real.Linear(weight, real.Real([784, 1]))
+    image = Block([a], [b], [Term(linear, [b], [a])])
+    return Module(Atom.combinatorial([y], [x], image))
+
+
 def test_a_block_is_the_lean_function_of_its_terms():
     _, update, (latched, step, grown) = counter()
     r = "Matrix (Fin 1) (Fin 1) ℝ"
@@ -129,6 +141,15 @@ def test_a_module_is_the_definitions_of_its_atoms_and_rounds():
     assert code.endswith("\nend\n")
 
 
+def test_a_module_holding_a_large_constant_raises_the_depth_of_recursion():
+    """Each definition holding the weight, of more entries in a row than Lean
+    elaborates by default, raises `maxRecDepth` for itself."""
+    code = layer().lean()
+    for doc in ("/-- The initial action,", "/-- The update,"):
+        assert f" in\n{doc}" in code
+    assert code.count("set_option maxRecDepth ") == 2
+
+
 def test_a_module_holding_what_lean_does_not_have_is_refused():
     p, coin = Var(R11), Var(rbool.Bool([1, 1]))
     chance, w = Wire(R11), Wire(rbool.Bool([1, 1]))
@@ -139,15 +160,18 @@ def test_a_module_holding_what_lean_does_not_have_is_refused():
 
 
 @pytest.mark.slow
-def test_a_module_after_the_file_of_the_operations_builds(tmp_path):
+@pytest.mark.parametrize("make", [lambda: counter()[0], layer],
+                         ids=["counter", "layer"])
+def test_a_module_after_the_file_of_the_operations_builds(tmp_path, make):
     """The module's file, importing the file of the operations, in a project
     `create_project` writes with that one, built by `lake` against the cache
-    `$REACTOR_LAKE_CACHE`, without a warning."""
+    `$REACTOR_LAKE_CACHE`, without a warning: the module `counter()`, and
+    `layer()`, of a weight of more entries than Lean elaborates by default."""
     if shutil.which("lake") is None:
         pytest.skip("no `lake` on PATH")
     if lake_cache() is None:
         pytest.skip(f"no Lake package cache: set ${LAKE_CACHE_ENV}")
-    module, _, _ = counter()
+    module = make()
     project = lean.create_project(tmp_path, "P", {
         "System/Module.lean": "import Reactor.Theory\n\n" + module.lean(),
     })

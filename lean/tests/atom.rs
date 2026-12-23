@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{check, flip, follow, negations, real, sequential, sign};
+use common::{check, column, flip, follow, negations, real, sequential, sign};
 use lean::{Lean, theory_file};
 use reactive::Var;
 use std::fmt::Write;
@@ -95,6 +95,22 @@ fn the_definition_of_a_long_block_raises_the_depth_of_recursion() {
     assert!(!init.contains("set_option"), "{init}");
     assert!(update.starts_with("set_option maxRecDepth "), "{update}");
     assert!(update.contains(" in\n/-- The update,"), "{update}");
+    assert_eq!(code.matches("set_option").count(), 1);
+    let mut source = theory_file();
+    writeln!(source, "\nnoncomputable section\n\n{code}\nend").unwrap();
+    check::lean(&source);
+}
+
+/// The definition of a block holding a constant of a column of 600 entries,
+/// more rows than Lean elaborates by default, raises `maxRecDepth` for
+/// itself, and Lean says nothing of it.
+#[test]
+fn the_definition_of_a_large_constant_raises_the_depth_of_recursion() {
+    let x = Var::new(Any::from(real()));
+    let code = lean(&sequential(&x, column(600)));
+    let (init, update) = code.split_once("\n\n").unwrap();
+    assert!(!init.contains("set_option"), "{init}");
+    assert!(update.starts_with("set_option maxRecDepth "), "{update}");
     assert_eq!(code.matches("set_option").count(), 1);
     let mut source = theory_file();
     writeln!(source, "\nnoncomputable section\n\n{code}\nend").unwrap();

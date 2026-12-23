@@ -11,7 +11,7 @@ use lean::Lean;
 use reactive::{Atom, Var};
 use std::fmt;
 use theory::bool::Bool;
-use theory::real::{Gt, Mul, Neg, Num, Real};
+use theory::real::{Add, Gt, MatMul, Mul, Neg, Num, Real, Transpose};
 use theory::{Any, Matrix, Op};
 
 /// A matrix of the Lean literals of its entries, row by row, written as
@@ -114,6 +114,25 @@ pub fn negations(n: usize) -> B {
         .map(|pair| term(neg(), &pair[1], &[&pair[0]]))
         .collect();
     block(&[&wires[0]], &wires[n], terms)
+}
+
+/// The block `a ↦ a + cᵀ·c` of `real()`, of the constant `c`, a column of `n`
+/// ones: of no literal but that of `c`, whose entries are its `n` rows.
+pub fn column(n: usize) -> B {
+    let (col, row) = (Real::new([n, 1]).unwrap(), Real::new([1, n]).unwrap());
+    let (a, c, t) = (wire(real()), wire(col), wire(row));
+    let (p, s) = (wire(real()), wire(real()));
+    let terms = vec![
+        term(
+            Num::with_cod(Lit(vec![vec!["1"]; n]), [col]).unwrap(),
+            &c,
+            &[],
+        ),
+        term(Transpose::with_dom([col]).unwrap(), &t, &[&c]),
+        term(MatMul::with_dom([row, col]).unwrap(), &p, &[&t, &c]),
+        term(Add::with_dom([real(), real()]).unwrap(), &s, &[&a, &p]),
+    ];
+    block(&[&a], &s, terms)
 }
 
 /// The sequential atom of `x`, which starts at 0 and is updated by `next`.
