@@ -25,11 +25,11 @@ use sv_parser::{
     ConstantExpression, ConstantFunctionCall, ConstantMintypmaxExpression, ConstantParamExpression,
     ConstantPrimary, ConstantPrimaryMintypmaxExpression, ConstantPrimaryPsParameter,
     ContinuousAssign, DataDeclaration, DataType, DataTypeOrImplicit, DecimalNumber, EdgeIdentifier,
-    EventControl, EventExpression, Expression, IntegralNumber, Iter, ListOfParamAssignments,
-    ListOfPortDeclarations, LocalParameterDeclaration, ModuleCommonItem, ModuleDeclaration,
-    ModuleInstantiation, ModuleOrGenerateItem, ModuleOrGenerateItemDeclaration, NetDeclAssignment,
-    NetDeclaration, NetLvalue, NetPortHeaderOrInterfacePortHeader, NetPortType, NetType,
-    NonPortModuleItem, Number, PackageOrGenerateItemDeclaration, PackedDimension,
+    EventControl, EventExpression, Expression, HierarchicalEventIdentifier, IntegralNumber, Iter,
+    ListOfParamAssignments, ListOfPortDeclarations, LocalParameterDeclaration, ModuleCommonItem,
+    ModuleDeclaration, ModuleInstantiation, ModuleOrGenerateItem, ModuleOrGenerateItemDeclaration,
+    NetDeclAssignment, NetDeclaration, NetLvalue, NetPortHeaderOrInterfacePortHeader, NetPortType,
+    NetType, NonPortModuleItem, Number, PackageOrGenerateItemDeclaration, PackedDimension,
     ParameterDeclaration, ParameterPortDeclaration, ParameterPortList, PortDirection,
     PrimaryLiteral, ProceduralTimingControl, PsOrHierarchicalNetIdentifier,
     PsOrHierarchicalTfIdentifier, PsParameterIdentifier, RefNode, RefNodes, Signing, Statement,
@@ -160,10 +160,10 @@ fn module_declaration(
 /// ├── ModuleOrGenerateItemDeclaration      → module_or_generate_item_declaration
 /// ├── ContinuousAssign                     → continuous_assign
 /// ├── AlwaysConstruct  (AlwaysKeyword, Statement)
-/// │   ├── AlwaysComb                       always_comb y = a & b       → statement
-/// │   ├── AlwaysFf                         always_ff @(posedge clk) q <= d  → clocked_statement
-/// │   ├── AlwaysLatch                      always_latch if (en) q = d  ✗
-/// │   └── Always                           always @(*) ..., always @(posedge clk) ... ✗
+/// │   ├── AlwaysComb                       always_comb y = a & b       → always_comb
+/// │   ├── AlwaysFf                         always_ff @(posedge clk) q <= d  → always_ff
+/// │   ├── AlwaysLatch                      always_latch if (en) q = d  → always_latch
+/// │   └── Always                           always @(posedge clk) q <= d, always @* y = a → always
 /// ├── LoopGenerateConstruct                for (genvar i = 0; i < N; i++) ...
 /// ├── ConditionalGenerateConstruct         if (N > 1) ..., case (M) ...
 /// ├── InterfaceInstantiation               bus_if b ()                 ✗
@@ -189,17 +189,10 @@ fn module_item(
             continuous_assign(global, local, tree, assign)
         }
         ModuleCommonItem::AlwaysConstruct(construct) => match &construct.nodes {
-            // awaiting what it reads, so that a variable it reads and writes is a loop
-            (AlwaysKeyword::AlwaysComb(_), body) => {
-                let (read, write, block) = statement(global, local, tree, body)?;
-                Module::combinatorial(write, read, block)
-            }
-            (AlwaysKeyword::AlwaysFf(_), body) => {
-                let (read, write, next) = clocked_statement(global, local, tree, body)?;
-                todo!()
-            }
-            (AlwaysKeyword::AlwaysLatch(_), _) => todo!(),
-            (AlwaysKeyword::Always(_), _) => todo!(),
+            (AlwaysKeyword::AlwaysComb(_), body) => always_comb(global, local, tree, body),
+            (AlwaysKeyword::AlwaysFf(_), body) => always_ff(global, local, tree, body),
+            (AlwaysKeyword::AlwaysLatch(_), body) => always_latch(global, local, tree, body),
+            (AlwaysKeyword::Always(_), body) => always(global, local, tree, body),
         },
         ModuleCommonItem::LoopGenerateConstruct(_) => todo!(),
         ModuleCommonItem::ConditionalGenerateConstruct(_) => todo!(),
@@ -208,6 +201,103 @@ fn module_item(
         | ModuleCommonItem::NetAlias(_)
         | ModuleCommonItem::ElaborationSystemTask(_) => todo!(),
         _ => Err(rejected(tree, item)),
+    }
+}
+
+/// The reactive module of the body `body` of an `always_comb`, in the syntax tree `tree`
+/// it belongs to, elaborated in the global scope `global` and the local scope `local`:
+/// a combinational module, awaiting what it reads, so that a variable it reads and
+/// writes is a loop.
+fn always_comb(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    body: &Statement,
+) -> Result<Module, String> {
+    let (read, write, block) = statement(global, local, tree, body)?;
+    Module::combinatorial(write, read, block)
+}
+
+/// The reactive module of the body `body` of an `always_latch`, or of a plain `always`
+/// without an edge, in the syntax tree `tree` it belongs to, elaborated in the global
+/// scope `global` and the local scope `local`: combinational logic, awaiting what it
+/// reads, but for a variable written on some paths only, which it reads latched, and
+/// keeps on the others, as a latch.
+fn always_latch(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    body: &Statement,
+) -> Result<Module, String> {
+    let (read, write, block) = statement(global, local, tree, body)?;
+    // awaiting `read`, but reading latched the variables `write` keeps on some paths
+    todo!()
+}
+
+/// The reactive module of the body `body` of an `always_ff`, or of a plain `always`
+/// under a clock edge, in the syntax tree `tree` it belongs to, elaborated in the global
+/// scope `global` and the local scope `local`: a sequential module, whose rounds are the
+/// edges of the clock, reading the latched values of what it reads.
+fn always_ff(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    body: &Statement,
+) -> Result<Module, String> {
+    let (read, write, next) = event_control_with_edge(global, local, tree, body)?;
+    todo!()
+}
+
+/// The reactive module of the body `body` of a plain `always`, in the syntax tree `tree`
+/// it belongs to, elaborated in the global scope `global` and the local scope `local`,
+/// by the event control at its head: with an edge, flip-flops, as `always_ff`; without,
+/// combinational logic, latches included, as `always_latch`.
+///
+/// ```text
+/// Statement  (Option<(label, :)>, attributes, StatementItem)
+/// └── ProceduralTimingControlStatement  (ProceduralTimingControl, StatementOrNull)
+///     └── ProceduralTimingControl
+///         with an edge      @(posedge clk) q <= d                → always_ff
+///         without           @* y = a, @(a or b) y = a, @a y = a  → event_control_without_edge
+/// ```
+fn always(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    body: &Statement,
+) -> Result<Module, String> {
+    if has_control_edge(body) {
+        return always_ff(global, local, tree, body);
+    }
+
+    // as always_latch: the event control at the head is checked and left out, as
+    // the body runs again on a change of what it reads
+    let (read, write, block) = event_control_without_edge(global, local, tree, body)?;
+    todo!()
+}
+
+/// Whether the body `body` of an always block has an edge in the timing control at its
+/// head, which makes it sequential: anywhere in its event expression, even next to a
+/// level, which the elaboration of a body with an edge rejects.
+///
+/// ```text
+/// Statement  (Option<(label, :)>, attributes, StatementItem)
+/// ├── ProceduralTimingControlStatement  (ProceduralTimingControl, StatementOrNull)
+/// │   └── ProceduralTimingControl
+/// │                  @(posedge clk), @(posedge clk or rst)    an edge
+/// │                  @*, @(a or b), @a, #2                    none
+/// └── otherwise      y = a, begin @(posedge clk) s end        none
+/// ```
+fn has_control_edge(body: &Statement) -> bool {
+    // the label names the statement, and the attributes are hints to tools
+    match &body.nodes.2 {
+        // `@(posedge clk) s`, `@* s`, `#2 s`
+        StatementItem::ProceduralTimingControlStatement(timed) => {
+            Iter::new((&timed.nodes.0).into())
+                .any(|node| matches!(node, RefNode::EdgeIdentifier(_)))
+        }
+        // `y = a`, `begin @(posedge clk) s end`
+        _ => false,
     }
 }
 
@@ -266,25 +356,30 @@ fn continuous_assign(
     }
 }
 
-/// The block of the body `body` of an `always_ff`, a statement under its clock edge, in
-/// the syntax tree `tree` it belongs to, elaborated in the global scope `global` and the
-/// local scope `local`, as [`statement`]: the variables it reads, those it writes, and
-/// the block from the values of the read to those of the written. The event control at
-/// the head is the clock, whose edges are the rounds, and is left out; anywhere else, a
-/// timing control is not RTL.
+/// The block of the body `body` of an `always_ff`, or of a plain `always` under a clock
+/// edge, a statement under an event control with an edge, in the syntax tree `tree` it
+/// belongs to, elaborated in the global scope `global` and the local scope `local`, as
+/// [`statement`]: the variables it reads, those it writes, and the block from the values
+/// of the read to those of the written. The edge at the head is the clock, whose
+/// occurrences are the rounds; an event control without an edge, which is not
+/// sequential, is rejected.
 ///
 /// ```text
 /// Statement  (Option<(label, :)>, attributes, StatementItem)
 /// └── ProceduralTimingControlStatement  (ProceduralTimingControl, StatementOrNull)
 ///     ├── ProceduralTimingControl
 ///     │   ├── EventControl
-///     │   │   └── EventExpression  (@, Paren<EventExpression>)
-///     │   │       └── EventExpression                             → event_expression
+///     │   │   ├── EventExpression  (@, Paren<EventExpression>)
+///     │   │   │   └── EventExpression                             → event_expression_with_edge
+///     │   │   ├── EventIdentifier     @e                          no clock edge
+///     │   │   ├── Asterisk            @*                          no clock edge
+///     │   │   ├── ParenAsterisk       @(*)                        no clock edge
+///     │   │   └── SequenceIdentifier  @p::s                       not RTL
 ///     │   ├── DelayControl        #2                              not RTL
 ///     │   └── CycleDelay          ##2                             not RTL
 ///     └── StatementOrNull                                         → statement_or_null
 /// ```
-fn clocked_statement(
+fn event_control_with_edge(
     global: &Global,
     local: &mut Local,
     tree: &SyntaxTree,
@@ -294,61 +389,261 @@ fn clocked_statement(
     match &body.nodes.2 {
         // `@(...) s`, `#2 s`
         StatementItem::ProceduralTimingControlStatement(timed) => match &timed.nodes {
-            // `@(...) s`
-            (ProceduralTimingControl::EventControl(event), body) => match event.as_ref() {
-                // `@(posedge clk) s`, the clock and the statement under it
-                EventControl::EventExpression(event) => {
-                    let e = event_expression(tree, &event.nodes.1.nodes.1)?;
-                    let s = statement_or_null(global, local, tree, body);
-                    // if e then s else skip,
-                    // even when s = skip, because here we make no simplification
-                    todo!()
+            // `@(...) s`, `@e s`, `@* s`
+            (ProceduralTimingControl::EventControl(event), body) => {
+                let (read, write, block) = statement_or_null(global, local, tree, body)?;
+                match event.as_ref() {
+                    // `@(posedge clk) s`, the clock and the statement under it
+                    EventControl::EventExpression(expression) => {
+                        let (clock, e) = event_expression_with_edge(
+                            global,
+                            local,
+                            tree,
+                            &expression.nodes.1.nodes.1,
+                        )?;
+                        // if e then s else skip,
+                        // even when s = skip, because here we make no simplification
+                        todo!()
+                    }
+                    // `@e s`, `@* s`, `@(*) s`, levels
+                    EventControl::EventIdentifier(_)
+                    | EventControl::Asterisk(_)
+                    | EventControl::ParenAsterisk(_) => Err(format!(
+                        "no clock edge in {:?}",
+                        tree.get_str_trim(event.as_ref()).unwrap_or_default()
+                    )),
+                    // `@p::s s`, a sequence
+                    EventControl::SequenceIdentifier(_) => Err(rejected(tree, timed.as_ref())),
                 }
-                // `@e`, `@*`
-                _ => todo!(),
-            },
+            }
             // `#2 s`, `##2 s`
             (ProceduralTimingControl::DelayControl(_), _)
             | (ProceduralTimingControl::CycleDelay(_), _) => Err(rejected(tree, timed.as_ref())),
         },
         // `begin @(...) s end`, `q <= d`
         _ => Err(format!(
-            "no event control for always_ff {:?}",
+            "no event control for always {:?}",
             tree.get_str_trim(body).unwrap_or_default()
         )),
     }
 }
 
-/// Checks the event `event` at the head of an `always_ff`, in the syntax tree `tree` it
-/// belongs to, is a clock edge, whose occurrences are the rounds of the block.
+/// The block of the body `body` of a plain `always` under levels, a statement under an
+/// event control without an edge, in the syntax tree `tree` it belongs to, elaborated in
+/// the global scope `global` and the local scope `local`, as [`statement`]: the variables
+/// it reads, those it writes, and the block from the values of the read to those of the
+/// written. The event control at the head is checked and left out, as the statement
+/// runs again on any change of what it reads; an event control with an edge, which is
+/// sequential, is rejected.
+///
+/// ```text
+/// Statement  (Option<(label, :)>, attributes, StatementItem)
+/// └── ProceduralTimingControlStatement  (ProceduralTimingControl, StatementOrNull)
+///     ├── ProceduralTimingControl
+///     │   ├── EventControl
+///     │   │   ├── EventExpression  (@, Paren<EventExpression>)
+///     │   │   │   └── EventExpression                             → event_expression_without_edge
+///     │   │   ├── EventIdentifier     @e, a change of e           → event_identifier
+///     │   │   ├── Asterisk            @*, a change of what s reads
+///     │   │   ├── ParenAsterisk       @(*), the same as @*
+///     │   │   └── SequenceIdentifier  @p::s                       not RTL
+///     │   ├── DelayControl        #2                              not RTL
+///     │   └── CycleDelay          ##2                             not RTL
+///     └── StatementOrNull                                         → statement_or_null
+/// ```
+fn event_control_without_edge(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    body: &Statement,
+) -> Result<(Vec<Var>, Vec<Var>, Block), String> {
+    // the label names the statement, and the attributes are hints to tools
+    match &body.nodes.2 {
+        // `@(...) s`, `#2 s`
+        StatementItem::ProceduralTimingControlStatement(timed) => match &timed.nodes {
+            // `@(...) s`, `@e s`, `@* s`
+            (ProceduralTimingControl::EventControl(event), body) => {
+                let s = statement_or_null(global, local, tree, body)?;
+                // the event control is checked and left out: s runs again on a change of
+                // what it reads, which gives the same values unless something changed,
+                // as for `@*`, and as synthesis takes a list of levels that misses some
+                match event.as_ref() {
+                    // `@(a or b) s`
+                    EventControl::EventExpression(expression) => {
+                        event_expression_without_edge(tree, &expression.nodes.1.nodes.1)?;
+                        Ok(s)
+                    }
+                    // `@e s`
+                    EventControl::EventIdentifier(event) => {
+                        event_identifier(local, tree, &event.nodes.1)?;
+                        Ok(s)
+                    }
+                    // `@* s`, `@(*) s`
+                    EventControl::Asterisk(_) | EventControl::ParenAsterisk(_) => Ok(s),
+                    // `@p::s s`, a sequence
+                    EventControl::SequenceIdentifier(_) => Err(rejected(tree, timed.as_ref())),
+                }
+            }
+            // `#2 s`, `##2 s`
+            (ProceduralTimingControl::DelayControl(_), _)
+            | (ProceduralTimingControl::CycleDelay(_), _) => Err(rejected(tree, timed.as_ref())),
+        },
+        // `begin @(...) s end`, `y = a`
+        _ => Err(format!(
+            "no event control for always {:?}",
+            tree.get_str_trim(body).unwrap_or_default()
+        )),
+    }
+}
+
+/// The block of the event expression `event` at the head of an always block, in the
+/// syntax tree `tree` it belongs to, elaborated in the global scope `global` and the
+/// local scope `local`, as [`expression`]: the variables it reads, and the block from
+/// their values to whether an edge occurs, which makes a round. A level, which is not
+/// sequential, is rejected, in a list with edges too.
 ///
 /// ```text
 /// EventExpression
 /// ├── Expression  (Option<EdgeIdentifier>, Expression, Option<(iff, Expression)>)
 /// │               posedge clk                         the clock
-/// │               negedge clk, clk, posedge clk iff en  ✗
-/// ├── Or          posedge clk or negedge rst_n        ✗
-/// ├── Comma       posedge clk, negedge rst_n          ✗
-/// ├── Paren       (posedge clk)                       ✗
+/// │               negedge clk, edge clk, posedge clk iff en  ✗
+/// │               a                                   no clock edge
+/// ├── Or          posedge clk or negedge rst_n        → event_expression_with_edge, each ✗
+/// ├── Comma       posedge clk, negedge rst_n          → event_expression_with_edge, each ✗
+/// ├── Paren       (posedge clk)                       → event_expression_with_edge
 /// └── Sequence    s                                   not RTL
 /// ```
-fn event_expression(tree: &SyntaxTree, event: &EventExpression) -> Result<(), String> {
+fn event_expression_with_edge(
+    global: &Global,
+    local: &Local,
+    tree: &SyntaxTree,
+    event: &EventExpression,
+) -> Result<(Vec<Var>, Block), String> {
     match event {
-        // `posedge clk`, `negedge clk`, `clk`, `posedge clk iff en`
+        // `posedge clk`, `negedge clk`, `posedge clk iff en`, `a`
         EventExpression::Expression(edge) => match &edge.nodes {
             // `posedge clk`
-            (Some(EdgeIdentifier::Posedge(_)), _, None) => Ok(()),
-            // `negedge clk`, `clk`, `edge clk`, `posedge clk iff en`
-            _ => todo!(),
+            (Some(EdgeIdentifier::Posedge(_)), clk, None) => {
+                let (read, clk) = expression(global, local, tree, clk)?;
+                // !clk & X(clk), from the latched and the next values of `read`
+                todo!()
+            }
+            // `negedge clk`, `edge clk`, `posedge clk iff en`
+            (Some(_), _, _) => todo!(),
+            // `a`, `a iff en`, levels
+            (None, _, _) => Err(format!(
+                "no clock edge in {:?}",
+                tree.get_str_trim(event).unwrap_or_default()
+            )),
         },
-        // `posedge clk or negedge rst_n`
-        EventExpression::Or(_) => todo!(),
-        // `posedge clk, negedge rst_n`
-        EventExpression::Comma(_) => todo!(),
+        // `posedge clk or negedge rst_n`, `posedge clk, negedge rst_n`
+        EventExpression::Or(list) => {
+            let (left, _, right) = &list.nodes;
+            let (left_read, left) = event_expression_with_edge(global, local, tree, left)?;
+            let (right_read, right) = event_expression_with_edge(global, local, tree, right)?;
+            // left | right
+            todo!()
+        }
+        EventExpression::Comma(list) => {
+            let (left, _, right) = &list.nodes;
+            let (left_read, left) = event_expression_with_edge(global, local, tree, left)?;
+            let (right_read, right) = event_expression_with_edge(global, local, tree, right)?;
+            // left | right
+            todo!()
+        }
         // `(posedge clk)`
-        EventExpression::Paren(_) => todo!(),
+        EventExpression::Paren(paren) => {
+            let (_, inner, _) = &paren.nodes.0.nodes;
+            event_expression_with_edge(global, local, tree, inner)
+        }
         // `s`, a sequence instance
         EventExpression::Sequence(_) => Err(rejected(tree, event)),
+    }
+}
+
+/// Checks the event expression `event` at the head of an always block, in the syntax
+/// tree `tree` it belongs to, is of levels only, whose changes are the events; an edge,
+/// which is sequential, is rejected, in a list with levels too.
+///
+/// ```text
+/// EventExpression
+/// ├── Expression  (Option<EdgeIdentifier>, Expression, Option<(iff, Expression)>)
+/// │               a, a change of a
+/// │               a iff en                            ✗
+/// │               posedge clk                         clock edge
+/// ├── Or          a or b                              → event_expression_without_edge, each ✗
+/// ├── Comma       a, b                                → event_expression_without_edge, each ✗
+/// ├── Paren       (a)                                 → event_expression_without_edge
+/// └── Sequence    s                                   not RTL
+/// ```
+fn event_expression_without_edge(tree: &SyntaxTree, event: &EventExpression) -> Result<(), String> {
+    match event {
+        // `a`, `a iff en`, `posedge clk`
+        EventExpression::Expression(expression) => match &expression.nodes {
+            // `a`, a change of `a`
+            (None, _, None) => todo!(),
+            // `a iff en`
+            (None, _, Some(_)) => todo!(),
+            // `posedge clk`, `negedge clk`, `edge clk`
+            (Some(_), _, _) => Err(format!(
+                "clock edge in {:?}",
+                tree.get_str_trim(event).unwrap_or_default()
+            )),
+        },
+        // `a or b`, `a, b`
+        EventExpression::Or(list) => {
+            let (left, _, right) = &list.nodes;
+            event_expression_without_edge(tree, left)?;
+            event_expression_without_edge(tree, right)?;
+            todo!()
+        }
+        EventExpression::Comma(list) => {
+            let (left, _, right) = &list.nodes;
+            event_expression_without_edge(tree, left)?;
+            event_expression_without_edge(tree, right)?;
+            todo!()
+        }
+        // `(a)`
+        EventExpression::Paren(paren) => {
+            let (_, inner, _) = &paren.nodes.0.nodes;
+            event_expression_without_edge(tree, inner)
+        }
+        // `s`, a sequence instance
+        EventExpression::Sequence(_) => Err(rejected(tree, event)),
+    }
+}
+
+/// The variable of the event identifier `event` at the head of an always block, in the
+/// syntax tree `tree` it belongs to, looked up in the local scope `local`: an external,
+/// interface or private variable, whose changes are the events, as named events are
+/// rejected at their declaration.
+///
+/// ```text
+/// HierarchicalEventIdentifier
+/// └── HierarchicalIdentifier  (Option<$root>, Vec<(name, [i], .)>, name)
+///                             e
+///                             $root.e, a.b.e                      ✗
+/// ```
+fn event_identifier(
+    local: &Local,
+    tree: &SyntaxTree,
+    event: &HierarchicalEventIdentifier,
+) -> Result<Var, String> {
+    let (identifier,) = &event.nodes;
+    match &identifier.nodes {
+        // `e`
+        (None, path, identifier) if path.is_empty() => {
+            let Some(name) = tree.get_str_trim(identifier) else {
+                return Err(format!("no text for the name {:?}", identifier));
+            };
+            match local.get(name) {
+                Some(Entry::Extl(var) | Entry::Intf(var) | Entry::Prvt(var)) => Ok(*var),
+                Some(Entry::Const(_)) => Err(format!("{:?} is not a variable", name)),
+                None => Err(format!("undeclared name {:?}", name)),
+            }
+        }
+        // `$root.e`, `a.b.e`
+        _ => todo!(),
     }
 }
 
