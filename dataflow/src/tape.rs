@@ -6,4 +6,7 @@
 
 mod string_diagram;
 
+#[cfg(test)]
+mod fixtures;
+
 pub use string_diagram::StringDiagram;
