@@ -29,10 +29,12 @@
 //! vertices: when their [canonical forms](StringDiagram::canonicalize) have
 //! the same parts.
 
+use std::fmt::Debug;
 use std::hash::{Hash, Hasher};
 use std::mem;
 
-use base::mono::{self, Mono};
+use base::differentiable::Differentiable;
+use base::mono::{self, Mono, Rest};
 
 use crate::hypergraph::{Hypergraph, Vertex};
 
@@ -323,6 +325,39 @@ impl<S: Clone, O> StringDiagram<S, O> {
             .iter()
             .map(|&v| self.hypergraph.vertex_label(v).clone())
             .collect()
+    }
+}
+
+/// The tensor product of diagrams, in order. The empty product is the identity on no
+/// sorts.
+impl<S, O> std::iter::Product for StringDiagram<S, O> {
+    fn product<I: Iterator<Item = Self>>(diagrams: I) -> Self {
+        diagrams.fold(Self::identity([]), Self::tensor)
+    }
+}
+
+/// The diagram `I -> T(x)` of the rate at rest of `x`: its operation alone.
+impl<S, O> Rest for StringDiagram<S, O>
+where
+    O: Rest<Gen = S>,
+    O::Error: Debug,
+    S: Clone + Differentiable<Tangent = S>,
+{
+    type Error = String;
+
+    fn rest(x: S) -> Result<Self, String> {
+        let op = O::rest(x).map_err(|e| format!("{:?}", e))?;
+        Ok(Self::operation(op))
+    }
+}
+
+/// The diagram `x -> I` of the dropping of `x`: its discard, as a value that no
+/// operation reads is dropped.
+impl<S: Clone, O> mono::Drop for StringDiagram<S, O> {
+    type Error = String;
+
+    fn drop(x: S) -> Result<Self, String> {
+        Ok(Self::discard([x]))
     }
 }
 
