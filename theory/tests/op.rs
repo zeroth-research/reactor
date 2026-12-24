@@ -49,7 +49,7 @@ fn the_subsets_hold_the_matrix_sorts_only() {
 
 #[test]
 fn the_bools_subset_holds_booleans_and_events() {
-    let (ev, b) = (Event::new(), Bool::new_unchecked([1, 1]));
+    let (ev, b) = (Event::new(), Bool::new([1, 1]).unwrap());
     assert_eq!(Bools::try_from(Sort::from(ev)).ok(), Some(Bools::Event(ev)));
     assert_eq!(Bools::try_from(Sort::from(b)).ok(), Some(Bools::Bool(b)));
     assert_eq!(
@@ -89,7 +89,7 @@ fn the_operations_of_every_theory_lift_their_boundary() {
     assert_eq!(diff.dom(), mono![Sort::from(ev), Sort::from(ev)].into());
     assert_eq!(
         diff.cod(),
-        mono![Sort::from(Bool::new_unchecked([1, 1]))].into()
+        mono![Sort::from(Bool::new([1, 1]).unwrap())].into()
     );
     assert_eq!(diff.to_string(), "Xor");
 
@@ -200,7 +200,7 @@ fn any_joins_n_branches_of_a_word_into_one() {
     );
     assert!(theory::Any::with_dom(Poly::zero()).is_err());
     // the codiagonal of two branches of the empty word joins those of a test
-    let test = theory::bool::Test::with_dom([Bool::new_unchecked([1, 1])]).unwrap();
+    let test = theory::bool::Test::with_dom([Bool::new([1, 1]).unwrap()]).unwrap();
     let join = theory::Any::with_dom(test.cod().map(Sort::from)).unwrap();
     assert_eq!(join, theory::Any::new(2, Mono::unit()));
     assert_eq!(join.cod(), Poly::unit());

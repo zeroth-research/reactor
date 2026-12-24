@@ -21,6 +21,7 @@ whole matrices by a scalar boolean, [`broadcast::Ite`], is in the submodule
 | Operation | SMT-LIB2 | | Operation | SMT-LIB2 |
 |---|---|---|---|---|
 | [`Num`] | `#b…`, `(_ bvN width)` | | [`signed::Div`] | `bvsdiv` |
+| [`Zero`] | `(_ bv0 width)` | | | |
 | [`Concat`] | `concat` | | [`signed::Rem`] | `bvsrem` |
 | [`Extract`] | `(_ extract i j)` | | [`signed::Mod`] | `bvsmod` |
 | [`Repeat`] | `(_ repeat i)` | | [`signed::Shr`] | `bvashr` |
@@ -188,6 +189,67 @@ impl<T> Num<T> {
         &self.tensor
     }
 }
+
+/// The zero `[m, n]` matrix of `width`-bit words, reading nothing, as
+/// `Zero(width, [m, n])`: a constant that needs no tensor, as its sort
+/// determines it.
+///
+/// SMT-LIB2: `(_ bv0 width)`.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Zero")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.word")
+)]
+pub struct Zero {
+    width: usize,
+    shape: [usize; 2],
+}
+
+impl Zero {
+    /// The operation writing the words of `cod`.
+    pub fn with_cod(cod: [Word; 1]) -> Result<Self, crate::Error> {
+        let [s] = cod;
+        Ok(Zero {
+            width: s.width(),
+            shape: s.shape(),
+        })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Zero {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its codomain `cod`.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (cod))]
+    fn py_new(cod: Word) -> Result<Self, crate::Error> {
+        Self::with_cod([cod])
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str,) {
+        ("cod",)
+    }
+
+    /// The sorts it reads, as a tuple: none.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Words> {
+        Mono::unit()
+    }
+
+    /// The sorts it writes, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Words> {
+        mono![Word::new_unchecked(self.width, self.shape).into()]
+    }
+}
+
+impl_boundary!(Zero, Words);
 
 /// Pointwise concatenation `x ++ y` of a `u`-bit word `x`, the high bits
 /// of the result, and a `v`-bit word `y`, its low bits, as
@@ -508,6 +570,7 @@ pub struct Ne {
 pub enum BV<T> {
     Drop(Drop),
     Num(Num<T>),
+    Zero(Zero),
     Concat(Concat),
     Extract(Extract),
     Repeat(Repeat),
@@ -549,7 +612,7 @@ pub enum BV<T> {
     UGe(unsigned::Ge),
 }
 
-impl_boundary!(BV<T: Matrix>, Words; Drop, Num, Concat, Extract, Repeat, Not, And, Or, Xor, Nand, Nor, Xnor, Neg, Ite, BroadcastIte, Add, Sub, Mul, Shl, RotateLeft, RotateRight, Eq, Ne, SDiv, Abs, SRem, SMod, AShr, SignExtend, SLt, SLe, SGt, SGe, UDiv, URem, LShr, ZeroExtend, ULt, ULe, UGt, UGe);
+impl_boundary!(BV<T: Matrix>, Words; Drop, Num, Zero, Concat, Extract, Repeat, Not, And, Or, Xor, Nand, Nor, Xnor, Neg, Ite, BroadcastIte, Add, Sub, Mul, Shl, RotateLeft, RotateRight, Eq, Ne, SDiv, Abs, SRem, SMod, AShr, SignExtend, SLt, SLe, SGt, SGe, UDiv, URem, LShr, ZeroExtend, ULt, ULe, UGt, UGe);
 
 /// Operations on words read in two's complement, whose meaning depends on
 /// signedness; the others are in the parent module.
@@ -1936,6 +1999,9 @@ where
         }
         if let Ok(op) = ob.extract::<Num<T>>() {
             return Ok(BV::Num(op));
+        }
+        if let Ok(op) = ob.extract::<Zero>() {
+            return Ok(BV::Zero(op));
         }
         Err(pyo3::exceptions::PyTypeError::new_err(format!(
             "expected an operation of fixed-size bit-vectors, got {}",
