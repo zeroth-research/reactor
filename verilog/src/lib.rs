@@ -1,4 +1,21 @@
 //! Verilog front end, on top of `sv-parser`.
+//!
+//! # Two-valued words
+//!
+//! Every value of a design is a word of `0` and `1` bits, as in SMT-LIB's bit-vectors:
+//! the elaboration assumes that no bit is `x` or `z`. Under this assumption, the case
+//! equalities `===` and `!==` are the equalities `==` and `!=`, and every other
+//! operator takes its two-valued meaning, which four-valued bits would change: an `x`
+//! operand of an arithmetic operator makes the whole result `x`, bitwise operators
+//! combine `x` bit by bit, comparisons and logical operators write a third, unknown,
+//! truth value, and an unknown condition merges the branches of `?:`.
+//!
+//! RTL writes `x` and `z` in a few places only, each to be elaborated on its own
+//! terms rather than as a value: an assigned `x` is a don't-care, which synthesis may
+//! take as any value; the `x`, `z`, and `?` bits of the constant operand of `==?`,
+//! `!=?`, `casez`, and `casex` are wildcards, which mask the comparison; and `z`
+//! describes tristate drivers. Elsewhere, as an operand of a computation, `x` and `z`
+//! describe simulation, and are not RTL.
 
 pub mod scope;
 
@@ -11,32 +28,112 @@ pub type Words = theory::Words;
 /// A variable of a design.
 pub type Var = reactive::Var<Words>;
 
-/// A string diagram of a design: its init, update, or flow.
-pub type StringDiagram = dataflow::tape::StringDiagram<Words, BV>;
+/// The value of an expression of a design: the diagram from the values it awaits to
+/// its value, and its signedness, which Verilog determines from the operands alone,
+/// and which decides how the operands extend, compare, divide, and shift right.
+#[derive(Clone, Debug)]
+pub enum Expr {
+    Signed(StringDiagram<Words, BV>),
+    Unsigned(StringDiagram<Words, BV>),
+    /// a 1-bit unsigned value, kept as the boolean that a comparison or a logical
+    /// operator writes, and turned into a word only where one is needed
+    Bool(StringDiagram<Words, BV>),
+}
+
+impl Expr {
+    /// The signed value of the word operation `op` applied to the values `args`.
+    pub fn signed(
+        op: impl Into<theory::word::BV<theory::torch::Tensor>>,
+        args: StringDiagram<Words, BV>,
+    ) -> Result<Self, String> {
+        Ok(Expr::Signed(
+            args.compose(StringDiagram::operation(BV::Word(op.into())))?,
+        ))
+    }
+
+    /// The unsigned value of the word operation `op` applied to the values `args`.
+    pub fn unsigned(
+        op: impl Into<theory::word::BV<theory::torch::Tensor>>,
+        args: StringDiagram<Words, BV>,
+    ) -> Result<Self, String> {
+        Ok(Expr::Unsigned(
+            args.compose(StringDiagram::operation(BV::Word(op.into())))?,
+        ))
+    }
+
+    /// The boolean value of the comparison `op` applied to the values `args`.
+    pub fn predicate(
+        op: impl Into<theory::word::BV<theory::torch::Tensor>>,
+        args: StringDiagram<Words, BV>,
+    ) -> Result<Self, String> {
+        Ok(Expr::Bool(
+            args.compose(StringDiagram::operation(BV::Word(op.into())))?,
+        ))
+    }
+
+    /// The boolean value of the logical operation `op` applied to the values `args`, each
+    /// read as a boolean: a word is true when it is nonzero, by `Ne(x, Zero)` at its own
+    /// width.
+    pub fn prop(
+        op: impl Into<theory::bool::Prop<theory::torch::Tensor>>,
+        args: StringDiagram<Words, BV>,
+    ) -> Result<Self, String> {
+        let casts = args
+            .cod()
+            .into_iter()
+            .map(word_to_bool)
+            .product::<Result<StringDiagram<Words, BV>, String>>()?;
+        let op = StringDiagram::operation(BV::Bool(op.into()));
+        Ok(Expr::Bool(args.compose(casts)?.compose(op)?))
+    }
+}
+
+/// The diagram reading a value of the sort `sort` as a boolean: a word is true when it
+/// is nonzero, by `Ne(x, Zero)` at its own width, and any other sort is read as it is.
+fn word_to_bool(sort: Words) -> Result<StringDiagram<Words, BV>, String> {
+    match sort {
+        Words::Word(w) => {
+            let zero = BV::Word(theory::word::Zero::with_cod([w])?.into());
+            let ne = BV::Word(theory::word::Ne::with_dom([w, w])?.into());
+            (StringDiagram::identity([sort]) * StringDiagram::operation(zero))
+                .compose(StringDiagram::operation(ne))
+        }
+        _ => Ok(StringDiagram::identity([sort])),
+    }
+}
 
 /// A reactive module of a design.
-pub type Module = reactive::Module<StringDiagram, StringDiagram, StringDiagram, Words>;
+pub type Module = reactive::Module<
+    StringDiagram<Words, BV>,
+    StringDiagram<Words, BV>,
+    StringDiagram<Words, BV>,
+    Words,
+>;
 
+use base::mono::Boundary;
+use dataflow::tape::StringDiagram;
 use scope::{Entry, Global, Local};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use sv_parser::{
     AlwaysKeyword, AnsiPortDeclaration, AnsiPortDeclarationNet, AnsiPortDeclarationVariable,
-    ConstantExpression, ConstantFunctionCall, ConstantMintypmaxExpression, ConstantParamExpression,
-    ConstantPrimary, ConstantPrimaryMintypmaxExpression, ConstantPrimaryPsParameter,
-    ContinuousAssign, DataDeclaration, DataType, DataTypeOrImplicit, DecimalNumber, EdgeIdentifier,
-    EventControl, EventExpression, Expression, HierarchicalEventIdentifier, IntegralNumber, Iter,
-    ListOfParamAssignments, ListOfPortDeclarations, LocalParameterDeclaration, ModuleCommonItem,
-    ModuleDeclaration, ModuleInstantiation, ModuleOrGenerateItem, ModuleOrGenerateItemDeclaration,
-    NetDeclAssignment, NetDeclaration, NetLvalue, NetPortHeaderOrInterfacePortHeader, NetPortType,
-    NetType, NonPortModuleItem, Number, PackageOrGenerateItemDeclaration, PackedDimension,
-    ParameterDeclaration, ParameterPortDeclaration, ParameterPortList, PortDirection,
+    ConditionalExpression, ConstantExpression, ConstantFunctionCall, ConstantMintypmaxExpression,
+    ConstantParamExpression, ConstantPrimary, ConstantPrimaryMintypmaxExpression,
+    ConstantPrimaryPsParameter, ContinuousAssign, DataDeclaration, DataType, DataTypeOrImplicit,
+    DecimalNumber, EdgeIdentifier, EventControl, EventExpression, Expression, ExpressionBinary,
+    ExpressionUnary, HierarchicalEventIdentifier, IntegralNumber, Iter, ListOfParamAssignments,
+    ListOfPortDeclarations, LocalParameterDeclaration, ModuleCommonItem, ModuleDeclaration,
+    ModuleInstantiation, ModuleOrGenerateItem, ModuleOrGenerateItemDeclaration, NetDeclAssignment,
+    NetDeclaration, NetLvalue, NetPortHeaderOrInterfacePortHeader, NetPortType, NetType,
+    NonPortModuleItem, Number, PackageOrGenerateItemDeclaration, PackedDimension,
+    ParameterDeclaration, ParameterPortDeclaration, ParameterPortList, PortDirection, Primary,
     PrimaryLiteral, ProceduralTimingControl, PsOrHierarchicalNetIdentifier,
     PsOrHierarchicalTfIdentifier, PsParameterIdentifier, RefNode, RefNodes, Signing, Statement,
     StatementItem, StatementOrNull, SubroutineCall, SyntaxTree, VarDataType,
     VariableDeclAssignment, VariableLvalue, parse_sv,
 };
-use theory::word::Word;
+use theory::bool;
+use theory::word::{self, Add, And, Mul, Or, Shl, Sub, Word, Xnor, Xor, signed, unsigned};
 
 /// Parses the files `paths` into their syntax trees, one per file, in order.
 ///
@@ -331,7 +428,12 @@ fn continuous_assign(
                 for assignment in assignments.nodes.0.contents() {
                     let (lvalue, _, driver) = &assignment.nodes;
                     let var = net_lvalue(local, tree, lvalue)?;
-                    let (wait, assign) = expression(global, local, tree, driver)?;
+                    let (wait, Expr::Signed(assign) | Expr::Unsigned(assign)) =
+                        expression(global, local, tree, driver)?
+                    else {
+                        // a boolean is assigned as a 1-bit word, by `Ite(c, Not(Zero), Zero)`
+                        todo!()
+                    };
                     modules.push(Module::combinatorial([var], wait, assign)?);
                 }
                 Module::compose(modules)
@@ -346,7 +448,12 @@ fn continuous_assign(
                 for assignment in assignments.nodes.0.contents() {
                     let (lvalue, _, driver) = &assignment.nodes;
                     let var = variable_lvalue(local, tree, lvalue)?;
-                    let (wait, assign) = expression(global, local, tree, driver)?;
+                    let (wait, Expr::Signed(assign) | Expr::Unsigned(assign)) =
+                        expression(global, local, tree, driver)?
+                    else {
+                        // a boolean is assigned as a 1-bit word, by `Ite(c, Not(Zero), Zero)`
+                        todo!()
+                    };
                     modules.push(Module::combinatorial([var], wait, assign)?);
                 }
                 Module::compose(modules)
@@ -384,7 +491,7 @@ fn event_control_with_edge(
     local: &mut Local,
     tree: &SyntaxTree,
     body: &Statement,
-) -> Result<(Vec<Var>, Vec<Var>, StringDiagram), String> {
+) -> Result<(Vec<Var>, Vec<Var>, StringDiagram<Words, BV>), String> {
     // the label names the statement, and the attributes are hints to tools
     match &body.nodes.2 {
         // `@(...) s`, `#2 s`
@@ -456,7 +563,7 @@ fn event_control_without_edge(
     local: &mut Local,
     tree: &SyntaxTree,
     body: &Statement,
-) -> Result<(Vec<Var>, Vec<Var>, StringDiagram), String> {
+) -> Result<(Vec<Var>, Vec<Var>, StringDiagram<Words, BV>), String> {
     // the label names the statement, and the attributes are hints to tools
     match &body.nodes.2 {
         // `@(...) s`, `#2 s`
@@ -518,7 +625,7 @@ fn event_expression_with_edge(
     local: &Local,
     tree: &SyntaxTree,
     event: &EventExpression,
-) -> Result<(Vec<Var>, StringDiagram), String> {
+) -> Result<(Vec<Var>, StringDiagram<Words, BV>), String> {
     match event {
         // `posedge clk`, `negedge clk`, `posedge clk iff en`, `a`
         EventExpression::Expression(edge) => match &edge.nodes {
@@ -662,7 +769,7 @@ fn statement_or_null(
     local: &mut Local,
     tree: &SyntaxTree,
     body: &StatementOrNull,
-) -> Result<(Vec<Var>, Vec<Var>, StringDiagram), String> {
+) -> Result<(Vec<Var>, Vec<Var>, StringDiagram<Words, BV>), String> {
     match body {
         // `q <= d`
         StatementOrNull::Statement(body) => statement(global, local, tree, body),
@@ -706,7 +813,7 @@ fn statement(
     local: &mut Local,
     tree: &SyntaxTree,
     statement: &Statement,
-) -> Result<(Vec<Var>, Vec<Var>, StringDiagram), String> {
+) -> Result<(Vec<Var>, Vec<Var>, StringDiagram<Words, BV>), String> {
     // the label names the statement, and the attributes are hints to tools
     let (_label, _attributes, item) = &statement.nodes;
     match item {
@@ -961,7 +1068,12 @@ fn variable_decl_assignment(
                     // `r = 0`, the initial value of `r`, for the atom that controls it: a
                     // constant, evaluated before `r` is declared
                     Some((_, init)) => {
-                        let (wait, init_block) = expression(global, local, tree, init)?;
+                        let (wait, Expr::Signed(init_block) | Expr::Unsigned(init_block)) =
+                            expression(global, local, tree, init)?
+                        else {
+                            // a boolean is assigned as a 1-bit word, by `Ite(c, Not(Zero), Zero)`
+                            todo!()
+                        };
                         if !wait.is_empty() {
                             return Err(format!("non-constant initial value of {:?}", name));
                         }
@@ -1059,7 +1171,12 @@ fn net_decl_assignment(
                 None => Ok(Module::empty()),
                 // `w = a & b`
                 Some((_, driver)) => {
-                    let (wait, assign) = expression(global, local, tree, driver)?;
+                    let (wait, Expr::Signed(assign) | Expr::Unsigned(assign)) =
+                        expression(global, local, tree, driver)?
+                    else {
+                        // a boolean is assigned as a 1-bit word, by `Ite(c, Not(Zero), Zero)`
+                        todo!()
+                    };
                     Module::combinatorial([var], wait, assign)
                 }
             }
@@ -1074,45 +1191,197 @@ fn net_decl_assignment(
 ///
 /// ```text
 /// Expression
-/// ├── Primary
-/// │   ├── PrimaryLiteral
-/// │   │   ├── Number                 8'hff, 3, 4'b10x1
-/// │   │   ├── UnbasedUnsizedLiteral  '0, '1
-/// │   │   ├── StringLiteral          "ab"                            ✗
-/// │   │   └── TimeLiteral            1ns                             not RTL
-/// │   ├── Hierarchical  (Option<package or class scope>, HierarchicalIdentifier, Select)
-/// │   │                 a
-/// │   │                 a[3], a[7:4], a[i+:4]                        ✗
-/// │   │                 p::a, top.u.a                                ✗
-/// │   ├── Concatenation              {a, b}
-/// │   ├── MultipleConcatenation      {4{a}}
-/// │   ├── MintypmaxExpression        (a + b)
-/// │   │                              (1:2:3)                         not RTL
-/// │   ├── FunctionSubroutineCall     f(a), $clog2(N), $signed(a)     ✗
-/// │   ├── Cast                       8'(a), signed'(a)               ✗
-/// │   ├── AssignmentPatternExpression  '{a, b}                       ✗
-/// │   ├── StreamingConcatenation     {<<{a}}                         ✗
-/// │   ├── EmptyUnpackedArrayConcatenation  {}                        ✗
-/// │   ├── LetExpression              l(a)                            ✗
-/// │   ├── SequenceMethodCall         s.triggered                     not RTL
-/// │   └── This, Dollar, Null         this, $, null                   not RTL
+/// ├── Primary                        a, 8'hff, {a, b}, (a + b)      → primary
 /// ├── Unary  (UnaryOperator, attributes, Primary)
-/// │          ~a, !a, -a, &a, |a, ^a
+/// │          ~a, !a, -a, &a, |a, ^a                                 → expression_unary
 /// ├── Binary  (Expression, BinaryOperator, attributes, Expression)
-/// │           a & b, a + b, a == b, a < b, a << 2, a && b
-/// │           a ** b, a / b, a % b, a === b                          ✗
-/// ├── ConditionalExpression          s ? a : b
-/// ├── InsideExpression               a inside {1, [2:3]}             ✗
-/// ├── IncOrDecExpression             i++                             ✗
-/// ├── OperatorAssignment             (a += 1)                        ✗
-/// └── TaggedUnionExpression          tagged Valid 3                  ✗
+/// │           a & b, a + b, a == b, a < b, a << 2, a && b           → expression_binary
+/// ├── ConditionalExpression          s ? a : b                      → conditional_expression
+/// ├── InsideExpression               a inside {1, [2:3]}            ✗
+/// ├── IncOrDecExpression             i++                            ✗
+/// ├── OperatorAssignment             (a += 1)                       ✗
+/// └── TaggedUnionExpression          tagged Valid 3                 ✗
 /// ```
 fn expression(
     global: &Global,
     local: &Local,
     tree: &SyntaxTree,
     expression: &Expression,
-) -> Result<(Vec<Var>, StringDiagram), String> {
+) -> Result<(Vec<Var>, Expr), String> {
+    todo!()
+}
+
+/// The value of the unary expression `unary`, in the syntax tree `tree` it belongs to,
+/// elaborated in the global scope `global` and the local scope `local`, as
+/// [`expression`].
+///
+/// ```text
+/// ExpressionUnary  (UnaryOperator, attributes, Primary)
+/// ├── UnaryOperator                  + - ~ ! & ~& | ~| ^ ~^ ^~
+/// └── Primary                                                       → primary
+/// ```
+fn expression_unary(
+    global: &Global,
+    local: &Local,
+    tree: &SyntaxTree,
+    unary: &ExpressionUnary,
+) -> Result<(Vec<Var>, Expr), String> {
+    todo!()
+}
+
+/// The value of the binary expression `binary`, in the syntax tree `tree` it belongs
+/// to, elaborated in the global scope `global` and the local scope `local`, as
+/// [`expression`].
+///
+/// ```text
+/// ExpressionBinary  (Expression, BinaryOperator, attributes, Expression)
+/// ├── Expression                                                    → expression
+/// ├── BinaryOperator
+/// │   ├── + - *                      a + b
+/// │   ├── & | ^ ~^ ^~                a & b
+/// │   ├── == != < <= > >=            a < b
+/// │   ├── << <<< >> >>>              a << 2
+/// │   ├── && || -> <->               a && b
+/// │   ├── / %                        a / b
+/// │   ├── === !==                    a === b
+/// │   ├── ==? !=?                    a ==? 4'b1x0x                  ✗
+/// │   └── **                         a ** 2                         ✗
+/// └── Expression                                                    → expression
+/// ```
+fn expression_binary(
+    global: &Global,
+    local: &Local,
+    tree: &SyntaxTree,
+    binary: &ExpressionBinary,
+) -> Result<(Vec<Var>, Expr), String> {
+    // the attributes are hints to tools
+    let (left, operator, _attributes, right) = &binary.nodes;
+    let (mut vars, left) = expression(global, local, tree, left)?;
+    let (right_vars, right) = expression(global, local, tree, right)?;
+    vars.extend(right_vars);
+    let left_signed = matches!(left, Expr::Signed(_));
+    let both_signed = left_signed && matches!(right, Expr::Signed(_));
+    let (Expr::Signed(left) | Expr::Unsigned(left) | Expr::Bool(left)) = left;
+    let (Expr::Signed(right) | Expr::Unsigned(right) | Expr::Bool(right)) = right;
+    let dom = left.cod() * right.cod();
+    let args = left * right;
+    // a word operator or a comparison fails on operands of different sorts, where
+    // Verilog would extend the narrower one, and on a boolean, which Verilog reads as a
+    // 1-bit unsigned word, by `Ite(c, Not(Zero), Zero)`
+    let value = match tree.get_str_trim(operator) {
+        Some("+") if both_signed => Expr::signed(Add::with_dom(dom.try_into()?)?, args)?,
+        Some("+") => Expr::unsigned(Add::with_dom(dom.try_into()?)?, args)?,
+        Some("-") if both_signed => Expr::signed(Sub::with_dom(dom.try_into()?)?, args)?,
+        Some("-") => Expr::unsigned(Sub::with_dom(dom.try_into()?)?, args)?,
+        Some("*") if both_signed => Expr::signed(Mul::with_dom(dom.try_into()?)?, args)?,
+        Some("*") => Expr::unsigned(Mul::with_dom(dom.try_into()?)?, args)?,
+        // signed division truncates towards zero, and the remainder takes the sign of
+        // the dividend; division by zero gives `x`, of which SMT-LIB's result is one value
+        Some("/") if both_signed => Expr::signed(signed::Div::with_dom(dom.try_into()?)?, args)?,
+        Some("/") => Expr::unsigned(unsigned::Div::with_dom(dom.try_into()?)?, args)?,
+        Some("%") if both_signed => Expr::signed(signed::Rem::with_dom(dom.try_into()?)?, args)?,
+        Some("%") => Expr::unsigned(unsigned::Rem::with_dom(dom.try_into()?)?, args)?,
+        // synthesis takes constant operands, or a base of 2, a shift; SMT-LIB has no power
+        Some("**") => todo!(),
+        Some("&") if both_signed => Expr::signed(And::with_dom(dom.try_into()?)?, args)?,
+        Some("&") => Expr::unsigned(And::with_dom(dom.try_into()?)?, args)?,
+        Some("|") if both_signed => Expr::signed(Or::with_dom(dom.try_into()?)?, args)?,
+        Some("|") => Expr::unsigned(Or::with_dom(dom.try_into()?)?, args)?,
+        Some("^") if both_signed => Expr::signed(Xor::with_dom(dom.try_into()?)?, args)?,
+        Some("^") => Expr::unsigned(Xor::with_dom(dom.try_into()?)?, args)?,
+        Some("~^" | "^~") if both_signed => Expr::signed(Xnor::with_dom(dom.try_into()?)?, args)?,
+        Some("~^" | "^~") => Expr::unsigned(Xnor::with_dom(dom.try_into()?)?, args)?,
+        Some("<<" | "<<<") if left_signed => Expr::signed(Shl::with_dom(dom.try_into()?)?, args)?,
+        Some("<<" | "<<<") => Expr::unsigned(Shl::with_dom(dom.try_into()?)?, args)?,
+        Some(">>") if left_signed => Expr::signed(unsigned::Shr::with_dom(dom.try_into()?)?, args)?,
+        Some(">>") => Expr::unsigned(unsigned::Shr::with_dom(dom.try_into()?)?, args)?,
+        // shifts in the sign of a signed operand, and zeros of an unsigned one
+        Some(">>>") if left_signed => Expr::signed(signed::Shr::with_dom(dom.try_into()?)?, args)?,
+        Some(">>>") => Expr::unsigned(unsigned::Shr::with_dom(dom.try_into()?)?, args)?,
+        Some("==") => Expr::predicate(word::Eq::with_dom(dom.try_into()?)?, args)?,
+        Some("!=") => Expr::predicate(word::Ne::with_dom(dom.try_into()?)?, args)?,
+        // the `x`, `z`, and `?` bits of a constant right operand match any bit: a
+        // comparison of both operands masked by the literal, `(a & m) == (b & m)`
+        Some("==?" | "!=?") => todo!(),
+        // the `x` and `z` bits compare as values, and words have none
+        Some("===") => Expr::predicate(word::Eq::with_dom(dom.try_into()?)?, args)?,
+        Some("!==") => Expr::predicate(word::Ne::with_dom(dom.try_into()?)?, args)?,
+        // order as signed when both operands are
+        Some("<") if both_signed => Expr::predicate(signed::Lt::with_dom(dom.try_into()?)?, args)?,
+        Some("<") => Expr::predicate(unsigned::Lt::with_dom(dom.try_into()?)?, args)?,
+        Some("<=") if both_signed => Expr::predicate(signed::Le::with_dom(dom.try_into()?)?, args)?,
+        Some("<=") => Expr::predicate(unsigned::Le::with_dom(dom.try_into()?)?, args)?,
+        Some(">") if both_signed => Expr::predicate(signed::Gt::with_dom(dom.try_into()?)?, args)?,
+        Some(">") => Expr::predicate(unsigned::Gt::with_dom(dom.try_into()?)?, args)?,
+        Some(">=") if both_signed => Expr::predicate(signed::Ge::with_dom(dom.try_into()?)?, args)?,
+        Some(">=") => Expr::predicate(unsigned::Ge::with_dom(dom.try_into()?)?, args)?,
+        // read each operand as a scalar boolean
+        Some("&&") => Expr::prop(bool::And::with_dom([bool::Bool::SCALAR; 2])?, args)?,
+        Some("||") => Expr::prop(bool::Or::with_dom([bool::Bool::SCALAR; 2])?, args)?,
+        Some("->") => Expr::prop(bool::Implies::with_dom([bool::Bool::SCALAR; 2])?, args)?,
+        Some("<->") => Expr::prop(bool::Eq::with_dom([bool::Bool::SCALAR; 2])?, args)?,
+        _ => unreachable!("{:?} is not a binary operator", tree.get_str_trim(operator)),
+    };
+    Ok((vars, value))
+}
+
+/// The value of the conditional expression `conditional`, in the syntax tree `tree` it
+/// belongs to, elaborated in the global scope `global` and the local scope `local`, as
+/// [`expression`].
+///
+/// ```text
+/// ConditionalExpression  (CondPredicate, ?, attributes, Expression, :, Expression)
+/// ├── CondPredicate
+/// │   └── List<&&&, ExpressionOrCondPattern>
+/// │       ├── Expression             s ? a : b                      → expression
+/// │       ├── CondPattern            s matches 1 ? a : b            ✗
+/// │       └── more than one          s &&& t ? a : b                ✗
+/// ├── Expression                     a                              → expression
+/// └── Expression                     b                              → expression
+/// ```
+fn conditional_expression(
+    global: &Global,
+    local: &Local,
+    tree: &SyntaxTree,
+    conditional: &ConditionalExpression,
+) -> Result<(Vec<Var>, Expr), String> {
+    todo!()
+}
+
+/// The value of the primary `primary`, in the syntax tree `tree` it belongs to,
+/// elaborated in the global scope `global` and the local scope `local`, as
+/// [`expression`].
+///
+/// ```text
+/// Primary
+/// ├── PrimaryLiteral
+/// │   ├── Number                     8'hff, 3, 4'b10x1
+/// │   ├── UnbasedUnsizedLiteral      '0, '1
+/// │   ├── StringLiteral              "ab"                            ✗
+/// │   └── TimeLiteral                1ns                             not RTL
+/// ├── Hierarchical  (Option<package or class scope>, HierarchicalIdentifier, Select)
+/// │                 a
+/// │                 a[3], a[7:4], a[i+:4]                            ✗
+/// │                 p::a, top.u.a                                    ✗
+/// ├── Concatenation                  {a, b}
+/// ├── MultipleConcatenation          {4{a}}
+/// ├── MintypmaxExpression            (a + b)
+/// │                                  (1:2:3)                         not RTL
+/// ├── FunctionSubroutineCall         f(a), $clog2(N), $signed(a)     ✗
+/// ├── Cast                           8'(a), signed'(a)               ✗
+/// ├── AssignmentPatternExpression    '{a, b}                         ✗
+/// ├── StreamingConcatenation         {<<{a}}                         ✗
+/// ├── EmptyUnpackedArrayConcatenation  {}                            ✗
+/// ├── LetExpression                  l(a)                            ✗
+/// ├── SequenceMethodCall             s.triggered                     not RTL
+/// └── This, Dollar, Null             this, $, null                   not RTL
+/// ```
+fn primary(
+    global: &Global,
+    local: &Local,
+    tree: &SyntaxTree,
+    primary: &Primary,
+) -> Result<(Vec<Var>, Expr), String> {
     todo!()
 }
 

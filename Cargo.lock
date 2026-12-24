@@ -1297,6 +1297,7 @@ checksum = "617b646852504df7924cff3b0ca6c8f07a3c91099b48076fab58d4298faf47ca"
 name = "verilog"
 version = "0.1.0"
 dependencies = [
+ "base",
  "dataflow",
  "reactive",
  "sv-parser",
