@@ -329,6 +329,15 @@ impl<S: Clone, O> StringDiagram<S, O> {
     }
 }
 
+/// The tensor product `a ⊗ b` of diagrams, side by side, as [`StringDiagram::tensor`].
+impl<S, O> std::ops::Mul for StringDiagram<S, O> {
+    type Output = Self;
+
+    fn mul(self, other: Self) -> Self {
+        self.tensor(other)
+    }
+}
+
 /// The tensor product of diagrams, in order. The empty product is the identity on no
 /// sorts.
 impl<S, O> std::iter::Product for StringDiagram<S, O> {
