@@ -8,6 +8,7 @@ information to compute its [`Boundary`](base::mono::Boundary):
 - [`Truth`] — a constant boolean matrix literal.
 - [`And`], [`Or`], [`Xor`] — pointwise conjunction, disjunction and
   exclusive disjunction.
+- [`Implies`] — pointwise implication.
 - [`Not`] — pointwise negation.
 - [`Eq`](struct@Eq), [`Ne`] — pointwise equality and disequality.
 - [`Ite`] — the pointwise choice `if c then x else y`, by a boolean matrix `c`.
@@ -38,9 +39,12 @@ pub struct Bool {
 }
 
 impl Bool {
+    /// The sort of a single boolean: the boolean matrices of the shape `[1, 1]`.
+    pub const SCALAR: Self = Bool { shape: [1, 1] };
+
     /// Boolean matrices of the given shape, as [`Bool::new`], but panics if
     /// `shape` is empty.
-    pub fn new_unchecked(shape: [usize; 2]) -> Self {
+    pub(crate) fn new_unchecked(shape: [usize; 2]) -> Self {
         Self::new(shape).unwrap_or_else(|e| panic!("{e}"))
     }
 
@@ -154,6 +158,19 @@ pub struct Or {
     shape: [usize; 2],
 }
 
+/// Pointwise implication `x → y` of `[m, n]` matrices.
+///
+/// SMT-LIB2: `(=> x y)`.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Implies")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.bool")
+)]
+pub struct Implies {
+    shape: [usize; 2],
+}
+
 /// Pointwise exclusive disjunction `x ⊕ y` of `[m, n]` matrices.
 #[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
 #[display("Xor")]
@@ -226,6 +243,7 @@ pub enum Prop<T> {
     And(And),
     Or(Or),
     Xor(Xor),
+    Implies(Implies),
     Not(Not),
     Eq(Eq),
     Ne(Ne),
@@ -235,7 +253,7 @@ pub enum Prop<T> {
     ReduceOr(reduce::Or),
 }
 
-impl_boundary!(Prop<T: Matrix>, Bool; Truth, And, Or, Xor, Not, Eq, Ne, Ite, BroadcastIte, ReduceAnd, ReduceOr);
+impl_boundary!(Prop<T: Matrix>, Bool; Truth, And, Or, Xor, Implies, Not, Eq, Ne, Ite, BroadcastIte, ReduceAnd, ReduceOr);
 
 /// Extracts an operation of propositional logic from a Python object,
 /// trying each operation in turn: those carrying no data through their own
@@ -259,6 +277,9 @@ where
         }
         if let Ok(op) = ob.extract::<Xor>() {
             return Ok(Prop::Xor(op));
+        }
+        if let Ok(op) = ob.extract::<Implies>() {
+            return Ok(Prop::Implies(op));
         }
         if let Ok(op) = ob.extract::<Not>() {
             return Ok(Prop::Not(op));
@@ -390,6 +411,55 @@ impl Or {
 }
 
 impl_boundary!(Or, Bool);
+
+impl Implies {
+    /// The operation reading the boolean matrices of `dom`; fails unless they are equal.
+    pub fn with_dom(dom: [Bool; 2]) -> Result<Self, crate::Error> {
+        let s = crate::same_sort(dom)?;
+        Ok(Implies { shape: s.shape() })
+    }
+
+    /// The operation writing the boolean matrix of `cod`.
+    pub fn with_cod(cod: [Bool; 1]) -> Result<Self, crate::Error> {
+        let [s] = cod;
+        Ok(Implies { shape: s.shape() })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Implies {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its domain `dom`; its codomain `cod`, when given, must be the one it
+    /// writes.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom, cod = None))]
+    fn py_new(dom: [Bool; 2], cod: Option<Bool>) -> Result<Self, crate::Error> {
+        crate::check_cod(Self::with_dom(dom), cod)
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Bool> {
+        mono![Bool::new_unchecked(self.shape); 2]
+    }
+
+    /// The sorts it writes, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Bool> {
+        mono![Bool::new_unchecked(self.shape)]
+    }
+}
+
+impl_boundary!(Implies, Bool);
 
 impl Xor {
     /// The operation reading the boolean matrices of `dom`; fails unless they are equal.

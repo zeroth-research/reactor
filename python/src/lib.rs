@@ -135,6 +135,7 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         bool.add_class::<theory::bool::And>()?;
         bool.add_class::<theory::bool::Or>()?;
         bool.add_class::<theory::bool::Xor>()?;
+        bool.add_class::<theory::bool::Implies>()?;
         bool.add_class::<theory::bool::Not>()?;
         bool.add_class::<theory::bool::Eq>()?;
         bool.add_class::<theory::bool::Ne>()?;
@@ -159,6 +160,7 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         let word = PyModule::new(py, "word")?;
         word.add_class::<theory::word::Word>()?;
         word.add_class::<theory::torch::word::Num>()?;
+        word.add_class::<theory::word::Zero>()?;
         word.add_class::<theory::word::Concat>()?;
         word.add_class::<theory::word::Extract>()?;
         word.add_class::<theory::word::Repeat>()?;

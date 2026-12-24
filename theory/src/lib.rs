@@ -746,6 +746,32 @@ impl From<Reals> for Nums {
     }
 }
 
+/// The sort of words among the sorts of words, failing on [`Bool`] and [`Real0`]:
+/// so that a front end can narrow the sorts it reads to those an operation takes.
+impl TryFrom<Words> for Word {
+    type Error = Error;
+
+    fn try_from(sort: Words) -> Result<Self, Self::Error> {
+        match sort {
+            Words::Word(s) => Ok(s),
+            _ => Err(Error(format!("{:?} is not a word", sort))),
+        }
+    }
+}
+
+/// The sort of booleans among the sorts of words, failing on [`Word`] and [`Real0`]:
+/// so that a front end can narrow the sorts it reads to those an operation takes.
+impl TryFrom<Words> for Bool {
+    type Error = Error;
+
+    fn try_from(sort: Words) -> Result<Self, Self::Error> {
+        match sort {
+            Words::Bool(s) => Ok(s),
+            _ => Err(Error(format!("{:?} is not a boolean", sort))),
+        }
+    }
+}
+
 // The embeddings between logics, which `subenum` cannot express: it casts
 // between `Op` and each logic, but not between two of them. `Prop` embeds
 // into every other logic, and each linear logic into its non-linear one.
@@ -810,6 +836,14 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// The message of the failure, so that a caller reporting errors as strings can
+/// propagate it with `?`.
+impl From<Error> for String {
+    fn from(e: Error) -> Self {
+        format!("{:?}", e)
+    }
+}
 
 #[cfg(feature = "pyo3")]
 impl From<Error> for pyo3::PyErr {

@@ -76,7 +76,7 @@ fn constants_are_built_from_tensors_of_their_theory_only() {
 
         let reals = sort(py, Real::new_unchecked([2, 3]));
         let integers = sort(py, Int::new_unchecked([2, 3]));
-        let booleans = sort(py, Bool::new_unchecked([2, 3]));
+        let booleans = sort(py, Bool::new([2, 3]).unwrap());
         let words = sort(py, Word::new_unchecked(8, [2, 3]));
 
         assert!(real.call1((&floats, &reals)).is_ok());
@@ -267,7 +267,7 @@ fn any_extracts_constants_and_linear_maps_with_torch_tensors() {
         let bools = python(py, full(2, 3, 0.0, tch::Kind::Bool));
         let constant = py
             .get_type::<bool::Truth>()
-            .call1((&bools, sort(py, Bool::new_unchecked([2, 3]))))
+            .call1((&bools, sort(py, Bool::new([2, 3]).unwrap())))
             .unwrap();
         let any = constant.extract::<theory::Op<Tensor>>().unwrap();
         assert!(matches!(
@@ -316,13 +316,13 @@ fn any_extracts_the_operations_of_each_theory() {
 
         let and = Bound::new(
             py,
-            bool::And::with_dom([Bool::new_unchecked([2, 3]); 2]).unwrap(),
+            bool::And::with_dom([Bool::new([2, 3]).unwrap(); 2]).unwrap(),
         )
         .unwrap();
         let op = and.extract::<Op<Tensor>>().unwrap();
         assert!(matches!(
             op,
-            Op::Bool(bool::Prop::And(op)) if op == bool::And::with_dom([Bool::new_unchecked([2, 3]); 2]).unwrap()
+            Op::Bool(bool::Prop::And(op)) if op == bool::And::with_dom([Bool::new([2, 3]).unwrap(); 2]).unwrap()
         ));
 
         let sdiv = Bound::new(
@@ -365,7 +365,7 @@ fn each_theory_extracts_its_own_operations_only() {
         // `Not` is a different class in propositional logic and in QF_BV
         let not = Bound::new(
             py,
-            bool::Not::with_dom([Bool::new_unchecked([2, 3]); 1]).unwrap(),
+            bool::Not::with_dom([Bool::new([2, 3]).unwrap(); 1]).unwrap(),
         )
         .unwrap();
         assert!(not.extract::<bool::Prop<Tensor>>().is_ok());
@@ -387,7 +387,7 @@ fn constants_are_built_from_matrices_only() {
         // a codomain of a matrix, so that only the tensor is wrong
         let reals = sort(py, Real::new_unchecked([1, 1]));
         let integers = sort(py, Int::new_unchecked([1, 1]));
-        let booleans = sort(py, Bool::new_unchecked([1, 1]));
+        let booleans = sort(py, Bool::new([1, 1]).unwrap());
         let words = sort(py, Word::new_unchecked(8, [1, 1]));
         for size in [&[][..], &[3], &[2, 2, 2]] {
             assert!(
@@ -426,7 +426,7 @@ fn boundaries_convert_to_python_tuples_of_tuples() {
     use pyo3::types::PyTuple;
     prepare_python_with_torch();
     Python::attach(|py| {
-        let (x, b) = (Real::new_unchecked([2, 3]), Bool::new_unchecked([1, 1]));
+        let (x, b) = (Real::new_unchecked([2, 3]), Bool::new([1, 1]).unwrap());
         // `(x ⊗ b) ⊕ I`: the tuple of the tuples of its variants, in order
         let p: Poly<theory::Any> = base::mono![x.into(), b.into()] + Mono::unit();
         let o = p.into_pyobject(py).unwrap();

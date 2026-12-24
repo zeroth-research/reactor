@@ -79,8 +79,8 @@ mod op {
         let cod: Poly<Any> = base::mono![int::Int::new_unchecked([3, 2]).into()].into();
         assert_eq!(op.cod(), cod);
 
-        let op = boolean(bool::Not::with_dom([bool::Bool::new_unchecked([2, 3]); 1]).unwrap());
-        let dom: Poly<Any> = base::mono![bool::Bool::new_unchecked([2, 3]).into()].into();
+        let op = boolean(bool::Not::with_dom([bool::Bool::new([2, 3]).unwrap(); 1]).unwrap());
+        let dom: Poly<Any> = base::mono![bool::Bool::new([2, 3]).unwrap().into()].into();
         assert_eq!(op.dom(), dom);
     }
 
@@ -244,11 +244,11 @@ mod op {
 
     #[test]
     fn broadcast_ite_chooses_the_whole_matrix_by_a_scalar_condition_in_each_theory() {
-        let c: Any = bool::Bool::new_unchecked([1, 1]).into();
+        let c: Any = bool::Bool::new([1, 1]).unwrap().into();
         let r = real::Real::new_unchecked([4, 4]);
         let dr = T(r);
         let i = int::Int::new_unchecked([4, 4]);
-        let b = bool::Bool::new_unchecked([4, 4]);
+        let b = bool::Bool::new([4, 4]).unwrap();
         let w = word::Word::new_unchecked(8, [4, 4]);
         let ops: [(Op, Any); 5] = [
             (
@@ -281,7 +281,7 @@ mod op {
             ),
             (
                 bool::Prop::from(
-                    bool::broadcast::Ite::with_dom([bool::Bool::new_unchecked([1, 1]), b, b])
+                    bool::broadcast::Ite::with_dom([bool::Bool::new([1, 1]).unwrap(), b, b])
                         .unwrap(),
                 )
                 .into(),
@@ -315,11 +315,11 @@ mod op {
         let op = real::broadcast::Ite::with_cod([r]).unwrap();
         assert!(real::LRA::<Mat>::try_from(real::NRA::<Mat>::from(op)).is_ok());
         // a condition of the shape of the branches: the pointwise choice
-        let pointwise: Reals = bool::Bool::new_unchecked([4, 4]).into();
+        let pointwise: Reals = bool::Bool::new([4, 4]).unwrap().into();
         assert!(real::broadcast::Ite::with_dom([pointwise, r.into(), r.into()]).is_err());
         assert!(bool::broadcast::Ite::with_dom([b, b, b]).is_err());
         // a condition of another shape
-        let column: Ints = bool::Bool::new_unchecked([4, 1]).into();
+        let column: Ints = bool::Bool::new([4, 1]).unwrap().into();
         assert!(int::broadcast::Ite::with_dom([column, i.into(), i.into()]).is_err());
         // branches of different sorts
         let other = word::Word::new_unchecked(4, [4, 4]);
@@ -335,7 +335,7 @@ mod op {
 
     #[test]
     fn reduce_and_or_reduce_a_boolean_matrix_along_an_axis() {
-        let b = |shape| bool::Bool::new_unchecked(shape);
+        let b = |shape| bool::Bool::new(shape).unwrap();
         for (axis, cod) in [(0, [1, 3]), (1, [2, 1])] {
             let and = bool::reduce::And::with_dom(axis, [b([2, 3])]).unwrap();
             let or = bool::reduce::Or::with_dom(axis, [b([2, 3])]).unwrap();
@@ -387,7 +387,7 @@ mod op {
     #[test]
     fn real_operations_take_the_degree_of_their_operands() {
         let r = |shape, degree| -> Any { tangent(degree, real::Real::new_unchecked(shape)).into() };
-        let b = |shape| -> Any { bool::Bool::new_unchecked(shape).into() };
+        let b = |shape| -> Any { bool::Bool::new(shape).unwrap().into() };
 
         // kept by maps, choices and extrema
         let op = real(real::Abs::with_dom([T(real::Real::new_unchecked([2, 3])); 1]).unwrap());
@@ -400,7 +400,7 @@ mod op {
         assert_eq!(op.dom(), base::mono![r([2, 3], 1); 2].into());
         let op = real(
             real::Ite::with_dom([
-                bool::Bool::new_unchecked([2, 3]).into(),
+                bool::Bool::new([2, 3]).unwrap().into(),
                 T(real::Real::new_unchecked([2, 3])).into(),
                 T(real::Real::new_unchecked([2, 3])).into(),
             ])
@@ -565,7 +565,7 @@ mod op {
         );
 
         // boolean operations are in every logic
-        let op = || boolean(bool::And::with_dom([bool::Bool::new_unchecked([2, 3]); 2]).unwrap());
+        let op = || boolean(bool::And::with_dom([bool::Bool::new([2, 3]).unwrap(); 2]).unwrap());
         assert!(Prop::try_from(op()).is_ok());
         assert!(NRA::try_from(op()).is_ok());
         assert!(NIA::try_from(op()).is_ok());
@@ -723,14 +723,14 @@ mod op {
 
         let prop = || {
             Prop::Bool(
-                bool::Or::with_dom([bool::Bool::new_unchecked([2, 3]); 2])
+                bool::Or::with_dom([bool::Bool::new([2, 3]).unwrap(); 2])
                     .unwrap()
                     .into(),
             )
         };
         assert!(matches!(
             NRA::from(prop()),
-            NRA::Bool(bool::Prop::Or(op)) if op == bool::Or::with_dom([bool::Bool::new_unchecked([2, 3]); 2]).unwrap()
+            NRA::Bool(bool::Prop::Or(op)) if op == bool::Or::with_dom([bool::Bool::new([2, 3]).unwrap(); 2]).unwrap()
         ));
         assert!(matches!(NIA::from(prop()), NIA::Bool(_)));
         assert!(matches!(LRA::from(prop()), LRA::Bool(_)));
@@ -803,7 +803,7 @@ mod op {
         // comparisons write the booleans of `bool`
         let op =
             word(word::signed::Lt::with_dom([word::Word::new(8, [2, 3]).unwrap(); 2]).unwrap());
-        let cod: Poly<Any> = base::mono![bool::Bool::new_unchecked([2, 3]).into()].into();
+        let cod: Poly<Any> = base::mono![bool::Bool::new([2, 3]).unwrap().into()].into();
         assert_eq!(op.dom(), dom);
         assert_eq!(op.cod(), cod);
 
@@ -827,7 +827,7 @@ mod op {
         let op = int(int::Lt::with_dom([int::Int::new_unchecked([2, 3]); 2]).unwrap());
         let i: Any = int::Int::new_unchecked([2, 3]).into();
         let dom: Poly<Any> = base::mono![i.clone(), i].into();
-        let cod: Poly<Any> = base::mono![bool::Bool::new_unchecked([2, 3]).into()].into();
+        let cod: Poly<Any> = base::mono![bool::Bool::new([2, 3]).unwrap().into()].into();
         assert_eq!(op.dom(), dom);
         assert_eq!(op.cod(), cod);
     }
@@ -862,75 +862,65 @@ mod bool {
     fn a_truth_writes_the_booleans_of_the_shape_of_its_tensor() {
         let op = Truth::new(Mat([2, 3])).unwrap();
         assert_eq!(op.dom(), Poly::unit());
-        assert_eq!(op.cod(), one(Bool::new_unchecked([2, 3])));
+        assert_eq!(op.cod(), one(Bool::new([2, 3]).unwrap()));
         assert_eq!(op.tensor(), &Mat([2, 3]));
         // the same as given its codomain
-        let given = Truth::with_cod(Mat([2, 3]), [Bool::new_unchecked([2, 3])]).unwrap();
+        let given = Truth::with_cod(Mat([2, 3]), [Bool::new([2, 3]).unwrap()]).unwrap();
         assert_eq!(given.cod(), op.cod());
-        assert!(Truth::with_cod(Mat([2, 3]), [Bool::new_unchecked([3, 2])]).is_err());
+        assert!(Truth::with_cod(Mat([2, 3]), [Bool::new([3, 2]).unwrap()]).is_err());
     }
 
     #[test]
     fn pointwise_boundaries() {
-        let b = Bool::new_unchecked([2, 3]);
+        let b = Bool::new([2, 3]).unwrap();
         assert_eq!(
-            And::with_dom([Bool::new_unchecked([2, 3]); 2])
+            And::with_dom([Bool::new([2, 3]).unwrap(); 2])
                 .unwrap()
                 .dom(),
             two(b)
         );
         assert_eq!(
-            And::with_dom([Bool::new_unchecked([2, 3]); 2])
+            And::with_dom([Bool::new([2, 3]).unwrap(); 2])
                 .unwrap()
                 .cod(),
             one(b)
         );
         assert_eq!(
-            Or::with_dom([Bool::new_unchecked([2, 3]); 2])
-                .unwrap()
-                .dom(),
+            Or::with_dom([Bool::new([2, 3]).unwrap(); 2]).unwrap().dom(),
             two(b)
         );
         assert_eq!(
-            Xor::with_dom([Bool::new_unchecked([2, 3]); 2])
+            Xor::with_dom([Bool::new([2, 3]).unwrap(); 2])
                 .unwrap()
                 .cod(),
             one(b)
         );
         assert_eq!(
-            Not::with_dom([Bool::new_unchecked([2, 3]); 1])
+            Not::with_dom([Bool::new([2, 3]).unwrap(); 1])
                 .unwrap()
                 .dom(),
             one(b)
         );
         assert_eq!(
-            Not::with_dom([Bool::new_unchecked([2, 3]); 1])
+            Not::with_dom([Bool::new([2, 3]).unwrap(); 1])
                 .unwrap()
                 .cod(),
             one(b)
         );
         assert_eq!(
-            Eq::with_dom([Bool::new_unchecked([2, 3]); 2])
-                .unwrap()
-                .dom(),
+            Eq::with_dom([Bool::new([2, 3]).unwrap(); 2]).unwrap().dom(),
             two(b)
         );
         assert_eq!(
-            Eq::with_dom([Bool::new_unchecked([2, 3]); 2])
-                .unwrap()
-                .cod(),
+            Eq::with_dom([Bool::new([2, 3]).unwrap(); 2]).unwrap().cod(),
             one(b)
         );
         assert_eq!(
-            Ne::with_dom([Bool::new_unchecked([2, 3]); 2])
-                .unwrap()
-                .dom(),
+            Ne::with_dom([Bool::new([2, 3]).unwrap(); 2]).unwrap().dom(),
             two(b)
         );
         assert_eq!(
-            Ne::with_dom([Bool::new_unchecked([2, 3]); 2])
-                .unwrap()
-                .cod(),
+            Ne::with_dom([Bool::new([2, 3]).unwrap(); 2]).unwrap().cod(),
             one(b)
         );
     }
@@ -938,25 +928,25 @@ mod bool {
     #[test]
     fn ops_display_their_name() {
         assert_eq!(
-            And::with_dom([Bool::new_unchecked([1, 1]); 2])
+            And::with_dom([Bool::new([1, 1]).unwrap(); 2])
                 .unwrap()
                 .to_string(),
             "And"
         );
         assert_eq!(
-            Not::with_dom([Bool::new_unchecked([1, 1]); 1])
+            Not::with_dom([Bool::new([1, 1]).unwrap(); 1])
                 .unwrap()
                 .to_string(),
             "Not"
         );
         assert_eq!(
-            Eq::with_dom([Bool::new_unchecked([1, 1]); 2])
+            Eq::with_dom([Bool::new([1, 1]).unwrap(); 2])
                 .unwrap()
                 .to_string(),
             "Eq"
         );
         assert_eq!(
-            Ne::with_dom([Bool::new_unchecked([1, 1]); 2])
+            Ne::with_dom([Bool::new([1, 1]).unwrap(); 2])
                 .unwrap()
                 .to_string(),
             "Ne"
@@ -1143,7 +1133,7 @@ mod int {
     #[test]
     fn comparisons_write_booleans() {
         let x: Ints = Int::new_unchecked([2, 3]).into();
-        let b: Ints = Bool::new_unchecked([2, 3]).into();
+        let b: Ints = Bool::new([2, 3]).unwrap().into();
         let dom: Poly<Ints> = mono![x, x].into();
         let cod: Poly<Ints> = mono![b].into();
         for (d, c) in [
@@ -1434,7 +1424,7 @@ mod real {
     #[test]
     fn comparisons_write_booleans() {
         let x: Reals = Real::new_unchecked([2, 3]).into();
-        let b: Reals = Bool::new_unchecked([2, 3]).into();
+        let b: Reals = Bool::new([2, 3]).unwrap().into();
         let dom: Poly<Reals> = mono![x, x].into();
         let cod: Poly<Reals> = mono![b].into();
         for (d, c) in [
@@ -1544,15 +1534,15 @@ mod sort {
 
     #[test]
     fn bool_shape_and_display() {
-        let b = Bool::new_unchecked([2, 3]);
+        let b = Bool::new([2, 3]).unwrap();
         assert_eq!(b.shape(), [2, 3]);
         assert_eq!(b.to_string(), "Bool([2, 3])");
     }
 
     #[test]
     fn bool_tangent_is_trivial() {
-        assert_eq!(T(Bool::new_unchecked([2, 3])), Real0);
-        assert_eq!(T(T(Bool::new_unchecked([2, 3]))), Real0);
+        assert_eq!(T(Bool::new([2, 3]).unwrap()), Real0);
+        assert_eq!(T(T(Bool::new([2, 3]).unwrap())), Real0);
     }
 
     #[test]
@@ -1592,7 +1582,7 @@ mod sort {
         assert_eq!(Words::from(x), Words::Word(x));
         assert_eq!(Words::from(x).to_string(), "Word8([2, 3])");
         assert_eq!(
-            Words::from(Bool::new_unchecked([2, 3])).to_string(),
+            Words::from(Bool::new([2, 3]).unwrap()).to_string(),
             "Bool([2, 3])"
         );
         assert_eq!(Words::from(Real0).to_string(), "Real0()");
@@ -1602,7 +1592,7 @@ mod sort {
     fn word_tangent_is_trivial() {
         assert_eq!(T(Word::new_unchecked(8, [2, 3])), Real0);
         assert_eq!(T(Words::from(Word::new_unchecked(8, [2, 3]))), Words::from(Real0));
-        assert_eq!(T(Words::from(Bool::new_unchecked([2, 3]))), Words::from(Real0));
+        assert_eq!(T(Words::from(Bool::new([2, 3]).unwrap())), Words::from(Real0));
     }
 
     #[test]
@@ -1620,7 +1610,7 @@ mod sort {
         let r = Real::new_unchecked([2, 3]);
         assert_eq!(T(Any::from(r)), Any::Real(T(r)));
         assert_eq!(T(Any::from(Int::new_unchecked([2, 3]))), Any::Zero(Real0));
-        assert_eq!(T(Any::from(Bool::new_unchecked([2, 3]))), Any::Zero(Real0));
+        assert_eq!(T(Any::from(Bool::new([2, 3]).unwrap())), Any::Zero(Real0));
         assert_eq!(
             T(Any::from(Word::new_unchecked(8, [2, 3]))),
             Any::Zero(Real0)
@@ -1633,7 +1623,7 @@ mod sort {
         let sorts = [
             Any::Real(Real::new_unchecked([2, 3])),
             Any::Int(Int::new_unchecked([2, 3])),
-            Any::Bool(Bool::new_unchecked([2, 3])),
+            Any::Bool(Bool::new([2, 3]).unwrap()),
             Any::Word(Word::new_unchecked(8, [2, 3])),
             Any::Zero(Real0),
         ];
@@ -1660,7 +1650,7 @@ mod sort {
     fn subsets_cast_to_and_from_any() {
         let r = Real::new_unchecked([2, 3]);
         let i = Int::new_unchecked([2, 3]);
-        let b = Bool::new_unchecked([2, 3]);
+        let b = Bool::new([2, 3]).unwrap();
         let w = Word::new_unchecked(8, [2, 3]);
 
         // each sort casts up from the subsets that hold it
@@ -1705,7 +1695,7 @@ mod word {
     }
 
     fn b(shape: [usize; 2]) -> Words {
-        Bool::new_unchecked(shape).into()
+        Bool::new(shape).unwrap().into()
     }
 
     fn one(s: Words) -> Poly<Words> {
@@ -2084,7 +2074,7 @@ mod with_dom {
         let l = real::Linear::with_dom(Mat([5, 2]), [x]).unwrap();
         reads(real::Linear::with_dom(Mat([5, 2]), [x]).unwrap(), [x]);
         assert_eq!(l.cod(), base::mono![T(Real::new_unchecked([5, 3]))].into());
-        let c = Bool::new_unchecked([2, 3]);
+        let c = Bool::new([2, 3]).unwrap();
         let dom = [c.into(), x.into(), x.into()];
         reads(real::Ite::with_dom(dom).unwrap(), dom);
         let cmp = real::Lt::with_dom([y, y]).unwrap();
@@ -2108,7 +2098,7 @@ mod with_dom {
         assert!(real::Scale::with_dom(Mat([3, 2]), [x]).is_err());
         assert!(real::Affine::with_dom(Mat([5, 2]), Mat([5, 3]), [z]).is_err());
         assert!(real::Linear::with_dom(Mat([5, 2]), [z]).is_err());
-        let c = Bool::new_unchecked([3, 2]);
+        let c = Bool::new([3, 2]).unwrap();
         assert!(real::Ite::with_dom([c.into(), x.into(), x.into()]).is_err());
         assert!(real::Ite::with_dom([x.into(), x.into(), x.into()]).is_err());
         let e = real::Add::with_dom([x, y]).unwrap_err();
@@ -2132,22 +2122,22 @@ mod with_dom {
         );
         reads(int::Linear::with_dom(Mat([4, 2]), [x]).unwrap(), [x]);
         assert!(int::Linear::with_dom(Mat([4, 3]), [x]).is_err());
-        let dom = [Bool::new_unchecked([2, 3]).into(), x.into(), x.into()];
+        let dom = [Bool::new([2, 3]).unwrap().into(), x.into(), x.into()];
         reads(int::Ite::with_dom(dom).unwrap(), dom);
         assert!(int::Sub::with_dom([x, z]).is_err());
         assert!(int::MatMul::with_dom([z, x]).is_err());
         assert!(
-            int::Ite::with_dom([Bool::new_unchecked([2, 3]).into(), x.into(), z.into()]).is_err()
+            int::Ite::with_dom([Bool::new([2, 3]).unwrap().into(), x.into(), z.into()]).is_err()
         );
     }
 
     #[test]
     fn bool_operations_read_their_domain() {
-        let x = Bool::new_unchecked([1, 4]);
+        let x = Bool::new([1, 4]).unwrap();
         reads(bool::And::with_dom([x, x]).unwrap(), [x, x]);
         reads(bool::Not::with_dom([x]).unwrap(), [x]);
         reads(bool::Ite::with_dom([x, x, x]).unwrap(), [x, x, x]);
-        assert!(bool::Ite::with_dom([x, x, Bool::new_unchecked([4, 1])]).is_err());
+        assert!(bool::Ite::with_dom([x, x, Bool::new([4, 1]).unwrap()]).is_err());
     }
 
     #[test]
@@ -2166,7 +2156,7 @@ mod with_dom {
         reads(word::signed::Extend::with_dom(8, [x]).unwrap(), dom(&[x]));
         reads(word::unsigned::Ge::with_dom([x, x]).unwrap(), dom(&[x, x]));
         reads(word::unsigned::Extend::with_dom(8, [y]).unwrap(), dom(&[y]));
-        let ite = [Bool::new_unchecked([2, 2]).into(), x.into(), x.into()];
+        let ite = [Bool::new([2, 2]).unwrap().into(), x.into(), x.into()];
         reads(word::Ite::with_dom(ite).unwrap(), ite);
 
         assert!(word::Add::with_dom([x, y]).is_err());
@@ -2174,7 +2164,7 @@ mod with_dom {
         assert!(word::Extract::with_dom(8, 2, [x]).is_err());
         assert!(word::Repeat::with_dom(0, [x]).is_err());
         assert!(
-            word::Ite::with_dom([Bool::new_unchecked([2, 2]).into(), x.into(), y.into()]).is_err()
+            word::Ite::with_dom([Bool::new([2, 2]).unwrap().into(), x.into(), y.into()]).is_err()
         );
     }
 }
@@ -2245,7 +2235,7 @@ mod with_cod {
     #[test]
     fn int_operations_write_their_codomain() {
         let x = Int::new_unchecked([2, 3]);
-        let b = Bool::new_unchecked([2, 3]);
+        let b = Bool::new([2, 3]).unwrap();
         writes(int::Mod::with_cod([x]).unwrap(), [x]);
         writes(int::Transpose::with_cod([x]).unwrap(), [x]);
         writes(int::Ite::with_cod([x]).unwrap(), [x.into()]);
@@ -2262,8 +2252,13 @@ mod with_cod {
 
     #[test]
     fn bool_operations_write_their_codomain() {
-        let x = Bool::new_unchecked([1, 4]);
+        let x = Bool::new([1, 4]).unwrap();
         writes(bool::Xor::with_cod([x]).unwrap(), [x]);
+        writes(bool::Implies::with_cod([x]).unwrap(), [x]);
+        assert_eq!(
+            bool::Implies::with_dom([x, x]).unwrap(),
+            bool::Implies::with_cod([x]).unwrap()
+        );
         writes(bool::Not::with_cod([x]).unwrap(), [x]);
         writes(bool::Ite::with_cod([x]).unwrap(), [x]);
     }
@@ -2271,6 +2266,8 @@ mod with_cod {
     #[test]
     fn word_operations_write_their_codomain() {
         let w = |width| Word::new_unchecked(width, [2, 2]);
+        writes(word::Zero::with_cod([w(8)]).unwrap(), [word(8, [2, 2])]);
+        assert!(word::Zero::with_cod([w(8)]).unwrap().dom().is_unit());
         writes(word::Nand::with_cod([w(8)]).unwrap(), [word(8, [2, 2])]);
         writes(word::Ite::with_cod([w(8)]).unwrap(), [word(8, [2, 2])]);
         writes(

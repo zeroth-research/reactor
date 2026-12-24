@@ -96,6 +96,7 @@ impl<'py> IntoPyObject<'py> for crate::bool::Prop<super::Tensor> {
             Prop::And(op) => op.into_pyobject(py).map(Bound::into_any),
             Prop::Or(op) => op.into_pyobject(py).map(Bound::into_any),
             Prop::Xor(op) => op.into_pyobject(py).map(Bound::into_any),
+            Prop::Implies(op) => op.into_pyobject(py).map(Bound::into_any),
             Prop::Not(op) => op.into_pyobject(py).map(Bound::into_any),
             Prop::Eq(op) => op.into_pyobject(py).map(Bound::into_any),
             Prop::Ne(op) => op.into_pyobject(py).map(Bound::into_any),
