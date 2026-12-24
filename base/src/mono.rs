@@ -98,6 +98,34 @@ impl<G> FromIterator<G> for Mono<G> {
     }
 }
 
+/// The base types of a tuple of length `N`, in order, each converted to `H`, as
+/// an array: so that an operation of a given arity can take them. It fails on
+/// any other length, and on the first base type that does not convert.
+impl<G, H, const N: usize> TryFrom<Mono<G>> for [H; N]
+where
+    H: TryFrom<G, Error: std::fmt::Debug>,
+{
+    type Error = String;
+
+    fn try_from(mono: Mono<G>) -> Result<Self, Self::Error> {
+        if mono.len() != N {
+            return Err(format!(
+                "expected {:?} base types, found {:?}",
+                N,
+                mono.len()
+            ));
+        }
+        let array: Vec<H> = mono
+            .into_iter()
+            .map(H::try_from)
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("{:?}", e))?;
+        Ok(array
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("the length is checked above")))
+    }
+}
+
 /// Creates a [`Mono`] from its base types, with the same forms as [`vec!`]:
 ///
 /// - `mono![]` is the unit type `I`;
