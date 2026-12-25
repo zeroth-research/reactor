@@ -386,7 +386,8 @@ mod op {
 
     #[test]
     fn real_operations_take_the_degree_of_their_operands() {
-        let r = |shape, degree| -> Sort { tangent(degree, real::Real::new_unchecked(shape)).into() };
+        let r =
+            |shape, degree| -> Sort { tangent(degree, real::Real::new_unchecked(shape)).into() };
         let b = |shape| -> Sort { bool::Bool::new(shape).unwrap().into() };
 
         // kept by maps, choices and extrema
@@ -1601,8 +1602,14 @@ mod sort {
     #[test]
     fn word_tangent_is_trivial() {
         assert_eq!(T(Word::new_unchecked(8, [2, 3])), Real0);
-        assert_eq!(T(Words::from(Word::new_unchecked(8, [2, 3]))), Words::from(Real0));
-        assert_eq!(T(Words::from(Bool::new([2, 3]).unwrap())), Words::from(Real0));
+        assert_eq!(
+            T(Words::from(Word::new_unchecked(8, [2, 3]))),
+            Words::from(Real0)
+        );
+        assert_eq!(
+            T(Words::from(Bool::new([2, 3]).unwrap())),
+            Words::from(Real0)
+        );
     }
 
     #[test]
@@ -1621,10 +1628,7 @@ mod sort {
         assert_eq!(T(Sort::from(r)), Sort::Real(T(r)));
         assert_eq!(T(Sort::from(Int::new_unchecked([2, 3]))), Sort::Zero(Real0));
         assert_eq!(T(Sort::from(Bool::new([2, 3]).unwrap())), Sort::Zero(Real0));
-        assert_eq!(
-            T(Sort::from(Bool::new([2, 3]).unwrap())),
-            Sort::Zero(Real0)
-        );
+        assert_eq!(T(Sort::from(Bool::new([2, 3]).unwrap())), Sort::Zero(Real0));
         assert_eq!(
             T(Sort::from(Word::new_unchecked(8, [2, 3]))),
             Sort::Zero(Real0)

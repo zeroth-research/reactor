@@ -334,12 +334,7 @@ impl<'py> IntoPyObject<'py> for Sort {
 ///
 /// `Op` is cloneable when its matrix type `T` is, as are the operations and
 /// logics of each theory.
-#[subenum(
-    NRA(derive(Copy)),
-    NIA(derive(Copy)),
-    Prop(derive(Copy)),
-    BV(derive(Copy))
-)]
+#[subenum(NRA(derive(Copy)), NIA(derive(Copy)), Prop(derive(Copy)), BV)]
 #[derive(Clone, Debug, From, Display)]
 pub enum Op<T> {
     #[subenum(NRA)]
@@ -353,6 +348,7 @@ pub enum Op<T> {
     Enum(r#enum::Op),
     Event(event::Op),
     Random(random::Op),
+    #[subenum(BV)]
     All(All),
     #[subenum(BV)]
     Zero(zero::Zero),
@@ -661,6 +657,9 @@ impl<T: Matrix> mono::Boundary for BV<T> {
             BV::Bool(op) => mono::Boundary::dom(op).map(Into::into),
             BV::Word(op) => mono::Boundary::dom(op),
             BV::Zero(op) => mono::Boundary::dom(op).map(Into::into),
+            BV::All(op) => {
+                mono::Boundary::dom(op).map(|s| Words::try_from(s).expect("a sort of words"))
+            }
         }
     }
 
@@ -669,6 +668,9 @@ impl<T: Matrix> mono::Boundary for BV<T> {
             BV::Bool(op) => mono::Boundary::cod(op).map(Into::into),
             BV::Word(op) => mono::Boundary::cod(op),
             BV::Zero(op) => mono::Boundary::cod(op).map(Into::into),
+            BV::All(op) => {
+                mono::Boundary::cod(op).map(|s| Words::try_from(s).expect("a sort of words"))
+            }
         }
     }
 }
@@ -681,6 +683,15 @@ impl<T: Matrix> mono::Drop for BV<T> {
         Ok(BV::Word(word::BV::Drop(
             word::Drop::with_dom([x]).expect("a drop of any sort of words"),
         )))
+    }
+}
+
+/// The copying of any sort of words, [`All`] of two copies.
+impl<T: Matrix> mono::Copy for BV<T> {
+    type Error = std::convert::Infallible;
+
+    fn copy(x: Words) -> Result<Self, Self::Error> {
+        Ok(BV::All(All::new(2, x.into())))
     }
 }
 
