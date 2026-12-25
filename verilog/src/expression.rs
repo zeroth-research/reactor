@@ -73,6 +73,24 @@ impl Expr {
     }
 }
 
+/// The boundary of the value: the sorts it awaits, and the sort it writes, those of its
+/// diagram.
+impl Boundary for Expr {
+    type Gen = Words;
+
+    fn dom(&self) -> Mono<Words> {
+        match self {
+            Expr::Signed(d) | Expr::Unsigned(d) => d.dom(),
+        }
+    }
+
+    fn cod(&self) -> Mono<Words> {
+        match self {
+            Expr::Signed(d) | Expr::Unsigned(d) => d.cod(),
+        }
+    }
+}
+
 /// The diagram of the operation `op` applied to the values `args`, each cast to the sort
 /// `op` reads, as [`cast`], when it is not already; fails unless `args`, once cast, are
 /// what `op` reads.
@@ -208,11 +226,9 @@ fn expression_unary(
     // the attributes are hints to tools
     let (operator, _attributes, operand) = &unary.nodes;
     let (vars, operand) = primary(global, local, tree, operand)?;
-    let signed = matches!(operand, Expr::Signed(_));
-    let (Expr::Signed(arg) | Expr::Unsigned(arg)) = operand;
     let symbol = tree.get_str_trim(operator).unwrap_or_default();
-    let circuit = match (symbol, arg.cod().as_slice()) {
-        ("+", [Words::Word(_)]) => StringDiagram::identity(arg.cod()),
+    let circuit = match (symbol, operand.cod().as_slice()) {
+        ("+", [Words::Word(_)]) => StringDiagram::identity(operand.cod()),
         ("-", [Words::Word(w)]) => bvneg([*w]),
         ("~", [Words::Word(w)]) => bvnot([*w]),
         ("&", [Words::Word(w)]) => bvredand([*w]),
@@ -226,18 +242,18 @@ fn expression_unary(
         ("+", [Words::Bool(_)]) => bool_to_word(Word::BIT),
         ("-", [Words::Bool(_)]) => bool_to_word(Word::BIT).then(bvneg([Word::BIT]))?,
         ("~", [Words::Bool(_)]) => bool_to_word(Word::BIT).then(bvnot([Word::BIT]))?,
-        ("&" | "|" | "^", [Words::Bool(_)]) => StringDiagram::identity(arg.cod()),
+        ("&" | "|" | "^", [Words::Bool(_)]) => StringDiagram::identity(operand.cod()),
         ("!" | "~&" | "~|" | "~^" | "^~", [Words::Bool(b)]) => not([*b]),
         // the value of an expression is a single word or boolean
         (symbol, dom) => unreachable!("{:?} is not a unary operator on {:?}", symbol, dom),
     };
     // the sign, negation, and complement keep the signedness of the word; the others
     // write a 1-bit unsigned value, as a boolean
-    if matches!(symbol, "+" | "-" | "~") && signed {
-        Ok((vars, Expr::Signed(arg.then(circuit)?)))
-    } else {
-        Ok((vars, Expr::Unsigned(arg.then(circuit)?)))
-    }
+    let value = match (symbol, operand) {
+        ("+" | "-" | "~", Expr::Signed(arg)) => Expr::Signed(arg.then(circuit)?),
+        (_, Expr::Signed(arg) | Expr::Unsigned(arg)) => Expr::Unsigned(arg.then(circuit)?),
+    };
+    Ok((vars, value))
 }
 
 /// The diagram of the two's complement negation of a word of the sort `w`, `Neg`.
