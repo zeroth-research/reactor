@@ -84,10 +84,26 @@ pub(crate) fn check_width(width: usize) -> Result<(), crate::Error> {
 }
 
 impl Word {
+    /// A single bit: the 1-bit words of the shape `[1, 1]`, as [`Word::scalar`]`(1)`.
+    pub const BIT: Self = Word {
+        width: 1,
+        shape: [1, 1],
+    };
+
     /// Matrices of `width`-bit words, as [`Word::new`], but panics if
     /// `width` is zero or `shape` empty.
     pub fn new_unchecked(width: usize, shape: [usize; 2]) -> Self {
         Self::new(width, shape).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// A single `width`-bit word, the matrices of the shape `[1, 1]`, as [`Word::new`];
+    /// as in SMT-LIB2, `width` must be positive, or this returns an error.
+    pub fn scalar(width: usize) -> Result<Self, crate::Error> {
+        check_width(width)?;
+        Ok(Word {
+            width,
+            shape: [1, 1],
+        })
     }
 
     pub fn width(&self) -> usize {
