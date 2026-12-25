@@ -3,7 +3,7 @@
 
 use crate::expression::expression;
 use crate::scope::{Entry, Global, Local};
-use crate::{BV, Var, Words, rejected};
+use crate::{BV, Expr, Var, Words, rejected};
 use dataflow::tape::StringDiagram;
 use sv_parser::{
     EdgeIdentifier, EventControl, EventExpression, HierarchicalEventIdentifier, Iter,
@@ -270,7 +270,11 @@ fn event_expression_with_edge(
         EventExpression::Expression(edge) => match &edge.nodes {
             // `posedge clk`
             (Some(EdgeIdentifier::Posedge(_)), clk, None) => {
-                let (read, clk) = expression(global, local, tree, clk)?;
+                let Expr {
+                    vars: read,
+                    diagram: clk,
+                    ..
+                } = expression(global, local, tree, clk)?;
                 // !clk & X(clk), from the latched and the next values of `read`
                 todo!()
             }

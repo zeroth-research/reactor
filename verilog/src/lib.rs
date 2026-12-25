@@ -278,8 +278,11 @@ fn continuous_assign(
                 for assignment in assignments.nodes.0.contents() {
                     let (lvalue, _, driver) = &assignment.nodes;
                     let var = net_lvalue(local, tree, lvalue)?;
-                    let (wait, Expr::Signed(assign) | Expr::Unsigned(assign)) =
-                        expression(global, local, tree, driver)?;
+                    let Expr {
+                        vars: wait,
+                        diagram: assign,
+                        ..
+                    } = expression(global, local, tree, driver)?;
                     modules.push(Module::combinatorial([var], wait, assign)?);
                 }
                 Module::compose(modules)
@@ -294,8 +297,11 @@ fn continuous_assign(
                 for assignment in assignments.nodes.0.contents() {
                     let (lvalue, _, driver) = &assignment.nodes;
                     let var = variable_lvalue(local, tree, lvalue)?;
-                    let (wait, Expr::Signed(assign) | Expr::Unsigned(assign)) =
-                        expression(global, local, tree, driver)?;
+                    let Expr {
+                        vars: wait,
+                        diagram: assign,
+                        ..
+                    } = expression(global, local, tree, driver)?;
                     modules.push(Module::combinatorial([var], wait, assign)?);
                 }
                 Module::compose(modules)
@@ -543,8 +549,11 @@ fn variable_decl_assignment(
                     // `r = 0`, the initial value of `r`, for the atom that controls it: a
                     // constant, evaluated before `r` is declared
                     Some((_, init)) => {
-                        let (wait, Expr::Signed(init_block) | Expr::Unsigned(init_block)) =
-                            expression(global, local, tree, init)?;
+                        let Expr {
+                            vars: wait,
+                            diagram: init_block,
+                            ..
+                        } = expression(global, local, tree, init)?;
                         if !wait.is_empty() {
                             return Err(format!("non-constant initial value of {:?}", name));
                         }
@@ -642,8 +651,11 @@ fn net_decl_assignment(
                 None => Ok(Module::empty()),
                 // `w = a & b`
                 Some((_, driver)) => {
-                    let (wait, Expr::Signed(assign) | Expr::Unsigned(assign)) =
-                        expression(global, local, tree, driver)?;
+                    let Expr {
+                        vars: wait,
+                        diagram: assign,
+                        ..
+                    } = expression(global, local, tree, driver)?;
                     Module::combinatorial([var], wait, assign)
                 }
             }

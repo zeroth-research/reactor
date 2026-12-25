@@ -11,26 +11,53 @@ use sv_parser::{
 use theory::bool;
 use theory::word::{self, Add, And, Mul, Or, Shl, Sub, Word, Xnor, Xor, signed, unsigned};
 
-/// The value of an expression of a design: the diagram from the values it awaits to
-/// its value, a word, and its signedness, which Verilog determines from the operands
-/// alone, and which decides how the operands extend, compare, divide, and shift right.
+/// The value of an expression of a design: the variables it awaits, the diagram from
+/// their values to its value, a word or a boolean, and its signedness, which Verilog
+/// determines from the operands alone, and which decides how the operands extend,
+/// compare, divide, and shift right.
 #[derive(Clone, Debug)]
-pub enum Expr {
-    Signed(StringDiagram<Words, BV>),
-    Unsigned(StringDiagram<Words, BV>),
+pub struct Expr {
+    /// The variables the value awaits, one for each input of the diagram, in order: a
+    /// variable read twice is awaited twice.
+    pub vars: Vec<Var>,
+    /// The diagram from the values of the variables to the value.
+    pub diagram: StringDiagram<Words, BV>,
+    /// Whether Verilog reads the value as signed.
+    pub signed: bool,
 }
 
 impl Expr {
+    /// The value `diagram` of the variables `vars`, signed when `signed` is; `vars` must
+    /// be the inputs of `diagram`, in order and sort, which debug builds check.
+    pub fn new(vars: Vec<Var>, diagram: StringDiagram<Words, BV>, signed: bool) -> Self {
+        debug_assert!(vars.iter().map(|v| *v.dtype()).eq(diagram.dom()));
+        Expr {
+            vars,
+            diagram,
+            signed,
+        }
+    }
+
+    /// The value `circuit` applied to this value: the same variables, awaited by the
+    /// diagram followed by `circuit`, of the same signedness; fails unless `circuit`
+    /// reads what the diagram writes.
+    pub fn then(self, circuit: StringDiagram<Words, BV>) -> Result<Self, String> {
+        Ok(Expr {
+            diagram: self.diagram.then(circuit)?,
+            ..self
+        })
+    }
+
     /// The signed value of the word operation `op` applied to the values `args`, each cast
     /// to the sort `op` reads, as [`cast`]; fails unless `args`, once cast, are what `op`
     /// reads; `op` must write a word, which debug builds check.
     pub fn signed(
         op: impl Into<theory::word::BV<theory::torch::Tensor>>,
-        args: StringDiagram<Words, BV>,
+        args: Expr,
     ) -> Result<Self, String> {
         let op = StringDiagram::operation(BV::Word(op.into()));
         debug_assert!(matches!(op.cod().as_slice(), [Words::Word(_)]));
-        Ok(Expr::Signed(apply(op, args)?))
+        Ok(Expr::new(args.vars, apply(op, args.diagram)?, true))
     }
 
     /// The unsigned value of the word operation `op` applied to the values `args`, each
@@ -38,11 +65,11 @@ impl Expr {
     /// `op` reads; `op` must write a word, which debug builds check.
     pub fn unsigned(
         op: impl Into<theory::word::BV<theory::torch::Tensor>>,
-        args: StringDiagram<Words, BV>,
+        args: Expr,
     ) -> Result<Self, String> {
         let op = StringDiagram::operation(BV::Word(op.into()));
         debug_assert!(matches!(op.cod().as_slice(), [Words::Word(_)]));
-        Ok(Expr::Unsigned(apply(op, args)?))
+        Ok(Expr::new(args.vars, apply(op, args.diagram)?, false))
     }
 
     /// The unsigned value of the comparison `op` applied to the values `args`, each cast
@@ -51,11 +78,11 @@ impl Expr {
     /// what `op` reads; `op` must write a boolean, which debug builds check.
     pub fn predicate(
         op: impl Into<theory::word::BV<theory::torch::Tensor>>,
-        args: StringDiagram<Words, BV>,
+        args: Expr,
     ) -> Result<Self, String> {
         let op = StringDiagram::operation(BV::Word(op.into()));
         debug_assert!(matches!(op.cod().as_slice(), [Words::Bool(_)]));
-        Ok(Expr::Unsigned(apply(op, args)?))
+        Ok(Expr::new(args.vars, apply(op, args.diagram)?, false))
     }
 
     /// The unsigned value of the logical operation `op` applied to the values `args`, each
@@ -65,29 +92,42 @@ impl Expr {
     /// boolean, which debug builds check.
     pub fn prop(
         op: impl Into<theory::bool::Prop<theory::torch::Tensor>>,
-        args: StringDiagram<Words, BV>,
+        args: Expr,
     ) -> Result<Self, String> {
         let op = StringDiagram::operation(BV::Bool(op.into()));
         debug_assert!(matches!(op.cod().as_slice(), [Words::Bool(_)]));
-        Ok(Expr::Unsigned(apply(op, args)?))
+        Ok(Expr::new(args.vars, apply(op, args.diagram)?, false))
     }
 }
 
-/// The boundary of the value: the sorts it awaits, and the sort it writes, those of its
-/// diagram.
+/// The boundary of the value: the sorts it awaits, those of its variables, and the sort it
+/// writes, those of its diagram.
 impl Boundary for Expr {
     type Gen = Words;
 
     fn dom(&self) -> Mono<Words> {
-        match self {
-            Expr::Signed(d) | Expr::Unsigned(d) => d.dom(),
-        }
+        self.diagram.dom()
     }
 
     fn cod(&self) -> Mono<Words> {
-        match self {
-            Expr::Signed(d) | Expr::Unsigned(d) => d.cod(),
-        }
+        self.diagram.cod()
+    }
+}
+
+/// The values side by side: the variables of both, in order, and the tensor of their
+/// diagrams, signed when both are, as Verilog's operators are signed when both operands
+/// are.
+impl std::ops::Mul for Expr {
+    type Output = Self;
+
+    fn mul(self, other: Self) -> Self {
+        let mut vars = self.vars;
+        vars.extend(other.vars);
+        Expr::new(
+            vars,
+            self.diagram * other.diagram,
+            self.signed && other.signed,
+        )
     }
 }
 
@@ -179,8 +219,8 @@ fn extract(i: usize, j: usize, w: [Word; 1]) -> StringDiagram<Words, BV> {
 }
 
 /// The value of the expression `expression`, in the syntax tree `tree` it belongs to,
-/// elaborated in the global scope `global` and the local scope `local`: the variables it
-/// awaits, and the block from their values to its value.
+/// elaborated in the global scope `global` and the local scope `local`: its value, the
+/// variables it awaits and the diagram from their values to its value.
 ///
 /// ```text
 /// Expression
@@ -200,7 +240,7 @@ pub(crate) fn expression(
     local: &Local,
     tree: &SyntaxTree,
     expression: &Expression,
-) -> Result<(Vec<Var>, Expr), String> {
+) -> Result<Expr, String> {
     todo!()
 }
 
@@ -222,10 +262,10 @@ fn expression_unary(
     local: &Local,
     tree: &SyntaxTree,
     unary: &ExpressionUnary,
-) -> Result<(Vec<Var>, Expr), String> {
+) -> Result<Expr, String> {
     // the attributes are hints to tools
     let (operator, _attributes, operand) = &unary.nodes;
-    let (vars, operand) = primary(global, local, tree, operand)?;
+    let operand = primary(global, local, tree, operand)?;
     let symbol = tree.get_str_trim(operator).unwrap_or_default();
     let circuit = match (symbol, operand.cod().as_slice()) {
         ("+", [Words::Word(_)]) => StringDiagram::identity(operand.cod()),
@@ -249,11 +289,10 @@ fn expression_unary(
     };
     // the sign, negation, and complement keep the signedness of the word; the others
     // write a 1-bit unsigned value, as a boolean
-    let value = match (symbol, operand) {
-        ("+" | "-" | "~", Expr::Signed(arg)) => Expr::Signed(arg.then(circuit)?),
-        (_, Expr::Signed(arg) | Expr::Unsigned(arg)) => Expr::Unsigned(arg.then(circuit)?),
-    };
-    Ok((vars, value))
+    Ok(Expr {
+        signed: operand.signed && matches!(symbol, "+" | "-" | "~"),
+        ..operand.then(circuit)?
+    })
 }
 
 /// The diagram of the two's complement negation of a word of the sort `w`, `Neg`.
@@ -376,18 +415,15 @@ fn expression_binary(
     local: &Local,
     tree: &SyntaxTree,
     binary: &ExpressionBinary,
-) -> Result<(Vec<Var>, Expr), String> {
+) -> Result<Expr, String> {
     // the attributes are hints to tools
     let (left, operator, _attributes, right) = &binary.nodes;
-    let (mut vars, left) = expression(global, local, tree, left)?;
-    let (right_vars, right) = expression(global, local, tree, right)?;
-    vars.extend(right_vars);
-    let left_signed = matches!(left, Expr::Signed(_));
-    let both_signed = left_signed && matches!(right, Expr::Signed(_));
-    let (Expr::Signed(left) | Expr::Unsigned(left)) = left;
-    let (Expr::Signed(right) | Expr::Unsigned(right)) = right;
-    let dom = left.cod() * right.cod();
+    let left = expression(global, local, tree, left)?;
+    let right = expression(global, local, tree, right)?;
+    let left_signed = left.signed;
     let args = left * right;
+    let both_signed = args.signed;
+    let dom = args.cod();
     // a word operator or a comparison fails on operands of different sorts, where
     // Verilog would extend the narrower one
     let value = match tree.get_str_trim(operator) {
@@ -444,7 +480,7 @@ fn expression_binary(
         Some("<->") => Expr::prop(bool::Eq::with_dom([bool::Bool::SCALAR; 2])?, args)?,
         _ => unreachable!("{:?} is not a binary operator", tree.get_str_trim(operator)),
     };
-    Ok((vars, value))
+    Ok(value)
 }
 
 /// The value of the conditional expression `conditional`, in the syntax tree `tree` it
@@ -466,7 +502,7 @@ fn conditional_expression(
     local: &Local,
     tree: &SyntaxTree,
     conditional: &ConditionalExpression,
-) -> Result<(Vec<Var>, Expr), String> {
+) -> Result<Expr, String> {
     todo!()
 }
 
@@ -503,7 +539,7 @@ fn primary(
     local: &Local,
     tree: &SyntaxTree,
     primary: &Primary,
-) -> Result<(Vec<Var>, Expr), String> {
+) -> Result<Expr, String> {
     todo!()
 }
 
