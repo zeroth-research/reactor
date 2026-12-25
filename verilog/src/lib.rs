@@ -29,78 +29,154 @@ pub type Words = theory::Words;
 pub type Var = reactive::Var<Words>;
 
 /// The value of an expression of a design: the diagram from the values it awaits to
-/// its value, and its signedness, which Verilog determines from the operands alone,
-/// and which decides how the operands extend, compare, divide, and shift right.
+/// its value, a word, and its signedness, which Verilog determines from the operands
+/// alone, and which decides how the operands extend, compare, divide, and shift right.
 #[derive(Clone, Debug)]
 pub enum Expr {
     Signed(String<Words, BV>),
     Unsigned(String<Words, BV>),
-    /// a 1-bit unsigned value, kept as the boolean that a comparison or a logical
-    /// operator writes, and turned into a word only where one is needed
-    Bool(String<Words, BV>),
 }
 
 impl Expr {
-    /// The signed value of the word operation `op` applied to the values `args`.
+    /// The signed value of the word operation `op` applied to the values `args`, each cast
+    /// to the sort `op` reads, as [`cast`]; fails unless `args`, once cast, are what `op`
+    /// reads; `op` must write a word, which debug builds check.
     pub fn signed(
         op: impl Into<theory::word::BV<theory::torch::Tensor>>,
         args: String<Words, BV>,
     ) -> Result<Self, std::string::String> {
-        Ok(Expr::Signed(args.then(String::lift(BV::Word(op.into())))?))
+        let op = String::lift(BV::Word(op.into()));
+        debug_assert!(matches!(op.cod().as_slice(), [Words::Word(_)]));
+        if args.cod() == op.dom() {
+            Ok(Expr::Signed(args.then(op)?))
+        } else {
+            let cast = cast(args.cod(), op.dom());
+            Ok(Expr::Signed(args.then(cast)?.then(op)?))
+        }
     }
 
-    /// The unsigned value of the word operation `op` applied to the values `args`.
+    /// The unsigned value of the word operation `op` applied to the values `args`, each
+    /// cast to the sort `op` reads, as [`cast`]; fails unless `args`, once cast, are what
+    /// `op` reads; `op` must write a word, which debug builds check.
     pub fn unsigned(
         op: impl Into<theory::word::BV<theory::torch::Tensor>>,
         args: String<Words, BV>,
     ) -> Result<Self, std::string::String> {
-        Ok(Expr::Unsigned(
-            args.then(String::lift(BV::Word(op.into())))?,
-        ))
+        let op = String::lift(BV::Word(op.into()));
+        debug_assert!(matches!(op.cod().as_slice(), [Words::Word(_)]));
+        if args.cod() == op.dom() {
+            Ok(Expr::Unsigned(args.then(op)?))
+        } else {
+            let cast = cast(args.cod(), op.dom());
+            Ok(Expr::Unsigned(args.then(cast)?.then(op)?))
+        }
     }
 
-    /// The boolean value of the comparison `op` applied to the values `args`.
+    /// The unsigned value of the comparison `op` applied to the values `args`, each cast
+    /// to the sort `op` reads, as [`cast`]: the boolean it writes, which stands for the
+    /// 1-bit word `1` when it holds and `0` otherwise; fails unless `args`, once cast, are
+    /// what `op` reads; `op` must write a boolean, which debug builds check.
     pub fn predicate(
         op: impl Into<theory::word::BV<theory::torch::Tensor>>,
         args: String<Words, BV>,
     ) -> Result<Self, std::string::String> {
-        Ok(Expr::Bool(args.then(String::lift(BV::Word(op.into())))?))
+        let op = String::lift(BV::Word(op.into()));
+        debug_assert!(matches!(op.cod().as_slice(), [Words::Bool(_)]));
+        if args.cod() == op.dom() {
+            Ok(Expr::Unsigned(args.then(op)?))
+        } else {
+            let cast = cast(args.cod(), op.dom());
+            Ok(Expr::Unsigned(args.then(cast)?.then(op)?))
+        }
     }
 
-    /// The boolean value of the logical operation `op` applied to the values `args`, each
-    /// read as a boolean: a word is true when it is nonzero, by `Ne(x, Zero)` at its own
-    /// width.
+    /// The unsigned value of the logical operation `op` applied to the values `args`, each
+    /// cast to the boolean `op` reads, as [`cast`]: the boolean it writes, which stands for
+    /// the 1-bit word `1` when it holds and `0` otherwise, where a word is true when it is
+    /// nonzero; fails unless `args`, once cast, are what `op` reads; `op` must write a
+    /// boolean, which debug builds check.
     pub fn prop(
         op: impl Into<theory::bool::Prop<theory::torch::Tensor>>,
         args: String<Words, BV>,
     ) -> Result<Self, std::string::String> {
-        let casts = args
-            .cod()
-            .into_iter()
-            .map(word_to_bool)
-            .product::<Result<String<Words, BV>, std::string::String>>()?;
         let op = String::lift(BV::Bool(op.into()));
-        Ok(Expr::Bool(args.then(casts)?.then(op)?))
+        debug_assert!(matches!(op.cod().as_slice(), [Words::Bool(_)]));
+        if args.cod() == op.dom() {
+            Ok(Expr::Unsigned(args.then(op)?))
+        } else {
+            let cast = cast(args.cod(), op.dom());
+            Ok(Expr::Unsigned(args.then(cast)?.then(op)?))
+        }
     }
 }
 
-/// The diagram reading a value of the sort `sort` as a boolean: a word is true when it
-/// is nonzero, by `Ne(x, Zero)` at its own width, and any other sort is read as it is.
-fn word_to_bool(sort: Words) -> Result<String<Words, BV>, std::string::String> {
-    match sort {
-        Words::Word(w) => {
-            let zero = BV::Word(theory::word::Zero::with_cod([w])?.into());
-            let ne = BV::Word(theory::word::Ne::with_dom([w, w])?.into());
-            (String::identity([sort]) * String::lift(zero)).then(String::lift(ne))
-        }
-        _ => Ok(String::identity([sort])),
+/// The diagram from the sorts `from` into the sorts `into`, casting each sort of `from`
+/// into the sort of `into` in its position: a boolean read as a word is the word `1` or
+/// `0` of that sort, by [`bool_to_word`], a word read as a boolean is true when it is
+/// nonzero, by [`word_to_bool`], and a sort read as itself is passed along; the
+/// elaboration never casts other sorts, or sorts of other lengths, which debug builds
+/// check.
+fn cast(from: Mono<Words>, into: Mono<Words>) -> String<Words, BV> {
+    debug_assert_eq!(from.len(), into.len());
+    from.into_iter()
+        .zip(into)
+        .map(|(sort, read)| match (sort, read) {
+            (Words::Bool(_), Words::Word(w)) => bool_to_word(w),
+            (Words::Word(w), Words::Bool(_)) => word_to_bool(w),
+            (sort, read) => {
+                debug_assert_eq!(sort, read, "cannot read {:?} as {:?}", sort, read);
+                String::identity([sort])
+            }
+        })
+        .product()
+}
+
+/// The diagram reading a word of the sort `w` as a boolean of its shape: true when it is
+/// nonzero, by `Ne(x, Zero)`.
+fn word_to_bool(w: Word) -> String<Words, BV> {
+    let ne = theory::word::Ne::with_dom([w, w]).expect("a comparison of equal words");
+    (String::identity([w.into()]) * zero([w]))
+        .then(String::lift(BV::Word(ne.into())))
+        .expect("the word and its zero, compared")
+}
+
+/// The diagram reading a boolean of the shape of `w` as a word of the sort `w`: `1` when it
+/// is true and `0` otherwise, the 1-bit word `Ite(c, Ones, Zero)` zero-extended to the
+/// width of `w`, as Verilog reads a 1-bit unsigned value as a wider word.
+fn bool_to_word(w: Word) -> String<Words, BV> {
+    let b = theory::bool::Bool::new(w.shape()).expect("a boolean of the shape of a word");
+    let bit = Word::new(1, w.shape()).expect("a 1-bit word of the shape of a word");
+    let ite = theory::word::Ite::with_dom([b.into(), bit.into(), bit.into()])
+        .expect("a choice between words of the shape of the boolean");
+    let choice = (String::identity([b.into()]) * ones([bit]) * zero([bit]))
+        .then(String::lift(BV::Word(ite.into())))
+        .expect("the boolean, one, and zero, chosen between");
+    if w.width() > 1 {
+        let extend = theory::word::unsigned::Extend::with_dom(w.width() - 1, [bit])
+            .expect("a zero extension of any word");
+        let extend = String::lift(BV::Word(extend.into()));
+        choice.then(extend).expect("the bit, zero-extended")
+    } else {
+        choice
     }
+}
+
+/// The diagram of the word of the sort `w` whose bits are all zeros, reading nothing.
+fn zero(w: [Word; 1]) -> String<Words, BV> {
+    let zero = theory::word::Zero::with_cod(w).expect("the zero of any word");
+    String::lift(BV::Word(zero.into()))
+}
+
+/// The diagram of the word of the sort `w` whose bits are all ones, reading nothing.
+fn ones(w: [Word; 1]) -> String<Words, BV> {
+    let ones = theory::word::Ones::with_cod(w).expect("the ones of any word");
+    String::lift(BV::Word(ones.into()))
 }
 
 /// A reactive module of a design.
 pub type Module = reactive::Module<String<Words, BV>, String<Words, BV>, String<Words, BV>, Words>;
 
-use base::mono::Boundary;
+use base::mono::{Boundary, Mono};
 use dataflow::string::String;
 use scope::{Entry, Global, Local};
 use std::collections::HashMap;
@@ -419,11 +495,7 @@ fn continuous_assign(
                     let (lvalue, _, driver) = &assignment.nodes;
                     let var = net_lvalue(local, tree, lvalue)?;
                     let (wait, Expr::Signed(assign) | Expr::Unsigned(assign)) =
-                        expression(global, local, tree, driver)?
-                    else {
-                        // a boolean is assigned as a 1-bit word, by `Ite(c, Not(Zero), Zero)`
-                        todo!()
-                    };
+                        expression(global, local, tree, driver)?;
                     modules.push(Module::combinatorial([var], wait, assign)?);
                 }
                 Module::compose(modules)
@@ -439,11 +511,7 @@ fn continuous_assign(
                     let (lvalue, _, driver) = &assignment.nodes;
                     let var = variable_lvalue(local, tree, lvalue)?;
                     let (wait, Expr::Signed(assign) | Expr::Unsigned(assign)) =
-                        expression(global, local, tree, driver)?
-                    else {
-                        // a boolean is assigned as a 1-bit word, by `Ite(c, Not(Zero), Zero)`
-                        todo!()
-                    };
+                        expression(global, local, tree, driver)?;
                     modules.push(Module::combinatorial([var], wait, assign)?);
                 }
                 Module::compose(modules)
@@ -1066,11 +1134,7 @@ fn variable_decl_assignment(
                     // constant, evaluated before `r` is declared
                     Some((_, init)) => {
                         let (wait, Expr::Signed(init_block) | Expr::Unsigned(init_block)) =
-                            expression(global, local, tree, init)?
-                        else {
-                            // a boolean is assigned as a 1-bit word, by `Ite(c, Not(Zero), Zero)`
-                            todo!()
-                        };
+                            expression(global, local, tree, init)?;
                         if !wait.is_empty() {
                             return Err(format!("non-constant initial value of {:?}", name));
                         }
@@ -1169,11 +1233,7 @@ fn net_decl_assignment(
                 // `w = a & b`
                 Some((_, driver)) => {
                     let (wait, Expr::Signed(assign) | Expr::Unsigned(assign)) =
-                        expression(global, local, tree, driver)?
-                    else {
-                        // a boolean is assigned as a 1-bit word, by `Ite(c, Not(Zero), Zero)`
-                        todo!()
-                    };
+                        expression(global, local, tree, driver)?;
                     Module::combinatorial([var], wait, assign)
                 }
             }
@@ -1214,7 +1274,10 @@ fn expression(
 ///
 /// ```text
 /// ExpressionUnary  (UnaryOperator, attributes, Primary)
-/// ├── UnaryOperator                  + - ~ ! & ~& | ~| ^ ~^ ^~
+/// ├── UnaryOperator
+/// │   ├── + - ~ !                    -a, !a
+/// │   ├── & ~& | ~|                  &a
+/// │   └── ^ ~^ ^~                    ^a                             ✗
 /// └── Primary                                                       → primary
 /// ```
 fn expression_unary(
@@ -1223,7 +1286,32 @@ fn expression_unary(
     tree: &SyntaxTree,
     unary: &ExpressionUnary,
 ) -> Result<(Vec<Var>, Expr), std::string::String> {
-    todo!()
+    // the attributes are hints to tools
+    let (operator, _attributes, operand) = &unary.nodes;
+    let (vars, operand) = primary(global, local, tree, operand)?;
+    let signed = matches!(operand, Expr::Signed(_));
+    let (Expr::Signed(d) | Expr::Unsigned(d)) = operand;
+    let dom = d.cod().try_into()?;
+    let domdom = (d.cod() * d.cod()).try_into()?;
+    let value = match tree.get_str_trim(operator) {
+        Some("+") if signed => Expr::Signed(d),
+        Some("+") => Expr::Unsigned(d),
+        Some("-") if signed => Expr::signed(word::Neg::with_dom(dom)?, d)?,
+        Some("-") => Expr::unsigned(word::Neg::with_dom(dom)?, d)?,
+        Some("~") if signed => Expr::signed(word::Not::with_dom(dom)?, d)?,
+        Some("~") => Expr::unsigned(word::Not::with_dom(dom)?, d)?,
+        // whether the word is zero, by its truth `Ne(x, Zero)`
+        Some("!") => Expr::prop(bool::Not::with_dom([bool::Bool::SCALAR])?, d)?,
+        // whether every bit is set, or some is, or not
+        Some("&") => Expr::predicate(word::Eq::with_dom(domdom)?, d * ones(dom))?,
+        Some("~&") => Expr::predicate(word::Ne::with_dom(domdom)?, d * ones(dom))?,
+        Some("|") => Expr::predicate(word::Ne::with_dom(domdom)?, d * zero(dom))?,
+        Some("~|") => Expr::predicate(word::Eq::with_dom(domdom)?, d * zero(dom))?,
+        // the parity of the bits, which `theory` cannot reduce
+        Some("^" | "~^" | "^~") => todo!(),
+        symbol => unreachable!("{:?} is not a unary operator", symbol),
+    };
+    Ok((vars, value))
 }
 
 /// The value of the binary expression `binary`, in the syntax tree `tree` it belongs
@@ -1258,13 +1346,12 @@ fn expression_binary(
     vars.extend(right_vars);
     let left_signed = matches!(left, Expr::Signed(_));
     let both_signed = left_signed && matches!(right, Expr::Signed(_));
-    let (Expr::Signed(left) | Expr::Unsigned(left) | Expr::Bool(left)) = left;
-    let (Expr::Signed(right) | Expr::Unsigned(right) | Expr::Bool(right)) = right;
+    let (Expr::Signed(left) | Expr::Unsigned(left)) = left;
+    let (Expr::Signed(right) | Expr::Unsigned(right)) = right;
     let dom = left.cod() * right.cod();
     let args = left * right;
     // a word operator or a comparison fails on operands of different sorts, where
-    // Verilog would extend the narrower one, and on a boolean, which Verilog reads as a
-    // 1-bit unsigned word, by `Ite(c, Not(Zero), Zero)`
+    // Verilog would extend the narrower one
     let value = match tree.get_str_trim(operator) {
         Some("+") if both_signed => Expr::signed(Add::with_dom(dom.try_into()?)?, args)?,
         Some("+") => Expr::unsigned(Add::with_dom(dom.try_into()?)?, args)?,
@@ -1312,7 +1399,7 @@ fn expression_binary(
         Some(">") => Expr::predicate(unsigned::Gt::with_dom(dom.try_into()?)?, args)?,
         Some(">=") if both_signed => Expr::predicate(signed::Ge::with_dom(dom.try_into()?)?, args)?,
         Some(">=") => Expr::predicate(unsigned::Ge::with_dom(dom.try_into()?)?, args)?,
-        // read each operand as a scalar boolean
+        // read each operand as a boolean, whether it is nonzero
         Some("&&") => Expr::prop(bool::And::with_dom([bool::Bool::SCALAR; 2])?, args)?,
         Some("||") => Expr::prop(bool::Or::with_dom([bool::Bool::SCALAR; 2])?, args)?,
         Some("->") => Expr::prop(bool::Implies::with_dom([bool::Bool::SCALAR; 2])?, args)?,
