@@ -152,9 +152,7 @@ fn bool_to_word(w: Word) -> StringDiagram<Words, BV> {
         .then(StringDiagram::operation(BV::Word(ite.into())))
         .expect("the boolean, one, and zero, chosen between");
     if w.width() > 1 {
-        let extend = theory::word::unsigned::Extend::with_dom(w.width() - 1, [bit])
-            .expect("a zero extension of any word");
-        let extend = StringDiagram::operation(BV::Word(extend.into()));
+        let extend = zero_extend(w.width() - 1, [bit]);
         choice.then(extend).expect("the bit, zero-extended")
     } else {
         choice
@@ -171,6 +169,20 @@ fn zero(w: [Word; 1]) -> StringDiagram<Words, BV> {
 fn ones(w: [Word; 1]) -> StringDiagram<Words, BV> {
     let ones = theory::word::Ones::with_cod(w).expect("the ones of any word");
     StringDiagram::operation(BV::Word(ones.into()))
+}
+
+/// The diagram of the zero extension of a word of the sort `w` by `i` bits, which reads
+/// it as unsigned, `unsigned::Extend(i)`.
+fn zero_extend(i: usize, w: [Word; 1]) -> StringDiagram<Words, BV> {
+    let extend = theory::word::unsigned::Extend::with_dom(i, w).expect("a zero extension");
+    StringDiagram::operation(BV::Word(extend.into()))
+}
+
+/// The diagram of the bits `i` down to `j` of a word of the sort `w`, `Extract(i, j)`; it
+/// requires `j ≤ i` below the width of `w`.
+fn extract(i: usize, j: usize, w: [Word; 1]) -> StringDiagram<Words, BV> {
+    let extract = theory::word::Extract::with_dom(i, j, w).expect("bits within a word");
+    StringDiagram::operation(BV::Word(extract.into()))
 }
 
 /// A reactive module of a design.
@@ -1305,11 +1317,53 @@ fn expression_unary(
         Some("~&") => Expr::predicate(word::Ne::with_dom(domdom)?, d * ones(dom))?,
         Some("|") => Expr::predicate(word::Ne::with_dom(domdom)?, d * zero(dom))?,
         Some("~|") => Expr::predicate(word::Eq::with_dom(domdom)?, d * zero(dom))?,
-        // the parity of the bits, which `theory` cannot reduce
-        Some("^" | "~^" | "^~") => todo!(),
+        // whether an odd number of bits is set, or not: the parity, a boolean
+        Some("^") => Expr::Unsigned(d.then(redxor(dom))?),
+        Some("~^" | "^~") => Expr::Unsigned(d.then(redxnor(dom))?),
         symbol => unreachable!("{:?} is not a unary operator", symbol),
     };
     Ok((vars, value))
+}
+
+/// The diagram of the parity of the bits of a word of the sort `w`: the boolean, of its
+/// shape, that holds when an odd number of them are set. A single bit holds when it is
+/// set, as [`word_to_bool`]; a wider word folds in halves, the high half `Xor` the low
+/// one, zero-extended to the width of the high one when the width is odd, into a word of
+/// the same parity and half the width. That is `3 log₂ n` operations at most, rather than
+/// the `n - 1` of a chain over the bits, which solvers bit-blast alike.
+fn redxor(w: [Word; 1]) -> StringDiagram<Words, BV> {
+    let [w] = w;
+    let (n, k) = (w.width(), w.width() / 2);
+    if n == 1 {
+        return word_to_bool(w);
+    }
+    let high = Word::new(n - k, w.shape()).expect("the high half of a word");
+    let low = Word::new(k, w.shape()).expect("the low half of a word");
+    let hi = extract(n - 1, k, [w]);
+    let lo = if n % 2 == 0 {
+        extract(k - 1, 0, [w])
+    } else {
+        let extend = zero_extend(1, [low]);
+        extract(k - 1, 0, [w]).then(extend).expect("the low half")
+    };
+    let xor = word::Xor::with_dom([high, high]).expect("an exclusive or of equal words");
+    let xor = StringDiagram::operation(BV::Word(xor.into()));
+    StringDiagram::copy([w.into()])
+        .then(hi * lo)
+        .and_then(|halves| halves.then(xor))
+        .and_then(|folded| folded.then(redxor([high])))
+        .expect("the halves of a word, folded")
+}
+
+/// The diagram of the even parity of the bits of a word of the sort `w`: the boolean, of
+/// its shape, that holds when an even number of them are set, the negation of
+/// [`redxor`].
+fn redxnor(w: [Word; 1]) -> StringDiagram<Words, BV> {
+    let [word] = w;
+    let b = theory::bool::Bool::new(word.shape()).expect("a boolean of the shape of a word");
+    let not = theory::bool::Not::with_dom([b]).expect("the negation of any boolean");
+    let not = StringDiagram::operation(BV::Bool(not.into()));
+    redxor(w).then(not).expect("the parity of a word, negated")
 }
 
 /// The value of the binary expression `binary`, in the syntax tree `tree` it belongs
@@ -2409,4 +2463,20 @@ fn overflow<'a>(tree: &SyntaxTree, node: impl Into<RefNodes<'a>>) -> String {
         "overflow in constant expression {:?}",
         tree.get_str_trim(node).unwrap_or_default()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parities_read_a_word_and_write_a_boolean() {
+        for width in [1, 2, 3, 5, 8, 13, 32, 64] {
+            let w = Word::new(width, [1, 1]).unwrap();
+            for parity in [redxor([w]), redxnor([w])] {
+                assert_eq!(parity.dom(), base::mono![w.into()]);
+                assert_eq!(parity.cod(), base::mono![bool::Bool::SCALAR.into()]);
+            }
+        }
+    }
 }
