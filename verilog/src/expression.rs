@@ -48,6 +48,22 @@ impl Expr {
         })
     }
 
+    /// The value `circuit` applied to this value, as [`then`](Self::then), but signed.
+    pub fn then_signed(self, circuit: StringDiagram<Words, BV>) -> Result<Self, String> {
+        Ok(Expr {
+            signed: true,
+            ..self.then(circuit)?
+        })
+    }
+
+    /// The value `circuit` applied to this value, as [`then`](Self::then), but unsigned.
+    pub fn then_unsigned(self, circuit: StringDiagram<Words, BV>) -> Result<Self, String> {
+        Ok(Expr {
+            signed: false,
+            ..self.then(circuit)?
+        })
+    }
+
     /// The signed value of the word operation `op` applied to the values `args`, each cast
     /// to the sort `op` reads, as [`cast`]; fails unless `args`, once cast, are what `op`
     /// reads; `op` must write a word, which debug builds check.
@@ -289,10 +305,11 @@ fn expression_unary(
     };
     // the sign, negation, and complement keep the signedness of the word; the others
     // write a 1-bit unsigned value, as a boolean
-    Ok(Expr {
-        signed: operand.signed && matches!(symbol, "+" | "-" | "~"),
-        ..operand.then(circuit)?
-    })
+    if matches!(symbol, "+" | "-" | "~") {
+        operand.then(circuit)
+    } else {
+        operand.then_unsigned(circuit)
+    }
 }
 
 /// The diagram of the two's complement negation of a word of the sort `w`, `Neg`.
