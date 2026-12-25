@@ -524,6 +524,9 @@ def test_structural_ops():
     # the zero matrix of words needs no tensor, as its sort determines it
     zero = eval_itype(word.Zero(Word(8, [1, 2])), [])[0]
     assert zero.dtype == torch.int64 and zero.tolist() == [[0, 0]]
+    # and so does the matrix of words whose bits are all ones
+    ones = eval_itype(word.Ones(Word(8, [1, 2])), [])[0]
+    assert ones.dtype == torch.int64 and ones.tolist() == [[255, 255]]
 
 
 def test_the_initial_value_of_an_event_is_false():

@@ -133,6 +133,8 @@ def _interpret(itype):
             return lambda: _zeros(Real(shape))
         case _ww.Zero([sort]):
             return lambda: _zeros(sort)
+        case _ww.Ones([Word(w, [n, m])]):
+            return lambda: _np.full((n, m), _z3.BitVecVal((1 << w) - 1, w), dtype=object)
 
         # distributions: no encoding, see the module docstring
         case _rd.Bernoulli() | _rd.Exponential() | _rd.Normal() | _rd.Poisson() | _rd.Categorical():
