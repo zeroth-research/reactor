@@ -69,8 +69,8 @@ use crate::hypergraph::{Hypergraph, Vertex};
 ///
 /// - [`identity`](Self::identity), [`wiring`](Self::wiring) and
 ///   [`operation`](Self::operation) build the basic diagrams;
-/// - [`compose`](Self::compose) and [`tensor`](Self::tensor) combine
-///   diagrams in sequence and in parallel;
+/// - [`then`](Self::then) and [`tensor`](Self::tensor) combine diagrams in
+///   sequence and in parallel;
 /// - [`copy`](Self::copy), [`discard`](Self::discard),
 ///   [`swap`](Self::swap) and [`whisker`](Self::whisker) are shorthands for
 ///   common wirings and tensors.
@@ -459,7 +459,7 @@ impl<S, O> StringDiagram<S, O> {
     /// If the outputs of `self` and the inputs of `other` differ in number,
     /// or in sorts, a message saying so, with the first position whose
     /// sorts differ.
-    pub fn compose(self, other: Self) -> Result<Self, String>
+    pub fn then(self, other: Self) -> Result<Self, String>
     where
         S: PartialEq,
     {

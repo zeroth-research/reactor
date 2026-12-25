@@ -132,8 +132,8 @@ pub(crate) enum TapeEdge<D> {
 /// - [`identity`](Self::identity), [`route`](Self::route),
 ///   [`diagram`](Self::diagram) and [`split`](Self::split) build the basic
 ///   tapes;
-/// - [`sum`](Self::sum) and [`compose`](Self::compose) combine tapes side by
-///   side and in sequence;
+/// - [`sum`](Self::sum) and [`then`](Self::then) combine tapes side by side
+///   and in sequence;
 /// - [`whisker`](Self::whisker) carries values along every summand;
 /// - [`merge`](Self::merge), [`initial`](Self::initial) and
 ///   [`swap`](Self::swap) are shorthands for common routes, and
@@ -559,7 +559,7 @@ impl<S, D> Tape<S, D> {
     /// If the codomain of `self` and the domain of `other` differ in number
     /// of summands, or in summands, a message saying so, with the first
     /// position whose summands differ.
-    pub fn compose(self, other: Self) -> Result<Self, String>
+    pub fn then(self, other: Self) -> Result<Self, String>
     where
         S: PartialEq,
     {
@@ -805,12 +805,12 @@ impl<S, D> Tape<S, D> {
             let level = (0..1_usize << j)
                 .map(|_| Self::split(remaining.iter().cloned(), 0))
                 .sum::<Result<Self, String>>()?;
-            tape = tape.compose(level)?;
+            tape = tape.then(level)?;
         }
         let paths = cases.len();
         let branches: Self = cases.into_iter().sum();
         let merge = Self::route_unchecked([q], std::iter::repeat_n(0, paths));
-        tape.compose(branches)?.compose(merge)
+        tape.then(branches)?.then(merge)
     }
 }
 

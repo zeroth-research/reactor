@@ -131,14 +131,14 @@ mod equality {
 }
 
 /// Sequential composition, which fails if the boundaries do not match.
-mod compose {
+mod then {
     use super::*;
     use base::mono::Boundary;
 
     #[test]
     fn of_matching_diagrams_has_the_outer_boundary() {
         let d = (Diagram::operation(Op::Lt))
-            .compose(Diagram::operation(Op::Not))
+            .then(Diagram::operation(Op::Not))
             .unwrap();
         assert_eq!((d.dom(), d.cod()), (mono![Int, Int], mono![Bool]));
     }
@@ -146,7 +146,7 @@ mod compose {
     #[test]
     fn of_different_lengths_says_so() {
         let error = Diagram::operation(Op::Neg)
-            .compose(Diagram::operation(Op::Add))
+            .then(Diagram::operation(Op::Add))
             .unwrap_err();
         assert_eq!(
             error,
@@ -159,7 +159,7 @@ mod compose {
         let f = Diagram::identity([Int, Bool, Int]);
         let g = Diagram::identity([Int, Int, Bool]);
         assert_eq!(
-            f.compose(g).unwrap_err(),
+            f.then(g).unwrap_err(),
             "output 1 of the first diagram and input 1 of the second have different sorts"
         );
     }
@@ -189,7 +189,7 @@ mod derived {
     #[test]
     fn swapping_back_is_the_identity() {
         let d = Diagram::swap([Int], [Bool, Bool])
-            .compose(Diagram::swap([Bool, Bool], [Int]))
+            .then(Diagram::swap([Bool, Bool], [Int]))
             .unwrap();
         assert_eq!(d, Diagram::identity([Int, Bool, Bool]));
     }
