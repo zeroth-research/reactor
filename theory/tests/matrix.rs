@@ -1577,6 +1577,16 @@ mod sort {
     }
 
     #[test]
+    fn word_scalar_is_a_single_word_of_positive_width() {
+        assert_eq!(Word::scalar(8), Word::new(8, [1, 1]));
+        assert_eq!(Ok(Word::BIT), Word::scalar(1));
+        assert_eq!(
+            Word::scalar(0),
+            Err(theory::Error("words have at least one bit".to_string()))
+        );
+    }
+
+    #[test]
     fn words_display_their_sort() {
         let x = Word::new_unchecked(8, [2, 3]);
         assert_eq!(Words::from(x), Words::Word(x));
