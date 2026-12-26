@@ -55,26 +55,41 @@ impl<'a> Global<'a> {
 }
 
 /// What a name in an expression stands for: a constant, or a variable of the reactive
-/// module of the instance, by its role in the module.
+/// module of the instance, with its attributes.
 pub enum Entry {
     /// A parameter or local parameter, an integer constant.
     Const(i64),
-    /// An external variable, as an input port: read by the module, and written by its
-    /// environment; signed when declared so.
-    Extl { var: Var, signed: bool },
-    /// An interface variable, as an output port: written by the module, and observable
-    /// by its environment; signed when declared so.
-    Intf { var: Var, signed: bool },
-    /// A private variable, as an internal `wire` or `var`: written by the module, and
-    /// hidden from its environment; signed when declared so.
-    Prvt { var: Var, signed: bool },
+    /// A variable, and how the module declares it.
+    Var(Var, Attr),
 }
 
-/// One local scope: the names it declares, and the initial values of the variables it
-/// declares, until the register that controls each takes its own.
+/// The attributes of a declared variable: its signedness, its role in the module, and
+/// its initial value, until the register that controls it takes its own.
+pub struct Attr {
+    /// Whether it is declared signed.
+    pub signed: bool,
+    /// Its role in the module.
+    pub visibility: Visibility,
+    /// Its initial value, a constant, when declared with one.
+    pub init: Option<StringDiagram<Words, BV>>,
+}
+
+/// The role of a variable in the reactive module of the instance.
+pub enum Visibility {
+    /// An external variable, as an input port: read by the module, and written by its
+    /// environment.
+    Extl,
+    /// An interface variable, as an output port: written by the module, and observable
+    /// by its environment.
+    Intf,
+    /// A private variable, as an internal `wire` or `var`: written by the module, and
+    /// hidden from its environment.
+    Prvt,
+}
+
+/// One local scope: the names it declares.
 pub struct Frame {
     pub names: HashMap<String, Entry>,
-    pub inits: HashMap<Var, StringDiagram<Words, BV>>,
 }
 
 /// The local scopes of one instance: the module's scope at the bottom, and a scope for
@@ -88,7 +103,6 @@ impl Local {
     pub fn push(&mut self) {
         self.frames.push(Frame {
             names: HashMap::new(),
-            inits: HashMap::new(),
         });
     }
 }
@@ -111,31 +125,6 @@ impl Local {
         };
         if frame.names.insert(name.to_string(), entry).is_some() {
             return Err(format!("duplicate declaration {:?}", name));
-        }
-        Ok(())
-    }
-}
-
-impl Local {
-    /// Declares `name` as `entry` in the current scope, with `init` as the initial value
-    /// of its variable. Fails as [`Local::insert`] does, and if `entry` is not of a
-    /// variable the module controls.
-    pub fn insert_with_init(
-        &mut self,
-        name: &str,
-        entry: Entry,
-        init: StringDiagram<Words, BV>,
-    ) -> Result<(), String> {
-        let (Entry::Intf { var, .. } | Entry::Prvt { var, .. }) = entry else {
-            return Err(format!(
-                "{:?} is not a variable of the module to initialise",
-                name
-            ));
-        };
-        self.insert(name, entry)?;
-        // `insert` has found the current scope
-        if let Some(frame) = self.frames.last_mut() {
-            frame.inits.insert(var, init);
         }
         Ok(())
     }
