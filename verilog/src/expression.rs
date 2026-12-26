@@ -2,7 +2,7 @@
 //! and the circuits that cast, extend, and reduce words.
 
 use crate::rejected;
-use crate::scope::{Entry, Global, Local};
+use crate::scope::{Attr, Entry, Global, Local};
 use crate::{BV, Var, Words};
 use base::mono::{Boundary, Mono};
 use std::cmp::max;
@@ -51,7 +51,7 @@ impl Expr {
 
     /// The value of the variable `var`, read as unsigned: the variable, awaited once, given
     /// back as it is.
-    fn var_unsigned(var: Var) -> Self {
+    pub(crate) fn var_unsigned(var: Var) -> Self {
         Expr {
             vars: vec![var],
             diagram: String::identity([*var.dtype()]),
@@ -109,7 +109,7 @@ impl Expr {
 
     /// The value `circuit` applied to this value, as [`then`](Self::then), but with every
     /// output unsigned, however many it writes.
-    fn then_unsigned(self, circuit: String) -> Result<Self, std::string::String> {
+    pub(crate) fn then_unsigned(self, circuit: String) -> Result<Self, std::string::String> {
         let diagram = self.diagram.then(circuit)?;
         let signed = vec![false; diagram.cod().len()];
         Ok(Expr {
@@ -157,7 +157,7 @@ impl std::ops::Mul for Expr {
 /// its own type, as a position that determines its own type reads it, a condition or an
 /// index: the variables it awaits, and the diagram from their values to a word of its own
 /// width, or to a boolean when it is a negation, a reduction, a comparison, or a logical
-/// operator. It takes two passes, as IEEE 1800 sizes expressions (11.6 to 11.8): [`typed`]
+/// operator. It takes two passes, as IEEE 1800 sizes expressions (11.6 to 11.8): [`checked`]
 /// determines the own type of each subexpression, from its operands alone, and [`lower`]
 /// builds the circuit in the context.
 pub(crate) fn synth(
@@ -166,8 +166,24 @@ pub(crate) fn synth(
     tree: &SyntaxTree,
     expression: &Expression,
 ) -> Result<Expr, std::string::String> {
-    let typed = typed(global, local, tree, expression)?;
-    lower(&typed, typed.width, typed.signed)
+    let checked = checked(global, local, tree, expression)?;
+    lower(&checked, checked.width, checked.signed)
+}
+
+/// The value of the expression `expression`, as [`synth`], read as a boolean, as a
+/// condition or a guard reads it: a word is true when it is nonzero, by [`bv2bool`].
+pub(crate) fn synth_bool(
+    global: &Global,
+    local: &Local,
+    tree: &SyntaxTree,
+    expression: &Expression,
+) -> Result<Expr, std::string::String> {
+    let value = synth(global, local, tree, expression)?;
+    match value.cod()[0] {
+        Words::Word(w) => value.then_unsigned(bv2bool(w.width())),
+        Words::Bool(_) => Ok(value),
+        Words::Zero(_) => unreachable!("an expression has no value of the sort {:?}", value.cod()),
+    }
 }
 
 /// The value of the expression `expression`, as [`synth`], assigned to a target of
@@ -182,9 +198,9 @@ pub(crate) fn synth_into(
     expression: &Expression,
     target: usize,
 ) -> Result<Expr, std::string::String> {
-    let typed = typed(global, local, tree, expression)?;
-    let width = max(typed.width, target);
-    let value = lower(&typed, width, typed.signed)?;
+    let checked = checked(global, local, tree, expression)?;
+    let width = max(checked.width, target);
+    let value = lower(&checked, width, checked.signed)?;
     // an assignment truncates a wider value to its target, and reads a boolean as a word
     let value = if width > target {
         value.then(extract(width, target - 1, 0))?
@@ -251,7 +267,7 @@ fn bool2bv(result: usize) -> String {
 }
 
 /// The diagram of the word of `result` bits whose bits are all zeros, reading nothing.
-fn bvzero(result: usize) -> String {
+pub(crate) fn bvzero(result: usize) -> String {
     let w = Word::scalar(result).expect("a word of a positive width");
     let zero = theory::word::Zero::with_cod([w]).expect("the zero of any word");
     String::lift(BV::Word(zero.into()))
@@ -266,7 +282,7 @@ fn bvfill(result: usize) -> String {
 
 /// The diagram of the word of `result` bits whose value is one, reading nothing: the 1-bit
 /// [`bvfill`], zero-extended to `result` bits.
-fn bvone(result: usize) -> String {
+pub(crate) fn bvone(result: usize) -> String {
     if result > 1 {
         let extend = zero_extend(1, result);
         bvfill(1).then(extend).expect("the bit one, zero-extended")
@@ -380,14 +396,14 @@ fn bvxnor(operands: usize) -> String {
 }
 
 /// The diagram of whether two words of `operands` bits are equal, `=`.
-fn bveq(operands: usize) -> String {
+pub(crate) fn bveq(operands: usize) -> String {
     let w = Word::scalar(operands).expect("a word of a positive width");
     let op = word::Eq::with_dom([w, w]).expect("a comparison of equal words");
     String::lift(BV::Word(op.into()))
 }
 
 /// The diagram of whether two words of `operands` bits differ, `distinct`.
-fn bvne(operands: usize) -> String {
+pub(crate) fn bvne(operands: usize) -> String {
     let w = Word::scalar(operands).expect("a word of a positive width");
     let op = word::Ne::with_dom([w, w]).expect("a comparison of equal words");
     String::lift(BV::Word(op.into()))
@@ -458,13 +474,13 @@ fn bvsge(operands: usize) -> String {
 }
 
 /// The diagram of the conjunction of two booleans, `and`.
-fn and() -> String {
+pub(crate) fn and() -> String {
     let op = bool::And::with_dom(BOOLS).expect("an operator on two booleans");
     String::lift(BV::Bool(op.into()))
 }
 
 /// The diagram of the disjunction of two booleans, `or`.
-fn or() -> String {
+pub(crate) fn or() -> String {
     let op = bool::Or::with_dom(BOOLS).expect("an operator on two booleans");
     String::lift(BV::Bool(op.into()))
 }
@@ -478,6 +494,12 @@ fn implies() -> String {
 /// The diagram of whether two booleans are equal, `=`.
 fn iff() -> String {
     let op = bool::Eq::with_dom(BOOLS).expect("an operator on two booleans");
+    String::lift(BV::Bool(op.into()))
+}
+
+/// The diagram of whether two booleans differ, `distinct`.
+pub(crate) fn distinct() -> String {
+    let op = bool::Ne::with_dom(BOOLS).expect("an operator on two booleans");
     String::lift(BV::Bool(op.into()))
 }
 
@@ -600,7 +622,7 @@ fn sign_extend(operand: usize, result: usize) -> String {
 
 /// The diagram of the bits `high` down to `low` of a word of `operand` bits, a word of
 /// `high - low + 1` bits, `(_ extract high low)`; it requires `low ≤ high < operand`.
-fn extract(operand: usize, high: usize, low: usize) -> String {
+pub(crate) fn extract(operand: usize, high: usize, low: usize) -> String {
     let w = Word::scalar(operand).expect("a word of a positive width");
     let extract = theory::word::Extract::with_dom(high, low, [w]).expect("bits within a word");
     String::lift(BV::Word(extract.into()))
@@ -677,7 +699,7 @@ fn bvredxnor(operand: usize) -> String {
 }
 
 /// The diagram of the negation of a boolean, `not`.
-fn not() -> String {
+pub(crate) fn not() -> String {
     let not = bool::Not::with_dom([bool::Bool::SCALAR]).expect("the negation of any boolean");
     String::lift(BV::Bool(not.into()))
 }
@@ -686,26 +708,26 @@ fn not() -> String {
 // Type
 //============================================================
 
-/// An expression typed by the first pass: what it computes, and its own width and
+/// An expression checked by the first pass: what it computes, and its own width and
 /// signedness, from its operands alone, before its context extends it.
 #[derive(Clone, Debug)]
-struct Typed {
+struct Checked {
     kind: Kind,
     width: usize, // the number of bits
     signed: bool, // whether Verilog reads it as signed
 }
 
-/// What a typed expression computes.
+/// What a checked expression computes.
 #[derive(Clone, Debug)]
 enum Kind {
-    Var(Var),                                 // a
-    Const(i64),                               // N, a parameter
-    Literal(std::string::String),             // 8'hff 4'sd3 3, by its text
-    Fill(bool),                               // '0 '1, filling its context
-    Unary(UnOp, Box<Typed>),                  // -a
-    Binary(BinOp, Box<Typed>, Box<Typed>),    // a + b
-    Cond(Box<Typed>, Box<Typed>, Box<Typed>), // c ? a : b
-    Concat(Vec<Typed>),                       // {a, b}, from the most significant
+    Var(Var),                                       // a
+    Const(i64),                                     // N, a parameter
+    Literal(std::string::String),                   // 8'hff 4'sd3 3, by its text
+    Fill(bool),                                     // '0 '1, filling its context
+    Unary(UnOp, Box<Checked>),                      // -a
+    Binary(BinOp, Box<Checked>, Box<Checked>),      // a + b
+    Cond(Box<Checked>, Box<Checked>, Box<Checked>), // c ? a : b
+    Concat(Vec<Checked>),                           // {a, b}, from the most significant
 }
 
 /// The unary operators, by their SMT-LIB names where they have one.
@@ -754,31 +776,31 @@ enum BinOp {
     Iff,        // <->
 }
 
-/// The typed tree of the expression `expression`, in the syntax tree `tree` it belongs
+/// The checked tree of the expression `expression`, in the syntax tree `tree` it belongs
 /// to, in the global scope `global` and the local scope `local`: the first pass of the
 /// elaboration, before the second extends each operand to its context, as IEEE 1800
 /// sizes expressions (11.6 to 11.8).
 ///
 /// ```text
 /// Expression
-/// ├── Primary                        a, 8'hff, {a, b}, (a + b)  → typed_primary
-/// ├── Unary                          -a, &a                     → typed_unary
-/// ├── Binary                         a + b, a < b, a << 2       → typed_binary
-/// ├── ConditionalExpression          c ? a : b                  → typed_cond
+/// ├── Primary                        a, 8'hff, {a, b}, (a + b)  → checked_primary
+/// ├── Unary                          -a, &a                     → checked_unary
+/// ├── Binary                         a + b, a < b, a << 2       → checked_binary
+/// ├── ConditionalExpression          c ? a : b                  → checked_cond
 /// └── otherwise                      a inside {1}, i++          ✗
 /// ```
-fn typed(
+fn checked(
     global: &Global,
     local: &Local,
     tree: &SyntaxTree,
     expression: &Expression,
-) -> Result<Typed, std::string::String> {
+) -> Result<Checked, std::string::String> {
     match expression {
-        Expression::Primary(primary) => typed_primary(global, local, tree, primary),
-        Expression::Unary(unary) => typed_unary(global, local, tree, unary),
-        Expression::Binary(binary) => typed_binary(global, local, tree, binary),
+        Expression::Primary(primary) => checked_primary(global, local, tree, primary),
+        Expression::Unary(unary) => checked_unary(global, local, tree, unary),
+        Expression::Binary(binary) => checked_binary(global, local, tree, binary),
         Expression::ConditionalExpression(conditional) => {
-            typed_cond(global, local, tree, conditional)
+            checked_cond(global, local, tree, conditional)
         }
         // `a inside {1, [2:3]}`, `i++`, `(a += 1)`, `tagged Valid 3`
         Expression::InsideExpression(_)
@@ -788,22 +810,22 @@ fn typed(
     }
 }
 
-/// The typed tree of the unary expression `unary`, as [`typed`].
+/// The checked tree of the unary expression `unary`, as [`checked`].
 ///
 /// ```text
 /// UnaryOperator                      own width             own signedness
 /// ├── + - ~                          of the operand        of the operand
 /// └── ! & ~& | ~| ^ ~^ ^~            1                     unsigned
 /// ```
-fn typed_unary(
+fn checked_unary(
     global: &Global,
     local: &Local,
     tree: &SyntaxTree,
     unary: &ExpressionUnary,
-) -> Result<Typed, std::string::String> {
+) -> Result<Checked, std::string::String> {
     // the attributes are hints to tools
     let (operator, _attributes, operand) = &unary.nodes;
-    let operand = typed_primary(global, local, tree, operand)?;
+    let operand = checked_primary(global, local, tree, operand)?;
     let op = match tree.get_str_trim(operator).unwrap_or_default() {
         "+" => UnOp::Plus,
         "-" => UnOp::BvNeg,
@@ -827,14 +849,14 @@ fn typed_unary(
         | UnOp::BvRedXor
         | UnOp::BvRedXnor => (1, false),
     };
-    Ok(Typed {
+    Ok(Checked {
         kind: Kind::Unary(op, Box::new(operand)),
         width,
         signed,
     })
 }
 
-/// The typed tree of the binary expression `binary`, as [`typed`].
+/// The checked tree of the binary expression `binary`, as [`checked`].
 ///
 /// ```text
 /// BinaryOperator                     own width             own signedness
@@ -842,16 +864,16 @@ fn typed_unary(
 /// ├── ** << <<< >> >>>               the left operand      of the left operand
 /// └── comparisons, logical           1                     unsigned
 /// ```
-fn typed_binary(
+fn checked_binary(
     global: &Global,
     local: &Local,
     tree: &SyntaxTree,
     binary: &ExpressionBinary,
-) -> Result<Typed, std::string::String> {
+) -> Result<Checked, std::string::String> {
     // the attributes are hints to tools
     let (left, operator, _attributes, right) = &binary.nodes;
-    let left = typed(global, local, tree, left)?;
-    let right = typed(global, local, tree, right)?;
+    let left = checked(global, local, tree, left)?;
+    let right = checked(global, local, tree, right)?;
     let op = match tree.get_str_trim(operator).unwrap_or_default() {
         "+" => BinOp::BvAdd,
         "-" => BinOp::BvSub,
@@ -905,31 +927,31 @@ fn typed_binary(
         | BinOp::Implies
         | BinOp::Iff => (1, false),
     };
-    Ok(Typed {
+    Ok(Checked {
         kind: Kind::Binary(op, Box::new(left), Box::new(right)),
         width,
         signed,
     })
 }
 
-/// The typed tree of the conditional expression `conditional`, as [`typed`]: of the wider
+/// The checked tree of the conditional expression `conditional`, as [`checked`]: of the wider
 /// branch, and signed if both branches are; the condition determines its own type.
 ///
 /// ```text
 /// ConditionalExpression  (CondPredicate, ?, attributes, Expression, :, Expression)
 /// ├── CondPredicate
-/// │   ├── Expression                 c ? a : b             → typed
+/// │   ├── Expression                 c ? a : b             → checked
 /// │   ├── CondPattern                s matches 1 ? a : b   ✗
 /// │   └── more than one              s &&& t ? a : b       ✗
-/// ├── Expression                     a                     → typed
-/// └── Expression                     b                     → typed
+/// ├── Expression                     a                     → checked
+/// └── Expression                     b                     → checked
 /// ```
-fn typed_cond(
+fn checked_cond(
     global: &Global,
     local: &Local,
     tree: &SyntaxTree,
     conditional: &ConditionalExpression,
-) -> Result<Typed, std::string::String> {
+) -> Result<Checked, std::string::String> {
     // the attributes are hints to tools
     let (predicate, _, _attributes, left, _, right) = &conditional.nodes;
     let (condition, rest) = &predicate.nodes.0.nodes;
@@ -942,44 +964,44 @@ fn typed_cond(
         todo!()
     }
     // the condition determines its own type
-    let condition = typed(global, local, tree, condition)?;
-    let left = typed(global, local, tree, left)?;
-    let right = typed(global, local, tree, right)?;
+    let condition = checked(global, local, tree, condition)?;
+    let left = checked(global, local, tree, left)?;
+    let right = checked(global, local, tree, right)?;
     let width = max(left.width, right.width);
     let signed = left.signed && right.signed;
-    Ok(Typed {
+    Ok(Checked {
         kind: Kind::Cond(Box::new(condition), Box::new(left), Box::new(right)),
         width,
         signed,
     })
 }
 
-/// The typed tree of the primary `primary`, as [`typed`]; an expression in parentheses
-/// is the typed tree of the expression.
+/// The checked tree of the primary `primary`, as [`checked`]; an expression in parentheses
+/// is the checked tree of the expression.
 ///
 /// ```text
 /// Primary
-/// ├── PrimaryLiteral                 8'hff, 3, '1          → typed_literal
-/// ├── Hierarchical                   a, N                  → typed_name
-/// ├── Concatenation                  {a, b}                → typed_concat
-/// ├── MintypmaxExpression            (a + b)               → typed
+/// ├── PrimaryLiteral                 8'hff, 3, '1          → checked_literal
+/// ├── Hierarchical                   a, N                  → checked_name
+/// ├── Concatenation                  {a, b}                → checked_concat
+/// ├── MintypmaxExpression            (a + b)               → checked
 /// │                                  (1:2:3)               not RTL
 /// └── otherwise                      a[3], {4{a}}, f(a)    ✗
 /// ```
-fn typed_primary(
+fn checked_primary(
     global: &Global,
     local: &Local,
     tree: &SyntaxTree,
     primary: &Primary,
-) -> Result<Typed, std::string::String> {
+) -> Result<Checked, std::string::String> {
     match primary {
-        Primary::PrimaryLiteral(literal) => typed_literal(tree, literal),
-        Primary::Hierarchical(hierarchical) => typed_name(local, tree, hierarchical),
-        Primary::Concatenation(concatenation) => typed_concat(global, local, tree, concatenation),
+        Primary::PrimaryLiteral(literal) => checked_literal(tree, literal),
+        Primary::Hierarchical(hierarchical) => checked_name(local, tree, hierarchical),
+        Primary::Concatenation(concatenation) => checked_concat(global, local, tree, concatenation),
         Primary::MintypmaxExpression(parenthesised) => {
             let (_, inner, _) = &parenthesised.nodes.0.nodes;
             match inner {
-                MintypmaxExpression::Expression(inner) => typed(global, local, tree, inner),
+                MintypmaxExpression::Expression(inner) => checked(global, local, tree, inner),
                 // `(1:2:3)`, of delays
                 MintypmaxExpression::Ternary(_) => Err(rejected(tree, primary)),
             }
@@ -989,7 +1011,7 @@ fn typed_primary(
     }
 }
 
-/// The typed tree of the literal `literal`, as [`typed`].
+/// The checked tree of the literal `literal`, as [`checked`].
 ///
 /// ```text
 /// PrimaryLiteral                     own width             own signedness
@@ -1001,10 +1023,10 @@ fn typed_primary(
 /// ├── TimeLiteral    10ns            not RTL
 /// └── StringLiteral  "ab"            ✗
 /// ```
-fn typed_literal(
+fn checked_literal(
     tree: &SyntaxTree,
     literal: &PrimaryLiteral,
-) -> Result<Typed, std::string::String> {
+) -> Result<Checked, std::string::String> {
     match literal {
         PrimaryLiteral::Number(number) => {
             let Number::IntegralNumber(_) = number.as_ref() else {
@@ -1030,7 +1052,7 @@ fn typed_literal(
                 // `3`, an integer of 32 signed bits
                 None => (32, true),
             };
-            Ok(Typed {
+            Ok(Checked {
                 kind: Kind::Literal(text.to_owned()),
                 width,
                 signed,
@@ -1039,7 +1061,7 @@ fn typed_literal(
         // `'0`, `'1`
         PrimaryLiteral::UnbasedUnsizedLiteral(literal) => {
             let fill = tree.get_str_trim(literal.as_ref()) == Some("'1");
-            Ok(Typed {
+            Ok(Checked {
                 kind: Kind::Fill(fill),
                 width: 1,
                 signed: false,
@@ -1052,8 +1074,8 @@ fn typed_literal(
     }
 }
 
-/// The typed tree of the name `hierarchical`, looked up in the local scope `local`, as
-/// [`typed`]: a variable, of its sort and signed as declared, or a parameter, an integer
+/// The checked tree of the name `hierarchical`, looked up in the local scope `local`, as
+/// [`checked`]: a variable, of its sort and signed as declared, or a parameter, an integer
 /// of 32 signed bits.
 ///
 /// ```text
@@ -1062,11 +1084,11 @@ fn typed_literal(
 /// ├── this.a, p::a, $root.a, top.u.a ✗
 /// └── a.b, a[3], a[7:4]              ✗
 /// ```
-fn typed_name(
+fn checked_name(
     local: &Local,
     tree: &SyntaxTree,
     hierarchical: &PrimaryHierarchical,
-) -> Result<Typed, std::string::String> {
+) -> Result<Checked, std::string::String> {
     let (scope, identifier, select) = &hierarchical.nodes;
     let (root, path, name) = &identifier.nodes;
     let (members, bits, part) = &select.nodes;
@@ -1090,14 +1112,12 @@ fn typed_name(
         return Err(format!("no text for the name {:?}", name));
     };
     match local.get(text) {
-        Some(
-            Entry::Extl { var, signed } | Entry::Intf { var, signed } | Entry::Prvt { var, signed },
-        ) => Ok(Typed {
+        Some(Entry::Var(var, Attr { signed, .. })) => Ok(Checked {
             kind: Kind::Var(*var),
             width: width(*var.dtype()),
             signed: *signed,
         }),
-        Some(Entry::Const(value)) => Ok(Typed {
+        Some(Entry::Const(value)) => Ok(Checked {
             kind: Kind::Const(*value),
             width: 32,
             signed: true,
@@ -1106,14 +1126,14 @@ fn typed_name(
     }
 }
 
-/// The typed tree of the concatenation `concatenation`, as [`typed`]: unsigned, of the sum
+/// The checked tree of the concatenation `concatenation`, as [`checked`]: unsigned, of the sum
 /// of the widths of its parts, each of which determines its own type.
-fn typed_concat(
+fn checked_concat(
     global: &Global,
     local: &Local,
     tree: &SyntaxTree,
     concatenation: &PrimaryConcatenation,
-) -> Result<Typed, std::string::String> {
+) -> Result<Checked, std::string::String> {
     let (concatenation, range) = &concatenation.nodes;
     if range.is_some() {
         // `{a, b}[3:0]`
@@ -1124,10 +1144,10 @@ fn typed_concat(
     let parts = parts
         .contents()
         .into_iter()
-        .map(|part| typed(global, local, tree, part))
+        .map(|part| checked(global, local, tree, part))
         .collect::<Result<Vec<_>, _>>()?;
     let width = parts.iter().map(|part| part.width).sum();
-    Ok(Typed {
+    Ok(Checked {
         kind: Kind::Concat(parts),
         width,
         signed: false,
@@ -1138,7 +1158,7 @@ fn typed_concat(
 // Lower
 //============================================================
 
-/// The value of the typed expression `typed` in a context of `width` bits, signed when
+/// The value of the checked expression `checked` in a context of `width` bits, signed when
 /// `signed` is: the second pass of the elaboration. It writes a word of the context, or a
 /// boolean, the 1-bit unsigned value of the negation, a reduction, a comparison, or a
 /// logical operator, which its reader casts, into a word of its context, zero-extended,
@@ -1147,7 +1167,7 @@ fn typed_concat(
 /// negation, and complement, the branches of a choice, and the left operand of a shift;
 /// any other position begins a context of its own type. A leaf, as a variable or a
 /// concatenation, is extended to the context, by its sign when the context is signed,
-/// and by zeros otherwise; `width` is never less than the own width of `typed`.
+/// and by zeros otherwise; `width` is never less than the own width of `checked`.
 ///
 /// ```text
 /// Kind
@@ -1159,9 +1179,9 @@ fn typed_concat(
 /// ├── Cond            c ? a : b      → lower_cond
 /// └── Concat          {a, b}         ✗
 /// ```
-fn lower(typed: &Typed, width: usize, signed: bool) -> Result<Expr, std::string::String> {
-    debug_assert!(width >= typed.width);
-    let value = match &typed.kind {
+fn lower(checked: &Checked, width: usize, signed: bool) -> Result<Expr, std::string::String> {
+    debug_assert!(width >= checked.width);
+    let value = match &checked.kind {
         Kind::Var(var) => lower_var(*var, width, signed),
         // a constant needs a tensor of its bits
         Kind::Const(_) | Kind::Literal(_) => todo!(),
@@ -1218,7 +1238,7 @@ fn lower_fill(bit: bool, width: usize, signed: bool) -> Result<Expr, std::string
 /// ```
 fn lower_unary(
     op: UnOp,
-    operand: &Typed,
+    operand: &Checked,
     width: usize,
     signed: bool,
 ) -> Result<Expr, std::string::String> {
@@ -1314,8 +1334,8 @@ fn lower_unary(
 /// ```
 fn lower_binary(
     op: BinOp,
-    left: &Typed,
-    right: &Typed,
+    left: &Checked,
+    right: &Checked,
     width: usize,
     signed: bool,
 ) -> Result<Expr, std::string::String> {
@@ -1532,9 +1552,9 @@ fn lower_binary(
 /// when `signed` is, as [`lower`]: the condition, of its own type, read as a boolean, and
 /// the branches in the context, chosen between.
 fn lower_cond(
-    condition: &Typed,
-    left: &Typed,
-    right: &Typed,
+    condition: &Checked,
+    left: &Checked,
+    right: &Checked,
     width: usize,
     signed: bool,
 ) -> Result<Expr, std::string::String> {
@@ -1561,6 +1581,7 @@ fn lower_cond(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scope::Visibility;
 
     #[test]
     fn circuits_read_a_word_and_write_a_word_or_a_boolean() {
@@ -1613,7 +1634,19 @@ mod tests {
             ("s", 8, true),
         ] {
             let var = Var::new(Word::scalar(width).unwrap().into());
-            local.insert(name, Entry::Prvt { var, signed }).unwrap();
+            local
+                .insert(
+                    name,
+                    Entry::Var(
+                        var,
+                        Attr {
+                            signed,
+                            visibility: Visibility::Prvt,
+                            init: None,
+                        },
+                    ),
+                )
+                .unwrap();
         }
         let expected = [
             (8, false),
@@ -1641,9 +1674,9 @@ mod tests {
                 continue;
             };
             let (_, _, expression) = &assignment.nodes;
-            let typed = typed(&global, &local, tree, expression).unwrap();
-            found.push((typed.width, typed.signed));
-            trees.push(typed);
+            let checked = checked(&global, &local, tree, expression).unwrap();
+            found.push((checked.width, checked.signed));
+            trees.push(checked);
         }
         assert_eq!(found, expected);
         // the parentheses leave no node, and the divisions keep their own signed type,
@@ -1682,7 +1715,17 @@ mod tests {
         for (name, width) in [("a", 8), ("b", 8), ("c", 4)] {
             let var = Var::new(Word::scalar(width).unwrap().into());
             local
-                .insert(name, Entry::Prvt { var, signed: false })
+                .insert(
+                    name,
+                    Entry::Var(
+                        var,
+                        Attr {
+                            signed: false,
+                            visibility: Visibility::Prvt,
+                            init: None,
+                        },
+                    ),
+                )
                 .unwrap();
         }
         let word = |width| Words::from(Word::scalar(width).unwrap());
@@ -1739,7 +1782,19 @@ mod tests {
             ("s", 8, true),
         ] {
             let var = Var::new(Word::scalar(width).unwrap().into());
-            local.insert(name, Entry::Prvt { var, signed }).unwrap();
+            local
+                .insert(
+                    name,
+                    Entry::Var(
+                        var,
+                        Attr {
+                            signed,
+                            visibility: Visibility::Prvt,
+                            init: None,
+                        },
+                    ),
+                )
+                .unwrap();
         }
         let expected: [&[usize]; 16] = [
             &[8, 8],

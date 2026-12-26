@@ -25,7 +25,6 @@ mod statement;
 use constant_expression::constant_expression;
 use expression::Expr;
 use expression::{synth_into, width};
-use statement::{always, always_comb, always_ff, always_latch, has_control_edge};
 
 /// The operations of a design, those of `QF_BV`, on matrices held in torch tensors.
 pub type BV = theory::BV<theory::torch::Tensor>;
@@ -40,11 +39,11 @@ pub type Var = reactive::Var<Words>;
 pub type Module = reactive::Module<String<Words, BV>, String<Words, BV>, String<Words, BV>, Words>;
 
 use dataflow::string::String;
-use scope::{Entry, Global, Local};
+use scope::{Attr, Entry, Global, Local, Visibility};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use sv_parser::{
-    AlwaysKeyword, AnsiPortDeclaration, AnsiPortDeclarationNet, AnsiPortDeclarationVariable,
+    AnsiPortDeclaration, AnsiPortDeclarationNet, AnsiPortDeclarationVariable,
     ConstantMintypmaxExpression, ConstantParamExpression, ConstantPrimary, ContinuousAssign,
     DataDeclaration, DataType, DataTypeOrImplicit, Iter, ListOfParamAssignments,
     ListOfPortDeclarations, LocalParameterDeclaration, ModuleCommonItem, ModuleDeclaration,
@@ -178,11 +177,7 @@ fn module_declaration(
 /// ModuleCommonItem
 /// ├── ModuleOrGenerateItemDeclaration      → module_or_generate_item_declaration
 /// ├── ContinuousAssign                     → continuous_assign
-/// ├── AlwaysConstruct  (AlwaysKeyword, Statement)
-/// │   ├── AlwaysComb                       always_comb y = a & b       → always_comb
-/// │   ├── AlwaysFf                         always_ff @(posedge clk) q <= d  → always_ff
-/// │   ├── AlwaysLatch                      always_latch if (en) q = d  → always_latch
-/// │   └── Always                           always @(posedge clk) q <= d, always @* y = a → always
+/// ├── AlwaysConstruct                      always_comb y = a & b       ✗
 /// ├── LoopGenerateConstruct                for (genvar i = 0; i < N; i++) ...
 /// ├── ConditionalGenerateConstruct         if (N > 1) ..., case (M) ...
 /// ├── InterfaceInstantiation               bus_if b ()                 ✗
@@ -207,32 +202,8 @@ fn module_item(
         ModuleCommonItem::ContinuousAssign(assign) => {
             continuous_assign(global, local, tree, assign)
         }
-        ModuleCommonItem::AlwaysConstruct(construct) => match &construct.nodes {
-            // a combinational module, awaiting what it reads
-            (AlwaysKeyword::AlwaysComb(_), body) => {
-                let (read, write, block) = always_comb(global, local, tree, body)?;
-                Module::combinatorial(write, read, block)
-            }
-            // a sequential module, whose rounds are the edges of the clock
-            (AlwaysKeyword::AlwaysFf(_), body) => {
-                let (read, write, next) = always_ff(global, local, tree, body)?;
-                todo!()
-            }
-            (AlwaysKeyword::Always(_), body) if has_control_edge(body) => {
-                let (read, write, next) = always_ff(global, local, tree, body)?;
-                todo!()
-            }
-            // awaiting what it reads, but reading latched the variables it keeps on some
-            // paths
-            (AlwaysKeyword::AlwaysLatch(_), body) => {
-                let (read, write, block) = always_latch(global, local, tree, body)?;
-                todo!()
-            }
-            (AlwaysKeyword::Always(_), body) => {
-                let (read, write, block) = always(global, local, tree, body)?;
-                todo!()
-            }
-        },
+        // `always_comb s`, `always_ff @(posedge clk) s`, `always_latch s`, `always @* s`
+        ModuleCommonItem::AlwaysConstruct(_) => todo!(),
         ModuleCommonItem::LoopGenerateConstruct(_) => todo!(),
         ModuleCommonItem::ConditionalGenerateConstruct(_) => todo!(),
         // `bus_if b ()`, `alias a = b`, `$error("bad N")`
@@ -335,10 +306,23 @@ fn net_lvalue(
                             return Err(format!("no text for the name {:?}", identifier));
                         };
                         match local.get(name) {
-                            Some(Entry::Intf { var, .. } | Entry::Prvt { var, .. }) => Ok(*var),
-                            Some(Entry::Const(_) | Entry::Extl { .. }) => {
-                                Err(format!("{:?} is not assignable", name))
-                            }
+                            Some(Entry::Var(
+                                var,
+                                Attr {
+                                    visibility: Visibility::Intf | Visibility::Prvt,
+                                    ..
+                                },
+                            )) => Ok(*var),
+                            Some(
+                                Entry::Const(_)
+                                | Entry::Var(
+                                    _,
+                                    Attr {
+                                        visibility: Visibility::Extl,
+                                        ..
+                                    },
+                                ),
+                            ) => Err(format!("{:?} is not assignable", name)),
                             None => Err(format!("undeclared name {:?}", name)),
                         }
                     }
@@ -382,10 +366,23 @@ fn variable_lvalue(
                         return Err(format!("no text for the name {:?}", identifier));
                     };
                     match local.get(name) {
-                        Some(Entry::Intf { var, .. } | Entry::Prvt { var, .. }) => Ok(*var),
-                        Some(Entry::Const(_) | Entry::Extl { .. }) => {
-                            Err(format!("{:?} is not assignable", name))
-                        }
+                        Some(Entry::Var(
+                            var,
+                            Attr {
+                                visibility: Visibility::Intf | Visibility::Prvt,
+                                ..
+                            },
+                        )) => Ok(*var),
+                        Some(
+                            Entry::Const(_)
+                            | Entry::Var(
+                                _,
+                                Attr {
+                                    visibility: Visibility::Extl,
+                                    ..
+                                },
+                            ),
+                        ) => Err(format!("{:?} is not assignable", name)),
                         None => Err(format!("undeclared name {:?}", name)),
                     }
                 }
@@ -545,7 +542,17 @@ fn variable_decl_assignment(
                 };
                 let var = Var::new(dtype);
                 match initializer {
-                    None => local.insert(name, Entry::Prvt { var, signed })?,
+                    None => local.insert(
+                        name,
+                        Entry::Var(
+                            var,
+                            Attr {
+                                signed,
+                                visibility: Visibility::Prvt,
+                                init: None,
+                            },
+                        ),
+                    )?,
                     // `r = 0`, the initial value of `r`, for the atom that controls it: a
                     // constant, evaluated before `r` is declared
                     Some((_, init)) => {
@@ -557,7 +564,12 @@ fn variable_decl_assignment(
                         if !wait.is_empty() {
                             return Err(format!("non-constant initial value of {:?}", name));
                         }
-                        local.insert_with_init(name, Entry::Prvt { var, signed }, init_block)?;
+                        let attr = Attr {
+                            signed,
+                            visibility: Visibility::Prvt,
+                            init: Some(init_block),
+                        };
+                        local.insert(name, Entry::Var(var, attr))?;
                     }
                 }
                 Ok(Module::empty())
@@ -649,7 +661,17 @@ fn net_decl_assignment(
                 return Err(format!("no text for the net name {:?}", identifier));
             };
             let var = Var::new(dtype);
-            local.insert(name, Entry::Prvt { var, signed })?;
+            local.insert(
+                name,
+                Entry::Var(
+                    var,
+                    Attr {
+                        signed,
+                        visibility: Visibility::Prvt,
+                        init: None,
+                    },
+                ),
+            )?;
             match driver {
                 None => Ok(Module::empty()),
                 // `w = a & b`
@@ -987,11 +1009,21 @@ fn net_port<'a>(
     };
     let var = Var::new(dtype);
     // the inouts and refs are rejected above
-    let entry = match direction {
-        PortDirection::Input(_) => Entry::Extl { var, signed },
-        _ => Entry::Intf { var, signed },
+    let visibility = match direction {
+        PortDirection::Input(_) => Visibility::Extl,
+        _ => Visibility::Intf,
     };
-    local.insert(name, entry)?;
+    local.insert(
+        name,
+        Entry::Var(
+            var,
+            Attr {
+                signed,
+                visibility,
+                init: None,
+            },
+        ),
+    )?;
     Ok((direction, var, signed))
 }
 
@@ -1060,11 +1092,21 @@ fn variable_port<'a>(
     };
     let var = Var::new(dtype);
     // the inouts and refs are rejected above
-    let entry = match direction {
-        PortDirection::Input(_) => Entry::Extl { var, signed },
-        _ => Entry::Intf { var, signed },
+    let visibility = match direction {
+        PortDirection::Input(_) => Visibility::Extl,
+        _ => Visibility::Intf,
     };
-    local.insert(name, entry)?;
+    local.insert(
+        name,
+        Entry::Var(
+            var,
+            Attr {
+                signed,
+                visibility,
+                init: None,
+            },
+        ),
+    )?;
     Ok((direction, var, signed))
 }
 
