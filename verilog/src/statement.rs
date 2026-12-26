@@ -174,6 +174,12 @@ fn procedural_timing_control_statement(
             return Err(rejected(tree, timed));
         }
     };
+    // an atom never awaits a variable it controls
+    for (var, wait) in event.vars().iter().zip(event.wait()) {
+        if *wait && body.output.contains(var) {
+            return Err(format!("the event awaits controlled variable {:?}", var));
+        }
+    }
     // the body, when the event happens
     todo!()
 }
