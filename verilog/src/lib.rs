@@ -18,6 +18,7 @@
 //! describe simulation, and are not RTL.
 
 mod constant_expression;
+mod event;
 mod expression;
 mod scope;
 mod statement;
