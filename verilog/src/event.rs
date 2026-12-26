@@ -22,13 +22,25 @@ type String = dataflow::string::String<Words, BV>;
 pub(crate) struct Event {
     /// Whether the event happens, from the values of its variables, each read latched, of
     /// the round before, or awaited, of the same round, as `wait` says.
-    pub(crate) expression: Expr,
+    expression: Expr,
     /// Whether the event awaits each variable of `expression`, in order, rather than
     /// reading it latched.
-    pub(crate) wait: Vec<bool>,
+    wait: Vec<bool>,
 }
 
 impl Event {
+    /// The variables of the event, one for each input of its expression, in order, each
+    /// awaited or read latched as `wait` says.
+    pub(crate) fn vars(&self) -> &[Var] {
+        &self.expression.vars
+    }
+
+    /// Whether the event awaits each of its variables, in order, rather than reading it
+    /// latched.
+    pub(crate) fn wait(&self) -> &[bool] {
+        &self.wait
+    }
+
     /// The event `circuit` applied to the expression of this event: the same variables,
     /// awaited or read latched as before, and the outputs unsigned; fails unless `circuit`
     /// reads what the expression writes.
