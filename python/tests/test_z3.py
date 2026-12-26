@@ -52,7 +52,7 @@ CASES = [
     (word.broadcast.Ite([Bool([1, 1]), W, W]), [torch.tensor([[False]]), WX, WY]),
     (real.Zero(R), []),
     (word.Zero(W), []),
-    (word.Ones(W), []),
+    (word.Fill(W), []),
     # constants, linear and affine maps
     (real.Num(RX), []),
     (rr.int.Num(IX), []),

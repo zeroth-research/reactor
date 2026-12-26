@@ -22,7 +22,7 @@ whole matrices by a scalar boolean, [`broadcast::Ite`], is in the submodule
 |---|---|---|---|---|
 | [`Num`] | `#b…`, `(_ bvN width)` | | [`signed::Div`] | `bvsdiv` |
 | [`Zero`] | `(_ bv0 width)` | | | |
-| [`Ones`] | `#b1…1` | | | |
+| [`Fill`] | `#b1…1` | | | |
 | [`Concat`] | `concat` | | [`signed::Rem`] | `bvsrem` |
 | [`Extract`] | `(_ extract i j)` | | [`signed::Mod`] | `bvsmod` |
 | [`Repeat`] | `(_ repeat i)` | | [`signed::Shr`] | `bvashr` |
@@ -269,26 +269,26 @@ impl Zero {
 impl_boundary!(Zero, Words);
 
 /// The `[m, n]` matrix of `width`-bit words whose bits are all ones, reading nothing, as
-/// `Ones(width, [m, n])`: a constant that needs no tensor, as its sort
+/// `Fill(width, [m, n])`: a constant that needs no tensor, as its sort
 /// determines it.
 ///
 /// SMT-LIB2: `#b1…1`, of `width` ones, or `(bvnot (_ bv0 width))`.
 #[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
-#[display("Ones")]
+#[display("Fill")]
 #[cfg_attr(
     feature = "pyo3",
     pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.word")
 )]
-pub struct Ones {
+pub struct Fill {
     width: usize,
     shape: [usize; 2],
 }
 
-impl Ones {
+impl Fill {
     /// The operation writing the words of `cod`.
     pub fn with_cod(cod: [Word; 1]) -> Result<Self, crate::Error> {
         let [s] = cod;
-        Ok(Ones {
+        Ok(Fill {
             width: s.width(),
             shape: s.shape(),
         })
@@ -296,7 +296,7 @@ impl Ones {
 }
 
 #[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
-impl Ones {
+impl Fill {
     /// Python builds it from the parameters that its boundary does not determine,
     /// and its codomain `cod`.
     #[cfg(feature = "pyo3")]
@@ -327,7 +327,7 @@ impl Ones {
     }
 }
 
-impl_boundary!(Ones, Words);
+impl_boundary!(Fill, Words);
 
 /// Pointwise concatenation `x ++ y` of a `u`-bit word `x`, the high bits
 /// of the result, and a `v`-bit word `y`, its low bits, as
@@ -649,7 +649,7 @@ pub enum BV<T> {
     Drop(Drop),
     Num(Num<T>),
     Zero(Zero),
-    Ones(Ones),
+    Fill(Fill),
     Concat(Concat),
     Extract(Extract),
     Repeat(Repeat),
@@ -691,7 +691,7 @@ pub enum BV<T> {
     UGe(unsigned::Ge),
 }
 
-impl_boundary!(BV<T: Matrix>, Words; Drop, Num, Zero, Ones, Concat, Extract, Repeat, Not, And, Or, Xor, Nand, Nor, Xnor, Neg, Ite, BroadcastIte, Add, Sub, Mul, Shl, RotateLeft, RotateRight, Eq, Ne, SDiv, Abs, SRem, SMod, AShr, SignExtend, SLt, SLe, SGt, SGe, UDiv, URem, LShr, ZeroExtend, ULt, ULe, UGt, UGe);
+impl_boundary!(BV<T: Matrix>, Words; Drop, Num, Zero, Fill, Concat, Extract, Repeat, Not, And, Or, Xor, Nand, Nor, Xnor, Neg, Ite, BroadcastIte, Add, Sub, Mul, Shl, RotateLeft, RotateRight, Eq, Ne, SDiv, Abs, SRem, SMod, AShr, SignExtend, SLt, SLe, SGt, SGe, UDiv, URem, LShr, ZeroExtend, ULt, ULe, UGt, UGe);
 
 /// Operations on words read in two's complement, whose meaning depends on
 /// signedness; the others are in the parent module.
@@ -2082,8 +2082,8 @@ where
         if let Ok(op) = ob.extract::<Zero>() {
             return Ok(BV::Zero(op));
         }
-        if let Ok(op) = ob.extract::<Ones>() {
-            return Ok(BV::Ones(op));
+        if let Ok(op) = ob.extract::<Fill>() {
+            return Ok(BV::Fill(op));
         }
         Err(pyo3::exceptions::PyTypeError::new_err(format!(
             "expected an operation of fixed-size bit-vectors, got {}",

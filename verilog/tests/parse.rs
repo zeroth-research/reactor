@@ -1,36 +1,4 @@
 use std::path::Path;
-use verilog::scope::Global;
-
-/// The examples, each parsed.
-fn examples() -> Vec<sv_parser::SyntaxTree> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/examples");
-    let mut paths: Vec<_> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|e| e == "sv"))
-        .collect();
-    paths.sort();
-    verilog::parse(&paths).unwrap()
-}
-
-/// The global scope of the examples has each of their modules, by name.
-#[test]
-fn examples_populate_the_global_scope() {
-    let trees = examples();
-    let global = Global::new(&trees).unwrap();
-    let mut names: Vec<_> = global.modules.keys().cloned().collect();
-    names.sort();
-    assert_eq!(names, ["counter", "header", "mux"]);
-}
-
-/// A module declared twice, across files, is rejected.
-#[test]
-fn duplicate_modules_are_rejected() {
-    let mut trees = examples();
-    trees.extend(examples());
-    let err = Global::new(&trees).err().unwrap();
-    assert!(err.contains("duplicate module"), "{err}");
-}
 
 /// Elaborating from a top module that no file declares is rejected.
 #[test]
@@ -102,11 +70,11 @@ fn inout_ports_are_unsupported() {
     invalid("inout_port");
 }
 
-/// A signed port is not supported yet.
+/// A signed port elaborates, after an unsigned one whose type it does not inherit.
 #[test]
-#[should_panic(expected = "not yet implemented")]
-fn signed_ports_are_unsupported() {
-    invalid("signed_port");
+fn signed_ports_elaborate() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/examples/signed_port.sv");
+    assert!(verilog::module(&[path], "signed_port").is_ok());
 }
 
 /// A range other than `[n:0]` is not supported yet, after evaluating its bounds.

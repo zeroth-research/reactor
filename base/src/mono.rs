@@ -73,6 +73,16 @@ impl<G> Mono<G> {
     }
 }
 
+/// The base type at position `index` of the tuple, its component there; panics when the
+/// tuple has no component there, as indexing a slice does.
+impl<G> std::ops::Index<usize> for Mono<G> {
+    type Output = G;
+
+    fn index(&self, index: usize) -> &G {
+        &self.0[index]
+    }
+}
+
 impl<G> IntoIterator for Mono<G> {
     type Item = G;
     type IntoIter = std::vec::IntoIter<G>;

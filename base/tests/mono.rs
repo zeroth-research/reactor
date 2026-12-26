@@ -168,3 +168,15 @@ fn as_slice_borrows_in_order() {
     };
     assert_eq!((*x, *y), ('x', 'y'));
 }
+
+#[test]
+fn index_reads_the_base_type_at_a_position() {
+    let m = mono("xyz");
+    assert_eq!((m[0], m[1], m[2]), ('x', 'y', 'z'));
+}
+
+#[test]
+#[should_panic]
+fn index_out_of_range_panics() {
+    let _ = mono("xy")[2];
+}
