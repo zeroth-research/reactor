@@ -21,6 +21,8 @@ whole matrices by a scalar boolean, [`broadcast::Ite`], is in the submodule
 | Operation | SMT-LIB2 | | Operation | SMT-LIB2 |
 |---|---|---|---|---|
 | [`Num`] | `#b…`, `(_ bvN width)` | | [`signed::Div`] | `bvsdiv` |
+| [`Zero`] | `(_ bv0 width)` | | | |
+| [`Fill`] | `#b1…1` | | | |
 | [`Concat`] | `concat` | | [`signed::Rem`] | `bvsrem` |
 | [`Extract`] | `(_ extract i j)` | | [`signed::Mod`] | `bvsmod` |
 | [`Repeat`] | `(_ repeat i)` | | [`signed::Shr`] | `bvashr` |
@@ -82,10 +84,26 @@ pub(crate) fn check_width(width: usize) -> Result<(), crate::Error> {
 }
 
 impl Word {
+    /// A single bit: the 1-bit words of the shape `[1, 1]`, as [`Word::scalar`]`(1)`.
+    pub const BIT: Self = Word {
+        width: 1,
+        shape: [1, 1],
+    };
+
     /// Matrices of `width`-bit words, as [`Word::new`], but panics if
     /// `width` is zero or `shape` empty.
     pub fn new_unchecked(width: usize, shape: [usize; 2]) -> Self {
         Self::new(width, shape).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// A single `width`-bit word, the matrices of the shape `[1, 1]`, as [`Word::new`];
+    /// as in SMT-LIB2, `width` must be positive, or this returns an error.
+    pub fn scalar(width: usize) -> Result<Self, crate::Error> {
+        check_width(width)?;
+        Ok(Word {
+            width,
+            shape: [1, 1],
+        })
     }
 
     pub fn width(&self) -> usize {
@@ -189,6 +207,128 @@ impl<T> Num<T> {
     }
 }
 
+/// The zero `[m, n]` matrix of `width`-bit words, reading nothing, as
+/// `Zero(width, [m, n])`: a constant that needs no tensor, as its sort
+/// determines it.
+///
+/// SMT-LIB2: `(_ bv0 width)`.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Zero")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.word")
+)]
+pub struct Zero {
+    width: usize,
+    shape: [usize; 2],
+}
+
+impl Zero {
+    /// The operation writing the words of `cod`.
+    pub fn with_cod(cod: [Word; 1]) -> Result<Self, crate::Error> {
+        let [s] = cod;
+        Ok(Zero {
+            width: s.width(),
+            shape: s.shape(),
+        })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Zero {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its codomain `cod`.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (cod))]
+    fn py_new(cod: Word) -> Result<Self, crate::Error> {
+        Self::with_cod([cod])
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str,) {
+        ("cod",)
+    }
+
+    /// The sorts it reads, as a tuple: none.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Words> {
+        Mono::unit()
+    }
+
+    /// The sorts it writes, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Words> {
+        mono![Word::new_unchecked(self.width, self.shape).into()]
+    }
+}
+
+impl_boundary!(Zero, Words);
+
+/// The `[m, n]` matrix of `width`-bit words whose bits are all ones, reading nothing, as
+/// `Fill(width, [m, n])`: a constant that needs no tensor, as its sort
+/// determines it.
+///
+/// SMT-LIB2: `#b1…1`, of `width` ones, or `(bvnot (_ bv0 width))`.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Fill")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.word")
+)]
+pub struct Fill {
+    width: usize,
+    shape: [usize; 2],
+}
+
+impl Fill {
+    /// The operation writing the words of `cod`.
+    pub fn with_cod(cod: [Word; 1]) -> Result<Self, crate::Error> {
+        let [s] = cod;
+        Ok(Fill {
+            width: s.width(),
+            shape: s.shape(),
+        })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Fill {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its codomain `cod`.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (cod))]
+    fn py_new(cod: Word) -> Result<Self, crate::Error> {
+        Self::with_cod([cod])
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str,) {
+        ("cod",)
+    }
+
+    /// The sorts it reads, as a tuple: none.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Words> {
+        Mono::unit()
+    }
+
+    /// The sorts it writes, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Words> {
+        mono![Word::new_unchecked(self.width, self.shape).into()]
+    }
+}
+
+impl_boundary!(Fill, Words);
+
 /// Pointwise concatenation `x ++ y` of a `u`-bit word `x`, the high bits
 /// of the result, and a `v`-bit word `y`, its low bits, as
 /// `Concat([u, v], [m, n])`; the result has `u + v` bits.
@@ -256,6 +396,17 @@ pub struct Repeat {
 pub struct Not {
     width: usize,
     shape: [usize; 2],
+}
+
+/// Reads a value of the given sort of words and writes nothing: the value is dropped.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Drop")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.word")
+)]
+pub struct Drop {
+    sort: Words,
 }
 
 /// Pointwise bitwise conjunction `x & y`, as `And(width, [m, n])`.
@@ -495,7 +646,10 @@ pub struct Ne {
 /// as `SDiv` for [`signed::Div`] and `UDiv` for [`unsigned::Div`].
 #[derive(Clone, Copy, Debug, From, Display)]
 pub enum BV<T> {
+    Drop(Drop),
     Num(Num<T>),
+    Zero(Zero),
+    Fill(Fill),
     Concat(Concat),
     Extract(Extract),
     Repeat(Repeat),
@@ -537,7 +691,7 @@ pub enum BV<T> {
     UGe(unsigned::Ge),
 }
 
-impl_boundary!(BV<T: Matrix>, Words; Num, Concat, Extract, Repeat, Not, And, Or, Xor, Nand, Nor, Xnor, Neg, Ite, BroadcastIte, Add, Sub, Mul, Shl, RotateLeft, RotateRight, Eq, Ne, SDiv, Abs, SRem, SMod, AShr, SignExtend, SLt, SLe, SGt, SGe, UDiv, URem, LShr, ZeroExtend, ULt, ULe, UGt, UGe);
+impl_boundary!(BV<T: Matrix>, Words; Drop, Num, Zero, Fill, Concat, Extract, Repeat, Not, And, Or, Xor, Nand, Nor, Xnor, Neg, Ite, BroadcastIte, Add, Sub, Mul, Shl, RotateLeft, RotateRight, Eq, Ne, SDiv, Abs, SRem, SMod, AShr, SignExtend, SLt, SLe, SGt, SGe, UDiv, URem, LShr, ZeroExtend, ULt, ULe, UGt, UGe);
 
 /// Operations on words read in two's complement, whose meaning depends on
 /// signedness; the others are in the parent module.
@@ -1802,6 +1956,9 @@ where
     fn extract(ob: pyo3::Borrowed<'a, 'py, pyo3::PyAny>) -> pyo3::PyResult<Self> {
         use pyo3::types::PyAnyMethods;
 
+        if let Ok(op) = ob.extract::<Drop>() {
+            return Ok(BV::Drop(op));
+        }
         if let Ok(op) = ob.extract::<Concat>() {
             return Ok(BV::Concat(op));
         }
@@ -1921,6 +2078,12 @@ where
         }
         if let Ok(op) = ob.extract::<Num<T>>() {
             return Ok(BV::Num(op));
+        }
+        if let Ok(op) = ob.extract::<Zero>() {
+            return Ok(BV::Zero(op));
+        }
+        if let Ok(op) = ob.extract::<Fill>() {
+            return Ok(BV::Fill(op));
         }
         Err(pyo3::exceptions::PyTypeError::new_err(format!(
             "expected an operation of fixed-size bit-vectors, got {}",
@@ -2189,6 +2352,48 @@ impl Not {
 }
 
 impl_boundary!(Not, Words);
+
+impl Drop {
+    /// The dropping of a value of the sort of `dom`.
+    pub fn with_dom(dom: [Words; 1]) -> Result<Self, crate::Error> {
+        let [s] = dom;
+        Ok(Drop { sort: s })
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Drop {
+    /// Python builds it from the parameters that its boundary does not determine,
+    /// and its domain `dom`.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    #[pyo3(signature = (dom))]
+    fn py_new(dom: Words) -> Result<Self, crate::Error> {
+        Self::with_dom([dom])
+    }
+
+    /// The parameters that its boundary does not determine, then its domain, when it
+    /// reads anything, and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Words> {
+        mono![self.sort]
+    }
+
+    /// The sorts it writes, as a tuple: none.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Words> {
+        Mono::unit()
+    }
+}
+
+impl_boundary!(Drop, Words);
 
 impl And {
     /// The operation reading the words of `dom`; fails unless they are equal.

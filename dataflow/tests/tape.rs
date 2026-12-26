@@ -79,7 +79,7 @@ fn hash(t: &T) -> u64 {
 
 /// The tape of one operation.
 fn op(op: Op) -> T {
-    T::diagram(Diagram::operation(op))
+    T::diagram(Diagram::lift(op))
 }
 
 /// The identity on a list of summands.
@@ -187,7 +187,7 @@ mod equality {
 /// integer is less than the second, and at the second otherwise:
 /// `Int ⊗ Int → I ⊕ I`.
 fn less_than() -> T {
-    op(Op::Lt).compose(T::split([], 0).unwrap()).unwrap()
+    op(Op::Lt).then(T::split([], 0).unwrap()).unwrap()
 }
 
 /// Tapes side by side.
@@ -220,15 +220,15 @@ mod sum {
 }
 
 /// Tapes in sequence.
-mod compose {
+mod then {
     use super::*;
 
     #[test]
     fn the_identity_is_its_unit_on_either_side() {
         let t = less_than();
         let (dom, cod) = boundary(&t);
-        assert_eq!(T::identity(dom).compose(t.clone()).unwrap(), t);
-        assert_eq!(t.clone().compose(T::identity(cod)).unwrap(), t);
+        assert_eq!(T::identity(dom).then(t.clone()).unwrap(), t);
+        assert_eq!(t.clone().then(T::identity(cod)).unwrap(), t);
     }
 
     #[test]
@@ -237,18 +237,18 @@ mod compose {
         let (a, b) = (op(Op::Lt), T::split([], 0).unwrap());
         assert_eq!(
             a.clone()
-                .compose(b.clone())
+                .then(b.clone())
                 .unwrap()
-                .compose(merge.clone())
+                .then(merge.clone())
                 .unwrap(),
-            a.compose(b.compose(merge).unwrap()).unwrap()
+            a.then(b.then(merge).unwrap()).unwrap()
         );
     }
 
     #[test]
     fn of_different_lengths_says_so() {
         assert_eq!(
-            less_than().compose(op(Op::Add)).unwrap_err(),
+            less_than().then(op(Op::Add)).unwrap_err(),
             "the first tape has 2 outputs, but the second has 1 inputs"
         );
     }
@@ -256,7 +256,7 @@ mod compose {
     #[test]
     fn of_different_summands_says_so() {
         assert_eq!(
-            op(Op::Add).compose(op(Op::Add)).unwrap_err(),
+            op(Op::Add).then(op(Op::Add)).unwrap_err(),
             "output 0 of the first tape and input 0 of the second have different summands"
         );
     }
@@ -287,16 +287,16 @@ mod whisker {
     fn of_a_diagram_whiskers_the_diagram() {
         assert_eq!(
             op(Op::Add).whisker([Bool]),
-            T::diagram(Diagram::operation(Op::Add).whisker([Bool]))
+            T::diagram(Diagram::lift(Op::Add).whisker([Bool]))
         );
     }
 
     #[test]
-    fn distributes_over_compose() {
+    fn distributes_over_then() {
         let (a, b) = (op(Op::Lt), T::split([], 0).unwrap());
         assert_eq!(
-            a.clone().compose(b.clone()).unwrap().whisker([Int]),
-            a.whisker([Int]).compose(b.whisker([Int])).unwrap()
+            a.clone().then(b.clone()).unwrap().whisker([Int]),
+            a.whisker([Int]).then(b.whisker([Int])).unwrap()
         );
     }
 }
@@ -335,7 +335,7 @@ mod derived {
         let id = || T::identity(p());
         let merge = || T::merge(p());
         let initial = || T::initial(p());
-        let then = |a: T, b: T| a.compose(b).unwrap();
+        let then = |a: T, b: T| a.then(b).unwrap();
         assert_eq!(
             then(merge().sum(id()), merge()),
             then(id().sum(merge()), merge())
@@ -352,7 +352,7 @@ mod example {
 
     /// The diagram of one operation.
     fn d(op: Op) -> Diagram {
-        Diagram::operation(op)
+        Diagram::lift(op)
     }
 
     /// `(x, y) ↦ (y − x < x · x, y, x)`: the condition, then the pair the
@@ -361,7 +361,7 @@ mod example {
         let spread = Diagram::wiring([Int, Int], [1, 0, 0, 0, 1, 0]).unwrap();
         let compute = d(Op::Sub).tensor(d(Op::Mul)).whisker([Int, Int]);
         let compare = d(Op::Lt).whisker([Int, Int]);
-        spread.compose(compute).unwrap().compose(compare).unwrap()
+        spread.then(compute).unwrap().then(compare).unwrap()
     }
 
     /// The pair of integers.
@@ -377,13 +377,13 @@ mod example {
         let branches = T::diagram(d(Op::F)).sum(T::diagram(d(Op::G)));
         let merge = T::merge([mono![Int]]);
         enter
-            .compose(split)
+            .then(split)
             .unwrap()
-            .compose(join_f)
+            .then(join_f)
             .unwrap()
-            .compose(branches)
+            .then(branches)
             .unwrap()
-            .compose(merge)
+            .then(merge)
             .unwrap()
     }
 
@@ -391,15 +391,15 @@ mod example {
     /// split first, the branches with their merge last.
     fn grouped() -> T {
         let test = T::diagram(condition())
-            .compose(T::split([Int, Int], 0).unwrap())
+            .then(T::split([Int, Int], 0).unwrap())
             .unwrap();
         let entered = test.sum(T::identity([pair()]));
         let join_f = T::route([pair(), pair()], [0, 1, 0]).unwrap();
         let branches = T::diagram(d(Op::F))
             .sum(T::diagram(d(Op::G)))
-            .compose(T::merge([mono![Int]]))
+            .then(T::merge([mono![Int]]))
             .unwrap();
-        entered.compose(join_f.compose(branches).unwrap()).unwrap()
+        entered.then(join_f.then(branches).unwrap()).unwrap()
     }
 
     #[test]
@@ -422,13 +422,13 @@ mod example {
         let join_f = T::route([pair(), pair()], [0, 1, 0]).unwrap();
         let branches = T::diagram(d(Op::G)).sum(T::diagram(d(Op::F)));
         let exchanged = enter
-            .compose(split)
+            .then(split)
             .unwrap()
-            .compose(join_f)
+            .then(join_f)
             .unwrap()
-            .compose(branches)
+            .then(branches)
             .unwrap()
-            .compose(T::merge([mono![Int]]))
+            .then(T::merge([mono![Int]]))
             .unwrap();
         assert_ne!(from_the_left(), exchanged);
     }
@@ -445,9 +445,9 @@ mod case {
         let t = T::case([Bool, Int, Int], [0], [1, 2], [f.clone(), g.clone()]).unwrap();
         let expected = T::split([Int, Int], 0)
             .unwrap()
-            .compose(f.sum(g))
+            .then(f.sum(g))
             .unwrap()
-            .compose(T::merge([mono![Int]]))
+            .then(T::merge([mono![Int]]))
             .unwrap();
         assert_eq!(t, expected);
     }
@@ -468,7 +468,7 @@ mod case {
         let t = T::case([Int, Bool, Int], [1], [2, 0], [f.clone(), g.clone()]).unwrap();
         let permutation = Diagram::permutation([Int, Bool, Int], [1, 2, 0]).unwrap();
         let expected = T::diagram(permutation)
-            .compose(T::case([Bool, Int, Int], [0], [1, 2], [f, g]).unwrap())
+            .then(T::case([Bool, Int, Int], [0], [1, 2], [f, g]).unwrap())
             .unwrap();
         assert_eq!(t, expected);
     }

@@ -15,10 +15,10 @@ fn bernoulli_samples_booleans_of_the_shape_of_its_probabilities() {
     let p = Real::new_unchecked([2, 3]);
     let op = Bernoulli::with_dom([p]).unwrap();
     assert_eq!(op.dom(), mono![p.into()]);
-    assert_eq!(op.cod(), mono![Bool::new_unchecked([2, 3]).into()]);
+    assert_eq!(op.cod(), mono![Bool::new([2, 3]).unwrap().into()]);
     assert_eq!(
         op,
-        Bernoulli::with_cod([Bool::new_unchecked([2, 3])]).unwrap()
+        Bernoulli::with_cod([Bool::new([2, 3]).unwrap()]).unwrap()
     );
     assert_eq!(op.to_string(), "Bernoulli");
 }
@@ -84,7 +84,7 @@ fn the_distributions_are_operations_of_rand_and_of_all_theories() {
     let p = Real::new_unchecked([2, 2]);
     let op = theory::random::Op::from(Bernoulli::with_dom([p]).unwrap());
     assert_eq!(op.dom(), mono![Any::from(p)]);
-    assert_eq!(op.cod(), mono![Bool::new_unchecked([2, 2]).into()]);
+    assert_eq!(op.cod(), mono![Bool::new([2, 2]).unwrap().into()]);
     let op = theory::random::Op::from(Poisson::with_dom([p]).unwrap());
     assert_eq!(op.cod(), mono![Int::new_unchecked([2, 2]).into()]);
     let op = theory::random::Op::from(Exponential::with_dom([p]).unwrap());

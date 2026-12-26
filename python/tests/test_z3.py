@@ -51,6 +51,8 @@ CASES = [
     (rr.bool.broadcast.Ite([Bool([1, 1]), B, B]), [torch.tensor([[True]]), BX, BY]),
     (word.broadcast.Ite([Bool([1, 1]), W, W]), [torch.tensor([[False]]), WX, WY]),
     (real.Zero(R), []),
+    (word.Zero(W), []),
+    (word.Fill(W), []),
     # constants, linear and affine maps
     (real.Num(RX), []),
     (rr.int.Num(IX), []),
@@ -107,6 +109,7 @@ CASES = [
     (rr.bool.And([B, B]), [BX, BY]),
     (rr.bool.Or([B, B]), [BX, BY]),
     (rr.bool.Xor([B, B]), [BX, BY]),
+    (rr.bool.Implies([B, B]), [BX, BY]),
     (rr.bool.Not(B), [BX]),
     (rr.bool.Eq([B, B]), [BX, BY]),
     (rr.bool.Ne([B, B]), [BX, BY]),

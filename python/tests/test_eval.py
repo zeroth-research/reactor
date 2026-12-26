@@ -505,6 +505,13 @@ def test_real_constants_of_integer_tensors_are_rejected():
         real.Num(torch.tensor([[1], [2]]))
 
 
+def test_implication_is_false_only_from_true_to_false():
+    x = torch.tensor([[True, True, False, False]])
+    y = torch.tensor([[True, False, True, False]])
+    implies = rr.bool.Implies([Bool([1, 4]), Bool([1, 4])])
+    assert eval_itype(implies, [x, y])[0].tolist() == [[True, False, True, True]]
+
+
 def test_structural_ops():
     s = Real([1, 2])
     x = torch.tensor([[1., 2.]])
@@ -514,6 +521,12 @@ def test_structural_ops():
         eval_itype(Zero(), [])
     # and the zero rate of change of a real is the zero matrix
     assert eval_itype(real.Zero(T(Real([1, 2]))), [])[0].tolist() == [[0., 0.]]
+    # the zero matrix of words needs no tensor, as its sort determines it
+    zero = eval_itype(word.Zero(Word(8, [1, 2])), [])[0]
+    assert zero.dtype == torch.int64 and zero.tolist() == [[0, 0]]
+    # and so does the matrix of words whose bits are all ones
+    ones = eval_itype(word.Fill(Word(8, [1, 2])), [])[0]
+    assert ones.dtype == torch.int64 and ones.tolist() == [[255, 255]]
 
 
 def test_the_initial_value_of_an_event_is_false():

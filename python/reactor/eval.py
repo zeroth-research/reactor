@@ -161,6 +161,10 @@ def eval_itype(itype, read):
         case _rl.Zero([Real(shape)]):
             # the zero matrix, of any degree: the zero rate of change
             return [torch.zeros(shape, dtype=torch.float32)]
+        case _ww.Zero([Word(_, shape)]):
+            return [torch.zeros(shape, dtype=torch.int64)]
+        case _ww.Fill([Word(w, shape)]):
+            return [torch.full(shape, (1 << w) - 1, dtype=torch.int64)]
 
         # --- constants, linear and affine maps (tensors carried by the op) ---
         case _rl.Num(t):
@@ -252,6 +256,8 @@ def eval_itype(itype, read):
             return [r[0].logical_or(r[1])]
         case _bl.Xor() | _ev.Xor():
             return [r[0].logical_xor(r[1])]
+        case _bl.Implies():
+            return [r[0].logical_not().logical_or(r[1])]
         case _bl.Not():
             return [r[0].logical_not()]
         case _br.And(axis):

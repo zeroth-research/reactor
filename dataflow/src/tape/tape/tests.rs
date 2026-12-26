@@ -29,7 +29,7 @@ fn poly(summands: &[&[Sort]]) -> Poly<Sort> {
 
 /// The diagram of `op` alone.
 fn op(op: Op) -> Diagram {
-    Diagram::operation(op)
+    Diagram::lift(op)
 }
 
 /// The step that negates an integer.
@@ -1103,7 +1103,7 @@ fn merge_int() -> T {
 
 /// `a ; b`, which must compose.
 fn then(a: T, b: T) -> T {
-    a.compose(b).expect("composable tapes")
+    a.then(b).expect("composable tapes")
 }
 
 /// The sum of tapes, side by side.
@@ -1165,7 +1165,7 @@ mod sum {
 }
 
 /// The composition of tapes in sequence.
-mod compose {
+mod then {
     use super::*;
 
     #[test]
@@ -1244,7 +1244,7 @@ mod compose {
     #[test]
     fn of_different_lengths_is_an_error() {
         assert_eq!(
-            split_int().compose(negate()).expect_err("not composable"),
+            split_int().then(negate()).expect_err("not composable"),
             "the first tape has 2 outputs, but the second has 1 inputs"
         );
     }
@@ -1253,7 +1253,7 @@ mod compose {
     fn of_different_summands_is_an_error() {
         let bools = T::identity(poly(&[&[Int], &[Bool]]));
         assert_eq!(
-            split_int().compose(bools).expect_err("not composable"),
+            split_int().then(bools).expect_err("not composable"),
             "output 1 of the first tape and input 1 of the second have different summands"
         );
     }
@@ -1278,9 +1278,7 @@ mod compose {
     fn a_diagram_then_a_diagram_is_two_steps() {
         let t = then(negate(), negate());
         assert_eq!(t.hypergraph().edge_count(), 2);
-        let both = op(Op::Neg)
-            .compose(op(Op::Neg))
-            .expect("composable diagrams");
+        let both = op(Op::Neg).then(op(Op::Neg)).expect("composable diagrams");
         assert_ne!(t, T::diagram(both));
     }
 
@@ -1396,7 +1394,7 @@ mod whisker {
     }
 
     #[test]
-    fn distributes_over_compose() {
+    fn distributes_over_then() {
         let (a, b) = (split_int(), negate().sum(keep_int()));
         let whole = then(a.clone(), b.clone()).whisker([Bool]);
         assert_eq!(whole, then(a.whisker([Bool]), b.whisker([Bool])));
@@ -1506,7 +1504,7 @@ mod case {
     fn add(n: i64) -> T {
         let d = Diagram::identity([Int])
             .tensor(op(Op::Const(n)))
-            .compose(op(Op::Add))
+            .then(op(Op::Add))
             .expect("composable diagrams");
         T::diagram(d)
     }

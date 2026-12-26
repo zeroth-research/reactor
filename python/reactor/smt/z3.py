@@ -131,6 +131,10 @@ def _interpret(itype):
             raise RuntimeError("Zero writes the singleton sort, which is never encoded")
         case _rl.Zero([Real(shape)]):
             return lambda: _zeros(Real(shape))
+        case _ww.Zero([sort]):
+            return lambda: _zeros(sort)
+        case _ww.Fill([Word(w, [n, m])]):
+            return lambda: _np.full((n, m), _z3.BitVecVal((1 << w) - 1, w), dtype=object)
 
         # distributions: no encoding, see the module docstring
         case _rd.Bernoulli() | _rd.Exponential() | _rd.Normal() | _rd.Poisson() | _rd.Categorical():
@@ -194,6 +198,8 @@ def _interpret(itype):
             return _np.frompyfunc(lambda x: _z3.Not(x), 1, 1)
         case _bl.Xor() | _ev.Xor():
             return _np.frompyfunc(lambda x, y: _z3.Xor(x, y), 2, 1)
+        case _bl.Implies():
+            return _np.frompyfunc(lambda x, y: _z3.Implies(x, y), 2, 1)
         case _br.And(axis):
             # the conjunction folded along the axis, which it keeps, of length 1
             return lambda x: _np.frompyfunc(_z3.And, 2, 1).reduce(x, axis=axis, keepdims=True)

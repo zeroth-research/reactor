@@ -73,6 +73,16 @@ impl<G> Mono<G> {
     }
 }
 
+/// The base type at position `index` of the tuple, its component there; panics when the
+/// tuple has no component there, as indexing a slice does.
+impl<G> std::ops::Index<usize> for Mono<G> {
+    type Output = G;
+
+    fn index(&self, index: usize) -> &G {
+        &self.0[index]
+    }
+}
+
 impl<G> IntoIterator for Mono<G> {
     type Item = G;
     type IntoIter = std::vec::IntoIter<G>;
@@ -95,6 +105,34 @@ impl<'a, G> IntoIterator for &'a Mono<G> {
 impl<G> FromIterator<G> for Mono<G> {
     fn from_iter<I: IntoIterator<Item = G>>(word: I) -> Self {
         Self(word.into_iter().collect())
+    }
+}
+
+/// The base types of a tuple of length `N`, in order, each converted to `H`, as
+/// an array: so that an operation of a given arity can take them. It fails on
+/// any other length, and on the first base type that does not convert.
+impl<G, H, const N: usize> TryFrom<Mono<G>> for [H; N]
+where
+    H: TryFrom<G, Error: std::fmt::Debug>,
+{
+    type Error = String;
+
+    fn try_from(mono: Mono<G>) -> Result<Self, Self::Error> {
+        if mono.len() != N {
+            return Err(format!(
+                "expected {:?} base types, found {:?}",
+                N,
+                mono.len()
+            ));
+        }
+        let array: Vec<H> = mono
+            .into_iter()
+            .map(H::try_from)
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("{:?}", e))?;
+        Ok(array
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("the length is checked above")))
     }
 }
 

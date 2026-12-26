@@ -103,7 +103,7 @@ fn the_comparisons_read_two_values_of_one_enumeration() {
 #[test]
 fn the_comparisons_write_a_boolean() {
     let e = Enum::new(["idle", "busy"]).unwrap();
-    let b = Enums::Bool(Bool::new_unchecked([1, 1]));
+    let b = Enums::Bool(Bool::new([1, 1]).unwrap());
     let eq = Eq::with_dom([e.clone(), e.clone()]).unwrap();
     assert_eq!(eq.dom(), mono![Enums::from(e.clone()); 2]);
     assert_eq!(eq.cod(), mono![b.clone()]);
@@ -117,7 +117,7 @@ fn the_choice_reads_a_scalar_boolean_and_two_values_of_one_enumeration() {
     let e = Enum::new(["idle", "busy"]).unwrap();
     let (x, b) = (
         Enums::from(e.clone()),
-        Enums::Bool(Bool::new_unchecked([1, 1])),
+        Enums::Bool(Bool::new([1, 1]).unwrap()),
     );
     let ite = Ite::with_dom([b.clone(), x.clone(), x.clone()]).unwrap();
     assert_eq!(ite.dom(), mono![b.clone(), x.clone(), x.clone()]);
@@ -126,7 +126,7 @@ fn the_choice_reads_a_scalar_boolean_and_two_values_of_one_enumeration() {
     let y = Enums::from(Enum::new(["idle", "busy"]).unwrap());
     assert!(Ite::with_dom([b.clone(), x.clone(), y]).is_err());
     // not by a condition of another shape, nor by a value of the enumeration
-    let wide = Enums::Bool(Bool::new_unchecked([2, 2]));
+    let wide = Enums::Bool(Bool::new([2, 2]).unwrap());
     assert!(Ite::with_dom([wide, x.clone(), x.clone()]).is_err());
     assert!(Ite::with_dom([x.clone(), x.clone(), x.clone()]).is_err());
     // nor between booleans
