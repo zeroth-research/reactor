@@ -435,7 +435,7 @@ mod operation {
 
     #[test]
     fn reads_its_inputs_and_writes_its_outputs() {
-        let d = Diagram::operation(Op::Lt);
+        let d = Diagram::lift(Op::Lt);
         let expected = diagram(&[Int, Int, Bool], &[0, 1], &[(Op::Lt, &[0, 1], &[2])], &[2]);
         assert_eq!(parts(&d), parts(&expected));
         assert!(is_well_formed(&d));
@@ -445,13 +445,13 @@ mod operation {
 
     #[test]
     fn of_no_inputs() {
-        let d = Diagram::operation(Op::Const(3));
+        let d = Diagram::lift(Op::Const(3));
         assert_eq!(d, diagram(&[Int], &[], &[(Op::Const(3), &[], &[0])], &[0]));
     }
 
     #[test]
     fn of_several_outputs_keeps_their_order() {
-        let d = Diagram::operation(Op::DivMod);
+        let d = Diagram::lift(Op::DivMod);
         assert_eq!(
             d,
             diagram(
@@ -485,7 +485,7 @@ mod boundary {
     #[test]
     fn lets_a_diagram_label_a_hyperedge_of_another() {
         let inner = diagram(&[Int, Int], &[0], &[(Op::Neg, &[0], &[1])], &[1, 0]);
-        let outer = StringDiagram::operation(inner);
+        let outer = StringDiagram::lift(inner);
         assert!(is_well_formed(&outer));
         assert_eq!((outer.dom(), outer.cod()), (mono![Int], mono![Int, Int]));
         assert_eq!(outer.run(&ints(&[5])), ints(&[-5, 5]));
@@ -550,8 +550,8 @@ mod canonicalize {
 
     #[test]
     fn keeps_the_hyperedges_in_order() {
-        let d = Diagram::operation(Op::Const(1))
-            .tensor(Diagram::operation(Op::Neg))
+        let d = Diagram::lift(Op::Const(1))
+            .tensor(Diagram::lift(Op::Neg))
             .canonicalize();
         let labels: Vec<Op> = d
             .hypergraph()
@@ -582,7 +582,7 @@ mod canonicalize {
                 Mono::from_iter([Opaque])
             }
         }
-        let d = StringDiagram::operation(Unit).tensor(StringDiagram::operation(Unit));
+        let d = StringDiagram::lift(Unit).tensor(StringDiagram::lift(Unit));
         let c = d.canonicalize();
         assert_eq!(c.inputs(), vertices(&[0, 1]));
         assert_eq!(c.hypergraph().sources(Edge(1)), vertices(&[1]));
@@ -826,7 +826,7 @@ mod tensor {
 
     #[test]
     fn appends_the_second_diagram_to_the_first() {
-        let d = Diagram::operation(Op::Neg).tensor(Diagram::operation(Op::Add));
+        let d = Diagram::lift(Op::Neg).tensor(Diagram::lift(Op::Add));
         let expected = diagram(
             &[Int; 5],
             &[0, 2, 3],
@@ -840,7 +840,7 @@ mod tensor {
 
     #[test]
     fn is_the_canonical_tensor_up_to_the_numbering() {
-        let d = Diagram::operation(Op::Neg).tensor(Diagram::operation(Op::Add));
+        let d = Diagram::lift(Op::Neg).tensor(Diagram::lift(Op::Add));
         let canonical = diagram(
             &[Int; 5],
             &[0, 1, 2],
@@ -852,7 +852,7 @@ mod tensor {
 
     #[test]
     fn a_first_diagram_without_inputs_comes_first() {
-        let d = Diagram::operation(Op::Const(1)).tensor(Diagram::operation(Op::Neg));
+        let d = Diagram::lift(Op::Const(1)).tensor(Diagram::lift(Op::Neg));
         let expected = diagram(
             &[Int; 3],
             &[1],
@@ -865,7 +865,7 @@ mod tensor {
 
     #[test]
     fn runs_the_two_diagrams_side_by_side() {
-        let d = Diagram::operation(Op::Lt).tensor(Diagram::wiring([Int, Bool], [1, 1, 0]).unwrap());
+        let d = Diagram::lift(Op::Lt).tensor(Diagram::wiring([Int, Bool], [1, 1, 0]).unwrap());
         assert!(is_well_formed(&d));
         let values = [
             Value::Int(1),
@@ -908,9 +908,9 @@ mod tensor {
     #[test]
     fn is_associative() {
         let [f, g, h] = [
-            Diagram::operation(Op::Add),
+            Diagram::lift(Op::Add),
             Diagram::wiring([Int], [0, 0]).unwrap(),
-            Diagram::operation(Op::Const(2)),
+            Diagram::lift(Op::Const(2)),
         ];
         let left = f.clone().tensor(g.clone()).tensor(h.clone());
         let right = f.tensor(g.tensor(h));
@@ -925,9 +925,7 @@ mod then {
 
     #[test]
     fn glues_the_outputs_of_the_first_to_the_inputs_of_the_second() {
-        let d = Diagram::operation(Op::Add)
-            .then(Diagram::operation(Op::Neg))
-            .unwrap();
+        let d = Diagram::lift(Op::Add).then(Diagram::lift(Op::Neg)).unwrap();
         let expected = diagram(
             &[Int; 4],
             &[0, 1],
@@ -943,7 +941,7 @@ mod then {
         // The first is numbered otherwise than canonically: its vertices
         // keep their numbers, and those of the second come after.
         let first = diagram(&[Int, Int], &[1], &[(Op::Neg, &[1], &[0])], &[0, 1]);
-        let second = Diagram::operation(Op::Add);
+        let second = Diagram::lift(Op::Add);
         let d = first.then(second).unwrap();
         let expected = diagram(
             &[Int; 3],
@@ -957,9 +955,9 @@ mod then {
 
     #[test]
     fn runs_the_second_diagram_on_the_results_of_the_first() {
-        let d = Diagram::operation(Op::DivMod)
+        let d = Diagram::lift(Op::DivMod)
             .then(Diagram::wiring([Int, Int], [1, 0]).unwrap())
-            .and_then(|d| d.then(Diagram::operation(Op::Lt)))
+            .and_then(|d| d.then(Diagram::lift(Op::Lt)))
             .unwrap();
         assert!(is_well_formed(&d));
         // 7 = 2 · 3 + 1, and 1 < 3.
@@ -970,7 +968,7 @@ mod then {
     fn a_copy_then_an_operation_reads_one_vertex_twice() {
         let d = Diagram::wiring([Int], [0, 0])
             .unwrap()
-            .then(Diagram::operation(Op::Add))
+            .then(Diagram::lift(Op::Add))
             .unwrap();
         let expected = diagram(&[Int, Int], &[0], &[(Op::Add, &[0, 0], &[1])], &[1]);
         assert_eq!(parts(&d), parts(&expected));
@@ -978,7 +976,7 @@ mod then {
 
     #[test]
     fn a_result_discarded_keeps_its_hyperedge() {
-        let d = Diagram::operation(Op::Neg)
+        let d = Diagram::lift(Op::Neg)
             .then(Diagram::wiring([Int], []).unwrap())
             .unwrap();
         let expected = diagram(&[Int, Int], &[0], &[(Op::Neg, &[0], &[1])], &[]);
@@ -987,7 +985,7 @@ mod then {
 
     #[test]
     fn an_input_given_back_by_the_second_is_the_output_of_the_first() {
-        let first = Diagram::operation(Op::Neg);
+        let first = Diagram::lift(Op::Neg);
         let second = diagram(&[Int, Int], &[0], &[(Op::Neg, &[0], &[1])], &[0, 1]);
         let d = first.then(second).unwrap();
         assert_eq!(d.outputs(), vertices(&[1, 2]));
@@ -996,7 +994,7 @@ mod then {
 
     #[test]
     fn the_identity_is_its_unit_on_either_side() {
-        let f = Diagram::operation(Op::Neg).tensor(Diagram::operation(Op::Lt));
+        let f = Diagram::lift(Op::Neg).tensor(Diagram::lift(Op::Lt));
         // On the right, the identity adds nothing.
         let right = f.clone().then(Diagram::identity([Int, Bool])).unwrap();
         assert_eq!(parts(&right), parts(&f));
@@ -1009,9 +1007,9 @@ mod then {
 
     #[test]
     fn is_associative() {
-        let f = Diagram::operation(Op::DivMod);
+        let f = Diagram::lift(Op::DivMod);
         let g = Diagram::wiring([Int, Int], [1, 0, 1]).unwrap();
-        let h = Diagram::operation(Op::Add).tensor(Diagram::operation(Op::Neg));
+        let h = Diagram::lift(Op::Add).tensor(Diagram::lift(Op::Neg));
         let left = (f.clone().then(g.clone()))
             .and_then(|fg| fg.then(h.clone()))
             .unwrap();
@@ -1022,8 +1020,8 @@ mod then {
 
     #[test]
     fn interchanges_with_tensor_up_to_the_order_of_hyperedges() {
-        let [f, g] = [Diagram::operation(Op::Neg), Diagram::operation(Op::Add)];
-        let [h, k] = [Diagram::operation(Op::Neg), Diagram::operation(Op::Neg)];
+        let [f, g] = [Diagram::lift(Op::Neg), Diagram::lift(Op::Add)];
+        let [h, k] = [Diagram::lift(Op::Neg), Diagram::lift(Op::Neg)];
         let left = f
             .clone()
             .tensor(g.clone())
@@ -1068,7 +1066,7 @@ mod derived {
 
     #[test]
     fn swap_is_natural_up_to_the_order_of_hyperedges() {
-        let [f, g] = [Diagram::operation(Op::Lt), Diagram::operation(Op::Neg)];
+        let [f, g] = [Diagram::lift(Op::Lt), Diagram::lift(Op::Neg)];
         let left = f
             .clone()
             .tensor(g.clone())
@@ -1081,7 +1079,7 @@ mod derived {
 
     #[test]
     fn an_operation_copied_is_not_two_operations() {
-        let op = || Diagram::operation(Op::Neg);
+        let op = || Diagram::lift(Op::Neg);
         let once = op().then(Diagram::copy([Int])).unwrap();
         let twice = Diagram::copy([Int]).then(op().tensor(op())).unwrap();
         assert_eq!(once.hypergraph().edge_count(), 1);
@@ -1092,11 +1090,8 @@ mod derived {
 
     #[test]
     fn whisker_passes_values_along_after_the_diagram() {
-        let d = Diagram::operation(Op::Add).whisker([Bool]);
-        assert_eq!(
-            d,
-            Diagram::operation(Op::Add).tensor(Diagram::identity([Bool]))
-        );
+        let d = Diagram::lift(Op::Add).whisker([Bool]);
+        assert_eq!(d, Diagram::lift(Op::Add).tensor(Diagram::identity([Bool])));
         assert!(is_well_formed(&d));
         let values = [Value::Int(1), Value::Int(2), Value::Bool(false)];
         assert_eq!(d.run(&values), [Value::Int(3), Value::Bool(false)]);

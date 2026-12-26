@@ -161,7 +161,7 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         word.add_class::<theory::word::Word>()?;
         word.add_class::<theory::torch::word::Num>()?;
         word.add_class::<theory::word::Zero>()?;
-        word.add_class::<theory::word::Ones>()?;
+        word.add_class::<theory::word::Fill>()?;
         word.add_class::<theory::word::Concat>()?;
         word.add_class::<theory::word::Extract>()?;
         word.add_class::<theory::word::Repeat>()?;

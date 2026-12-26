@@ -67,6 +67,11 @@ mod identity {
             Diagram::identity([Int, Bool])
         );
     }
+
+    #[test]
+    fn of_a_single_sort_is_skip() {
+        assert_eq!(Diagram::skip(Int), Diagram::identity([Int]));
+    }
 }
 
 /// Diagrams that rearrange their inputs.
@@ -97,7 +102,7 @@ mod boundary {
 
     #[test]
     fn of_an_operation_is_the_boundary_of_the_operation() {
-        let d = Diagram::operation(Op::Lt);
+        let d = Diagram::lift(Op::Lt);
         assert_eq!((d.dom(), d.cod()), (Op::Lt.dom(), Op::Lt.cod()));
     }
 
@@ -123,10 +128,7 @@ mod equality {
 
     #[test]
     fn different_labels_are_not_equal() {
-        assert_ne!(
-            Diagram::operation(Op::Const(1)),
-            Diagram::operation(Op::Const(2))
-        );
+        assert_ne!(Diagram::lift(Op::Const(1)), Diagram::lift(Op::Const(2)));
     }
 }
 
@@ -137,16 +139,16 @@ mod then {
 
     #[test]
     fn of_matching_diagrams_has_the_outer_boundary() {
-        let d = (Diagram::operation(Op::Lt))
-            .then(Diagram::operation(Op::Not))
+        let d = (Diagram::lift(Op::Lt))
+            .then(Diagram::lift(Op::Not))
             .unwrap();
         assert_eq!((d.dom(), d.cod()), (mono![Int, Int], mono![Bool]));
     }
 
     #[test]
     fn of_different_lengths_says_so() {
-        let error = Diagram::operation(Op::Neg)
-            .then(Diagram::operation(Op::Add))
+        let error = Diagram::lift(Op::Neg)
+            .then(Diagram::lift(Op::Add))
             .unwrap_err();
         assert_eq!(
             error,
@@ -196,13 +198,13 @@ mod derived {
 
     #[test]
     fn whisker_by_nothing_changes_nothing() {
-        let d = Diagram::operation(Op::DivMod);
+        let d = Diagram::lift(Op::DivMod);
         assert_eq!(d.clone().whisker([]), d);
     }
 
     #[test]
     fn whisker_twice_is_whisker_by_both() {
-        let d = Diagram::operation(Op::Neg);
+        let d = Diagram::lift(Op::Neg);
         assert_eq!(
             d.clone().whisker([Int]).whisker([Bool]),
             d.whisker([Int, Bool])

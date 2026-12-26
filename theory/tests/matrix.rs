@@ -2278,8 +2278,8 @@ mod with_cod {
         let w = |width| Word::new_unchecked(width, [2, 2]);
         writes(word::Zero::with_cod([w(8)]).unwrap(), [word(8, [2, 2])]);
         assert!(word::Zero::with_cod([w(8)]).unwrap().dom().is_unit());
-        writes(word::Ones::with_cod([w(8)]).unwrap(), [word(8, [2, 2])]);
-        assert!(word::Ones::with_cod([w(8)]).unwrap().dom().is_unit());
+        writes(word::Fill::with_cod([w(8)]).unwrap(), [word(8, [2, 2])]);
+        assert!(word::Fill::with_cod([w(8)]).unwrap().dom().is_unit());
         writes(word::Nand::with_cod([w(8)]).unwrap(), [word(8, [2, 2])]);
         writes(word::Ite::with_cod([w(8)]).unwrap(), [word(8, [2, 2])]);
         writes(

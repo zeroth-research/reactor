@@ -60,14 +60,14 @@ pub enum Entry {
     /// A parameter or local parameter, an integer constant.
     Const(i64),
     /// An external variable, as an input port: read by the module, and written by its
-    /// environment.
-    Extl(Var),
+    /// environment; signed when declared so.
+    Extl { var: Var, signed: bool },
     /// An interface variable, as an output port: written by the module, and observable
-    /// by its environment.
-    Intf(Var),
+    /// by its environment; signed when declared so.
+    Intf { var: Var, signed: bool },
     /// A private variable, as an internal `wire` or `var`: written by the module, and
-    /// hidden from its environment.
-    Prvt(Var),
+    /// hidden from its environment; signed when declared so.
+    Prvt { var: Var, signed: bool },
 }
 
 /// One local scope: the names it declares, and the initial values of the variables it
@@ -126,7 +126,7 @@ impl Local {
         entry: Entry,
         init: StringDiagram<Words, BV>,
     ) -> Result<(), String> {
-        let (Entry::Intf(var) | Entry::Prvt(var)) = entry else {
+        let (Entry::Intf { var, .. } | Entry::Prvt { var, .. }) = entry else {
             return Err(format!(
                 "{:?} is not a variable of the module to initialise",
                 name
@@ -148,5 +148,42 @@ impl Local {
             .iter()
             .rev()
             .find_map(|frame| frame.names.get(name))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// The examples, each parsed.
+    fn examples() -> Vec<sv_parser::SyntaxTree> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/examples");
+        let mut paths: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|e| e == "sv"))
+            .collect();
+        paths.sort();
+        crate::parse(&paths).unwrap()
+    }
+
+    /// The global scope of the examples has each of their modules, by name.
+    #[test]
+    fn examples_populate_the_global_scope() {
+        let trees = examples();
+        let global = Global::new(&trees).unwrap();
+        let mut names: Vec<_> = global.modules.keys().cloned().collect();
+        names.sort();
+        assert_eq!(names, ["counter", "header", "mux", "signed_port"]);
+    }
+
+    /// A module declared twice, across files, is rejected.
+    #[test]
+    fn duplicate_modules_are_rejected() {
+        let mut trees = examples();
+        trees.extend(examples());
+        let err = Global::new(&trees).err().unwrap();
+        assert!(err.contains("duplicate module"), "{err}");
     }
 }

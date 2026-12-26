@@ -1,7 +1,7 @@
 //! Procedural blocks: the `always` constructs, their event controls and clock edges,
 //! and the statements of their bodies.
 
-use crate::expression::expression;
+use crate::expression::synth_into;
 use crate::scope::{Entry, Global, Local};
 use crate::{BV, Expr, Var, Words, rejected};
 use dataflow::tape::StringDiagram;
@@ -244,7 +244,7 @@ fn event_control_without_edge(
 
 /// The block of the event expression `event` at the head of an always block, in the
 /// syntax tree `tree` it belongs to, elaborated in the global scope `global` and the
-/// local scope `local`, as [`expression`]: the variables it reads, and the block from
+/// local scope `local`, as [`synth_into`]: the variables it reads, and the block from
 /// their values to whether an edge occurs, which makes a round. A level, which is not
 /// sequential, is rejected, in a list with edges too.
 ///
@@ -274,7 +274,7 @@ fn event_expression_with_edge(
                     vars: read,
                     diagram: clk,
                     ..
-                } = expression(global, local, tree, clk)?;
+                } = synth_into(global, local, tree, clk, 1)?;
                 // !clk & X(clk), from the latched and the next values of `read`
                 todo!()
             }
@@ -387,7 +387,9 @@ fn event_identifier(
                 return Err(format!("no text for the name {:?}", identifier));
             };
             match local.get(name) {
-                Some(Entry::Extl(var) | Entry::Intf(var) | Entry::Prvt(var)) => Ok(*var),
+                Some(
+                    Entry::Extl { var, .. } | Entry::Intf { var, .. } | Entry::Prvt { var, .. },
+                ) => Ok(*var),
                 Some(Entry::Const(_)) => Err(format!("{:?} is not a variable", name)),
                 None => Err(format!("undeclared name {:?}", name)),
             }

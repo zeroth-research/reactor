@@ -29,7 +29,7 @@ fn poly(summands: &[&[Sort]]) -> Poly<Sort> {
 
 /// The diagram of `op` alone.
 fn op(op: Op) -> Diagram {
-    Diagram::operation(op)
+    Diagram::lift(op)
 }
 
 /// The step that negates an integer.

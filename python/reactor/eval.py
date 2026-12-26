@@ -163,7 +163,7 @@ def eval_itype(itype, read):
             return [torch.zeros(shape, dtype=torch.float32)]
         case _ww.Zero([Word(_, shape)]):
             return [torch.zeros(shape, dtype=torch.int64)]
-        case _ww.Ones([Word(w, shape)]):
+        case _ww.Fill([Word(w, shape)]):
             return [torch.full(shape, (1 << w) - 1, dtype=torch.int64)]
 
         # --- constants, linear and affine maps (tensors carried by the op) ---

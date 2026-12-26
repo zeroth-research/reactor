@@ -525,7 +525,7 @@ def test_structural_ops():
     zero = eval_itype(word.Zero(Word(8, [1, 2])), [])[0]
     assert zero.dtype == torch.int64 and zero.tolist() == [[0, 0]]
     # and so does the matrix of words whose bits are all ones
-    ones = eval_itype(word.Ones(Word(8, [1, 2])), [])[0]
+    ones = eval_itype(word.Fill(Word(8, [1, 2])), [])[0]
     assert ones.dtype == torch.int64 and ones.tolist() == [[255, 255]]
 
 

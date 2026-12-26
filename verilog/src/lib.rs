@@ -19,12 +19,12 @@
 
 mod constant_expression;
 mod expression;
-pub mod scope;
+mod scope;
 mod statement;
 
 use constant_expression::constant_expression;
-pub use expression::Expr;
-use expression::expression;
+use expression::Expr;
+use expression::{synth_into, width};
 use statement::{always, always_comb, always_ff, always_latch, has_control_edge};
 
 /// The operations of a design, those of `QF_BV`, on matrices held in torch tensors.
@@ -282,7 +282,7 @@ fn continuous_assign(
                         vars: wait,
                         diagram: assign,
                         ..
-                    } = expression(global, local, tree, driver)?;
+                    } = synth_into(global, local, tree, driver, width(*var.dtype()))?;
                     modules.push(Module::combinatorial([var], wait, assign)?);
                 }
                 Module::compose(modules)
@@ -301,7 +301,7 @@ fn continuous_assign(
                         vars: wait,
                         diagram: assign,
                         ..
-                    } = expression(global, local, tree, driver)?;
+                    } = synth_into(global, local, tree, driver, width(*var.dtype()))?;
                     modules.push(Module::combinatorial([var], wait, assign)?);
                 }
                 Module::compose(modules)
@@ -336,8 +336,8 @@ fn net_lvalue(local: &Local, tree: &SyntaxTree, lvalue: &NetLvalue) -> Result<Va
                             return Err(format!("no text for the name {:?}", identifier));
                         };
                         match local.get(name) {
-                            Some(Entry::Intf(var) | Entry::Prvt(var)) => Ok(*var),
-                            Some(Entry::Const(_) | Entry::Extl(_)) => {
+                            Some(Entry::Intf { var, .. } | Entry::Prvt { var, .. }) => Ok(*var),
+                            Some(Entry::Const(_) | Entry::Extl { .. }) => {
                                 Err(format!("{:?} is not assignable", name))
                             }
                             None => Err(format!("undeclared name {:?}", name)),
@@ -383,8 +383,8 @@ fn variable_lvalue(
                         return Err(format!("no text for the name {:?}", identifier));
                     };
                     match local.get(name) {
-                        Some(Entry::Intf(var) | Entry::Prvt(var)) => Ok(*var),
-                        Some(Entry::Const(_) | Entry::Extl(_)) => {
+                        Some(Entry::Intf { var, .. } | Entry::Prvt { var, .. }) => Ok(*var),
+                        Some(Entry::Const(_) | Entry::Extl { .. }) => {
                             Err(format!("{:?} is not assignable", name))
                         }
                         None => Err(format!("undeclared name {:?}", name)),
@@ -497,11 +497,11 @@ fn data_declaration(
         // a variable, neither constant nor of a given lifetime; `var` only says it is one
         DataDeclaration::Variable(declaration) => match &declaration.nodes {
             (None, _, None, dtype, assignments, _) => {
-                let dtype = data_type_or_implicit(global, local, tree, dtype)?;
+                let (dtype, signed) = data_type_or_implicit(global, local, tree, dtype)?;
                 let mut modules = Vec::new();
                 for assignment in assignments.nodes.0.contents() {
                     modules.push(variable_decl_assignment(
-                        global, local, tree, dtype, assignment,
+                        global, local, tree, dtype, signed, assignment,
                     )?);
                 }
                 Module::compose(modules)
@@ -534,6 +534,7 @@ fn variable_decl_assignment(
     local: &mut Local,
     tree: &SyntaxTree,
     dtype: Words,
+    signed: bool,
     assignment: &VariableDeclAssignment,
 ) -> Result<Module, String> {
     match assignment {
@@ -545,7 +546,7 @@ fn variable_decl_assignment(
                 };
                 let var = Var::new(dtype);
                 match initializer {
-                    None => local.insert(name, Entry::Prvt(var))?,
+                    None => local.insert(name, Entry::Prvt { var, signed })?,
                     // `r = 0`, the initial value of `r`, for the atom that controls it: a
                     // constant, evaluated before `r` is declared
                     Some((_, init)) => {
@@ -553,11 +554,11 @@ fn variable_decl_assignment(
                             vars: wait,
                             diagram: init_block,
                             ..
-                        } = expression(global, local, tree, init)?;
+                        } = synth_into(global, local, tree, init, width(*var.dtype()))?;
                         if !wait.is_empty() {
                             return Err(format!("non-constant initial value of {:?}", name));
                         }
-                        local.insert_with_init(name, Entry::Prvt(var), init_block)?;
+                        local.insert_with_init(name, Entry::Prvt { var, signed }, init_block)?;
                     }
                 }
                 Ok(Module::empty())
@@ -601,10 +602,12 @@ fn net_declaration(
         // the selects of the net
         NetDeclaration::NetType(declaration) => match &declaration.nodes {
             (NetType::Wire(_), None, _, dtype, None, assignments, _) => {
-                let dtype = data_type_or_implicit(global, local, tree, dtype)?;
+                let (dtype, signed) = data_type_or_implicit(global, local, tree, dtype)?;
                 let mut modules = Vec::new();
                 for assignment in assignments.nodes.0.contents() {
-                    modules.push(net_decl_assignment(global, local, tree, dtype, assignment)?);
+                    modules.push(net_decl_assignment(
+                        global, local, tree, dtype, signed, assignment,
+                    )?);
                 }
                 Module::compose(modules)
             }
@@ -637,6 +640,7 @@ fn net_decl_assignment(
     local: &mut Local,
     tree: &SyntaxTree,
     dtype: Words,
+    signed: bool,
     assignment: &NetDeclAssignment,
 ) -> Result<Module, String> {
     match &assignment.nodes {
@@ -646,7 +650,7 @@ fn net_decl_assignment(
                 return Err(format!("no text for the net name {:?}", identifier));
             };
             let var = Var::new(dtype);
-            local.insert(name, Entry::Prvt(var))?;
+            local.insert(name, Entry::Prvt { var, signed })?;
             match driver {
                 None => Ok(Module::empty()),
                 // `w = a & b`
@@ -655,7 +659,7 @@ fn net_decl_assignment(
                         vars: wait,
                         diagram: assign,
                         ..
-                    } = expression(global, local, tree, driver)?;
+                    } = synth_into(global, local, tree, driver, width(*var.dtype()))?;
                     Module::combinatorial([var], wait, assign)
                 }
             }
@@ -889,11 +893,11 @@ fn list_of_port_declarations(
     let Some(ports) = ports else {
         return Ok((inputs, outputs));
     };
-    // the direction and the variable of the port before, if any
+    // the direction, the variable, and the signedness of the port before, if any
     let mut previous = None;
     // the attributes are hints to tools
     for (_attributes, port) in ports.contents() {
-        let (direction, var) = match port {
+        let (direction, var, signed) = match port {
             AnsiPortDeclaration::Net(port) => net_port(global, local, tree, previous, port)?,
             AnsiPortDeclaration::Variable(port) => {
                 variable_port(global, local, tree, previous, port)?
@@ -905,7 +909,7 @@ fn list_of_port_declarations(
             PortDirection::Input(_) => inputs.push(var),
             _ => outputs.push(var),
         }
-        previous = Some((direction, var));
+        previous = Some((direction, var, signed));
     }
     Ok((inputs, outputs))
 }
@@ -934,9 +938,9 @@ fn net_port<'a>(
     global: &Global,
     local: &mut Local,
     tree: &SyntaxTree,
-    previous: Option<(&'a PortDirection, Var)>,
+    previous: Option<(&'a PortDirection, Var, bool)>,
     port: &'a AnsiPortDeclarationNet,
-) -> Result<(&'a PortDirection, Var), String> {
+) -> Result<(&'a PortDirection, Var, bool), String> {
     let (header, identifier, unpacked, default) = &port.nodes;
     let Some(name) = tree.get_str_trim(identifier) else {
         return Err(format!("no text for the port name {:?}", identifier));
@@ -947,18 +951,18 @@ fn net_port<'a>(
     if default.is_some() {
         todo!();
     }
-    let (direction, dtype) = match header {
+    let (direction, (dtype, signed)) = match header {
         None => {
-            let Some((direction, var)) = previous else {
+            let Some((direction, var, signed)) = previous else {
                 return Err(format!("no direction for port {:?}", name));
             };
-            (direction, *var.dtype())
+            (direction, (*var.dtype(), signed))
         }
         Some(NetPortHeaderOrInterfacePortHeader::NetPortHeader(header)) => {
             let (direction, net) = &header.nodes;
             let direction = match (direction, previous) {
                 (Some(direction), _) => direction,
-                (None, Some((direction, _))) => direction,
+                (None, Some((direction, _, _))) => direction,
                 (None, None) => return Err(format!("no direction for port {:?}", name)),
             };
             if let PortDirection::Inout(_) = direction {
@@ -985,11 +989,11 @@ fn net_port<'a>(
     let var = Var::new(dtype);
     // the inouts and refs are rejected above
     let entry = match direction {
-        PortDirection::Input(_) => Entry::Extl(var),
-        _ => Entry::Intf(var),
+        PortDirection::Input(_) => Entry::Extl { var, signed },
+        _ => Entry::Intf { var, signed },
     };
     local.insert(name, entry)?;
-    Ok((direction, var))
+    Ok((direction, var, signed))
 }
 
 /// Declares, in the current scope of `local`, the variable port `port`, in the syntax
@@ -1011,9 +1015,9 @@ fn variable_port<'a>(
     global: &Global,
     local: &mut Local,
     tree: &SyntaxTree,
-    previous: Option<(&'a PortDirection, Var)>,
+    previous: Option<(&'a PortDirection, Var, bool)>,
     port: &'a AnsiPortDeclarationVariable,
-) -> Result<(&'a PortDirection, Var), String> {
+) -> Result<(&'a PortDirection, Var, bool), String> {
     let (header, identifier, unpacked, default) = &port.nodes;
     let Some(name) = tree.get_str_trim(identifier) else {
         return Err(format!("no text for the port name {:?}", identifier));
@@ -1024,18 +1028,18 @@ fn variable_port<'a>(
     if default.is_some() {
         todo!();
     }
-    let (direction, dtype) = match header {
+    let (direction, (dtype, signed)) = match header {
         None => {
-            let Some((direction, var)) = previous else {
+            let Some((direction, var, signed)) = previous else {
                 return Err(format!("no direction for port {:?}", name));
             };
-            (direction, *var.dtype())
+            (direction, (*var.dtype(), signed))
         }
         Some(header) => {
             let (direction, dtype) = &header.nodes;
             let direction = match (direction, previous) {
                 (Some(direction), _) => direction,
-                (None, Some((direction, _))) => direction,
+                (None, Some((direction, _, _))) => direction,
                 (None, None) => return Err(format!("no direction for port {:?}", name)),
             };
             if let PortDirection::Inout(_) = direction {
@@ -1058,54 +1062,52 @@ fn variable_port<'a>(
     let var = Var::new(dtype);
     // the inouts and refs are rejected above
     let entry = match direction {
-        PortDirection::Input(_) => Entry::Extl(var),
-        _ => Entry::Intf(var),
+        PortDirection::Input(_) => Entry::Extl { var, signed },
+        _ => Entry::Intf { var, signed },
     };
     local.insert(name, entry)?;
-    Ok((direction, var))
+    Ok((direction, var, signed))
 }
 
 /// The sort of the data type, explicit or implicit, `dtype`, in the syntax tree `tree`
-/// it belongs to, evaluated in the global scope `global` and the local scope `local`.
+/// it belongs to, evaluated in the global scope `global` and the local scope `local`, and
+/// whether it is signed.
 /// An implicit type is `logic`, with the packed dimensions given.
 ///
 /// ```text
 /// DataTypeOrImplicit
 /// ├── DataType                                → data_type
 /// └── ImplicitDataType  (Option<Signing>, Vec<PackedDimension>)
-///                       None, unsigned        [3:0]  → packed_dimensions
-///                       signed                signed [3:0]         ✗
+///                       None, unsigned        [3:0]  → packed_dimensions, unsigned
+///                       signed                signed [3:0]  → packed_dimensions, signed
 /// ```
 fn data_type_or_implicit(
     global: &Global,
     local: &Local,
     tree: &SyntaxTree,
     dtype: &DataTypeOrImplicit,
-) -> Result<Words, String> {
+) -> Result<(Words, bool), String> {
     match dtype {
         DataTypeOrImplicit::DataType(dtype) => data_type(global, local, tree, dtype),
         DataTypeOrImplicit::ImplicitDataType(dtype) => {
             let (signing, dimensions) = &dtype.nodes;
-            match signing {
-                None | Some(Signing::Unsigned(_)) => {}
-                Some(Signing::Signed(_)) => todo!(),
-            }
-            packed_dimensions(global, local, tree, dimensions)
+            let signed = matches!(signing, Some(Signing::Signed(_)));
+            Ok((packed_dimensions(global, local, tree, dimensions)?, signed))
         }
     }
 }
 
 /// The sort of the data type `dtype`, in the syntax tree `tree` it belongs to,
-/// evaluated in the global scope `global` and the local scope `local`. Supported are
-/// the unsigned vectors of `bit`, `logic` and `reg`, which are all words: values are
-/// two-valued, without x or z.
+/// evaluated in the global scope `global` and the local scope `local`, and whether it is
+/// signed. Supported are the vectors of `bit`, `logic` and `reg`, signed or unsigned,
+/// which are all words: values are two-valued, without x or z.
 ///
 /// ```text
 /// DataType
 /// ├── Vector  (IntegerVectorType, Option<Signing>, Vec<PackedDimension>)
 /// │           bit, logic, reg
-/// │           None, unsigned                  logic [3:0]  → packed_dimensions
-/// │           signed                          logic signed [3:0]   ✗
+/// │           None, unsigned                  logic [3:0]  → packed_dimensions, unsigned
+/// │           signed                          logic signed [3:0]  → packed_dimensions, signed
 /// ├── Atom                                    byte, int, integer, ...  ✗
 /// ├── NonIntegerType                          real, shortreal      not RTL
 /// ├── StructUnion                             struct packed {...}  ✗
@@ -1124,15 +1126,12 @@ fn data_type(
     local: &Local,
     tree: &SyntaxTree,
     dtype: &DataType,
-) -> Result<Words, String> {
+) -> Result<(Words, bool), String> {
     match dtype {
         DataType::Vector(vector) => {
             let (_, signing, dimensions) = &vector.nodes;
-            match signing {
-                None | Some(Signing::Unsigned(_)) => {}
-                Some(Signing::Signed(_)) => todo!(),
-            }
-            packed_dimensions(global, local, tree, dimensions)
+            let signed = matches!(signing, Some(Signing::Signed(_)));
+            Ok((packed_dimensions(global, local, tree, dimensions)?, signed))
         }
         DataType::Atom(_)
         | DataType::StructUnion(_)

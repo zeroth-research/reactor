@@ -79,7 +79,7 @@ fn hash(t: &T) -> u64 {
 
 /// The tape of one operation.
 fn op(op: Op) -> T {
-    T::diagram(Diagram::operation(op))
+    T::diagram(Diagram::lift(op))
 }
 
 /// The identity on a list of summands.
@@ -287,7 +287,7 @@ mod whisker {
     fn of_a_diagram_whiskers_the_diagram() {
         assert_eq!(
             op(Op::Add).whisker([Bool]),
-            T::diagram(Diagram::operation(Op::Add).whisker([Bool]))
+            T::diagram(Diagram::lift(Op::Add).whisker([Bool]))
         );
     }
 
@@ -352,7 +352,7 @@ mod example {
 
     /// The diagram of one operation.
     fn d(op: Op) -> Diagram {
-        Diagram::operation(op)
+        Diagram::lift(op)
     }
 
     /// `(x, y) ↦ (y − x < x · x, y, x)`: the condition, then the pair the

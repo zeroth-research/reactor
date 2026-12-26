@@ -68,7 +68,7 @@ use crate::hypergraph::{Hypergraph, Vertex};
 /// A diagram is built only from these, which keep it well formed:
 ///
 /// - [`identity`](Self::identity), [`wiring`](Self::wiring) and
-///   [`operation`](Self::operation) build the basic diagrams;
+///   [`lift`](Self::lift) build the basic diagrams;
 /// - [`then`](Self::then) and [`tensor`](Self::tensor) combine diagrams in
 ///   sequence and in parallel;
 /// - [`copy`](Self::copy), [`discard`](Self::discard),
@@ -166,6 +166,12 @@ impl<S, O> StringDiagram<S, O> {
         }
     }
 
+    /// The identity on the single sort `sort`: its input given back, as
+    /// [`identity`](Self::identity) of `[sort]`.
+    pub fn skip(sort: impl Into<S>) -> Self {
+        Self::identity([sort.into()])
+    }
+
     /// The diagram from `dom` that gives back its input at position
     /// `outputs[k]` as output `k`, and applies no operation.
     ///
@@ -208,8 +214,9 @@ impl<S, O> StringDiagram<S, O> {
         }
     }
 
-    /// The diagram of `op` alone, from `op.dom()` to `op.cod()`.
-    pub fn operation(op: O) -> Self
+    /// The diagram of `op` alone, from `op.dom()` to `op.cod()`: the operation lifted to a
+    /// diagram.
+    pub fn lift(op: O) -> Self
     where
         O: mono::Boundary<Gen = S>,
     {
@@ -357,7 +364,7 @@ where
 
     fn rest(x: S) -> Result<Self, String> {
         let op = O::rest(x).map_err(|e| format!("{:?}", e))?;
-        Ok(Self::operation(op))
+        Ok(Self::lift(op))
     }
 }
 
