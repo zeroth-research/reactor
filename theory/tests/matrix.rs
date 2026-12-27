@@ -14,7 +14,8 @@ fn tangent(n: u8, s: Real) -> Real {
 mod op {
     use super::tangent;
     use base::differentiable::T;
-    use base::poly::{Boundary, Poly};
+    use base::mono::Mono;
+    use base::ops::Boundary;
     use theory::*;
 
     /// A tensor carrying its shape only, enough to compute boundaries.
@@ -66,21 +67,20 @@ mod op {
             ])
             .unwrap(),
         );
-        let dom: Poly<Any> = base::mono![
+        let dom: Mono<Any> = base::mono![
             real::Real::new_unchecked([2, 3]).into(),
             real::Real::new_unchecked([3, 4]).into()
-        ]
-        .into();
-        let cod: Poly<Any> = base::mono![real::Real::new_unchecked([2, 4]).into()].into();
+        ];
+        let cod: Mono<Any> = base::mono![real::Real::new_unchecked([2, 4]).into()];
         assert_eq!(op.dom(), dom);
         assert_eq!(op.cod(), cod);
 
         let op = int(int::Transpose::with_dom([int::Int::new_unchecked([2, 3]); 1]).unwrap());
-        let cod: Poly<Any> = base::mono![int::Int::new_unchecked([3, 2]).into()].into();
+        let cod: Mono<Any> = base::mono![int::Int::new_unchecked([3, 2]).into()];
         assert_eq!(op.cod(), cod);
 
         let op = boolean(bool::Not::with_dom([bool::Bool::new_unchecked([2, 3]); 1]).unwrap());
-        let dom: Poly<Any> = base::mono![bool::Bool::new_unchecked([2, 3]).into()].into();
+        let dom: Mono<Any> = base::mono![bool::Bool::new_unchecked([2, 3]).into()];
         assert_eq!(op.dom(), dom);
     }
 
@@ -88,8 +88,8 @@ mod op {
     fn data_operations_take_their_shape_from_their_tensors() {
         let c =
             real(real::Num::with_cod(Mat([2, 3]), [real::Real::new_unchecked([2, 3])]).unwrap());
-        assert_eq!(c.dom(), Poly::unit());
-        let cod: Poly<Any> = base::mono![real::Real::new_unchecked([2, 3]).into()].into();
+        assert_eq!(c.dom(), Mono::unit());
+        let cod: Mono<Any> = base::mono![real::Real::new_unchecked([2, 3]).into()];
         assert_eq!(c.cod(), cod);
 
         // `A` of shape `[2, 3]` and `B` of shape `[2, 4]` take `[3, 4]` to `[2, 4]`
@@ -98,14 +98,14 @@ mod op {
                 int::Affine::with_dom(Mat([2, 3]), Mat([2, 4]), [int::Int::new_unchecked([3, 4])])
                     .unwrap(),
             );
-        let dom: Poly<Any> = base::mono![int::Int::new_unchecked([3, 4]).into()].into();
-        let cod: Poly<Any> = base::mono![int::Int::new_unchecked([2, 4]).into()].into();
+        let dom: Mono<Any> = base::mono![int::Int::new_unchecked([3, 4]).into()];
+        let cod: Mono<Any> = base::mono![int::Int::new_unchecked([2, 4]).into()];
         assert_eq!(l.dom(), dom);
         assert_eq!(l.cod(), cod);
 
         let w =
             word(word::Num::with_cod(Mat([1, 2]), [word::Word::new(8, [1, 2]).unwrap()]).unwrap());
-        let cod: Poly<Any> = base::mono![word::Word::new_unchecked(8, [1, 2]).into()].into();
+        let cod: Mono<Any> = base::mono![word::Word::new_unchecked(8, [1, 2]).into()];
         assert_eq!(w.cod(), cod);
 
         // constants are linear
@@ -144,7 +144,7 @@ mod op {
         // a constant word has the shape of its tensor
         assert!(word::Num::with_cod(Mat([1, 2]), [word::Word::new(8, [2, 1]).unwrap()]).is_err());
         let w = word::Word::new(8, [1, 2]).unwrap();
-        let cod: Poly<Words> = base::mono![w.into()].into();
+        let cod: Mono<Words> = base::mono![w.into()];
         assert_eq!(word::Num::with_cod(Mat([1, 2]), [w]).unwrap().cod(), cod);
     }
 
@@ -301,11 +301,8 @@ mod op {
             ),
         ];
         for (op, s) in ops {
-            assert_eq!(
-                op.dom(),
-                base::mono![c.clone(), s.clone(), s.clone()].into()
-            );
-            assert_eq!(op.cod(), base::mono![s].into());
+            assert_eq!(op.dom(), base::mono![c.clone(), s.clone(), s.clone()]);
+            assert_eq!(op.cod(), base::mono![s]);
         }
         assert_eq!(
             real::broadcast::Ite::with_cod([r]).unwrap().to_string(),
@@ -340,8 +337,8 @@ mod op {
             let and = bool::reduce::And::with_dom(axis, [b([2, 3])]).unwrap();
             let or = bool::reduce::Or::with_dom(axis, [b([2, 3])]).unwrap();
             for op in [boolean(and), boolean(or)] {
-                let dom: Poly<Any> = base::mono![b([2, 3]).into()].into();
-                let cod: Poly<Any> = base::mono![b(cod).into()].into();
+                let dom: Mono<Any> = base::mono![b([2, 3]).into()];
+                let cod: Mono<Any> = base::mono![b(cod).into()];
                 assert_eq!(op.dom(), dom);
                 assert_eq!(op.cod(), cod);
             }
@@ -362,21 +359,21 @@ mod op {
     #[test]
     fn zero_writes_the_singleton_sort() {
         let op = Op::Zero(theory::zero::Zero);
-        assert_eq!(op.dom(), Poly::unit());
-        let cod: Poly<Any> = base::mono![theory::zero::Real0.into()].into();
+        assert_eq!(op.dom(), Mono::unit());
+        let cod: Mono<Any> = base::mono![theory::zero::Real0.into()];
         assert_eq!(op.cod(), cod);
     }
 
     #[test]
     fn the_rate_at_rest_of_a_real_is_the_zero_matrix_of_its_tangent() {
-        use base::mono::Rest;
+        use base::ops::Rest;
         // of a real: the zero matrix, of the next degree, a linear operation
         let r: Any = real::Real::new_unchecked([2, 3]).into();
         let op = Op::rest(r.clone()).unwrap();
         assert!(matches!(&op, Op::Real(real::NRA::Zero(_))));
         assert!(LRA::try_from(Op::rest(r.clone()).unwrap()).is_ok());
-        assert_eq!(op.dom(), Poly::unit());
-        assert_eq!(op.cod(), base::mono![T(r)].into());
+        assert_eq!(op.dom(), Mono::unit());
+        assert_eq!(op.cod(), base::mono![T(r)]);
         // of a discrete value: the singleton
         assert!(matches!(
             Op::rest(theory::zero::Real0.into()).unwrap(),
@@ -391,13 +388,13 @@ mod op {
 
         // kept by maps, choices and extrema
         let op = real(real::Abs::with_dom([T(real::Real::new_unchecked([2, 3])); 1]).unwrap());
-        assert_eq!(op.cod(), base::mono![r([2, 3], 1)].into());
+        assert_eq!(op.cod(), base::mono![r([2, 3], 1)]);
         let op =
             real(real::Transpose::with_dom([T(T(real::Real::new_unchecked([2, 3]))); 1]).unwrap());
-        assert_eq!(op.dom(), base::mono![r([2, 3], 2)].into());
-        assert_eq!(op.cod(), base::mono![r([3, 2], 2)].into());
+        assert_eq!(op.dom(), base::mono![r([2, 3], 2)]);
+        assert_eq!(op.cod(), base::mono![r([3, 2], 2)]);
         let op = real(real::Max::with_dom([T(real::Real::new_unchecked([2, 3])); 2]).unwrap());
-        assert_eq!(op.dom(), base::mono![r([2, 3], 1); 2].into());
+        assert_eq!(op.dom(), base::mono![r([2, 3], 1); 2]);
         let op = real(
             real::Ite::with_dom([
                 bool::Bool::new_unchecked([2, 3]).into(),
@@ -406,19 +403,16 @@ mod op {
             ])
             .unwrap(),
         );
-        assert_eq!(
-            op.dom(),
-            base::mono![b([2, 3]), r([2, 3], 1), r([2, 3], 1)].into()
-        );
-        assert_eq!(op.cod(), base::mono![r([2, 3], 1)].into());
+        assert_eq!(op.dom(), base::mono![b([2, 3]), r([2, 3], 1), r([2, 3], 1)]);
+        assert_eq!(op.cod(), base::mono![r([2, 3], 1)]);
 
         // compared, writing booleans; an index is a plain real
         let op = real(real::Lt::with_dom([T(real::Real::new_unchecked([2, 3])); 2]).unwrap());
-        assert_eq!(op.dom(), base::mono![r([2, 3], 1); 2].into());
-        assert_eq!(op.cod(), base::mono![b([2, 3])].into());
+        assert_eq!(op.dom(), base::mono![r([2, 3], 1); 2]);
+        assert_eq!(op.cod(), base::mono![b([2, 3])]);
         let op = real(real::Argmax::with_dom([T(real::Real::new_unchecked([2, 3])); 1]).unwrap());
-        assert_eq!(op.dom(), base::mono![r([2, 3], 1)].into());
-        assert_eq!(op.cod(), base::mono![r([1, 1], 0)].into());
+        assert_eq!(op.dom(), base::mono![r([2, 3], 1)]);
+        assert_eq!(op.cod(), base::mono![r([1, 1], 0)]);
 
         // the degrees of the factors of a matrix product add up
         let op = real(
@@ -428,8 +422,8 @@ mod op {
             ])
             .unwrap(),
         );
-        assert_eq!(op.dom(), base::mono![r([2, 3], 1), r([3, 4], 1)].into());
-        assert_eq!(op.cod(), base::mono![r([2, 4], 2)].into());
+        assert_eq!(op.dom(), base::mono![r([2, 3], 1), r([3, 4], 1)]);
+        assert_eq!(op.cod(), base::mono![r([2, 4], 2)]);
         assert!(
             real::MatMul::with_dom([
                 tangent(u8::MAX, real::Real::new_unchecked([2, 3])),
@@ -441,11 +435,11 @@ mod op {
         // constants and the linear maps of a constant are of a degree too
         let op =
             real(real::Num::with_cod(Mat([2, 3]), [T(real::Real::new_unchecked([2, 3]))]).unwrap());
-        assert_eq!(op.cod(), base::mono![r([2, 3], 1)].into());
+        assert_eq!(op.cod(), base::mono![r([2, 3], 1)]);
         let op = real(
             real::Scale::with_dom(Mat([2, 3]), [T(real::Real::new_unchecked([2, 3]))]).unwrap(),
         );
-        assert_eq!(op.dom(), base::mono![r([2, 3], 1)].into());
+        assert_eq!(op.dom(), base::mono![r([2, 3], 1)]);
         let op = real(
             real::Affine::with_dom(
                 Mat([2, 3]),
@@ -454,8 +448,8 @@ mod op {
             )
             .unwrap(),
         );
-        assert_eq!(op.dom(), base::mono![r([3, 4], 1)].into());
-        assert_eq!(op.cod(), base::mono![r([2, 4], 1)].into());
+        assert_eq!(op.dom(), base::mono![r([3, 4], 1)]);
+        assert_eq!(op.cod(), base::mono![r([2, 4], 1)]);
     }
 
     #[test]
@@ -468,13 +462,10 @@ mod op {
             ])
             .unwrap(),
         );
-        assert_eq!(op.dom(), base::mono![r(2), r(1)].into());
-        assert_eq!(op.cod(), base::mono![r(1)].into());
+        assert_eq!(op.dom(), base::mono![r(2), r(1)]);
+        assert_eq!(op.cod(), base::mono![r(1)]);
         let x = real::Real::new_unchecked([2, 3]);
-        assert_eq!(
-            real::Div::with_dom([x; 2]).unwrap().cod(),
-            base::mono![x].into()
-        );
+        assert_eq!(real::Div::with_dom([x; 2]).unwrap().cod(), base::mono![x]);
         // a negative degree is not defined
         assert!(
             real::Div::with_dom([
@@ -495,21 +486,18 @@ mod op {
     #[test]
     fn negation_keeps_the_degree_of_reals() {
         let op = real(real::Neg::with_dom([T(real::Real::new_unchecked([2, 3])); 1]).unwrap());
-        let sort: Poly<Any> = base::mono![T(real::Real::new_unchecked([2, 3])).into()].into();
+        let sort: Mono<Any> = base::mono![T(real::Real::new_unchecked([2, 3])).into()];
         assert_eq!(op.dom(), sort);
         assert_eq!(op.cod(), sort);
         let x = real::Real::new_unchecked([2, 3]);
-        assert_eq!(
-            real::Neg::with_dom([x; 1]).unwrap().cod(),
-            base::mono![x].into()
-        );
+        assert_eq!(real::Neg::with_dom([x; 1]).unwrap().cod(), base::mono![x]);
     }
 
     #[test]
     fn scale_maps_matrices_of_the_shape_of_its_constant() {
         let op =
             real(real::Scale::with_dom(Mat([2, 3]), [real::Real::new_unchecked([2, 3])]).unwrap());
-        let shape: Poly<Any> = base::mono![real::Real::new_unchecked([2, 3]).into()].into();
+        let shape: Mono<Any> = base::mono![real::Real::new_unchecked([2, 3]).into()];
         assert_eq!(op.dom(), shape);
         assert_eq!(op.cod(), shape);
         assert_eq!(
@@ -795,15 +783,15 @@ mod op {
     fn word_ops_have_their_boundary_in_sort() {
         let op = word(word::Add::with_dom([word::Word::new(8, [2, 3]).unwrap(); 2]).unwrap());
         let w: Any = word::Word::new_unchecked(8, [2, 3]).into();
-        let dom: Poly<Any> = base::mono![w.clone(), w.clone()].into();
-        let cod: Poly<Any> = base::mono![w].into();
+        let dom: Mono<Any> = base::mono![w.clone(), w.clone()];
+        let cod: Mono<Any> = base::mono![w];
         assert_eq!(op.dom(), dom);
         assert_eq!(op.cod(), cod);
 
         // comparisons write the booleans of `bool`
         let op =
             word(word::signed::Lt::with_dom([word::Word::new(8, [2, 3]).unwrap(); 2]).unwrap());
-        let cod: Poly<Any> = base::mono![bool::Bool::new_unchecked([2, 3]).into()].into();
+        let cod: Mono<Any> = base::mono![bool::Bool::new_unchecked([2, 3]).into()];
         assert_eq!(op.dom(), dom);
         assert_eq!(op.cod(), cod);
 
@@ -826,8 +814,8 @@ mod op {
     fn comparisons_read_numbers_and_write_booleans() {
         let op = int(int::Lt::with_dom([int::Int::new_unchecked([2, 3]); 2]).unwrap());
         let i: Any = int::Int::new_unchecked([2, 3]).into();
-        let dom: Poly<Any> = base::mono![i.clone(), i].into();
-        let cod: Poly<Any> = base::mono![bool::Bool::new_unchecked([2, 3]).into()].into();
+        let dom: Mono<Any> = base::mono![i.clone(), i];
+        let cod: Mono<Any> = base::mono![bool::Bool::new_unchecked([2, 3]).into()];
         assert_eq!(op.dom(), dom);
         assert_eq!(op.cod(), cod);
     }
@@ -836,16 +824,17 @@ mod op {
 /// Tests for `bool`.
 mod bool {
     use base::mono;
-    use base::poly::{Boundary, Poly};
+    use base::mono::Mono;
+    use base::ops::Boundary;
     use theory::bool::Bool;
     use theory::bool::*;
 
-    fn one(s: Bool) -> Poly<Bool> {
-        mono![s].into()
+    fn one(s: Bool) -> Mono<Bool> {
+        mono![s]
     }
 
-    fn two(s: Bool) -> Poly<Bool> {
-        mono![s, s].into()
+    fn two(s: Bool) -> Mono<Bool> {
+        mono![s, s]
     }
 
     /// A matrix carrying its shape only, enough to compute boundaries.
@@ -861,7 +850,7 @@ mod bool {
     #[test]
     fn a_truth_writes_the_booleans_of_the_shape_of_its_tensor() {
         let op = Truth::new(Mat([2, 3])).unwrap();
-        assert_eq!(op.dom(), Poly::unit());
+        assert_eq!(op.dom(), Mono::unit());
         assert_eq!(op.cod(), one(Bool::new_unchecked([2, 3])));
         assert_eq!(op.tensor(), &Mat([2, 3]));
         // the same as given its codomain
@@ -967,16 +956,17 @@ mod bool {
 /// Tests for `int`.
 mod int {
     use base::mono;
-    use base::poly::{Boundary, Poly};
+    use base::mono::Mono;
+    use base::ops::Boundary;
     use theory::int::*;
     use theory::{Ints, bool::Bool, int::Int};
 
-    fn one(s: Int) -> Poly<Int> {
-        mono![s].into()
+    fn one(s: Int) -> Mono<Int> {
+        mono![s]
     }
 
-    fn two(s: Int) -> Poly<Int> {
-        mono![s, s].into()
+    fn two(s: Int) -> Mono<Int> {
+        mono![s, s]
     }
 
     #[test]
@@ -1072,7 +1062,7 @@ mod int {
     #[test]
     fn matmul_contracts_inner_size() {
         let p = MatMul::with_dom([Int::new_unchecked([2, 3]), Int::new_unchecked([3, 4])]).unwrap();
-        let dom: Poly<Int> = mono![Int::new_unchecked([2, 3]), Int::new_unchecked([3, 4])].into();
+        let dom: Mono<Int> = mono![Int::new_unchecked([2, 3]), Int::new_unchecked([3, 4])];
         assert_eq!(p.dom(), dom);
         assert_eq!(p.cod(), one(Int::new_unchecked([2, 4])));
     }
@@ -1083,7 +1073,7 @@ mod int {
             MatMul::with_dom([Int::new_unchecked([2, 3]), Int::new_unchecked([4, 5])]).is_err()
         );
         let p = MatMul::with_dom([Int::new_unchecked([2, 3]), Int::new_unchecked([3, 4])]).unwrap();
-        assert_eq!(p.cod(), mono![Int::new_unchecked([2, 4])].into());
+        assert_eq!(p.cod(), mono![Int::new_unchecked([2, 4])]);
     }
 
     #[test]
@@ -1144,8 +1134,8 @@ mod int {
     fn comparisons_write_booleans() {
         let x: Ints = Int::new_unchecked([2, 3]).into();
         let b: Ints = Bool::new_unchecked([2, 3]).into();
-        let dom: Poly<Ints> = mono![x, x].into();
-        let cod: Poly<Ints> = mono![b].into();
+        let dom: Mono<Ints> = mono![x, x];
+        let cod: Mono<Ints> = mono![b];
         for (d, c) in [
             (
                 Lt::with_dom([Int::new_unchecked([2, 3]); 2]).unwrap().dom(),
@@ -1195,16 +1185,17 @@ mod real {
     use super::tangent;
     use base::differentiable::T;
     use base::mono;
-    use base::poly::{Boundary, Poly};
+    use base::mono::Mono;
+    use base::ops::Boundary;
     use theory::real::*;
     use theory::{Reals, bool::Bool, real::Real};
 
-    fn one(s: Real) -> Poly<Real> {
-        mono![s].into()
+    fn one(s: Real) -> Mono<Real> {
+        mono![s]
     }
 
-    fn two(s: Real) -> Poly<Real> {
-        mono![s, s].into()
+    fn two(s: Real) -> Mono<Real> {
+        mono![s, s]
     }
 
     #[test]
@@ -1289,8 +1280,7 @@ mod real {
     fn matmul_contracts_inner_size() {
         let p =
             MatMul::with_dom([Real::new_unchecked([2, 3]), Real::new_unchecked([3, 4])]).unwrap();
-        let dom: Poly<Real> =
-            mono![Real::new_unchecked([2, 3]), Real::new_unchecked([3, 4])].into();
+        let dom: Mono<Real> = mono![Real::new_unchecked([2, 3]), Real::new_unchecked([3, 4])];
         assert_eq!(p.dom(), dom);
         assert_eq!(p.cod(), one(Real::new_unchecked([2, 4])));
     }
@@ -1302,7 +1292,7 @@ mod real {
         );
         let p =
             MatMul::with_dom([Real::new_unchecked([2, 3]), Real::new_unchecked([3, 4])]).unwrap();
-        assert_eq!(p.cod(), mono![Real::new_unchecked([2, 4])].into());
+        assert_eq!(p.cod(), mono![Real::new_unchecked([2, 4])]);
     }
 
     #[test]
@@ -1317,7 +1307,7 @@ mod real {
         assert_eq!(rates.cod(), one(r(2)));
         let scaled =
             Mul::with_dom([T(Real::new_unchecked([2, 3])), Real::new_unchecked([2, 3])]).unwrap();
-        let dom: Poly<Real> = mono![r(1), r(0)].into();
+        let dom: Mono<Real> = mono![r(1), r(0)];
         assert_eq!(scaled.dom(), dom);
         assert_eq!(scaled.cod(), one(r(1)));
         assert_eq!(
@@ -1346,7 +1336,7 @@ mod real {
             Mul::with_dom([T(Real::new_unchecked([2, 3])), Real::new_unchecked([2, 3])])
                 .unwrap()
                 .cod(),
-            mono![T(Real::new_unchecked([2, 3]))].into()
+            mono![T(Real::new_unchecked([2, 3]))]
         );
     }
 
@@ -1435,8 +1425,8 @@ mod real {
     fn comparisons_write_booleans() {
         let x: Reals = Real::new_unchecked([2, 3]).into();
         let b: Reals = Bool::new_unchecked([2, 3]).into();
-        let dom: Poly<Reals> = mono![x, x].into();
-        let cod: Poly<Reals> = mono![b].into();
+        let dom: Mono<Reals> = mono![x, x];
+        let cod: Mono<Reals> = mono![b];
         for (d, c) in [
             (
                 Lt::with_dom([Real::new_unchecked([2, 3]); 2])
@@ -1696,7 +1686,8 @@ mod sort {
 /// Tests for `word`.
 mod word {
     use base::mono;
-    use base::poly::{Boundary, Poly};
+    use base::mono::Mono;
+    use base::ops::Boundary;
     use theory::word::*;
     use theory::{Words, bool::Bool, word::Word};
 
@@ -1708,12 +1699,12 @@ mod word {
         Bool::new_unchecked(shape).into()
     }
 
-    fn one(s: Words) -> Poly<Words> {
-        mono![s].into()
+    fn one(s: Words) -> Mono<Words> {
+        mono![s]
     }
 
-    fn two(s: Words) -> Poly<Words> {
-        mono![s, s].into()
+    fn two(s: Words) -> Mono<Words> {
+        mono![s, s]
     }
 
     #[test]
@@ -1849,7 +1840,7 @@ mod word {
             one(w(1, [1, 1]))
         );
 
-        let dom: Poly<Words> = mono![w(8, [2, 3]), w(4, [2, 3])].into();
+        let dom: Mono<Words> = mono![w(8, [2, 3]), w(4, [2, 3])];
         assert_eq!(
             Concat::with_dom([Word::new(8, [2, 3]).unwrap(), Word::new(4, [2, 3]).unwrap()])
                 .unwrap()
@@ -2037,7 +2028,7 @@ mod word {
 mod with_dom {
     use base::differentiable::T;
     use base::mono::Mono;
-    use base::poly::{Boundary, Poly};
+    use base::ops::Boundary;
     use theory::*;
     use theory::{bool::Bool, int::Int, real::Real, word::Word};
 
@@ -2054,9 +2045,9 @@ mod with_dom {
     fn reads<S, B>(op: B, dom: impl IntoIterator<Item = S>)
     where
         S: Clone + PartialEq + std::fmt::Debug,
-        B: Boundary<Gen = S>,
+        B: Boundary<Gen = S, Dom = Mono<S>, Cod = Mono<S>>,
     {
-        let expected: Poly<S> = dom.into_iter().collect::<Mono<S>>().into();
+        let expected: Mono<S> = dom.into_iter().collect::<Mono<S>>();
         assert_eq!(op.dom(), expected);
     }
 
@@ -2083,7 +2074,7 @@ mod with_dom {
         // `A` of shape `[5, 2]` takes `x` of shape `[2, 3]` to `[5, 3]`
         let l = real::Linear::with_dom(Mat([5, 2]), [x]).unwrap();
         reads(real::Linear::with_dom(Mat([5, 2]), [x]).unwrap(), [x]);
-        assert_eq!(l.cod(), base::mono![T(Real::new_unchecked([5, 3]))].into());
+        assert_eq!(l.cod(), base::mono![T(Real::new_unchecked([5, 3]))]);
         let c = Bool::new_unchecked([2, 3]);
         let dom = [c.into(), x.into(), x.into()];
         reads(real::Ite::with_dom(dom).unwrap(), dom);
@@ -2185,7 +2176,7 @@ mod with_dom {
 mod with_cod {
     use base::differentiable::T;
     use base::mono::Mono;
-    use base::poly::{Boundary, Poly};
+    use base::ops::Boundary;
     use theory::*;
     use theory::{bool::Bool, int::Int, real::Real, word::Word};
 
@@ -2202,9 +2193,9 @@ mod with_cod {
     fn writes<S, B>(op: B, cod: impl IntoIterator<Item = S>)
     where
         S: Clone + PartialEq + std::fmt::Debug,
-        B: Boundary<Gen = S>,
+        B: Boundary<Gen = S, Dom = Mono<S>, Cod = Mono<S>>,
     {
-        let expected: Poly<S> = cod.into_iter().collect::<Mono<S>>().into();
+        let expected: Mono<S> = cod.into_iter().collect::<Mono<S>>();
         assert_eq!(op.cod(), expected);
     }
 
@@ -2232,7 +2223,7 @@ mod with_cod {
         // `A` of shape `[2, 5]` writes `[2, 3]` from `[5, 3]`, of the same degree
         let l = real::Linear::with_cod(Mat([2, 5]), [x]).unwrap();
         writes(real::Linear::with_cod(Mat([2, 5]), [x]).unwrap(), [x]);
-        assert_eq!(l.dom(), base::mono![T(Real::new_unchecked([5, 3]))].into());
+        assert_eq!(l.dom(), base::mono![T(Real::new_unchecked([5, 3]))]);
         assert!(real::Linear::with_cod(Mat([3, 5]), [x]).is_err());
         assert!(real::Scale::with_cod(Mat([3, 2]), [x]).is_err());
         let e = real::Affine::with_cod(Mat([3, 5]), Mat([3, 3]), [x]).unwrap_err();

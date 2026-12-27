@@ -3,8 +3,9 @@
 
 mod common;
 
-use base::mono;
-use base::mono::{Mono, Rest, Skip};
+use base::mono::Mono;
+use base::ops;
+use base::ops::{Rest, Skip};
 use common::{
     Atom, Module, Ops, Sort, Typed, X, d, example_counter, example_peterson1, example_tiny1,
     flow_block, init_block, latched, mk_op, next_block,
@@ -348,43 +349,47 @@ struct SeqOps(Ops);
 #[derive(Clone)]
 struct DifOps(Ops);
 
-impl mono::Boundary for SeqOps {
+impl ops::Boundary for SeqOps {
     type Gen = Sort;
+    type Dom = Mono<Sort>;
+    type Cod = Mono<Sort>;
 
     fn dom(&self) -> Mono<Sort> {
-        mono::Boundary::dom(&self.0)
+        ops::Boundary::dom(&self.0)
     }
 
     fn cod(&self) -> Mono<Sort> {
-        mono::Boundary::cod(&self.0)
+        ops::Boundary::cod(&self.0)
     }
 }
 
-impl mono::Boundary for DifOps {
+impl ops::Boundary for DifOps {
     type Gen = Sort;
+    type Dom = Mono<Sort>;
+    type Cod = Mono<Sort>;
 
     fn dom(&self) -> Mono<Sort> {
-        mono::Boundary::dom(&self.0)
+        ops::Boundary::dom(&self.0)
     }
 
     fn cod(&self) -> Mono<Sort> {
-        mono::Boundary::cod(&self.0)
+        ops::Boundary::cod(&self.0)
     }
 }
 
-impl mono::Skip for SeqOps {
+impl ops::Skip for SeqOps {
     type Error = Infallible;
 
     fn skip(range: Sort) -> Result<Self, Infallible> {
-        <Ops as mono::Skip>::skip(range).map(Self)
+        <Ops as ops::Skip>::skip(range).map(Self)
     }
 }
 
-impl mono::Drop for SeqOps {
+impl ops::Drop for SeqOps {
     type Error = Infallible;
 
     fn drop(range: Sort) -> Result<Self, Infallible> {
-        <Ops as mono::Drop>::drop(range).map(Self)
+        <Ops as ops::Drop>::drop(range).map(Self)
     }
 }
 
@@ -396,11 +401,11 @@ impl Rest for DifOps {
     }
 }
 
-impl mono::Drop for DifOps {
+impl ops::Drop for DifOps {
     type Error = Infallible;
 
     fn drop(range: Sort) -> Result<Self, Infallible> {
-        <Ops as mono::Drop>::drop(range).map(Self)
+        <Ops as ops::Drop>::drop(range).map(Self)
     }
 }
 

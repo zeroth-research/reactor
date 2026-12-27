@@ -4,6 +4,7 @@
 
 use base::mono;
 use base::mono::Mono;
+use base::ops::Boundary;
 
 use super::StringDiagram;
 use crate::hypergraph::{Edge, Hypergraph, Vertex};
@@ -36,8 +37,10 @@ enum Op {
     Check,
 }
 
-impl mono::Boundary for Op {
+impl Boundary for Op {
     type Gen = Sort;
+    type Dom = Mono<Sort>;
+    type Cod = Mono<Sort>;
 
     fn dom(&self) -> Mono<Sort> {
         match self {
@@ -124,7 +127,9 @@ fn ints(values: &[i64]) -> Vec<Value> {
 /// checked otherwise than `new` does: the producers of each vertex first,
 /// then whether each hyperedge reads only values produced by inputs or by
 /// hyperedges before it, then its sorts.
-fn is_well_formed<O: mono::Boundary<Gen = Sort>>(d: &StringDiagram<Sort, O>) -> bool {
+fn is_well_formed<O: base::ops::Boundary<Gen = Sort, Dom = Mono<Sort>, Cod = Mono<Sort>>>(
+    d: &StringDiagram<Sort, O>,
+) -> bool {
     let h = d.hypergraph();
     let n = h.vertex_count();
     if d.inputs().iter().chain(d.outputs()).any(|v| v.0 >= n) {
@@ -579,7 +584,7 @@ mod operation {
 /// The boundary of a diagram.
 mod boundary {
     use super::*;
-    use base::mono::Boundary;
+    use base::ops::Boundary;
 
     #[test]
     fn is_the_sorts_of_the_inputs_and_of_the_outputs() {
@@ -684,8 +689,10 @@ mod canonicalize {
     fn needs_nothing_of_the_labels() {
         struct Opaque;
         struct Unit;
-        impl mono::Boundary for Unit {
+        impl Boundary for Unit {
             type Gen = Opaque;
+            type Dom = Mono<Opaque>;
+            type Cod = Mono<Opaque>;
             fn dom(&self) -> Mono<Opaque> {
                 Mono::from_iter([Opaque])
             }

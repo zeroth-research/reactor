@@ -1,7 +1,7 @@
 //! Tests for enumerations: finite sets of members, each of its own identity.
 
 use base::mono;
-use base::mono::Boundary;
+use base::ops::Boundary;
 use theory::Enums;
 use theory::bool::Bool;
 use theory::r#enum::{Enum, Eq, Ite, Ne};

@@ -3,7 +3,7 @@
 
 Defines one type per operation on the sort [`Int`] of integer matrices. Every
 operation reads and writes integer matrices, and carries enough
-information to compute its [`Boundary`](base::mono::Boundary):
+information to compute its [`Boundary`](base::ops::Boundary):
 
 - [`Num`] — a constant integer matrix literal.
 - [`Scale`] — the pointwise product `C ⊙ x` with a constant integer matrix `C`.

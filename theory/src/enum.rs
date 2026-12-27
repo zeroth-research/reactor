@@ -26,7 +26,7 @@
 //! - [`Ite`] — choice between two values of an enumeration, by a boolean.
 //!
 //! Every operation carries the enumerations it reads or writes, and so
-//! enough information to compute its [`Boundary`](base::mono::Boundary). The
+//! enough information to compute its [`Boundary`](base::ops::Boundary). The
 //! comparisons write, and the choice reads, a [`Bool`] of the shape
 //! `[1, 1]`, so their boundary is in the sorts of [`Enums`]. [`Op`] gathers them all, with its boundary in
 //! [`Enums`] too.

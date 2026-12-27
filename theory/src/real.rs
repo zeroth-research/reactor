@@ -2,7 +2,7 @@
 # Real arithmetic
 
 Defines one type per operation on the sort [`Real`] of real matrices. Every operation reads and writes real matrices, and carries enough
-information to compute its [`Boundary`](base::mono::Boundary):
+information to compute its [`Boundary`](base::ops::Boundary):
 
 - [`Num`] — a constant real matrix literal.
 - [`Scale`] — the pointwise product `C ⊙ x` with a constant real matrix `C`.

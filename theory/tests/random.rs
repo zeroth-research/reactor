@@ -3,7 +3,7 @@
 
 use base::differentiable::T;
 use base::mono;
-use base::mono::Boundary;
+use base::ops::Boundary;
 use theory::bool::Bool;
 use theory::r#enum::Enum;
 use theory::int::Int;

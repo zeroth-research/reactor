@@ -20,9 +20,7 @@
 //! the same word of base types. Monomials that are isomorphic but not
 //! structurally equal are different: `x ⊗ y` is not `y ⊗ x`.
 //!
-//! Sums of monomials are [polynomials](crate::poly).
-
-use crate::differentiable::Differentiable;
+//! Sums of monomials are [polynomials](mod@crate::poly).
 
 /// A product type: the tuple of a word of base types, `g₁ ⊗ … ⊗ gₙ`. A value
 /// has one component of each base type, in order, all at once; the
@@ -183,76 +181,4 @@ impl<G: std::fmt::Display> std::fmt::Display for Mono<G> {
         }
         Ok(())
     }
-}
-
-/// The boundary of a morphism whose inputs and outputs are each a single
-/// tuple: its domain, [`dom`](Self::dom), and its codomain,
-/// [`cod`](Self::cod), both monomials over the base types
-/// [`Gen`](Self::Gen), as for an operation that reads and writes a fixed list
-/// of sorts.
-///
-/// It is a [polynomial boundary](crate::poly::Boundary) too, by a blanket
-/// implementation, of a single variant on either side. The two traits name
-/// their methods alike, so import only one of them in a given scope, or name
-/// the trait at each call, as in `mono::Boundary::dom(&op)` (see *Boundaries*
-/// in the [module documentation](crate::poly#boundaries) of `poly`).
-///
-/// `dom` and `cod` return by value on purpose: the boundary is computed
-/// from the morphism on demand, so implementors need not store it.
-pub trait Boundary {
-    /// The base types, the generators of the monomials: one type for each
-    /// morphism, as its sorts (for a theory's operations).
-    type Gen;
-
-    /// The domain: the tuple of the morphism's inputs.
-    fn dom(&self) -> Mono<Self::Gen>;
-
-    /// The codomain: the tuple of the morphism's outputs.
-    fn cod(&self) -> Mono<Self::Gen>;
-}
-
-// The structural morphisms of a single base type `x`, each a morphism with a monomial
-// boundary: they create, keep, rate and drop a value of `x`, and compute nothing.
-// None is total: a type need not have them, and then the constructor fails, with the
-// error of its trait; a constructor that never fails takes `std::convert::Infallible`.
-
-/// The initial value of `x`: a morphism `I -> x`, reading nothing.
-pub trait Init: Boundary + Sized {
-    /// The failure of [`init`](Self::init).
-    type Error;
-
-    /// The initial value of `x`, or an error if `x` has none.
-    fn init(x: Self::Gen) -> Result<Self, Self::Error>;
-}
-
-/// The identity of `x`: a morphism `x -> x`, keeping the value it reads.
-pub trait Skip: Boundary + Sized {
-    /// The failure of [`skip`](Self::skip).
-    type Error;
-
-    /// The identity of `x`, or an error if `x` has none.
-    fn skip(x: Self::Gen) -> Result<Self, Self::Error>;
-}
-
-/// The rate of `x` at rest: a morphism `I -> T(x)`, reading nothing and writing the rate
-/// of change of a value of `x` that nothing drives.
-pub trait Rest: Boundary + Sized
-where
-    Self::Gen: Differentiable<Tangent = Self::Gen>,
-{
-    /// The failure of [`rest`](Self::rest).
-    type Error;
-
-    /// The rate at rest of `x`, or an error if `x` has none.
-    fn rest(x: Self::Gen) -> Result<Self, Self::Error>;
-}
-
-/// The dropping of `x`: a morphism `x -> I`, reading a value and writing nothing. It
-/// shadows `std::ops::Drop` where it is imported: name it `mono::Drop` there.
-pub trait Drop: Boundary + Sized {
-    /// The failure of [`drop`](Self::drop).
-    type Error;
-
-    /// The dropping of `x`, or an error if `x` has none.
-    fn drop(x: Self::Gen) -> Result<Self, Self::Error>;
 }

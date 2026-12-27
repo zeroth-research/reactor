@@ -2,7 +2,7 @@
 
 #![cfg(feature = "torch")]
 
-use base::poly::Boundary;
+use base::ops::Boundary;
 use pyo3::prelude::*;
 use pyo3_tch::PyTensor;
 use theory::torch::*;
@@ -144,8 +144,8 @@ fn constants_extract_from_the_class_of_their_theory() {
             .call1((&ints, sort(py, Word::new_unchecked(8, [2, 3]))))
             .unwrap();
         let op = constant.extract::<theory::word::Num<Tensor>>().unwrap();
-        let cod: base::poly::Poly<theory::Words> =
-            base::mono![Word::new_unchecked(8, [2, 3]).into()].into();
+        let cod: base::mono::Mono<theory::Words> =
+            base::mono![Word::new_unchecked(8, [2, 3]).into()];
         assert_eq!(op.cod(), cod);
     });
 }

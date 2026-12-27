@@ -2,7 +2,8 @@
 //! instruction.
 
 use base::mono::Mono;
-use base::poly::{Boundary, Poly};
+use base::ops::Boundary;
+use base::poly::Poly;
 use dataflow::diagram::{Term, Wire};
 
 /// The sorts of the tests.
@@ -17,6 +18,8 @@ struct Gate;
 
 impl Boundary for Gate {
     type Gen = Sort;
+    type Dom = Poly<Sort>;
+    type Cod = Poly<Sort>;
 
     fn dom(&self) -> Poly<Sort> {
         Mono::from_iter([Sort::Int, Sort::Bool]).into()

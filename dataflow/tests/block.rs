@@ -2,7 +2,8 @@
 //! interfaces.
 
 use base::mono::Mono;
-use base::poly::{Boundary, Poly};
+use base::ops::Boundary;
+use base::poly::Poly;
 use dataflow::diagram::{Block, Term, Wire};
 
 /// The sorts of the tests.
@@ -18,6 +19,8 @@ struct Gate;
 
 impl Boundary for Gate {
     type Gen = Sort;
+    type Dom = Poly<Sort>;
+    type Cod = Poly<Sort>;
 
     fn dom(&self) -> Poly<Sort> {
         Mono::from_iter([Sort::Int, Sort::Bool]).into()
@@ -31,8 +34,8 @@ impl Boundary for Gate {
 #[test]
 fn empty_block_is_unit_to_unit() {
     let block: Block<Gate, Sort> = Block::empty();
-    assert_eq!(base::mono::Boundary::dom(&block), Mono::from_iter([]));
-    assert_eq!(base::mono::Boundary::cod(&block), Mono::from_iter([]));
+    assert_eq!(base::ops::Boundary::dom(&block), Mono::from_iter([]));
+    assert_eq!(base::ops::Boundary::cod(&block), Mono::from_iter([]));
 }
 
 #[test]
@@ -52,8 +55,8 @@ fn boundary_is_the_sorts_of_the_declared_interfaces() {
 
     assert_eq!(block.read(), [x, b]);
     assert_eq!(block.write(), [y, z]);
-    assert_eq!(block.dom(), Mono::from_iter([Sort::Int, Sort::Bool]).into());
-    assert_eq!(block.cod(), Mono::from_iter([Sort::Int, Sort::Int]).into());
+    assert_eq!(block.dom(), Mono::from_iter([Sort::Int, Sort::Bool]));
+    assert_eq!(block.cod(), Mono::from_iter([Sort::Int, Sort::Int]));
 }
 
 #[test]
@@ -68,7 +71,7 @@ fn ports_follow_the_declared_order() {
         Block::new([b, x], [y], [Term::function(Gate, [y], [x, b])]).unwrap();
 
     assert_eq!(block.read(), [b, x]);
-    assert_eq!(block.dom(), Mono::from_iter([Sort::Bool, Sort::Int]).into());
+    assert_eq!(block.dom(), Mono::from_iter([Sort::Bool, Sort::Int]));
 }
 
 #[test]
@@ -87,7 +90,7 @@ fn unlisted_writes_are_local() {
     let block: Block<Gate, Sort> = Block::new([x, b], [z], terms).unwrap();
 
     assert_eq!(block.write(), [z]);
-    assert_eq!(block.cod(), Mono::from_iter([Sort::Int]).into());
+    assert_eq!(block.cod(), Mono::from_iter([Sort::Int]));
 }
 
 #[test]
@@ -104,15 +107,15 @@ fn inputs_need_not_be_read() {
     assert_eq!(block.read(), [u, x, b]);
     assert_eq!(
         block.dom(),
-        Mono::from_iter([Sort::Bool, Sort::Int, Sort::Bool]).into()
+        Mono::from_iter([Sort::Bool, Sort::Int, Sort::Bool])
     );
 
     // a block of no terms with inputs only
     let no_terms: [Result<Term<Gate, Sort>, String>; 0] = [];
     let block: Block<Gate, Sort> = Block::new([u], [], no_terms).unwrap();
     assert!(block.is_empty());
-    assert_eq!(block.dom(), Mono::from_iter([Sort::Bool]).into());
-    assert_eq!(block.cod(), Mono::from_iter([]).into());
+    assert_eq!(block.dom(), Mono::from_iter([Sort::Bool]));
+    assert_eq!(block.cod(), Mono::from_iter([]));
 }
 
 #[test]
@@ -196,8 +199,8 @@ fn the_tensor_product_puts_blocks_side_by_side() {
     assert_eq!(ab.read(), [ra.clone(), rb.clone()].concat());
     assert_eq!(ab.write(), [wa.clone(), wb.clone()].concat());
     let (int, bool) = (Sort::Int, Sort::Bool);
-    assert_eq!(ab.dom(), Mono::from_iter([int, bool, int, bool]).into());
-    assert_eq!(ab.cod(), Mono::from_iter([int, int]).into());
+    assert_eq!(ab.dom(), Mono::from_iter([int, bool, int, bool]));
+    assert_eq!(ab.cod(), Mono::from_iter([int, int]));
     // the terms of the first block, then those of the second, wired as before
     assert_eq!(ab.len(), 2);
     assert_eq!(ab.get(0).unwrap().read(), ra);
@@ -233,15 +236,16 @@ fn the_empty_product_is_the_empty_block() {
 
     let three: Block<Gate, Sort> = [gate(), gate(), gate()].into_iter().product();
     assert_eq!(three.len(), 3);
-    assert_eq!(three.cod(), Mono::from_iter([Sort::Int; 3]).into());
+    assert_eq!(three.cod(), Mono::from_iter([Sort::Int; 3]));
 }
 
 /// The structural blocks of a single sort: `Init`, `Skip`, `Rest` and `Drop`, each the
 /// block of one term of the structural operation of the same name.
 mod structural {
     use base::differentiable::{Differentiable, T};
-    use base::mono;
-    use base::mono::{Boundary, Init, Mono, Rest, Skip};
+    use base::mono::Mono;
+    use base::ops;
+    use base::ops::{Boundary, Init, Rest, Skip};
     use dataflow::diagram::Block;
 
     /// The sorts of the tests: a boolean, discrete, whose tangent is `Zero`, and a real,
@@ -276,6 +280,8 @@ mod structural {
 
     impl Boundary for Op {
         type Gen = Sort;
+        type Dom = Mono<Sort>;
+        type Cod = Mono<Sort>;
 
         fn dom(&self) -> Mono<Sort> {
             match *self {
@@ -320,7 +326,7 @@ mod structural {
         }
     }
 
-    impl mono::Drop for Op {
+    impl ops::Drop for Op {
         type Error = std::convert::Infallible;
 
         fn drop(x: Sort) -> Result<Self, Self::Error> {
@@ -366,7 +372,7 @@ mod structural {
 
     #[test]
     fn drop_reads_its_sort_and_writes_nothing() {
-        let block = <B as mono::Drop>::drop(Sort::Real).unwrap();
+        let block = <B as ops::Drop>::drop(Sort::Real).unwrap();
         assert_eq!(block.dom(), base::mono![Sort::Real]);
         assert_eq!(block.cod(), base::mono![]);
         assert_eq!(block.len(), 1);

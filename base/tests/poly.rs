@@ -316,8 +316,11 @@ fn a_sum_of_one_variant_is_that_product() {
 /// one `y`.
 struct Fold(usize);
 
-impl base::mono::Boundary for Fold {
+/// The boundary of `Fold`: a [`Mono`] on either side.
+impl base::ops::Boundary for Fold {
     type Gen = char;
+    type Dom = Mono<char>;
+    type Cod = Mono<char>;
 
     fn dom(&self) -> Mono<char> {
         mono!['x'; self.0]
@@ -328,12 +331,13 @@ impl base::mono::Boundary for Fold {
     }
 }
 
-/// An operation of a polynomial boundary of two variants, implemented
-/// directly next to the blanket implementation: it writes `x` or nothing.
+/// An operation of a polynomial boundary of two variants: it writes `x` or nothing.
 struct Guard;
 
-impl base::poly::Boundary for Guard {
+impl base::ops::Boundary for Guard {
     type Gen = char;
+    type Dom = Poly<char>;
+    type Cod = Poly<char>;
 
     fn dom(&self) -> Poly<char> {
         poly(&["x"])
@@ -345,27 +349,25 @@ impl base::poly::Boundary for Guard {
 }
 
 #[test]
-fn a_monomial_boundary_is_a_polynomial_boundary_of_one_variant() {
-    use base::poly::Boundary;
+fn a_monomial_side_is_a_polynomial_of_one_variant() {
+    use base::ops::Boundary;
     let f = Fold(2);
-    assert_eq!(f.dom(), poly(&["xx"]));
-    assert_eq!(f.cod(), poly(&["y"]));
-    assert_eq!(Fold(0).dom(), Poly::unit());
-    // and it agrees with the monomial boundary, injected
-    assert_eq!(f.dom(), Poly::from(base::mono::Boundary::dom(&f)));
-    assert_eq!(f.cod(), Poly::from(base::mono::Boundary::cod(&f)));
+    assert_eq!(Poly::from(f.dom()), poly(&["xx"]));
+    assert_eq!(Poly::from(f.cod()), poly(&["y"]));
+    assert_eq!(Poly::from(Fold(0).dom()), Poly::unit());
 }
 
 #[test]
 fn a_polynomial_boundary_is_implemented_directly() {
-    use base::poly::Boundary;
+    use base::ops::Boundary;
     assert_eq!(Guard.dom(), poly(&["x"]));
     assert_eq!(Guard.cod().to_string(), "x ⊕ I");
 }
 
 #[test]
-fn boundaries_are_dyn_compatible() {
-    let ops: [&dyn base::poly::Boundary<Gen = char>; 2] = [&Fold(1), &Guard];
-    let cods: Vec<String> = ops.iter().map(|op| op.cod().to_string()).collect();
-    assert_eq!(cods, ["y", "x ⊕ I"]);
+fn boundaries_of_the_same_sides_are_dyn_compatible() {
+    type Op = dyn base::ops::Boundary<Gen = char, Dom = Mono<char>, Cod = Mono<char>>;
+    let ops: [&Op; 2] = [&Fold(1), &Fold(2)];
+    let doms: Vec<String> = ops.iter().map(|op| op.dom().to_string()).collect();
+    assert_eq!(doms, ["x", "x ⊗ x"]);
 }

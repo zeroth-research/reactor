@@ -1,5 +1,5 @@
-//! Polynomials and boundaries: the types of inputs and outputs (the domain
-//! and codomain) of morphism-like objects.
+//! Polynomials: the types of inputs and outputs (the domain and codomain) of
+//! morphism-like objects, whose [boundaries](crate::ops) they are.
 //!
 //! The boundary of a morphism is its domain and codomain. We represent the
 //! domain and codomain as *polynomials over types*. "Polynomial" is meant
@@ -39,51 +39,6 @@
 //! the same summands, in the same order, each the same word of base types.
 //! Types that are isomorphic but not structurally equal are different: `x ⊕ y`
 //! is not `y ⊕ x`, `x ⊗ y` is not `y ⊗ x`, and `I ⊕ I` is not `I`.
-//!
-//! # Boundaries
-//!
-//! There are two boundary traits, with methods of the same names:
-//! [`mono::Boundary`](crate::mono::Boundary), whose `dom` and `cod` are
-//! [`Mono`]s, and [`poly::Boundary`](Boundary), whose `dom` and `cod` are
-//! [`Poly`]s. Every monomial boundary is a polynomial boundary too, by a
-//! blanket implementation, so a type with a monomial boundary has both `dom`s
-//! and both `cod`s.
-//!
-//! The names coincide on purpose. Code is expected to work in one context,
-//! monomial or polynomial, and to import only the `Boundary` of that context;
-//! `op.dom()` is then unambiguous. Mixing the two contexts is the exception,
-//! and the compiler rejects it unless it is spelled out:
-//!
-//! - with both traits in scope, `op.dom()` on a type with a monomial boundary
-//!   is ambiguous (`E0034`);
-//! - in generic code, the bound decides which `dom` the method call `op.dom()`
-//!   resolves to, whichever trait is imported.
-//!
-//! Where both boundaries are needed, import the modules rather than the
-//! traits, and name the trait at each call:
-//!
-//! ```
-//! use base::mono::{self, Mono};
-//! use base::poly::{self, Poly};
-//!
-//! struct Swap;
-//!
-//! impl mono::Boundary for Swap {
-//!     type Gen = char;
-//!
-//!     fn dom(&self) -> Mono<char> {
-//!         base::mono!['x', 'y']
-//!     }
-//!
-//!     fn cod(&self) -> Mono<char> {
-//!         base::mono!['y', 'x']
-//!     }
-//! }
-//!
-//! let m: Mono<char> = mono::Boundary::dom(&Swap);
-//! let p: Poly<char> = poly::Boundary::dom(&Swap);
-//! assert_eq!(p, Poly::from(m));
-//! ```
 
 use crate::mono::Mono;
 
@@ -91,7 +46,7 @@ use crate::mono::Mono;
 /// value of exactly one of the summands. This is like a
 /// Rust enum whose variants are tuples, except that the variants are
 /// anonymous and told apart by position, so their order is part of the type
-/// (see *Equality* in the [module documentation](crate::poly)). The
+/// (see *Equality* in the [module documentation](mod@crate::poly)). The
 /// empty sum is the empty type `0`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Poly<G>(Vec<Mono<G>>);
@@ -312,46 +267,5 @@ impl<G: std::fmt::Display> std::fmt::Display for Poly<G> {
                 Ok(())
             }
         }
-    }
-}
-
-/// The boundary of a morphism: its domain, [`dom`](Self::dom), and its
-/// codomain, [`cod`](Self::cod), both polynomials over the base types
-/// [`Gen`](Self::Gen), compared structurally when type-checking (see
-/// *Equality* in the [module documentation](crate::poly)).
-///
-/// When both sides are a single tuple, implement the
-/// [monomial boundary](crate::mono::Boundary) instead: this one then
-/// follows by a blanket implementation, of a single variant on either side.
-///
-/// `dom` and `cod` return by value on purpose: the boundary is computed
-/// from the morphism on demand, so implementors need not store it.
-pub trait Boundary {
-    /// The base types, the generators of the polynomials: one type for each
-    /// morphism, as its sorts (for a theory's operations).
-    type Gen;
-
-    /// The domain: the type of the morphism's inputs.
-    fn dom(&self) -> Poly<Self::Gen>;
-
-    /// The codomain: the type of the morphism's outputs.
-    fn cod(&self) -> Poly<Self::Gen>;
-}
-
-/// A [monomial boundary](crate::mono::Boundary) is the polynomial boundary
-/// of a single variant on either side.
-///
-/// A type with a polynomial boundary of several variants, or of none,
-/// implements [`Boundary`] directly instead, which coherence allows as long
-/// as it does not also implement the monomial one.
-impl<B: crate::mono::Boundary> Boundary for B {
-    type Gen = B::Gen;
-
-    fn dom(&self) -> Poly<B::Gen> {
-        crate::mono::Boundary::dom(self).into()
-    }
-
-    fn cod(&self) -> Poly<B::Gen> {
-        crate::mono::Boundary::cod(self).into()
     }
 }

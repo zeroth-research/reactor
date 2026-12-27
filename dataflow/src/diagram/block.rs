@@ -1,8 +1,9 @@
 use super::Term;
 use super::Wire;
 use base::differentiable::Differentiable;
-use base::mono;
-use base::mono::{Boundary, Init, Mono, Rest, Skip};
+use base::mono::Mono;
+use base::ops;
+use base::ops::{Boundary, Init, Rest, Skip};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::fmt::Debug;
@@ -64,11 +65,12 @@ impl<T, S> Block<T, S> {
 /// [`Block::write`], both in their declared order, so the ports of the
 /// boundary are positional in the same order as the wires.
 ///
-/// It is a single product on either side, hence a [monomial
-/// boundary](base::mono::Boundary), and a [polynomial
-/// boundary](base::poly::Boundary) by the blanket implementation.
+/// It is a single product on either side, a [`Mono`] as either side of its
+/// [`Boundary`].
 impl<T, S: Clone> Boundary for Block<T, S> {
     type Gen = S;
+    type Dom = Mono<S>;
+    type Cod = Mono<S>;
 
     fn dom(&self) -> Mono<S> {
         self.read.iter().map(|w| w.dtype().clone()).collect()
@@ -307,9 +309,9 @@ where
 }
 
 /// The block `x -> I` of the dropping of `x`.
-impl<T, S> mono::Drop for Block<T, S>
+impl<T, S> ops::Drop for Block<T, S>
 where
-    T: mono::Drop<Gen = S>,
+    T: ops::Drop<Gen = S>,
     T::Error: Debug,
     S: Clone + Debug + Eq,
 {

@@ -8,7 +8,7 @@
 //! # Invariants
 //!
 //! - **Typed**: the sources and targets of a hyperedge labelled `op` have the
-//!   sorts of `op.dom()` and `op.cod()`, in order (see [`mono::Boundary`]).
+//!   sorts of `op.dom()` and `op.cod()`, in order (see [`Boundary`]).
 //! - **One producer**: every vertex is either an input or a target of one
 //!   hyperedge, exactly once.
 //! - **In order**: a hyperedge reads only inputs and targets of earlier
@@ -34,7 +34,8 @@ use std::hash::{Hash, Hasher};
 use std::mem;
 
 use base::differentiable::Differentiable;
-use base::mono::{self, Mono, Rest};
+use base::mono::Mono;
+use base::ops::{self, Boundary, Rest};
 
 use crate::hypergraph::{Hypergraph, Vertex};
 
@@ -106,7 +107,7 @@ impl<S, O> StringDiagram<S, O> {
         outputs: impl IntoIterator<Item = Vertex>,
     ) -> Result<Self, String>
     where
-        O: mono::Boundary<Gen = S>,
+        O: Boundary<Gen = S, Dom = Mono<S>, Cod = Mono<S>>,
         S: PartialEq,
     {
         let inputs: Vec<Vertex> = inputs.into_iter().collect();
@@ -210,7 +211,7 @@ impl<S, O> StringDiagram<S, O> {
     /// The diagram of `op` alone, from `op.dom()` to `op.cod()`.
     pub fn operation(op: O) -> Self
     where
-        O: mono::Boundary<Gen = S>,
+        O: Boundary<Gen = S, Dom = Mono<S>, Cod = Mono<S>>,
     {
         let mut hypergraph = Hypergraph::new();
         let inputs = hypergraph.add_vertices(op.dom());
@@ -306,8 +307,10 @@ impl<S: Hash, O: Hash> Hash for StringDiagram<S, O> {
 
 /// The sorts of the inputs and of the outputs, so that a diagram can label a
 /// hyperedge of another.
-impl<S: Clone, O> mono::Boundary for StringDiagram<S, O> {
+impl<S: Clone, O> Boundary for StringDiagram<S, O> {
     type Gen = S;
+    type Dom = Mono<S>;
+    type Cod = Mono<S>;
 
     fn dom(&self) -> Mono<S> {
         self.sorts(&self.inputs)
@@ -339,7 +342,7 @@ impl<S, O> std::iter::Product for StringDiagram<S, O> {
 /// The diagram `I -> T(x)` of the rate at rest of `x`: its operation alone.
 impl<S, O> Rest for StringDiagram<S, O>
 where
-    O: Rest<Gen = S>,
+    O: Rest<Gen = S, Dom = Mono<S>, Cod = Mono<S>>,
     O::Error: Debug,
     S: Clone + Differentiable<Tangent = S>,
 {
@@ -353,7 +356,7 @@ where
 
 /// The diagram `x -> I` of the dropping of `x`: its discard, as a value that no
 /// operation reads is dropped.
-impl<S: Clone, O> mono::Drop for StringDiagram<S, O> {
+impl<S: Clone, O> ops::Drop for StringDiagram<S, O> {
     type Error = String;
 
     fn drop(x: S) -> Result<Self, String> {
@@ -370,7 +373,7 @@ fn check<S, O>(
     outputs: &[Vertex],
 ) -> Result<(), String>
 where
-    O: mono::Boundary<Gen = S>,
+    O: Boundary<Gen = S, Dom = Mono<S>, Cod = Mono<S>>,
     S: PartialEq,
 {
     let n = hypergraph.vertex_count();

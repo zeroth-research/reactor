@@ -4,7 +4,8 @@ use std::fmt;
 
 use crate::var::Var;
 use base::differentiable::{Differentiable, T};
-use base::mono::{Boundary, Drop, Init, Mono, Rest, Skip};
+use base::mono::Mono;
+use base::ops::{Boundary, Drop, Init, Rest, Skip};
 use std::fmt::Debug;
 use std::iter::Product;
 
@@ -179,9 +180,9 @@ impl<I, X, F, S> Atom<I, X, F, S> {
 impl<I, X, F, S> Atom<I, X, F, S>
 where
     S: Clone + Debug + Eq + Differentiable<Tangent = S>,
-    I: Boundary<Gen = S>,
-    X: Boundary<Gen = S>,
-    F: Boundary<Gen = S>,
+    I: Boundary<Gen = S, Dom = Mono<S>, Cod = Mono<S>>,
+    X: Boundary<Gen = S, Dom = Mono<S>, Cod = Mono<S>>,
+    F: Boundary<Gen = S, Dom = Mono<S>, Cod = Mono<S>>,
 {
     //============================================================
     // Private constructors
@@ -870,9 +871,9 @@ where
 impl<I, X, F, S> Module<I, X, F, S>
 where
     S: Clone + Debug + Eq + Differentiable<Tangent = S>,
-    I: Boundary<Gen = S>,
-    X: Boundary<Gen = S>,
-    F: Boundary<Gen = S>,
+    I: Boundary<Gen = S, Dom = Mono<S>, Cod = Mono<S>>,
+    X: Boundary<Gen = S, Dom = Mono<S>, Cod = Mono<S>>,
+    F: Boundary<Gen = S, Dom = Mono<S>, Cod = Mono<S>>,
 {
     /// Constructs a **sequential module**: behaviour that evolves over
     /// discrete time steps.

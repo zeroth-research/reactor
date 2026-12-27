@@ -3,7 +3,9 @@
 
 use base::differentiable::T;
 use base::mono;
-use base::poly::{Boundary, Poly};
+use base::mono::Mono;
+use base::ops;
+use base::ops::Boundary;
 use theory::zero::Real0;
 use theory::{Any, Bools, Matrix, Reals};
 use theory::{bool::Bool, event, event::Event, int::Int, real, real::Real};
@@ -79,23 +81,20 @@ fn the_operations_of_every_theory_lift_their_boundary() {
     let r = Real::new_unchecked([2, 2]);
     let add: Op = real::NRA::from(real::Add::with_dom([r, r]).unwrap()).into();
     let real = Any::from(r);
-    assert_eq!(add.dom(), mono![real.clone(), real.clone()].into());
-    assert_eq!(add.cod(), mono![real].into());
+    assert_eq!(add.dom(), mono![real.clone(), real.clone()]);
+    assert_eq!(add.cod(), mono![real]);
 
     // a scalar operation, whose difference writes a boolean of the shape [1, 1]
     let ev = Event::new();
     let diff = Op::Event(event::Xor::with_dom([ev.into(), ev.into()]).unwrap().into());
-    assert_eq!(diff.dom(), mono![Any::from(ev), Any::from(ev)].into());
-    assert_eq!(
-        diff.cod(),
-        mono![Any::from(Bool::new_unchecked([1, 1]))].into()
-    );
+    assert_eq!(diff.dom(), mono![Any::from(ev), Any::from(ev)]);
+    assert_eq!(diff.cod(), mono![Any::from(Bool::new_unchecked([1, 1]))]);
     assert_eq!(diff.to_string(), "Xor");
 
     // the zero rate of change of a discrete value writes the one Real0
     let zero = Op::Zero(theory::zero::Zero);
-    assert_eq!(zero.dom(), Poly::unit());
-    assert_eq!(zero.cod(), mono![Any::Zero(Real0)].into());
+    assert_eq!(zero.dom(), Mono::unit());
+    assert_eq!(zero.cod(), mono![Any::Zero(Real0)]);
 }
 
 /// The sorts of every kind that the structural operations are tested at.
@@ -110,36 +109,36 @@ fn sorts() -> [Any; 3] {
 #[test]
 fn only_an_event_has_an_initial_value() {
     let e = Event::new();
-    let op = <Op as mono::Init>::init(Any::from(e)).unwrap();
+    let op = <Op as ops::Init>::init(Any::from(e)).unwrap();
     assert!(matches!(op, Op::Event(event::Op::Even(_))));
-    assert_eq!(op.dom(), Poly::unit());
-    assert_eq!(op.cod(), mono![Any::from(e)].into());
+    assert_eq!(op.dom(), Mono::unit());
+    assert_eq!(op.cod(), mono![Any::from(e)]);
     for s in [
         Real::new_unchecked([2, 3]).into(),
         Int::new_unchecked([1, 1]).into(),
         Any::Zero(Real0),
     ] {
-        assert!(<Op as mono::Init>::init(s).is_err());
+        assert!(<Op as ops::Init>::init(s).is_err());
     }
 }
 
 #[test]
 fn the_structural_skip_is_the_identity_of_any_sort() {
     for s in sorts() {
-        let op = <Op as mono::Skip>::skip(s.clone()).unwrap();
+        let op = <Op as ops::Skip>::skip(s.clone()).unwrap();
         assert!(matches!(op, Op::Skip(_)));
-        assert_eq!(op.dom(), mono![s.clone()].into());
-        assert_eq!(op.cod(), mono![s].into());
+        assert_eq!(op.dom(), mono![s.clone()]);
+        assert_eq!(op.cod(), mono![s]);
     }
 }
 
 #[test]
 fn drop_reads_a_value_of_any_sort_and_writes_nothing() {
     for s in sorts() {
-        let op = <Op as mono::Drop>::drop(s.clone()).unwrap();
+        let op = <Op as ops::Drop>::drop(s.clone()).unwrap();
         assert!(matches!(op, Op::Drop(_)));
-        assert_eq!(op.dom(), mono![s].into());
-        assert_eq!(op.cod(), Poly::unit());
+        assert_eq!(op.dom(), mono![s]);
+        assert_eq!(op.cod(), Mono::unit());
         assert_eq!(op.to_string(), "Drop");
     }
 }
@@ -148,18 +147,18 @@ fn drop_reads_a_value_of_any_sort_and_writes_nothing() {
 fn the_rate_at_rest_is_the_zero_of_the_tangent() {
     // of a real, the zero matrix of the next degree
     let r = Real::new_unchecked([2, 3]);
-    let op = <Op as mono::Rest>::rest(Any::from(r)).unwrap();
+    let op = <Op as ops::Rest>::rest(Any::from(r)).unwrap();
     assert!(matches!(op, Op::Real(real::NRA::Zero(_))));
-    assert_eq!(op.dom(), Poly::unit());
-    assert_eq!(op.cod(), mono![Any::from(T(r))].into());
+    assert_eq!(op.dom(), Mono::unit());
+    assert_eq!(op.cod(), mono![Any::from(T(r))]);
     // of a discrete sort, and of Real0, the only value of Real0
     for s in [
         Int::new_unchecked([2, 3]).into(),
         Event::new().into(),
         Any::Zero(Real0),
     ] {
-        let op = <Op as mono::Rest>::rest(s).unwrap();
+        let op = <Op as ops::Rest>::rest(s).unwrap();
         assert!(matches!(op, Op::Zero(_)));
-        assert_eq!(op.cod(), mono![Any::Zero(Real0)].into());
+        assert_eq!(op.cod(), mono![Any::Zero(Real0)]);
     }
 }

@@ -91,8 +91,8 @@ The subsets hold sorts that are `Copy`, and so are `Copy` too, but for
 of its members with its copies.
 */
 
-/// Implements the monomial [`Boundary`](base::mono::Boundary) of an
-/// operation, over the sorts `$gen`, by its inherent `dom` and `cod`:
+/// Implements the [`Boundary`](base::ops::Boundary) of an operation, a
+/// [`Mono`] on either side, over the sorts `$gen`, by its inherent `dom` and `cod`:
 /// `impl_boundary!(And, Bool)`. An operation generic over `T` takes the bound
 /// of its inherent `dom` and `cod`: `impl_boundary!(Truth<T: Matrix>, Bool)`.
 ///
@@ -107,26 +107,30 @@ of its members with its copies.
 /// Defined before the modules, so that all of them see it.
 macro_rules! impl_boundary {
     ($op:ident $(<$t:ident: $bound:path>)?, $gen:ty; $($variant:ident),+ $(,)?) => {
-        impl$(<$t: $bound>)? ::base::mono::Boundary for $op$(<$t>)? {
+        impl$(<$t: $bound>)? ::base::ops::Boundary for $op$(<$t>)? {
             type Gen = $gen;
+            type Dom = ::base::mono::Mono<$gen>;
+            type Cod = ::base::mono::Mono<$gen>;
 
             fn dom(&self) -> ::base::mono::Mono<$gen> {
                 match self {
-                    $(Self::$variant(op) => ::base::mono::Boundary::dom(op).map(::core::convert::Into::into),)+
+                    $(Self::$variant(op) => ::base::ops::Boundary::dom(op).map(::core::convert::Into::into),)+
                 }
             }
 
             fn cod(&self) -> ::base::mono::Mono<$gen> {
                 match self {
-                    $(Self::$variant(op) => ::base::mono::Boundary::cod(op).map(::core::convert::Into::into),)+
+                    $(Self::$variant(op) => ::base::ops::Boundary::cod(op).map(::core::convert::Into::into),)+
                 }
             }
         }
     };
     ($op:ident $(<$t:ident: $bound:path>)?, $gen:ty) => {
         #[deny(unconditional_recursion)]
-        impl$(<$t: $bound>)? ::base::mono::Boundary for $op$(<$t>)? {
+        impl$(<$t: $bound>)? ::base::ops::Boundary for $op$(<$t>)? {
             type Gen = $gen;
+            type Dom = ::base::mono::Mono<$gen>;
+            type Cod = ::base::mono::Mono<$gen>;
 
             fn dom(&self) -> ::base::mono::Mono<$gen> {
                 $op::dom(self)
@@ -155,8 +159,9 @@ pub use matrix::Matrix;
 
 use self::{bool::Bool, r#enum::Enum, event::Event, int::Int, real::Real, word::Word};
 use base::differentiable::Differentiable;
-use base::mono;
-use base::mono::{Init, Mono, Rest};
+use base::mono::Mono;
+use base::ops;
+use base::ops::{Init, Rest};
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::{exceptions::PyTypeError, prelude::*};
@@ -429,7 +434,7 @@ pub(crate) fn same_sort<S: Copy + PartialEq + fmt::Display, const N: usize>(
 #[cfg(feature = "pyo3")]
 pub(crate) fn check_cod<Op, S, C>(op: Result<Op, Error>, cod: Option<C>) -> Result<Op, Error>
 where
-    Op: base::mono::Boundary<Gen = S>,
+    Op: base::ops::Boundary<Gen = S, Dom = Mono<S>, Cod = Mono<S>>,
     S: Clone + PartialEq + fmt::Display,
     C: Into<S> + fmt::Display,
 {
@@ -550,7 +555,7 @@ impl<T: Matrix> Init for Op<T> {
 }
 
 /// The identity of any sort, [`Skip`].
-impl<T: Matrix> mono::Skip for Op<T> {
+impl<T: Matrix> ops::Skip for Op<T> {
     type Error = std::convert::Infallible;
 
     fn skip(x: Any) -> Result<Self, Self::Error> {
@@ -559,7 +564,7 @@ impl<T: Matrix> mono::Skip for Op<T> {
 }
 
 /// The dropping of any sort, [`Drop`].
-impl<T: Matrix> mono::Drop for Op<T> {
+impl<T: Matrix> ops::Drop for Op<T> {
     type Error = std::convert::Infallible;
 
     fn drop(x: Any) -> Result<Self, Self::Error> {

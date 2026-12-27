@@ -4,6 +4,7 @@
 
 use base::mono;
 use base::mono::Mono;
+use base::ops::Boundary;
 use dataflow::tape::StringDiagram;
 
 /// The sorts of the tests.
@@ -32,8 +33,10 @@ enum Op {
     DivMod,
 }
 
-impl mono::Boundary for Op {
+impl Boundary for Op {
     type Gen = Sort;
+    type Dom = Mono<Sort>;
+    type Cod = Mono<Sort>;
 
     fn dom(&self) -> Mono<Sort> {
         match self {
@@ -93,7 +96,7 @@ mod wiring {
 /// The boundary of a diagram.
 mod boundary {
     use super::*;
-    use base::mono::Boundary;
+    use base::ops::Boundary;
 
     #[test]
     fn of_an_operation_is_the_boundary_of_the_operation() {
@@ -133,7 +136,7 @@ mod equality {
 /// Sequential composition, which fails if the boundaries do not match.
 mod compose {
     use super::*;
-    use base::mono::Boundary;
+    use base::ops::Boundary;
 
     #[test]
     fn of_matching_diagrams_has_the_outer_boundary() {

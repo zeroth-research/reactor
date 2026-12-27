@@ -9,7 +9,7 @@ it applies the SMT-LIB2 operation independently to each entry, with the
 same semantics, and its documentation gives the SMT-LIB2 term it
 computes on one entry.
 
-Every operation carries enough information to compute its [`Boundary`](base::mono::Boundary):
+Every operation carries enough information to compute its [`Boundary`](base::ops::Boundary):
 pointwise operations carry the `width` and the shape `[m, n]` of their
 arguments, as `Op(width, m, n)`, and indexed operations put their indices
 first, as SMT-LIB2 does with `(_ op i)`. The operations whose meaning

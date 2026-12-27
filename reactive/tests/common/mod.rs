@@ -3,9 +3,9 @@
 #![allow(dead_code)]
 
 use base::differentiable::{Differentiable, T};
-use base::mono;
-use base::mono::{Init, Mono, Rest};
-use base::poly::Boundary;
+use base::mono::Mono;
+use base::ops;
+use base::ops::{Boundary, Init, Rest};
 use dataflow::diagram::Wire;
 use dataflow::diagram::{Block, Term};
 use reactive::var::Var;
@@ -55,8 +55,10 @@ impl Ops {
     }
 }
 
-impl mono::Boundary for Ops {
+impl ops::Boundary for Ops {
     type Gen = Sort;
+    type Dom = Mono<Sort>;
+    type Cod = Mono<Sort>;
 
     fn dom(&self) -> Mono<Sort> {
         self.dom.iter().copied().collect()
@@ -67,7 +69,7 @@ impl mono::Boundary for Ops {
     }
 }
 
-impl mono::Skip for Ops {
+impl ops::Skip for Ops {
     type Error = std::convert::Infallible;
 
     fn skip(range: Sort) -> Result<Self, Self::Error> {
@@ -95,7 +97,7 @@ impl Rest for Ops {
     }
 }
 
-impl mono::Drop for Ops {
+impl ops::Drop for Ops {
     type Error = std::convert::Infallible;
 
     fn drop(range: Sort) -> Result<Self, Self::Error> {

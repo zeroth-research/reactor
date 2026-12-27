@@ -589,7 +589,8 @@ fn new_rejects_duplicate_ctrl() {
 mod default {
     use super::common::{Atom, Module, Sort, X, d, flow_block, latched, mk_op, next_block};
     use crate::term;
-    use base::mono::{Boundary, Mono};
+    use base::mono::Mono;
+    use base::ops::Boundary;
     use reactive::var::Var;
 
     #[test]

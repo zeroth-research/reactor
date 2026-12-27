@@ -1,7 +1,8 @@
 use crate::term::Term;
 use crate::wire::Wire;
 use crate::{Op, try_term_iter_cloned, try_wire_iter_cloned, wires_untyped_to_repr};
-use base::mono::{Boundary, Mono};
+use base::mono::Mono;
+use base::ops::Boundary;
 use pyo3::exceptions::{PyException, PyIndexError};
 use pyo3::prelude::*;
 use theory::Any;

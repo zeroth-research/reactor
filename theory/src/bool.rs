@@ -3,7 +3,7 @@
 
 Defines one type per operation on the sort [`Bool`] of boolean matrices. Every
 operation reads and writes boolean matrices, and carries enough
-information to compute its [`Boundary`](base::mono::Boundary):
+information to compute its [`Boundary`](base::ops::Boundary):
 
 - [`Truth`] — a constant boolean matrix literal.
 - [`And`], [`Or`], [`Xor`] — pointwise conjunction, disjunction and

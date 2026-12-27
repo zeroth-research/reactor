@@ -37,7 +37,7 @@ mod sort {
 /// Tests for `event`.
 mod event {
     use base::mono;
-    use base::poly::Boundary;
+    use base::ops::Boundary;
     use theory::Bools;
     use theory::bool::Bool;
     use theory::event::Event;
@@ -48,8 +48,8 @@ mod event {
         let e = Event::new();
         let c: Bools = Bool::new_unchecked([1, 1]).into();
         let op = Xor::with_dom([e.into(), e.into()]).unwrap();
-        assert_eq!(op.dom(), mono![e.into(), e.into()].into());
-        assert_eq!(op.cod(), mono![c].into());
+        assert_eq!(op.dom(), mono![e.into(), e.into()]);
+        assert_eq!(op.cod(), mono![c]);
     }
 
     #[test]
@@ -57,12 +57,12 @@ mod event {
         let e = Event::new();
         let c: Bools = Bool::new_unchecked([1, 1]).into();
         let shift = Xor::with_dom([e.into(), c]).unwrap();
-        assert_eq!(shift.dom(), mono![e.into(), c].into());
-        assert_eq!(shift.cod(), mono![e.into()].into());
+        assert_eq!(shift.dom(), mono![e.into(), c]);
+        assert_eq!(shift.cod(), mono![e.into()]);
         // in either order
         let op = Xor::with_dom([c, e.into()]).unwrap();
-        assert_eq!(op.dom(), mono![c, e.into()].into());
-        assert_eq!(op.cod(), mono![e.into()].into());
+        assert_eq!(op.dom(), mono![c, e.into()]);
+        assert_eq!(op.cod(), mono![e.into()]);
         // each typing is its own operation
         let diff = Xor::with_dom([e.into(), e.into()]).unwrap();
         assert_ne!(op, shift);
@@ -103,8 +103,8 @@ mod event {
     fn the_initial_value_of_an_event_reads_nothing() {
         let e = Event::new();
         let op = Even::with_cod([e]);
-        assert_eq!(op.dom(), mono![].into());
-        assert_eq!(op.cod(), mono![e.into()].into());
+        assert_eq!(op.dom(), mono![]);
+        assert_eq!(op.cod(), mono![e.into()]);
         // each event has its own
         assert_ne!(op, Even::with_cod([Event::new()]));
         assert_eq!(op, Even::with_cod([e]));
@@ -115,7 +115,7 @@ mod event {
 /// all theories.
 mod op {
     use base::mono;
-    use base::poly::Boundary;
+    use base::ops::Boundary;
     use theory::bool::Bool;
     use theory::{Any, Matrix};
     use theory::{event, event::Event};
@@ -143,13 +143,13 @@ mod op {
         let b = Bool::new_unchecked([1, 1]);
         let ev = Event::new();
         let op = Op::Event(event::Xor::with_dom([ev.into(), b.into()]).unwrap().into());
-        assert_eq!(op.dom(), mono![Any::from(ev), Any::from(b)].into());
-        assert_eq!(op.cod(), mono![Any::from(ev)].into());
+        assert_eq!(op.dom(), mono![Any::from(ev), Any::from(b)]);
+        assert_eq!(op.cod(), mono![Any::from(ev)]);
         assert_eq!(op.to_string(), "Xor");
 
         let op = Op::Event(event::Even::with_cod([ev]).into());
-        assert_eq!(op.dom(), mono![].into());
-        assert_eq!(op.cod(), mono![Any::from(ev)].into());
+        assert_eq!(op.dom(), mono![]);
+        assert_eq!(op.cod(), mono![Any::from(ev)]);
         assert_eq!(op.to_string(), "Even");
     }
 
@@ -157,9 +157,6 @@ mod op {
     fn the_differences_write_the_booleans_of_the_matrix_theories() {
         let ev = Event::new();
         let op = Op::Event(event::Xor::with_dom([ev.into(), ev.into()]).unwrap().into());
-        assert_eq!(
-            op.cod(),
-            mono![Any::Bool(Bool::new_unchecked([1, 1]))].into()
-        );
+        assert_eq!(op.cod(), mono![Any::Bool(Bool::new_unchecked([1, 1]))]);
     }
 }

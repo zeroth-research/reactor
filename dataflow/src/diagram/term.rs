@@ -1,6 +1,7 @@
 use super::Wire;
 use base::mono::Mono;
-use base::poly::{Boundary, Poly};
+use base::ops::Boundary;
+use base::poly::Poly;
 use std::borrow::Cow;
 use std::fmt;
 
@@ -67,17 +68,17 @@ where
         }
 
         let dom: Poly<S> = Mono::from_iter(read.iter().map(|w| w.dtype().clone())).into();
-        if dom != itype.dom() {
+        let expected: Poly<S> = itype.dom().into();
+        if dom != expected {
             return Err(format!(
-                "Term reads wires of sorts {dom:?}, but its instruction has domain {:?}",
-                itype.dom()
+                "Term reads wires of sorts {dom:?}, but its instruction has domain {expected:?}"
             ));
         }
         let cod: Poly<S> = Mono::from_iter(write.iter().map(|w| w.dtype().clone())).into();
-        if cod != itype.cod() {
+        let expected: Poly<S> = itype.cod().into();
+        if cod != expected {
             return Err(format!(
-                "Term writes wires of sorts {cod:?}, but its instruction has codomain {:?}",
-                itype.cod()
+                "Term writes wires of sorts {cod:?}, but its instruction has codomain {expected:?}"
             ));
         }
 
@@ -94,17 +95,17 @@ where
     {
         let write: Vec<Wire<S>> = write.into_iter().map(Into::into).collect();
 
-        if !itype.dom().is_unit() {
+        let dom: Poly<S> = itype.dom().into();
+        if !dom.is_unit() {
             return Err(format!(
-                "Term reads no wires, but its instruction has domain {:?}",
-                itype.dom()
+                "Term reads no wires, but its instruction has domain {dom:?}"
             ));
         }
         let cod: Poly<S> = Mono::from_iter(write.iter().map(|w| w.dtype().clone())).into();
-        if cod != itype.cod() {
+        let expected: Poly<S> = itype.cod().into();
+        if cod != expected {
             return Err(format!(
-                "Term writes wires of sorts {cod:?}, but its instruction has codomain {:?}",
-                itype.cod()
+                "Term writes wires of sorts {cod:?}, but its instruction has codomain {expected:?}"
             ));
         }
         Ok(Self::new_unchecked(itype, write, Vec::new()))
