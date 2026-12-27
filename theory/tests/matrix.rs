@@ -837,6 +837,22 @@ mod bool {
         mono![s, s]
     }
 
+    /// A test reads a scalar boolean, and is a choice between the two booleans of
+    /// control.
+    #[test]
+    fn a_test_reads_a_scalar_and_chooses_one_of_two() {
+        let op = Test::with_dom([Bool::new_unchecked([1, 1])]).unwrap();
+        assert_eq!(op.dom(), one(Bool::new_unchecked([1, 1])));
+        assert_eq!(op.cod(), base::bool::Bool);
+        // a matrix is reduced to a scalar first
+        assert!(Test::with_dom([Bool::new_unchecked([2, 3])]).is_err());
+        // a choice, by its codomain into a finite type
+        fn arity<O: Boundary<Cod: Into<base::fin::Fin>>>(op: &O) -> base::fin::Fin {
+            op.cod().into()
+        }
+        assert_eq!(arity(&op), base::fin::Fin(2));
+    }
+
     /// A matrix carrying its shape only, enough to compute boundaries.
     #[derive(Debug, PartialEq)]
     struct Mat([usize; 2]);

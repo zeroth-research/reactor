@@ -1,10 +1,11 @@
 //! Tests for enumerations: finite sets of members, each of its own identity.
 
+use base::fin::Fin;
 use base::mono;
 use base::ops::Boundary;
 use theory::Enums;
 use theory::bool::Bool;
-use theory::r#enum::{Enum, Eq, Ite, Ne};
+use theory::r#enum::{Enum, Eq, Ite, Ne, Select};
 
 #[test]
 fn an_enumeration_is_built_from_any_iterable_of_strings() {
@@ -131,4 +132,19 @@ fn the_choice_reads_a_scalar_boolean_and_two_values_of_one_enumeration() {
     assert!(Ite::with_dom([x.clone(), x.clone(), x.clone()]).is_err());
     // nor between booleans
     assert!(Ite::with_dom([b.clone(), b.clone(), b]).is_err());
+}
+
+/// A select reads a value of an enumeration, and is a choice among its members.
+#[test]
+fn a_select_reads_a_value_and_chooses_its_member() {
+    let e = Enum::new(["idle", "busy", "done"]).unwrap();
+    let op = Select::with_dom([e.clone()]).unwrap();
+    assert_eq!(op.dom(), mono![e.clone()]);
+    assert_eq!(op.cod(), Fin(3));
+    assert_eq!(op.sort(), &e);
+    // a choice, by its codomain into a finite type
+    fn arity<O: Boundary<Cod: Into<Fin>>>(op: &O) -> Fin {
+        op.cod().into()
+    }
+    assert_eq!(arity(&op), Fin(3));
 }

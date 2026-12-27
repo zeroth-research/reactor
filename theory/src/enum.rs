@@ -25,8 +25,13 @@
 //!   an enumeration.
 //! - [`Ite`] — choice between two values of an enumeration, by a boolean.
 //!
+//! And one choice, from a value to the finite type of the members, [`Fin`],
+//! which a run branches on:
+//!
+//! - [`Select`] — the select of the member of a value.
+//!
 //! Every operation carries the enumerations it reads or writes, and so
-//! enough information to compute its [`Boundary`](base::ops::Boundary). The
+//! enough information to compute its [`Boundary`]. The
 //! comparisons write, and the choice reads, a [`Bool`] of the shape
 //! `[1, 1]`, so their boundary is in the sorts of [`Enums`]. [`Op`] gathers them all, with its boundary in
 //! [`Enums`] too.
@@ -35,8 +40,10 @@ use crate::Enums;
 use crate::bool::Bool;
 use crate::zero::Real0;
 use base::differentiable::Differentiable;
+use base::fin::Fin;
 use base::mono;
 use base::mono::Mono;
+use base::ops::Boundary;
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
@@ -496,6 +503,46 @@ impl Ite {
 }
 
 impl_boundary!(Ite, Enums);
+
+/// The select of a value of an enumeration, `e → I ⊕ … ⊕ I`, one summand for each member,
+/// in the order of their declaration: the select of a choice among the members, at the
+/// summand of the member of the value. It computes the select only: the branches that
+/// it selects among, and their merge, are not its own, as the inputs and the output of
+/// a multiplexer are not its select.
+#[derive(Clone, PartialEq, Debug, Eq, Display)]
+#[display("Select")]
+pub struct Select {
+    sort: Enum,
+}
+
+impl Select {
+    /// The select of a value of the enumeration of `dom`.
+    pub fn with_dom(dom: [Enum; 1]) -> Result<Self, crate::Error> {
+        let [x] = dom;
+        Ok(Select { sort: x })
+    }
+
+    /// The enumeration whose values it selects by.
+    pub fn sort(&self) -> &Enum {
+        &self.sort
+    }
+}
+
+/// The boundary of a select: from a value of its enumeration to the finite type of its
+/// members, [`Fin`], a choice by its codomain.
+impl Boundary for Select {
+    type Gen = Enum;
+    type Dom = Mono<Enum>;
+    type Cod = Fin;
+
+    fn dom(&self) -> Mono<Enum> {
+        mono![self.sort.clone()]
+    }
+
+    fn cod(&self) -> Fin {
+        Fin(self.sort.len())
+    }
+}
 
 /// The operations of the theory of enumerations, with their boundary in
 /// [`Enums`].

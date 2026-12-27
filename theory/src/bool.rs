@@ -3,7 +3,7 @@
 
 Defines one type per operation on the sort [`Bool`] of boolean matrices. Every
 operation reads and writes boolean matrices, and carries enough
-information to compute its [`Boundary`](base::ops::Boundary):
+information to compute its [`Boundary`]:
 
 - [`Truth`] — a constant boolean matrix literal.
 - [`And`], [`Or`], [`Xor`] — pointwise conjunction, disjunction and
@@ -15,6 +15,11 @@ information to compute its [`Boundary`](base::ops::Boundary):
   `c` of the shape `[1, 1]`.
 - [`reduce::And`], [`reduce::Or`] — the conjunction and disjunction of the
   entries of a matrix along an axis: all and any.
+
+And one choice, from a boolean to the booleans of control,
+[`base::bool::Bool`], which a run branches on:
+
+- [`Test`] — the test of a scalar boolean, of the shape `[1, 1]`.
 */
 
 use crate::Matrix;
@@ -22,6 +27,7 @@ use crate::zero::Real0;
 use base::differentiable::Differentiable;
 use base::mono;
 use base::mono::Mono;
+use base::ops::Boundary;
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
@@ -891,4 +897,41 @@ pub mod reduce {
     }
 
     impl_boundary!(Or, Bool);
+}
+
+/// The test of a scalar boolean, `Bool([1, 1]) → I ⊕ I`: the select of a two-way choice,
+/// at the first summand, true, when the boolean holds, and at the second, false, when it
+/// does not. A boolean matrix is reduced to a scalar first, by [`reduce::And`] or
+/// [`reduce::Or`] along each axis.
+///
+/// SMT-LIB2: the condition of `(ite c x y)`.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Test")]
+pub struct Test;
+
+impl Test {
+    /// The test of the boolean of `dom`; fails unless it is of the shape `[1, 1]`.
+    pub fn with_dom(dom: [Bool; 1]) -> Result<Self, crate::Error> {
+        let [x] = dom;
+        if x.shape() != [1, 1] {
+            return Err(crate::unexpected_dom("1 boolean of the shape [1, 1]", &dom));
+        }
+        Ok(Test)
+    }
+}
+
+/// The boundary of a test: from a scalar boolean to the booleans of control,
+/// [`base::bool::Bool`], a choice by its codomain.
+impl Boundary for Test {
+    type Gen = Bool;
+    type Dom = Mono<Bool>;
+    type Cod = base::bool::Bool;
+
+    fn dom(&self) -> Mono<Bool> {
+        mono![Bool::new_unchecked([1, 1])]
+    }
+
+    fn cod(&self) -> base::bool::Bool {
+        base::bool::Bool
+    }
 }
