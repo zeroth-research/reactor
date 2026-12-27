@@ -9,7 +9,7 @@ import reactor
 from reactor import Skip, T, Term, Wire
 from reactor.bool import Bool
 from reactor.zero import Real0
-from reactor.enum import Enum, Eq, Member, Ne
+from reactor.enum import Enum, Eq, Member, Ne, Select
 import reactor.enum as enum_
 
 COND = Bool([1, 1])
@@ -170,3 +170,19 @@ def test_a_member_is_hashable_consistently_with_its_equality():
     # a key of a dictionary, as a member of its enumeration only
     names = {m: m.name for m in e}
     assert names[e.busy] == "busy" and f.busy not in names
+
+
+
+def test_the_select_of_an_enumeration_reads_a_value_and_chooses_its_member():
+    e = Enum("idle", "busy", "done")
+    op = Select(e)
+    assert type(op).__module__ == "reactor.enum"
+    assert op.dom == (e,)
+    # its codomain is the finite type of the members, one empty tuple for each
+    assert op.cod == ((), (), ())
+    match op:
+        case Select(dom, cod):
+            assert (dom, cod) == ((e,), ((), (), ()))
+    assert op == Select(e)
+    assert op != Select(Enum("idle", "busy", "done"))
+    assert str(op) == "Select"

@@ -511,6 +511,10 @@ impl_boundary!(Ite, Enums);
 /// a multiplexer are not its select.
 #[derive(Clone, PartialEq, Debug, Eq, Display)]
 #[display("Select")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.enum")
+)]
 pub struct Select {
     sort: Enum,
 }
@@ -525,6 +529,34 @@ impl Select {
     /// The enumeration whose values it selects by.
     pub fn sort(&self) -> &Enum {
         &self.sort
+    }
+}
+
+#[cfg(feature = "pyo3")]
+#[pymethods]
+impl Select {
+    /// Python builds it from its domain `dom`, a value of an enumeration.
+    #[new]
+    fn py_new(dom: Enum) -> Result<Self, crate::Error> {
+        Self::with_dom([dom])
+    }
+
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple: its enumeration.
+    #[getter(dom)]
+    fn py_dom(&self) -> Mono<Enum> {
+        Boundary::dom(self)
+    }
+
+    /// The finite type of its outcomes, as a tuple of its summands: one empty tuple for
+    /// each member, in the order of their declaration.
+    #[getter(cod)]
+    fn py_cod(&self) -> Fin {
+        Boundary::cod(self)
     }
 }
 

@@ -107,6 +107,22 @@ def test_the_reductions_of_booleans_take_their_axis_first():
     assert rr.bool.reduce.And(0, Bool([2, 2])) != rr.bool.reduce.Or(0, Bool([2, 2]))
 
 
+def test_the_test_of_a_boolean_reads_a_scalar_and_chooses_one_of_two():
+    op = rr.bool.Test(Bool([1, 1]))
+    assert type(op).__module__ == "reactor.bool"
+    assert op.dom == (Bool([1, 1]),)
+    # its codomain is the booleans I ⊕ I, true and then false, each the empty tuple
+    assert op.cod == ((), ())
+    match op:
+        case rr.bool.Test(dom, cod):
+            assert (dom, cod) == ((Bool([1, 1]),), ((), ()))
+    assert op == rr.bool.Test(Bool([1, 1]))
+    assert str(op) == "Test"
+    # a matrix is reduced to a scalar first
+    with pytest.raises(ValueError, match=r"\[1, 1\]"):
+        rr.bool.Test(Bool([2, 3]))
+
+
 def test_the_codomain_is_optional_and_checked():
     x = T(Real([2, 3]))
     assert real.Add([x, x], x) == real.Add([x, x])

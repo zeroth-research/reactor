@@ -907,6 +907,10 @@ pub mod reduce {
 /// SMT-LIB2: the condition of `(ite c x y)`.
 #[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
 #[display("Test")]
+#[cfg_attr(
+    feature = "pyo3",
+    pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor.bool")
+)]
 pub struct Test;
 
 impl Test {
@@ -917,6 +921,34 @@ impl Test {
             return Err(crate::unexpected_dom("1 boolean of the shape [1, 1]", &dom));
         }
         Ok(Test)
+    }
+}
+
+#[cfg(feature = "pyo3")]
+#[pymethods]
+impl Test {
+    /// Python builds it from its domain `dom`, a boolean of the shape `[1, 1]`.
+    #[new]
+    fn py_new(dom: Bool) -> Result<Self, crate::Error> {
+        Self::with_dom([dom])
+    }
+
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str) {
+        ("dom", "cod")
+    }
+
+    /// The sorts it reads, as a tuple: a boolean of the shape `[1, 1]`.
+    #[getter(dom)]
+    fn py_dom(&self) -> Mono<Bool> {
+        Boundary::dom(self)
+    }
+
+    /// The finite type of its outcomes, as a tuple of its summands: the booleans `I ⊕ I`,
+    /// true and then false, each the empty tuple.
+    #[getter(cod)]
+    fn py_cod(&self) -> base::bool::Bool {
+        Boundary::cod(self)
     }
 }
 

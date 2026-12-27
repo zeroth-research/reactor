@@ -12,6 +12,19 @@ use std::ops::{Add, Mul};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Fin(pub usize);
 
+/// Converts into a Python tuple of its `n` summands, each the empty tuple, as the
+/// polynomial `I ⊕ … ⊕ I` that it is converts.
+#[cfg(feature = "pyo3")]
+impl<'py> pyo3::IntoPyObject<'py> for Fin {
+    type Target = pyo3::types::PyTuple;
+    type Output = pyo3::Bound<'py, pyo3::types::PyTuple>;
+    type Error = pyo3::PyErr;
+
+    fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+        pyo3::types::PyTuple::new(py, (0..self.0).map(|_| pyo3::types::PyTuple::empty(py)))
+    }
+}
+
 /// A finite type as a polynomial, over any base types: `I ⊕ … ⊕ I`, its `n` summands.
 impl<G> From<Fin> for Poly<G> {
     fn from(Fin(n): Fin) -> Self {

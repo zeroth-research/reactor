@@ -139,6 +139,7 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         bool.add_class::<theory::bool::Eq>()?;
         bool.add_class::<theory::bool::Ne>()?;
         bool.add_class::<theory::bool::Ite>()?;
+        bool.add_class::<theory::bool::Test>()?;
         {
             let broadcast = PyModule::new(py, "broadcast")?;
             broadcast.add_class::<theory::bool::broadcast::Ite>()?;
@@ -231,6 +232,7 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         r#enum.add_class::<theory::r#enum::Eq>()?;
         r#enum.add_class::<theory::r#enum::Ne>()?;
         r#enum.add_class::<theory::r#enum::Ite>()?;
+        r#enum.add_class::<theory::r#enum::Select>()?;
         m.add("enum", &r#enum)?;
         namespaces.push(("enum", r#enum));
     }

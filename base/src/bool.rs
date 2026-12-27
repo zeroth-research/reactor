@@ -12,6 +12,19 @@ use std::ops::{Add, Mul};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Bool;
 
+/// Converts into a Python tuple of its two summands, each the empty tuple, true and then
+/// false, as the finite type of two values that it is converts.
+#[cfg(feature = "pyo3")]
+impl<'py> pyo3::IntoPyObject<'py> for Bool {
+    type Target = pyo3::types::PyTuple;
+    type Output = pyo3::Bound<'py, pyo3::types::PyTuple>;
+    type Error = pyo3::PyErr;
+
+    fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+        Fin::from(self).into_pyobject(py)
+    }
+}
+
 /// The booleans as a finite type: of two values.
 impl From<Bool> for Fin {
     fn from(_: Bool) -> Self {
