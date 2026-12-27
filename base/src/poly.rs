@@ -84,6 +84,30 @@ impl<G> FromIterator<Mono<G>> for Poly<G> {
     }
 }
 
+/// Creates a [`Poly`] from its variants, each a [`Mono`], with the same forms as
+/// [`vec!`]:
+///
+/// - `poly![]` is the empty type `0`;
+/// - `poly![m, n]` is the sum type `m ⊕ n`, in order;
+/// - `poly![m; k]` is the sum type `m ⊕ … ⊕ m` of `k` variants, each `m`, evaluated
+///   `k` times, so that it need not implement [`Clone`].
+#[macro_export]
+macro_rules! poly {
+    () => {
+        $crate::poly::Poly::zero()
+    };
+    ($elem:expr; $n:expr) => {
+        <$crate::poly::Poly<_> as ::core::iter::FromIterator<_>>::from_iter(
+            ::core::iter::repeat_with(|| $elem).take($n),
+        )
+    };
+    ($($x:expr),+ $(,)?) => {
+        <$crate::poly::Poly<_> as ::core::iter::FromIterator<_>>::from_iter(
+            [$($x),+],
+        )
+    };
+}
+
 impl<G> std::ops::Add for Mono<G> {
     type Output = Poly<G>;
 
