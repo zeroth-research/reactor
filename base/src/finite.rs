@@ -13,3 +13,31 @@ pub trait Finite {
     /// The number of values of `self`.
     fn size(&self) -> usize;
 }
+
+/// A product of finite sorts is finite: its values are the tuples of theirs,
+/// the first factor outermost, and the unit has one value, the empty tuple.
+///
+/// # Panics
+///
+/// If the number of values does not fit in a `usize`.
+impl<G: Finite> Finite for crate::mono::Mono<G> {
+    fn size(&self) -> usize {
+        self.iter()
+            .try_fold(1usize, |size, g| size.checked_mul(g.size()))
+            .unwrap_or_else(|| panic!("a product of {} sorts has too many values", self.len()))
+    }
+}
+
+/// A sum of finite products is finite: its values are those of each summand,
+/// the first summand's first, and the zero has none.
+///
+/// # Panics
+///
+/// If the number of values does not fit in a `usize`.
+impl<G: Finite> Finite for crate::poly::Poly<G> {
+    fn size(&self) -> usize {
+        self.iter()
+            .try_fold(0usize, |size, m| size.checked_add(m.size()))
+            .unwrap_or_else(|| panic!("a sum of {} products has too many values", self.len()))
+    }
+}

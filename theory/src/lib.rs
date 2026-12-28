@@ -155,6 +155,7 @@ pub use matrix::Matrix;
 
 use self::{bool::Bool, r#enum::Enum, event::Event, int::Int, real::Real, word::Word};
 use base::differentiable::Differentiable;
+use base::finite::Finite;
 use base::mono;
 use base::mono::{Init, Mono, Rest};
 use derive_more::{Display, From};
@@ -218,6 +219,17 @@ impl Differentiable for Words {
 
     fn tangent(self) -> Real0 {
         Real0
+    }
+}
+
+/// All the sorts of words are finite: each has the size of its own sort.
+impl Finite for Words {
+    fn size(&self) -> usize {
+        match self {
+            Words::Bool(b) => b.size(),
+            Words::Word(w) => w.size(),
+            Words::Zero(z) => z.size(),
+        }
     }
 }
 
