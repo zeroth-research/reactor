@@ -53,6 +53,7 @@ use super::bool::Bool;
 use crate::Matrix;
 use crate::zero::Real0;
 use base::differentiable::Differentiable;
+use base::finite::Finite;
 use base::mono;
 use base::mono::Mono;
 use derive_more::{Display, From};
@@ -131,6 +132,25 @@ impl Differentiable for Word {
 
     fn tangent(self) -> Real0 {
         Real0
+    }
+}
+
+/// A matrix of `m × n` words of `w` bits has `2^(wmn)` values, each entry
+/// in the order of its unsigned value, from `0`, the first entry, in
+/// row-major order, outermost.
+///
+/// # Panics
+///
+/// If `2^(wmn)` does not fit in a `usize`.
+impl Finite for Word {
+    fn size(&self) -> usize {
+        let [m, n] = self.shape;
+        self.width
+            .checked_mul(m)
+            .and_then(|bits| bits.checked_mul(n))
+            .and_then(|bits| u32::try_from(bits).ok())
+            .and_then(|bits| 2usize.checked_pow(bits))
+            .unwrap_or_else(|| panic!("{self} has too many values"))
     }
 }
 

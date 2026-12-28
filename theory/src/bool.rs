@@ -20,6 +20,7 @@ information to compute its [`Boundary`](base::mono::Boundary):
 use crate::Matrix;
 use crate::zero::Real0;
 use base::differentiable::Differentiable;
+use base::finite::Finite;
 use base::mono;
 use base::mono::Mono;
 use derive_more::{Display, From};
@@ -81,6 +82,23 @@ impl Differentiable for Bool {
 
     fn tangent(self) -> Real0 {
         Real0
+    }
+}
+
+/// A boolean matrix of `m × n` entries has `2^(mn)` values, true then
+/// false in each entry, the first entry, in row-major order, outermost: a
+/// single boolean has two, true then false.
+///
+/// # Panics
+///
+/// If `2^(mn)` does not fit in a `usize`.
+impl Finite for Bool {
+    fn size(&self) -> usize {
+        let [m, n] = self.shape;
+        m.checked_mul(n)
+            .and_then(|entries| u32::try_from(entries).ok())
+            .and_then(|entries| 2usize.checked_pow(entries))
+            .unwrap_or_else(|| panic!("{self} has too many values"))
     }
 }
 

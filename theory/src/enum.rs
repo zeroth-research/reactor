@@ -35,6 +35,7 @@ use crate::Enums;
 use crate::bool::Bool;
 use crate::zero::Real0;
 use base::differentiable::Differentiable;
+use base::finite::Finite;
 use base::mono;
 use base::mono::Mono;
 use derive_more::{Display, From};
@@ -220,6 +221,14 @@ impl Differentiable for Enum {
 
     fn tangent(self) -> Real0 {
         Real0
+    }
+}
+
+/// An enumeration has a value per member, in the order of their
+/// declaration.
+impl Finite for Enum {
+    fn size(&self) -> usize {
+        self.len()
     }
 }
 

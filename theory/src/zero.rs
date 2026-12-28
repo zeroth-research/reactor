@@ -27,6 +27,7 @@ zero matrix of the degree of the rate of change, written by
 */
 
 use base::differentiable::Differentiable;
+use base::finite::Finite;
 use base::mono::Mono;
 use derive_more::Display;
 #[cfg(feature = "pyo3")]
@@ -65,6 +66,13 @@ impl Differentiable for Real0 {
 
     fn tangent(self) -> Real0 {
         Real0
+    }
+}
+
+/// The singleton sort has one value.
+impl Finite for Real0 {
+    fn size(&self) -> usize {
+        1
     }
 }
 
