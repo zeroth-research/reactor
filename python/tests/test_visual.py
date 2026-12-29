@@ -1,9 +1,13 @@
+import pytest
 import torch
 
 import reactor as rr
 from reactor import Wire, Term, Block, Module, Var
+from reactor import sugar
 from reactor.int import Int
-from reactor.visual.server import _serialize_module, _var_ids
+from reactor.real import Real
+from reactor.visual import cli
+from reactor.visual.server import _der_id, _serialize_module, _var_ids
 
 
 # The wires of the variables, minted here on first use: the latched and the next wire of
@@ -113,3 +117,114 @@ def test_embed_wraps_the_static_page_in_an_iframe():
     page = unescape(srcdoc)
     assert page.startswith("<!DOCTYPE html>") and page.endswith("</html>\n")
     assert _unlabelled(_snapshot(page)["atoms"]) == _unlabelled(_serialize_module(module)["atoms"])
+
+
+class _Clock(sugar.Module):
+    def init(self, t):
+        return 0.0
+
+    def next(self, x, t):
+        return sugar.ite(sugar.X(t) == 1.0, 0.0, x)
+
+    def flow(self, x, t):
+        return 1.0 * sugar.d(t)
+
+
+def test_serialize_module_carries_the_flow_block():
+    x, t = Var(Real([1, 1])), Var(Real([1, 1]))
+    module = _Clock(ctrl=(x,), extl=(t,))
+    [atom] = module.atoms
+
+    data = _serialize_module(module)
+    out = data["atoms"][0]
+    assert len(out["flow"]) == len(list(atom.flow)) > 0
+    ids = [term["id"] for phase in ("init", "next", "flow") for term in out[phase]]
+    assert len(ids) == len(set(ids))
+    assert all(term["id"].startswith("a0_flow_") for term in out["flow"])
+
+
+def test_a_flow_block_reads_and_writes_derivatives_with_ids_of_their_own():
+    x, t = Var(Real([1, 1])), Var(Real([1, 1]))
+    data = _serialize_module(_Clock(ctrl=(x,), extl=(t,)))
+    flow = data["atoms"][0]["flow"]
+
+    ders = {d["id"]: d for d in data["ders"]}
+    assert set(ders) == {_der_id(x), _der_id(t)}
+    assert not set(ders) & {*_var_ids(x), *_var_ids(t)}
+    assert (ders[_der_id(x)]["ltc"], ders[_der_id(x)]["nxt"]) == _var_ids(x)
+    assert _der_id(t) in {r for term in flow for r in term["reads"]}
+    assert _der_id(x) in {w for term in flow for w in term["writes"]}
+    assert not {*_var_ids(x), *_var_ids(t)} & {w for term in flow for w in term["writes"]}
+
+
+def test_a_discrete_module_writes_the_derivative_of_its_variable_in_its_flow():
+    v = Var(Int([1, 1]))
+    out = _serialize_module(_counter(v))
+    assert [d["id"] for d in out["ders"]] == [_der_id(v)]
+    assert _der_id(v) in {w for term in out["atoms"][0]["flow"] for w in term["writes"]}
+
+
+_MODULE_FILE = '''
+from reactor import Var
+from reactor import sugar
+from reactor.int import Int
+from reactor.real import Real
+from reactor.visual import cli
+from reactor.sugar import Module
+
+
+class Counter(Module):
+    def init(self):
+        return 0
+
+    def next(self, x):
+        return x + 1
+
+
+def module_fun():
+    return Counter(ctrl=(Var(Int([1, 1])),))
+
+
+def not_a_module():
+    return 42
+
+
+def needs_args(n):
+    return module_fun()
+'''
+
+
+@pytest.fixture
+def module_py(tmp_path):
+    path = tmp_path / "mymodule.py"
+    path.write_text(_MODULE_FILE)
+    return path
+
+
+def test_cli_writes_the_page(module_py, tmp_path):
+    out = tmp_path / "module.html"
+    assert cli.main([f"{module_py}:module_fun", "--output", str(out)]) == 0
+    assert "const SNAPSHOT={" in out.read_text()
+
+
+def test_cli_open_flag_opens_what_it_wrote(module_py, tmp_path, monkeypatch):
+    opened = []
+    monkeypatch.setattr(cli.webbrowser, "open", opened.append)
+    out = tmp_path / "module.html"
+    cli.main([f"{module_py}:module_fun", "--output", str(out)])
+    assert opened == []
+    cli.main([f"{module_py}:module_fun", "--output", str(out), "--open"])
+    assert opened == [out.resolve().as_uri()]
+
+
+@pytest.mark.parametrize("spec, msg", [
+    ("{f}:not_a_module", "not a reactor Module"),
+    ("{f}:needs_args", "required argument"),
+    ("{f}:absent", "defines no 'absent'"),
+    ("{f}", "expected a FILE:FUNCTION spec"),
+    ("no_such_file.py:module_fun", "no such file"),
+])
+def test_cli_rejects_bad_specs(module_py, tmp_path, spec, msg):
+    with pytest.raises(SystemExit) as e:
+        cli.main([spec.format(f=module_py), "--output", str(tmp_path / "o.html")])
+    assert msg in str(e.value)

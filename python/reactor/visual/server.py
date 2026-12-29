@@ -38,6 +38,12 @@ def _var_ids(v):
     return _VAR_IDS + 2 * v.id, _VAR_IDS + 2 * v.id + 1
 
 
+def _der_id(v):
+    """The id of the derivative of the variable `v` on the page, which the flow blocks
+    read and write."""
+    return _VAR_IDS + (1 << 51) + v.id
+
+
 def _serialize_terms(block, ports, atom_idx, phase, counter):
     """Serialize a block of terms to JSON-compatible dicts, its port wires by the ids of
     their variables in `ports`, as many as the ports of the block, inputs then outputs."""
@@ -61,11 +67,15 @@ def _serialize_module(module):
     """Serialize a Module to a JSON-compatible dict."""
     counter = [0]
     atoms = []
+    ders = {}
 
     for atom_idx, atom in enumerate(module.atoms):
         ltc = [_var_ids(v)[0] for v in atom.read]
         wait = [_var_ids(v)[1] for v in atom.wait]
         ctrl = [_var_ids(v)[1] for v in atom.ctrl]
+        rate = [_der_id(v) for v in [*atom.wait, *atom.ctrl]]
+        for v, w in zip([*atom.wait, *atom.ctrl], [*list(atom.flow.read)[len(ltc):], *atom.flow.write]):
+            ders[_der_id(v)] = {"id": _der_id(v), "ltc": _var_ids(v)[0], "nxt": _var_ids(v)[1], "dtype": str(w.dtype)}
         atoms.append({
             "id": atom_idx,
             # ctrl and wait circles carry the ids of the next values, the ones the
@@ -74,9 +84,12 @@ def _serialize_module(module):
             "wait": [{"id": i, "dtype": str(v.dtype)} for i, v in zip(wait, atom.wait)],
             "read": [{"id": i, "dtype": str(v.dtype)} for i, v in zip(ltc, atom.read)],
             # `init` reads the next values of `wait`, `next` the latched values of
-            # `read` and then the next values of `wait`; both write those of `ctrl`
+            # `read` and then the next values of `wait`; both write those of `ctrl`.
+            # `flow` reads the latched values of `read` and then the derivatives of
+            # `wait`, and writes those of `ctrl`
             "init": _serialize_terms(atom.init, wait + ctrl, atom_idx, "init", counter),
             "next": _serialize_terms(atom.next, ltc + wait + ctrl, atom_idx, "next", counter),
+            "flow": _serialize_terms(atom.flow, ltc + rate, atom_idx, "flow", counter),
         })
 
     def wire_pairs(iface):
@@ -87,6 +100,7 @@ def _serialize_module(module):
         "extl": wire_pairs(module.extl),
         "intf": wire_pairs(module.intf),
         "prvt": wire_pairs(module.prvt),
+        "ders": list(ders.values()),
     }
 
 
