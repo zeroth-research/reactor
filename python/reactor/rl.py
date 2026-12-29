@@ -3,20 +3,18 @@
 A policy here is whatever drives the module's inputs step by step. For training it is
 split in two: `torch` modules holding the parameters, and `act(state)`, a function that
 chooses the inputs of the next step from the state the step starts in and returns them
-with what the trainer must remember of the choice. `reward(state, inputs, dt)` is what a
-step earns: it sees the state the step started in, the inputs chosen for it and how long
-it lasted.
+with the action it sampled, and `logp(state, action)`, the log-probability of an action
+under the current parameters. `reward(state, inputs, dt)` is what a step earns: it sees
+the state the step started in, the inputs chosen for it and how long it lasted.
 
-    history = reinforce(system, policy, act, reward=reward, horizon=30.0, iterations=40)
+    history = reinforce(system, policy, act, logp, reward=reward, horizon=30.0, iterations=40)
     history = ppo(system, policy, critic, act, logp, value, reward=reward, horizon=30.0, iterations=40)
 
-`reinforce` is the plain policy-gradient algorithm: `act` returns the log-probability of
-its choice; a batch of episodes credits each action with the discounted return-to-go from
-its step, the advantages are standardised over the batch, and one Adam step is taken on
-`-sum(log_prob * advantage)`. `ppo` is proximal policy optimisation with a critic: `act`
-returns the action it sampled, `logp(state, action)` is its log-probability under the
-current parameters and `value(state)` the critic's estimate of the return from the
-state; each action is credited with its generalised advantage, discounted in continuous
+`reinforce` is the plain policy-gradient algorithm: a batch of episodes credits each
+action with the discounted return-to-go from its step, the advantages are standardised
+over the batch, and one Adam step is taken on `-sum(logp * advantage)`. `ppo` is proximal
+policy optimisation with a critic: `value(state)` is the critic's estimate of the return
+from the state; each action is credited with its generalised advantage, discounted in continuous
 time, and the clipped surrogate plus the value loss are minimised over `epochs` passes on
 each batch. Both return the mean episode return of every iteration. The seeds of the
 episodes follow `seed`, so a run is reproducible.
@@ -38,11 +36,11 @@ from .simulate import Simulation
 
 @dataclass
 class Episode:
-    """One run step by step: the state each step started in, what `act` remembered of
-    its choice, the reward of the step and its length."""
+    """One run step by step: the state each step started in, the action `act` sampled,
+    the reward of the step and its length."""
 
     states: list
-    choices: list
+    actions: list
     rewards: list
     lengths: list
 
@@ -53,8 +51,8 @@ def rollout(system, act, horizon, reward, seed, t=None, hold=None):
     first = []
 
     def at_init(time, state):
-        inputs, choice = act(state)
-        first.append((inputs, choice))
+        inputs, action = act(state)
+        first.append((inputs, action))
         return inputs
 
     sim = Simulation(system, t=t, seed=seed, policy=at_init)
@@ -63,10 +61,10 @@ def rollout(system, act, horizon, reward, seed, t=None, hold=None):
     while sim.now < horizon:
         state = sim.trace.states[-1]
         if hold is None or not episode.states or hold(state) != key:
-            inputs, choice = first.pop() if first else act(state)
+            inputs, action = first.pop() if first else act(state)
             key = hold(state) if hold is not None else None
             episode.states.append(state)
-            episode.choices.append(choice)
+            episode.actions.append(action)
             episode.rewards.append(0.0)
             episode.lengths.append(0.0)
         before = sim.now
@@ -99,21 +97,23 @@ def advantages(rewards, lengths, values, discount=0.0, lam=0.95):
     return list(reversed(out))
 
 
-def reinforce(system, policy, act, reward, horizon, iterations, batch=8, discount=0.0, lr=0.02, seed=0, t=None, hold=None):
+def reinforce(system, policy, act, logp, reward, horizon, iterations, batch=8, discount=0.0, lr=0.02, seed=0, t=None, hold=None):
     """REINFORCE on `system`; see the module docstring. Returns the mean episode return of
     each iteration."""
     opt = torch.optim.Adam(policy.parameters(), lr=lr)
     history = []
     for iteration in range(iterations):
-        logps, advantages, returns = [], [], []
+        states, actions, advantages, returns = [], [], [], []
         for b in range(batch):
             episode = rollout(system, act, horizon=horizon, reward=reward, seed=seed + iteration * batch + b, t=t, hold=hold)
-            logps += episode.choices
+            states += episode.states
+            actions += episode.actions
             advantages += returns_to_go(episode.rewards, episode.lengths, discount)
             returns.append(sum(episode.rewards))
         advantages = torch.tensor(advantages)
         advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-6)
-        loss = -(torch.stack(logps) * advantages).sum() / batch
+        logps = torch.stack([logp(s, a) for s, a in zip(states, actions)])
+        loss = -(logps * advantages).sum() / batch
         opt.zero_grad()
         loss.backward()
         opt.step()
@@ -156,7 +156,7 @@ def ppo(
                 values = [value(s).item() for s in episode.states]
             A = advantages(episode.rewards, episode.lengths, values, discount, lam)
             states += episode.states
-            actions += episode.choices
+            actions += episode.actions
             estimates += [(a, a + v) for a, v in zip(A, values)]
             returns.append(sum(episode.rewards))
         advantage = torch.tensor([a for a, _ in estimates])

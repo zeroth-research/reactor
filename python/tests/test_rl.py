@@ -25,7 +25,7 @@ def test_rollout_covers_the_horizon_one_entry_per_step():
         reward=lambda state, inputs, dt: state[count.count] * dt,
         seed=1,
     )
-    assert len(episode.states) == len(episode.choices) == len(episode.rewards) == len(episode.lengths) > 3
+    assert len(episode.states) == len(episode.actions) == len(episode.rewards) == len(episode.lengths) > 3
     assert math.isclose(sum(episode.lengths), 5.0)
     assert all(dt > 0 for dt in episode.lengths)
     assert all(count.count in state for state in episode.states)
@@ -72,14 +72,17 @@ def test_reinforce_learns_to_enable_and_is_reproducible():
         one = torch.ones(1)
 
         def act(state):
-            dist = torch.distributions.Categorical(logits=logits(one))
-            a = dist.sample()
-            return {go.enabled: bool(a.item())}, dist.log_prob(a)
+            a = torch.distributions.Categorical(logits=logits(one)).sample()
+            return {go.enabled: bool(a.item())}, a
+
+        def logp(state, a):
+            return torch.distributions.Categorical(logits=logits(one)).log_prob(a)
 
         history = reinforce(
             system,
             logits,
             act,
+            logp,
             reward=lambda state, inputs, dt: state[count.count] * dt,
             horizon=5.0,
             iterations=12,
