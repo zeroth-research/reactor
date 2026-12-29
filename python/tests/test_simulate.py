@@ -22,7 +22,7 @@ from reactor.simulate import (
     uniform,
 )
 from reactor.petri import Arc, Place, Transition
-from reactor.sugar import Havoc, Module, X, Zero, d, exponential, expr, ite, recv
+from reactor.sugar import d, Even, exponential, ite, Module, num, X
 
 
 def birth_death():
@@ -40,12 +40,12 @@ class Ticker(Module):
     def init(self, t):
         return 0.375, 0
 
-    def update(self, c, k, t):
-        fires = c == 0
+    def next(self, c, k, t):
+        fires = c == 0.0
         return ite(fires, 5.0, c), ite(fires, k + 1, k)
 
-    def delay(self, c, k, t):
-        return -1 * d(t), Zero()
+    def flow(self, c, k, t):
+        return -1.0 * d(t), 0
 
 
 def _ticker(cls=Ticker):
@@ -76,11 +76,11 @@ def test_a_frozen_clock_does_not_move_at_all():
         def init(self, t):
             return 0.375, 0.5
 
-        def update(self, c, f, t):
-            return ite(c == 0, 5.0, c), f
+        def next(self, c, f, t):
+            return ite(c == 0.0, 5.0, c), f
 
-        def delay(self, c, f, t):
-            return -1 * d(t), 0 * d(t)
+        def flow(self, c, f, t):
+            return -1.0 * d(t), 0.0 * d(t)
 
     c, f, t = Var(Real([1, 1])), Var(Real([1, 1])), Var(Real([1, 1]))
     trace = simulate(M(ctrl=(c, f), extl=(t,)), t=t, horizon=1.0)
@@ -103,11 +103,11 @@ def test_a_clock_nobody_resets_runs_on():
         def init(self, t):
             return 1.0
 
-        def update(self, c, t):
+        def next(self, c, t):
             return c
 
-        def delay(self, c, t):
-            return -1 * d(t)
+        def flow(self, c, t):
+            return -1.0 * d(t)
 
     c, t = Var(Real([1, 1])), Var(Real([1, 1]))
     trace = simulate(Free(ctrl=(c,), extl=(t,)), t=t, horizon=10.0)
@@ -117,8 +117,8 @@ def test_a_clock_nobody_resets_runs_on():
 
 def test_a_rate_may_not_switch_on_a_clock_inside_a_flow():
     class M(Ticker):
-        def delay(self, c, k, t):
-            return ite(c >= 0, -1 * d(t), 0 * d(t)), Zero()
+        def flow(self, c, k, t):
+            return ite(c >= 0.0, -1.0 * d(t), 0.0 * d(t)), 0
 
     m, c, k, t = _ticker(M)
     with pytest.raises(FlowNotSolvable, match="inside a flow"):
@@ -127,8 +127,8 @@ def test_a_rate_may_not_switch_on_a_clock_inside_a_flow():
 
 def test_a_guard_that_holds_only_past_its_flip_is_skipped():
     class M(Ticker):
-        def update(self, c, k, t):
-            return ite(c < 0, 5.0, c), ite(c < 0, k + 1, k)
+        def next(self, c, k, t):
+            return ite(c < 0.0, 5.0, c), ite(c < 0.0, k + 1, k)
 
     m, c, k, t = _ticker(M)
     with pytest.raises(GuardSkipped, match="holds where it starts"):
@@ -140,11 +140,11 @@ def test_a_guard_holds_from_its_flip_under_every_scheduler():
         def init(self, t):
             return 3.0, 0
 
-        def update(self, c, k, t):
-            return ite(c <= 1, 5.0, c), ite(c <= 1, k + 1, k)
+        def next(self, c, k, t):
+            return ite(c <= 1.0, 5.0, c), ite(c <= 1.0, k + 1, k)
 
-        def delay(self, c, k, t):
-            return -1 * d(t), Zero()
+        def flow(self, c, k, t):
+            return -1.0 * d(t), 0
 
     def fired_at(scheduler):
         m, c, k, t = _ticker(M)
@@ -160,8 +160,8 @@ def test_the_only_external_is_the_time_reference():
         def init(self, t, other):
             return 1.0
 
-        def delay(self, c, t, other):
-            return ite(other != 0, -1 * d(t), 0 * d(t))
+        def flow(self, c, t, other):
+            return ite(other != 0, -1.0 * d(t), 0.0 * d(t))
 
     c, t, other = Var(Real([1, 1])), Var(Real([1, 1])), Var(Int([1, 1]))
     with pytest.raises(TypeError, match="driven inputs"):
@@ -176,7 +176,7 @@ def test_stuck_when_the_rounds_at_one_instant_never_end():
         def init(self):
             return 0
 
-        def update(self, n):
+        def next(self, n):
             return n + 1
 
     n = Var(Int([1, 1]))
@@ -190,8 +190,8 @@ def test_quiescent_when_nothing_can_ever_change():
         def init(self, t):
             return 0.5
 
-        def delay(self, c, t):
-            return 0 * d(t)
+        def flow(self, c, t):
+            return 0.0 * d(t)
 
     c, t = Var(Real([1, 1])), Var(Real([1, 1]))
     trace = simulate(Frozen(ctrl=(c,), extl=(t,)), t=t, horizon=10.0)
@@ -203,11 +203,11 @@ def test_a_driven_rate_at_zero_does_not_make_the_run_quiescent():
         def init(self, t, u):
             return 1.0
 
-        def update(self, c, t, u):
-            return ite(c <= 0, 1.0, c)
+        def next(self, c, t, u):
+            return ite(c <= 0.0, 1.0, c)
 
-        def delay(self, c, t, u):
-            return u * (-1 * d(t))
+        def flow(self, c, t, u):
+            return u * (-1.0 * d(t))
 
     c, t, u = Var(Real([1, 1])), Var(Real([1, 1])), Var(Real([1, 1]))
     sim = Simulation(Gated(ctrl=(c,), extl=(t, u)), t=t, scheduler=first(0.5))
@@ -224,15 +224,18 @@ def test_an_exponential_sample_is_drawn_at_its_rate_from_the_seeded_generator():
         def init(self, t):
             return exponential(2.0)
 
-        def delay(self, c, t):
-            return 0 * d(t)
+        def flow(self, c, t):
+            return 0.0 * d(t)
 
     c, t = Var(Real([1, 1])), Var(Real([1, 1]))
     m = Armed(ctrl=(c,), extl=(t,))
-    samples = [Simulation(m, t=t, seed=seed).state[c] for seed in range(400)]
+    def armed(seed):
+        return Simulation(m, t=t, seed=seed).trace.states[0][c]
+
+    samples = [armed(seed) for seed in range(400)]
     assert all(v >= 0 for v in samples)
     assert abs(sum(samples) / len(samples) - 0.5) < 0.08
-    assert Simulation(m, t=t, seed=7).state[c] == Simulation(m, t=t, seed=7).state[c]
+    assert armed(7) == armed(7)
 
 
 def test_a_sample_is_drawn_only_where_it_is_used():
@@ -240,7 +243,7 @@ def test_a_sample_is_drawn_only_where_it_is_used():
         def init(self, n):
             return X(n)
 
-        def update(self, copy, n):
+        def next(self, copy, n):
             return X(n)
 
     net, n, _, _ = birth_death()
@@ -251,18 +254,6 @@ def test_a_sample_is_drawn_only_where_it_is_used():
     assert together.series(copy) == alone.series(n)
 
 
-def test_an_arbitrary_real_is_zero():
-    class Arbitrary(Module):
-        def init(self, t):
-            return expr(Havoc, sort=Real([1, 1]))
-
-        def delay(self, c, t):
-            return 0 * d(t)
-
-    c, t = Var(Real([1, 1])), Var(Real([1, 1]))
-    assert Simulation(Arbitrary(ctrl=(c,), extl=(t,)), t=t, seed=1).state[c] == 0.0
-
-
 # --- schedulers -------------------------------------------------------------------
 
 
@@ -270,14 +261,14 @@ class Metronome(Module):
     """An event every unit of time, by a clock re-armed to 1."""
 
     def init(self, t):
-        return 1.0, Havoc
+        return 1.0, Even
 
-    def update(self, c, e, t):
-        fires = c == 0
-        return ite(fires, 1.0, c), e ^ fires
+    def next(self, c, e, t):
+        fires = c == 0.0
+        return ite(fires, 1.0, c), e.tx(fires)
 
-    def delay(self, c, e, t):
-        return -1 * d(t), Zero()
+    def flow(self, c, e, t):
+        return -1.0 * d(t), 0
 
 
 def test_first_takes_a_round_every_gap_and_at_the_expiry():
@@ -306,12 +297,12 @@ def test_a_real_input_sets_the_speed_of_a_clock():
         def init(self, t, u):
             return 1.0, 0
 
-        def update(self, c, k, t, u):
-            fires = c == 0
+        def next(self, c, k, t, u):
+            fires = c == 0.0
             return ite(fires, 1.0, c), ite(fires, k + 1, k)
 
-        def delay(self, c, k, t, u):
-            return u * (-1 * d(t)), Zero()
+        def flow(self, c, k, t, u):
+            return u * (-1.0 * d(t)), 0
 
     c, k, t, u = Var(Real([1, 1])), Var(Int([1, 1])), Var(Real([1, 1])), Var(Real([1, 1]))
     sim = Simulation(M(ctrl=(c, k), extl=(t, u)), t=t)
@@ -338,8 +329,8 @@ def test_consecutive_firings_are_consecutive_flips():
         def init(self, e):
             return 0
 
-        def update(self, n, e):
-            return ite(recv(e), n + 1, n)
+        def next(self, n, e):
+            return ite(e.rx, n + 1, n)
 
     c, e, n, t = Var(Real([1, 1])), Var(Event()), Var(Int([1, 1])), Var(Real([1, 1]))
     system = compose(
@@ -417,14 +408,14 @@ def test_stepping_by_hand_is_the_same_run():
 
 class Gated(Module):
     def init(self, t, pick):
-        return 1.0, Havoc
+        return 1.0, Even
 
-    def update(self, clk, ev, t, pick):
-        fires = (clk <= 0) & pick
-        return ite(clk <= 0, 1.0, clk), ev ^ fires
+    def next(self, clk, ev, t, pick):
+        fires = (clk <= 0.0) & pick
+        return ite(clk <= 0.0, 1.0, clk), ev.tx(fires)
 
-    def delay(self, clk, ev, t, pick):
-        return -1 * d(t), Zero()
+    def flow(self, clk, ev, t, pick):
+        return -1.0 * d(t), 0
 
 
 def test_a_driven_input_gates_a_transition():
@@ -463,32 +454,35 @@ def test_a_policy_supplies_the_inputs():
 
 
 def test_driven_inputs_are_scalars_or_events():
-    class Reads(Module):
-        def init(self, t, other):
-            return 1.0
+    def reads(one):
+        class Reads(Module):
+            def init(self, t, other):
+                return 1.0
 
-        def update(self, c, t, other):
-            return ite(other >= 1, c, c)
+            def next(self, c, t, other):
+                return ite(other >= one, c, c)
 
-        def delay(self, c, t, other):
-            return -1 * d(t)
+            def flow(self, c, t, other):
+                return -1.0 * d(t)
+
+        return Reads
 
     c, t, count = Var(Real([1, 1])), Var(Real([1, 1])), Var(Int([1, 1]))
-    assert Simulation(Reads(ctrl=(c,), extl=(t, count)), t=t).inputs == [count]
+    assert Simulation(reads(1)(ctrl=(c,), extl=(t, count)), t=t).inputs == [count]
     other = Var(Real([1, 1]))
-    assert Simulation(Reads(ctrl=(c,), extl=(t, other)), t=t).inputs == [other]
+    assert Simulation(reads(1.0)(ctrl=(c,), extl=(t, other)), t=t).inputs == [other]
     with pytest.raises(TypeError, match="which is the time reference"):
-        Simulation(Reads(ctrl=(c,), extl=(t, other)))
+        Simulation(reads(1.0)(ctrl=(c,), extl=(t, other)))
 
     class Sums(Module):
         def init(self, t, v):
             return 1.0
 
-        def update(self, c, t, v):
+        def next(self, c, t, v):
             return ite((v >= 1).all(), c, c)
 
-        def delay(self, c, t, v):
-            return -1 * d(t)
+        def flow(self, c, t, v):
+            return -1.0 * d(t)
 
     vector = Var(Int([2, 1]))
     with pytest.raises(TypeError, match="driven input"):
@@ -500,8 +494,8 @@ def test_a_quiescent_step_needs_an_until():
         def init(self, t):
             return 0.5
 
-        def delay(self, c, t):
-            return 0 * d(t)
+        def flow(self, c, t):
+            return 0.0 * d(t)
 
     c, t = Var(Real([1, 1])), Var(Real([1, 1]))
     sim = Simulation(Frozen(ctrl=(c,), extl=(t,)), t=t)
@@ -519,10 +513,10 @@ def test_a_matrix_valued_state_is_compared_entry_by_entry():
 
     class Pack(Module):
         def init(self, n):
-            return expr(torch.tensor([[0.0, 0.0]]), sort=Real)
+            return num(torch.tensor([[0.0, 0.0]]), over="R")
 
-        def update(self, v, n):
-            return X(n) @ expr(torch.tensor([[1.0, 2.0]]), sort=Real)
+        def next(self, v, n):
+            return X(n) @ num(torch.tensor([[1.0, 2.0]]), over="R")
 
     packed = compose(tick, ticks, Pack(ctrl=(vec,), extl=(ticks.count,)))
     one, two = simulate(packed, horizon=10.0, seed=1), simulate(compose(tick, ticks), horizon=10.0, seed=1)
@@ -543,13 +537,13 @@ def test_an_enumeration_is_simulated_as_the_position_of_its_member():
         def init(self, n):
             return ite(X(n) >= 1, light.green, light.red)
 
-        def update(self, colour, n):
+        def next(self, colour, n):
             return ite(X(n) >= 1, light.green, light.red)
 
     run = simulate(compose(birth, death, queue, Light(ctrl=(colour,), extl=(queue.count,))), horizon=10.0, seed=1)
     counts = run.series(queue.count)
     assert 0 in counts and 1 in counts
-    assert run.series(colour) == [int(c >= 1) for c in counts]
+    assert run.series(colour) == [int(c >= 1.0) for c in counts]
 
 
 def test_a_driven_enumeration_takes_a_member_and_is_read_as_its_position():
@@ -560,7 +554,7 @@ def test_a_driven_enumeration_takes_a_member_and_is_read_as_its_position():
         def init(self, colour):
             return X(colour) == light.green
 
-        def update(self, go, colour):
+        def next(self, go, colour):
             return X(colour) == light.green
 
     sim = Simulation(Gate(ctrl=(go,), extl=(colour,)), seed=0, inputs={colour: light.green})
@@ -577,7 +571,7 @@ def test_an_init_reading_a_driven_input_asks_the_policy_at_time_zero():
         def init(self, go):
             return X(go)
 
-        def update(self, seen, go):
+        def next(self, seen, go):
             return X(go)
 
     asked = []

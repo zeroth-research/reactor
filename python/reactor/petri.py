@@ -55,7 +55,7 @@ from .bool import Bool
 from .event import Event
 from .int import Int
 from .real import Real
-from .sugar import Havoc, Module, Zero, d, exponential, ite, recv
+from .sugar import Even, Module, d, exponential, ite
 
 TIME = Var(Real([1, 1]))
 """The time reference every clock runs against unless told otherwise: a net's one external."""
@@ -131,25 +131,25 @@ class Transition(Module):
             return rest[:k], rest[k], rest[k + 1 : k + 1 + n], rest[k + 1 + n :]
 
         def init(self, t, *enabled):
-            return exponential(rate), *[Havoc] * k
+            return exponential(rate), *[Even] * k
 
-        def update(self, clk, *rest):
+        def next(self, clk, *rest):
             events, _, enabled, _ = parts(rest)
-            expired = clk <= 0
+            expired = clk <= 0.0
             fires = expired
             for e in enabled:
                 fires = fires & e
-            return ite(expired, exponential(rate), clk), *[ev ^ fires for ev in events]
+            return ite(expired, exponential(rate), clk), *[ev.tx(fires) for ev in events]
 
-        def delay(self, clk, *rest):
+        def flow(self, clk, *rest):
             _, t, _, factors = parts(rest)
-            speed = -1 * d(t)
+            speed = -1.0 * d(t)
             for f in factors:
                 speed = f * speed
-            return speed, *[Zero()] * k
+            return speed, *[0] * k
 
         self = cls.from_methods(
-            {"init": init, "update": update, "delay": delay},
+            {"init": init, "next": next, "flow": flow},
             ctrl=(clock, *events),
             extl=(t, *[a.enabled for a in inputs], *factors),
             hide={clock},
@@ -179,23 +179,24 @@ class Place(Module):
         elif not isinstance(count, Var) or count.dtype not in (Int([1, 1]), Real([1, 1])):
             raise TypeError(f"a place's count is a Var(Int([1, 1])) or Var(Real([1, 1])), got {count!r}")
         moving = [a for a in inputs + outputs if a.to_place or a.consumes]
+        tokens = float if count.dtype == Real([1, 1]) else int
 
         def lets_fire(n, arc):
-            return ~(n >= arc.multiplicity) if arc.kind == "inhibitor" else n >= arc.multiplicity
+            enough = n >= tokens(arc.multiplicity)
+            return ~enough if arc.kind == "inhibitor" else enough
 
         def init(self, *events):
-            return initial, *[(initial < a.multiplicity) == (a.kind == "inhibitor") for a in outputs]
+            return tokens(initial), *[(initial < a.multiplicity) == (a.kind == "inhibitor") for a in outputs]
 
-        def update(self, n, *rest):
+        def next(self, n, *rest):
             events = rest[len(outputs) :]
             for arc, ev in zip(moving, events):
-                f = recv(ev)
-                moved = n + arc.multiplicity if arc.to_place else n - arc.multiplicity
-                n = ite(f if arc.to_place else f & (n >= arc.multiplicity), moved, n)
+                m = tokens(arc.multiplicity)
+                n = ite(ev.rx if arc.to_place else ev.rx & (n >= m), n + m if arc.to_place else n - m, n)
             return n, *[lets_fire(n, a) for a in outputs]
 
         self = cls.from_methods(
-            {"init": init, "update": update},
+            {"init": init, "next": next},
             ctrl=(count, *[a.enabled for a in outputs]),
             extl=tuple(a.fired for a in moving),
         )

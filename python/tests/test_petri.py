@@ -13,7 +13,7 @@ from reactor.int import Int
 from reactor.petri import TIME, Arc, Place, Transition, fused, place_fusion
 from reactor.real import Real
 from reactor.simulate import Simulation, simulate
-from reactor.sugar import Havoc, Module, X, Zero, d, exponential, ite, recv
+from reactor.sugar import d, Even, exponential, ite, Module, X
 
 
 def birth_death(lam=2.0, mu=1.0, t=TIME):
@@ -27,29 +27,29 @@ def birth_death(lam=2.0, mu=1.0, t=TIME):
 def clocked(arm, gated=False):
     """A transition in sugar alone: a clock that runs down against the time reference and,
     at zero, fires the event and re-arms with `arm()`; the event does not move and fires by
-    changing value, which a place reads with `recv`. Gated, it fires only while `en` holds."""
+    changing value, which a place reads with `rx`. Gated, it fires only while `en` holds."""
 
     class Ungated(Module):
         def init(self, t):
-            return arm(), Havoc
+            return arm(), Even
 
-        def update(self, clk, ev, t):
-            fires = clk <= 0
-            return ite(fires, arm(), clk), ev ^ fires
+        def next(self, clk, ev, t):
+            fires = clk <= 0.0
+            return ite(fires, arm(), clk), ev.tx(fires)
 
-        def delay(self, clk, ev, t):
-            return -1 * d(t), Zero()
+        def flow(self, clk, ev, t):
+            return -1.0 * d(t), 0
 
     class Gated(Module):
         def init(self, t, en):
-            return arm(), Havoc
+            return arm(), Even
 
-        def update(self, clk, ev, t, en):
-            expired = clk <= 0
-            return ite(expired, arm(), clk), ev ^ (expired & en)
+        def next(self, clk, ev, t, en):
+            expired = clk <= 0.0
+            return ite(expired, arm(), clk), ev.tx(expired & en)
 
-        def delay(self, clk, ev, t, en):
-            return -1 * d(t), Zero()
+        def flow(self, clk, ev, t, en):
+            return -1.0 * d(t), 0
 
     return Gated if gated else Ungated
 
@@ -65,8 +65,8 @@ def hand_written():
         def init(self, bth, dth):
             return 0
 
-        def update(self, n, bth, dth):
-            born, died = recv(bth), recv(dth)
+        def next(self, n, bth, dth):
+            born, died = bth.rx, dth.rx
             return ite(born & ~died, n + 1, ite(died & ~born & (n != 0), n - 1, n))
 
     birth = clocked(lambda: exponential(2.0))(ctrl=(bclk, bth), extl=(t,))
@@ -88,7 +88,7 @@ def test_birth_death_is_the_hand_written_net():
     birth transition op for op, and the same seeded run."""
     system, hand_birth, hand_n, hand_t = hand_written()
     net, queue, birth, death, bth, dth = birth_death()
-    for block in ("init", "update", "delay"):
+    for block in ("init", "next", "flow"):
         assert _ops(getattr(birth.atoms[0], block)) == _ops(getattr(hand_birth.atoms[0], block))
     assert net.open() and set(net.extl) == {TIME}
     assert set(net.prvt) == {birth.clock, death.clock}
@@ -164,12 +164,12 @@ def test_a_transition_and_a_place_are_modules():
 
 def test_a_transition_is_the_hand_written_module():
     """A transition written out: an exponential sample at the rate arms the clock, the
-    clock runs down against the time, and the event shifts by the firing."""
+    clock runs down against the time, and the event is sent by the firing."""
     a = Arc("consumption")
     tr = Transition(rate=1.5, inputs=[a])
     Hand = clocked(lambda: exponential(1.5), gated=True)
     hand = Hand(ctrl=(Var(Real([1, 1])), a.fired), extl=(TIME, a.enabled))
-    for block in ("init", "update", "delay"):
+    for block in ("init", "next", "flow"):
         assert _ops(getattr(hand.atoms[0], block)) == _ops(getattr(tr.atoms[0], block))
 
 
@@ -183,13 +183,13 @@ def test_a_place_is_the_hand_written_module():
         def init(self, f_in, f_out):
             return 2, True
 
-        def update(self, n, en, f_in, f_out):
-            n = ite(recv(f_in), n + 1, n)
-            n = ite(recv(f_out) & (n >= 1), n - 1, n)
+        def next(self, n, en, f_in, f_out):
+            n = ite(f_in.rx, n + 1, n)
+            n = ite(f_out.rx & (n >= 1), n - 1, n)
             return n, n >= 1
 
     hand = Hand(ctrl=(Var(Int([1, 1])), out.enabled), extl=(inp.fired, out.fired))
-    for block in ("init", "update"):
+    for block in ("init", "next"):
         assert _ops(getattr(hand.atoms[0], block)) == _ops(getattr(pl.atoms[0], block))
 
 
@@ -284,7 +284,7 @@ def test_an_enabling_arc_with_no_place_is_driven_by_a_composed_module():
         def init(self, n):
             return True
 
-        def update(self, go, n):
+        def next(self, go, n):
             return X(n) < 2  # awaiting the place: the decision follows the count of the round
 
     go, serve, served = _controlled()
@@ -386,7 +386,7 @@ def test_place_fusion_refuses_a_reader_of_the_dropped_place():
         def init(self, n):
             return False
 
-        def update(self, seen, n):
+        def next(self, seen, n):
             return n >= 1
 
     _, (TAB, A2, B_ab), (TBC, B_bc, C2) = _chain()
