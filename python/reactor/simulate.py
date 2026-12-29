@@ -1,7 +1,7 @@
 """Simulate a hybrid module: exact flows, a round per step, a scheduler.
 
 A run is a sequence of steps. A step flows for a while, then takes a round: every atom's
-`update` block runs once on the same latched state. How long the step flows is decided
+`next` block runs once on the same latched state. How long the step flows is decided
 in two parts:
 
 - the **oracle** asks until when nothing happens: the first instant at which a round
@@ -63,7 +63,7 @@ class FlowNotSolvable(Exception):
 
 
 class GuardSkipped(Exception):
-    """An `update` guard that holds just past an instant and not at it: no scheduler can
+    """A `next` guard that holds just past an instant and not at it: no scheduler can
     land on it. Write the guard so that it holds where it starts."""
 
 
@@ -599,7 +599,7 @@ class Simulation:
     at rate 1; left out, it is the module's one external real. Any other external must be
     a scalar Bool, Int or Real, an enumeration or an Event: a *driven input*, whose value every `step`
     receives and holds from then through the round the step ends with. `seed` feeds the
-    arbitrary values and the `uniform` scheduler. `scheduler` is `last()` (the default),
+    samples and the `uniform` scheduler. `scheduler` is `last()` (the default),
     `first(gap)`, `uniform(gap)`, or a function `(hi, rng) -> delta` choosing how long the
     step flows, `0 < delta <= hi`, where `hi` is how long nothing happens (already
     clipped). `policy(time, state) -> {var: value}` supplies the driven inputs of every
@@ -716,7 +716,7 @@ class Simulation:
         return self.now, seen, after
 
     def _round(self):
-        """One round at the current instant, every atom's update once, latched."""
+        """One round at the current instant, every atom's `next` once, latched."""
         _round(self.atoms, self.latched, self.nexts, lambda term, r: _eval(term, r, self.rng))
         if _latch(self.latched, self.nexts, self.ctrl, self.rng):
             self._instant += 1
