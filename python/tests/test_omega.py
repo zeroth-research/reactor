@@ -143,7 +143,7 @@ def test_a_controller_reads_the_verdict_latched_in_the_loop():
         def init(self, ok):
             return True
 
-        def update(self, open, ok):
+        def next(self, open, ok):
             return ok
 
     stop = Stop(ctrl=(gate.enabled,), extl=(ok,))

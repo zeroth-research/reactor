@@ -16,8 +16,8 @@ A formula is a function of the variables it is over, written like a module's blo
 The atoms are the Bool expressions over the variables, written as in any block (`n >= 3`,
 `q == 1`, `e != 0`); `G`, `F`, `X` (the LTL next, not the sugar's), `U` and `~`, `&`, `|`
 combine them and whole subformulas. The automaton reads one letter per round, the state of
-that round: the atoms are evaluated on the variables' next values, in `init` too, so the
-initial state is the first letter and the state after a round judges that round's marking.
+that round: each block calls the formula on the variables' next values, in `init` too, so
+the initial state is the first letter and the state after a round judges that round's marking.
 Readers of the automaton's variables take them latched.
 
 Spot translates the formula into a deterministic and complete automaton with state-based
@@ -31,10 +31,12 @@ once the sink is reached.
 
 from .bool import Bool
 from .enum import Enum
-from .expr import Expr, _emit, collecting, expr, ite
-from .reactor import Term, Var, Wire
-from .reactor import X as base_X
-from .sugar import Module
+from .reactor import Var
+from .sugar import Module, ite
+from .sugar import X as next_value
+from .sugar.expr import Expr
+from .sugar.expr import _expr as constant
+from .sugar.var import _expr as variable
 
 
 class LTL:
@@ -98,43 +100,32 @@ def U(p, q):
     return _Bin("U", _ltl(p), _ltl(q))
 
 
-def _spot(phi: LTL, names: dict, made: dict) -> str:
+def _spot(phi: LTL, atoms: dict) -> str:
     """The formula in Spot's syntax. `~`, `&` and `|` inside the atoms are Spot's own
     operators; what remains (the tests on the variables) are the atoms, named `p0, p1,
-    ...` in order of first use, in `names` by wire id."""
+    ...` in order of first use, in `atoms` by name. An expression used twice is one atom."""
     match phi:
         case Atom(expr=e):
-            return _boolean(e.wire, names, made)
+            return _boolean(e, atoms)
         case _Un(op=op, sub=sub):
-            return f"{op}({_spot(sub, names, made)})"
+            return f"{op}({_spot(sub, atoms)})"
         case _Bin(op=op, left=left, right=right):
-            return f"({_spot(left, names, made)}) {op} ({_spot(right, names, made)})"
+            return f"({_spot(left, atoms)}) {op} ({_spot(right, atoms)})"
     raise TypeError(phi)
 
 
-def _boolean(w, names: dict, made: dict) -> str:
-    t = made.get(w.id)
-    op = type(t.itype).__name__ if t is not None else None
+def _boolean(e: Expr, atoms: dict) -> str:
+    op = type(e._op).__name__ if e._op is not None else None
     if op == "Not":
-        return f"!({_boolean(t.read[0], names, made)})"
+        return f"!({_boolean(e._args[0], atoms)})"
     if op in ("And", "Or"):
-        left, right = (_boolean(r, names, made) for r in t.read)
+        left, right = (_boolean(a, atoms) for a in e._args)
         return f"({left}) {'&' if op == 'And' else '|'} ({right})"
-    return names.setdefault(w.id, (f"p{len(names)}", w))[0]
-
-
-def _replay(terms, names, by_id) -> dict:
-    """Build the atoms' terms again in the open block, reading the variables through the
-    wires in `by_id` (their next wires) in place of the latched ones; returns the atoms'
-    new expressions by name."""
-    new = dict(by_id)
-    for t in terms:
-        write = [Wire(w.dtype) for w in t.write]
-        term = Term(t.itype, write, [new.get(w.id, w) for w in t.read])
-        _emit(term)
-        for old, w in zip(t.write, write):
-            new[old.id] = w
-    return {name: expr(new.get(w.id, w)) for name, w in names.values()}
+    for name, atom in atoms.items():
+        if atom is e:
+            return name
+    atoms[f"p{len(atoms)}"] = e
+    return f"p{len(atoms) - 1}"
 
 
 def _cond(f, label: dict) -> Expr:
@@ -145,9 +136,9 @@ def _cond(f, label: dict) -> Expr:
     if kind == spot.op_ap:
         return label[f.ap_name()]
     if kind == spot.op_tt:
-        return expr(True)
+        return constant(True)
     if kind == spot.op_ff:
-        return expr(False)
+        return constant(False)
     if kind == spot.op_Not:
         return ~_cond(f[0], label)
     if kind in (spot.op_And, spot.op_Or):
@@ -176,10 +167,7 @@ class Automaton(Module):
         if len(set(extl)) != len(extl):
             raise ValueError("a variable appears twice in extl")
 
-        with collecting() as terms:
-            phi = _ltl(formula(*(expr(v) for v in extl)))
-        names = {}
-        text = _spot(phi, names, {w.id: t for t in terms for w in t.write})
+        text = _spot(_ltl(formula(*(variable(v) for v in extl))), {})
 
         aut = spot.translate(spot.formula(text), "det", "generic", "complete", "sbacc")
         if not aut.is_deterministic() or not spot.is_complete(aut):
@@ -199,7 +187,7 @@ class Automaton(Module):
         accepting = tuple(Var(Bool([1, 1])) for _ in range(sets))
 
         def literal(s):
-            return expr(states[f"q{s}"])
+            return constant(states[f"q{s}"])
 
         def step(s, label):
             out = edges[s]
@@ -210,27 +198,29 @@ class Automaton(Module):
 
         def within(new_q, members):
             if len(members) == n:
-                return expr(True)
-            r = expr(False)
+                return constant(True)
+            r = constant(False)
             for s in sorted(members):
                 r = r | (new_q == literal(s))
             return r
 
         def read(variables):
-            return _replay(terms, names, {v.id: base_X(v) for v in variables})
+            atoms = {}
+            _spot(_ltl(formula(*(next_value(v) for v in variables))), atoms)
+            return atoms
 
         def init(self, *variables):
-            new_q = step(aut.get_init_state_number(), read(extl))
+            new_q = step(aut.get_init_state_number(), read(variables))
             return new_q, *[within(new_q, m) for m in members]
 
-        def update(self, q, *rest):
-            label = read(extl)
+        def next(self, q, *rest):
+            label = read(rest[sets:])
             new_q = step(n - 1, label)
             for s in reversed(range(n - 1)):
                 new_q = ite(q == literal(s), step(s, label), new_q)
             return new_q, *[within(new_q, m) for m in members]
 
-        self = cls.from_methods({"init": init, "update": update}, ctrl=(q, *accepting), extl=extl)
+        self = cls.from_methods({"init": init, "next": next}, ctrl=(q, *accepting), extl=extl)
         self.name, self.text, self.q, self.accepting = name, text, q, accepting
         self.acceptance, self.spot = str(aut.get_acceptance()), aut
         return self
