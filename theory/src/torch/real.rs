@@ -180,8 +180,8 @@ impl<'a, 'py> FromPyObject<'a, 'py> for crate::real::Affine<super::Tensor> {
     }
 }
 
-/// A constant real matrix: a `torch.Tensor` of floating-point or integer
-/// elements, kept as given, since integers are reals too.
+/// A constant real matrix: a `torch.Tensor` of floating-point elements, as
+/// those of the other operations of real arithmetic carrying tensors.
 #[pyclass(frozen, name = "Num", module = "reactor.real")]
 pub struct Num(super::Tensor, u8);
 
@@ -194,16 +194,16 @@ unsafe impl Sync for Num {}
 impl Num {
     /// The constant held in `tensor`, writing `cod`, which it determines but for
     /// its degree: when omitted, it is of degree 0. Fails when `tensor` is not a
-    /// `torch.Tensor` of two dimensions and floating-point or integer elements, or
-    /// `cod` not of its shape.
+    /// `torch.Tensor` of two dimensions and floating-point elements, or `cod` not
+    /// of its shape.
     #[new]
     #[pyo3(signature = (tensor, /, cod = None))]
     fn new(tensor: PyTensor, cod: Option<Real>) -> Result<Self, crate::Error> {
         let tensor = super::Tensor(tensor.0);
         super::check_matrix(&tensor)?;
-        if !tensor.is_floating_point() && !super::is_integer(tensor.kind()) {
+        if !tensor.is_floating_point() {
             return Err(crate::Error(format!(
-                "expected a tensor of floating-point or integer elements, got {:?}",
+                "expected a tensor of floating-point elements, got {:?}",
                 tensor.kind()
             )));
         }
@@ -349,6 +349,16 @@ impl<'py> IntoPyObject<'py> for crate::real::NRA<super::Tensor> {
             NRA::Sub(op) => op.into_pyobject(py).map(Bound::into_any),
             NRA::Mul(op) => op.into_pyobject(py).map(Bound::into_any),
             NRA::Div(op) => op.into_pyobject(py).map(Bound::into_any),
+            NRA::Sqrt(op) => op.into_pyobject(py).map(Bound::into_any),
+            NRA::Sin(op) => op.into_pyobject(py).map(Bound::into_any),
+            NRA::Cos(op) => op.into_pyobject(py).map(Bound::into_any),
+            NRA::Tan(op) => op.into_pyobject(py).map(Bound::into_any),
+            NRA::Asin(op) => op.into_pyobject(py).map(Bound::into_any),
+            NRA::Acos(op) => op.into_pyobject(py).map(Bound::into_any),
+            NRA::Atan(op) => op.into_pyobject(py).map(Bound::into_any),
+            NRA::Exp(op) => op.into_pyobject(py).map(Bound::into_any),
+            NRA::Log(op) => op.into_pyobject(py).map(Bound::into_any),
+            NRA::Atan2(op) => op.into_pyobject(py).map(Bound::into_any),
             NRA::Linear(op) => Linear(op.a().clone(), super::sole(op.dom()))
                 .into_pyobject(py)
                 .map(Bound::into_any),

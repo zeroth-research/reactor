@@ -8,12 +8,14 @@ use std::fmt::Debug;
 use std::fmt::Write;
 
 mod atom;
+mod block;
 mod module;
 mod term;
 mod var;
 mod wire;
 
 use crate::atom::Atom;
+use crate::block::Block;
 use crate::module::Module;
 use crate::term::Term;
 use crate::var::Var;
@@ -29,16 +31,15 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Var>()?;
     m.add_class::<Atom>()?;
     m.add_class::<Term>()?;
+    m.add_class::<Block>()?;
     m.add_class::<Module>()?;
 
-    m.add_function(wrap_pyfunction!(var::x, m)?)?;
-    m.add_function(wrap_pyfunction!(var::d, m)?)?;
     m.add_function(wrap_pyfunction!(tangent, m)?)?;
 
     // The structural operations, which belong to no theory, at the top
     // level, as in the `theory` crate.
-    m.add_class::<theory::Havoc>()?;
     m.add_class::<theory::Skip>()?;
+    m.add_class::<theory::Drop>()?;
 
     // The sorts and the other operations, in namespaces mirroring the
     // `theory` crate: `zero` holds the singleton sort `Real0`, shared by all
@@ -66,6 +67,16 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         real.add_class::<theory::real::Sub>()?;
         real.add_class::<theory::real::Mul>()?;
         real.add_class::<theory::real::Div>()?;
+        real.add_class::<theory::real::Sqrt>()?;
+        real.add_class::<theory::real::Sin>()?;
+        real.add_class::<theory::real::Cos>()?;
+        real.add_class::<theory::real::Tan>()?;
+        real.add_class::<theory::real::Asin>()?;
+        real.add_class::<theory::real::Acos>()?;
+        real.add_class::<theory::real::Atan>()?;
+        real.add_class::<theory::real::Exp>()?;
+        real.add_class::<theory::real::Log>()?;
+        real.add_class::<theory::real::Atan2>()?;
         real.add_class::<theory::real::ReLU>()?;
         real.add_class::<theory::real::Abs>()?;
         real.add_class::<theory::real::Neg>()?;
@@ -219,6 +230,7 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         let event = PyModule::new(py, "event")?;
         event.add_class::<theory::event::Event>()?;
         event.add_class::<theory::event::Xor>()?;
+        event.add_class::<theory::event::Even>()?;
         m.add("event", &event)?;
         namespaces.push(("event", event));
     }
@@ -314,13 +326,7 @@ fn try_wire_iter_cloned(
         if let Ok(wire) = i.extract::<PyRef<Wire>>() {
             return Ok(wire.base().clone());
         }
-        // a variable stands for its latched wire in a wire position
-        if let Ok(var) = i.extract::<PyRef<Var>>() {
-            return Ok(dataflow::diagram::Wire::from(var.base().clone()));
-        }
-        Err(pyo3::exceptions::PyTypeError::new_err(
-            "expected a Wire or a Variable",
-        ))
+        Err(pyo3::exceptions::PyTypeError::new_err("expected a Wire"))
     });
     let seq = seq.map(Result::unwrap);
     Ok(seq)

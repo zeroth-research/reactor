@@ -128,6 +128,16 @@ impl<T, S> Term<T, S> {
     {
         Self::new_unchecked(term.itype.into(), term.write, term.read)
     }
+
+    /// The term with each wire `w` it reads or writes replaced by `f(w)`, keeping its
+    /// instruction. It is unchecked: a well-formed term stays well formed only if `f`
+    /// keeps the sort of each wire, as the [tensor product](super::Block) of blocks does
+    /// when it renames the wires on which they clash.
+    pub(super) fn rewire(self, f: impl Fn(Wire<S>) -> Wire<S>) -> Self {
+        let write = self.write.into_iter().map(&f).collect();
+        let read = self.read.into_iter().map(&f).collect();
+        Self::new_unchecked(self.itype, write, read)
+    }
 }
 
 //============================================================

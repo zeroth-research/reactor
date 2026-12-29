@@ -3,7 +3,7 @@ import torch
 import inspect
 import gymnasium as gym
 
-from ..reactor import Module, Wire, X, Var
+from ..reactor import Module, Wire, Var, Term, Block, Skip
 from ..real import Real
 from ..int import Int
 from ..bool import Bool
@@ -19,6 +19,25 @@ from ..analyzer import (
     AbstractValue,
 )
 from ..eval import eval_itype, read_wire, getattr_wire
+
+# ============================================================================
+# The wires of the variables: minted here, a (latched, next) pair for each, over
+# which the methods are converted and the atoms are run
+# ============================================================================
+
+_PAIRS = {}
+
+
+def _pair(v):
+    """The (latched, next) wires of the variable `v`, minted on first use."""
+    if v not in _PAIRS:
+        _PAIRS[v] = (Wire(v.dtype), Wire(v.dtype))
+    return _PAIRS[v]
+
+
+def X(v):
+    """The wire of the next value of the variable `v`."""
+    return _pair(v)[1]
 
 
 # ============================================================================
@@ -209,7 +228,7 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
     terminated = resolve_wire("terminated", Bool([1, 1]), user_wires["terminated"])
     truncated = resolve_wire("truncated", Bool([1, 1]), user_wires["truncated"])
 
-    wires = {action_param: action, **prvt_wires, **const_wires}
+    wires = {name: _pair(v) for name, v in {action_param: action, **prvt_wires}.items()}
 
     # gym reset returns (obs, info) → 1 result wire; step returns 4
     reset_result = [X(observation)]
@@ -217,11 +236,11 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
 
     reset_terms = convert_method(
         env_cls.reset, wires, reset_result, cls=env_cls,
-        builder=_builder, static_attrs=static_attrs,
+        params=const_wires, builder=_builder, static_attrs=static_attrs,
     )
     step_terms = convert_method(
         env_cls.step, wires, step_result, cls=env_cls,
-        builder=_builder, static_attrs=static_attrs,
+        params=const_wires, builder=_builder, static_attrs=static_attrs,
     )
 
     # Add defaults for reward/terminated/truncated in init block
@@ -238,8 +257,6 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
                      for n in const_wires
                  ] + step_terms
 
-    obs = [action, observation, reward, terminated, truncated]
-
     # Build name → (latched, next) wire mapping
     wire_names = {name: pair for name, pair in prvt_wires.items()}
     wire_names["action"] = action
@@ -248,10 +265,30 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
     wire_names["terminated"] = terminated
     wire_names["truncated"] = truncated
 
+    # One atom: it controls the observable signals but the action, which it reads, and
+    # the private state. Its blocks are over the ports of its interfaces: `init` reads
+    # nothing, `next` the latched values of `read`; both write the next values of
+    # `ctrl`. `reset` must write every variable; a variable `step` leaves unwritten is
+    # kept.
+    ctrl = [observation, reward, terminated, truncated, *prvt_wires.values()]
+    read = ctrl + [action]
+    for terms, keep in [(reset_terms, False), (step_terms, True)]:
+        written = {w for t in terms for w in t.write}
+        for v in ctrl:
+            if X(v) not in written:
+                if keep:
+                    terms.append(Term(Skip(v.dtype), [X(v)], [_pair(v)[0]]))
+                else:
+                    raise ValueError(f"reset leaves {next(n for n, w in wire_names.items() if w == v)} unwritten")
+    init = Block([], [X(v) for v in ctrl], reset_terms)
+    nxt = Block([_pair(v)[0] for v in read], [X(v) for v in ctrl], step_terms)
+
     return dict(
-        init=reset_terms,
-        update=step_terms,
-        vars=obs + list(prvt_wires.values()),
+        ctrl=ctrl,
+        read=read,
+        wait=[],
+        init=init,
+        next=nxt,
         hide=list(prvt_wires.values()),
         _wire_names=wire_names,
     )
@@ -274,8 +311,9 @@ class Env(Module, gym.Wrapper):
         Env(gym_env)                        → extract Module, wrap env
         Env(gym_env, module1, module2)      → extract + compose
         Env(wrapped_env, module1)           → unwrap + compose
-        Env(module)                         → pure symbolic
-        Env(module1, module2)               → compose + pure symbolic
+        Env(module, action=a, observation=o) → pure symbolic, over the observable
+                                              wires `a` and `o`
+        Env(module1, module2, action=a, observation=o) → compose + pure symbolic
         Env(..., interpret=True)            → run every atom through the IR interpreter
                                               (no real-env delegation)
         Env(..., number_sort=Real|Int|Word) → the numeric sort of the env (default Real)
@@ -311,6 +349,14 @@ class Env(Module, gym.Wrapper):
         if "attrs" in kwargs and len(raw_envs) != 1:
             raise TypeError("attrs= only applies when extracting from a gym.Env")
 
+        # Without a gym.Env to extract from, `action=` and `observation=` name the
+        # observable wires of the module
+        explicit = {}
+        if len(raw_envs) == 0:
+            explicit = {k: kwargs.pop(k) for k in ("action", "observation") if k in kwargs}
+            if kwargs:
+                raise TypeError(f"unknown arguments: {sorted(kwargs)}")
+
         # Extract Module from raw gym.Env if present
         wire_names = {}
         env_ctrl_ids = set()
@@ -326,10 +372,14 @@ class Env(Module, gym.Wrapper):
         else:
             # Inherit wire_names and env atom ctrl IDs from source Env
             for a in args:
-                if isinstance(a, Env):
-                    wire_names.update(a._wire_names)
-                    if a._env_atom_idx is not None:
-                        env_ctrl_ids = {w for w in a.atoms[a._env_atom_idx].ctrl}
+                if isinstance(a, Env) and a._env_atom_idx is not None:
+                    env_ctrl_ids = {w for w in a.atoms[a._env_atom_idx].ctrl}
+            # the atoms read the wires they were built over: a name given twice must
+            # name the same wire
+            names = [n for a in args if isinstance(a, Env) for n in a._wire_names.items()]
+            for name, wire in names + list(explicit.items()):
+                if wire_names.setdefault(name, wire) != wire:
+                    raise ValueError(f"conflicting {name}: {wire!r} and {wire_names[name]!r}")
 
         if not modules:
             raise TypeError("Env requires at least 1 argument")
@@ -360,29 +410,16 @@ class Env(Module, gym.Wrapper):
         self._state = {}
         self._initialized = False
 
-        # Extract wire pairs from obs
-        n_obs = len(self.obs)
-        if n_obs >= 5:
-            self._pairs = {
-                "action": self._wire_names["action"],
-                "observation": self._wire_names["observation"],
-                "reward": self._wire_names["reward"],
-                "terminated": self._wire_names["terminated"],
-                "truncated": self._wire_names["truncated"],
-            }
-        elif n_obs >= 2:
-            self._pairs = {
-                # TODO this positional/dimensional logic is dangerous
-                "action": self.obs[0],
-                "observation": self.obs[1],
-                "reward": None,
-                "terminated": None,
-                "truncated": None,
-            }
-        else:
-            raise ValueError(
-                f"Module needs at least 2 observable wire pairs, got {n_obs}"
-            )
+        wire_names = self._wire_names
+        for name in ("action", "observation"):
+            if name not in wire_names:
+                raise TypeError(f"Env over a Module requires {name}=")
+            if wire_names[name] not in set(self.obs):
+                raise ValueError(f"{name}= {wire_names[name]!r} is not observable")
+        self._pairs = {
+            name: wire_names.get(name)
+            for name in ("action", "observation", "reward", "terminated", "truncated")
+        }
 
         # If a composed atom drives the action wire (e.g. a controller in a
         # closed loop), step()'s `action` argument is ignored — the controller's
@@ -444,14 +481,21 @@ class Env(Module, gym.Wrapper):
                 action_tensor = one_hot
         return action_tensor
 
-    def _run_block(self, atom, get_block):
-        """Interpret an atom's init/update block, writing results to state."""
-        for term in get_block(atom):
-            read = [self._state[w] for w in term.read]
-            out_sort = term.write[0].dtype if len(term.write) else None
-            results = eval_itype(term.itype, read, out_sort)
-            for w, val in zip(term.write, results):
-                self._state[w] = val
+    def _run_block(self, atom, init):
+        """Interpret an atom's init block, if `init`, else its update block, by its ports, writing the next values of
+        its controlled variables to state: `init` reads the next values of the awaited
+        variables, `next` the latched values of the read ones and then the next values
+        of the awaited ones."""
+        block = atom.init if init else atom.next
+        inputs = [self._state[X(v)] for v in atom.wait]
+        if not init:
+            inputs = [self._state[v] for v in atom.read] + inputs
+        env = {w.id: val for w, val in zip(block.read, inputs)}
+        for term in block:
+            read = [env[w.id] for w in term.read]
+            env.update(zip([w.id for w in term.write], eval_itype(term.itype, read)))
+        for v, w in zip(atom.ctrl, block.write):
+            self._state[X(v)] = env[w.id]
 
     def _latch(self):
         for ctrl in self.ctrl:
@@ -485,7 +529,7 @@ class Env(Module, gym.Wrapper):
                     self._state[X(p["truncated"])] = torch.tensor([0.0])
                 self._sync_private_state_from_env()
             else:
-                self._run_block(atom, lambda a: a.init)
+                self._run_block(atom, init=True)
 
         self._latch()
         self._initialized = True
@@ -531,7 +575,7 @@ class Env(Module, gym.Wrapper):
                     )
                 self._sync_private_state_from_env()
             else:
-                self._run_block(atom, lambda a: a.update)
+                self._run_block(atom, init=False)
 
         self._latch()
         obs = read_wire(self._state, p["observation"])

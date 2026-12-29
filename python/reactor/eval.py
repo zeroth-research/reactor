@@ -46,13 +46,9 @@ represent exactly. Use an SMT solver, such as through `reactor.smt`, for exact a
 
 import torch
 
-from .reactor import Havoc, Skip
+from .reactor import Drop, Skip
 from .real import Real
-from .int import Int
-from .bool import Bool
 from .word import Word
-from .enum import Enum
-from .event import Event
 from . import real as _rl
 from .real import broadcast as _rb
 from . import int as _ii
@@ -69,7 +65,7 @@ from . import enum as _en
 from . import event as _ev
 from . import random as _rd
 
-__all__ = ["eval_itype", "execute_init", "execute_update", "read_wire", "getattr_wire"]
+__all__ = ["eval_itype", "execute_init", "execute_next", "read_wire", "getattr_wire"]
 
 
 def _wrap(t, w):
@@ -80,23 +76,6 @@ def _wrap(t, w):
 def _signed(t, w):
     """The words `t` of width `w` read in two's complement."""
     return torch.where(t >= (1 << (w - 1)), t - (1 << w), t)
-
-
-def _zeros(sort):
-    match sort:
-        case Bool(s):
-            return torch.zeros(s, dtype=torch.bool)
-        case Real(s):
-            return torch.zeros(s, dtype=torch.float32)
-        case Int(s) | Word(_, s):
-            return torch.zeros(s, dtype=torch.int64)
-        case Enum():
-            # its first member
-            return torch.zeros([1, 1], dtype=torch.int64)
-        case Event():
-            # an arbitrary state: its state alone means nothing
-            return torch.zeros([1, 1], dtype=torch.bool)
-    raise RuntimeError(f"no value of sort {sort}")
 
 
 def _euclid(x, y):
@@ -161,12 +140,8 @@ def _repeat(x, i, w):
     return out
 
 
-def eval_itype(itype, read, out_sort=None):
-    """Evaluate a single op with the given input tensors.
-
-    `out_sort` is the write wire's sort, needed by the structural operations that
-    write a value of it from nothing (`Havoc`).
-    """
+def eval_itype(itype, read):
+    """Evaluate a single op with the given input tensors."""
     # words are stored as `int64`, and computed wrongly from 64 bits on
     assert not any(isinstance(s, Word) and s.width >= 64 for s in (*itype.dom, *itype.cod)), (
         f"cannot evaluate words of 64 bits or more: {itype}"
@@ -177,9 +152,8 @@ def eval_itype(itype, read, out_sort=None):
         # --- structural ---
         case Skip():
             return [r[0].clone()]
-        case Havoc([sort]):
-            # an arbitrary value, for which zeros are only a placeholder
-            return [_zeros(sort)]
+        case Drop():
+            return []
         case _zz.Zero():
             # the singleton sort is the rate of change of discrete values, which are
             # never integrated: nothing evaluates it
@@ -195,6 +169,8 @@ def eval_itype(itype, read, out_sort=None):
             return [t.clone() if t.is_floating_point() else t.to(torch.get_default_dtype())]
         case _ii.Num(t) | _bl.Truth(t) | _ww.Num(t):
             return [t.clone()]
+        case _ev.Even():
+            return [torch.zeros([1, 1], dtype=torch.bool)]
         case _rl.Linear(a) | _ii.Linear(a):
             return [a @ r[0]]
         case _rl.Affine(a, b) | _ii.Affine(a, b):
@@ -226,6 +202,26 @@ def eval_itype(itype, read, out_sort=None):
             return [r[0] * r[1]]
         case _rl.Div():
             return [r[0] / r[1]]
+        case _rl.Sqrt():
+            return [r[0].sqrt()]
+        case _rl.Sin():
+            return [r[0].sin()]
+        case _rl.Cos():
+            return [r[0].cos()]
+        case _rl.Tan():
+            return [r[0].tan()]
+        case _rl.Asin():
+            return [r[0].asin()]
+        case _rl.Acos():
+            return [r[0].acos()]
+        case _rl.Atan():
+            return [r[0].atan()]
+        case _rl.Exp():
+            return [r[0].exp()]
+        case _rl.Log():
+            return [r[0].log()]
+        case _rl.Atan2():
+            return [torch.atan2(r[0], r[1])]
         case _ii.Div():
             return [_euclid(r[0], r[1])[0]]
         case _ii.Mod():
@@ -274,7 +270,7 @@ def eval_itype(itype, read, out_sort=None):
             return [r[0].logical_and(r[1])]
         case _bl.Or():
             return [r[0].logical_or(r[1])]
-        case _bl.Xor():
+        case _bl.Xor() | _ev.Xor():
             return [r[0].logical_xor(r[1])]
         case _bl.Not():
             return [r[0].logical_not()]
@@ -352,11 +348,6 @@ def eval_itype(itype, read, out_sort=None):
         case _en.Ne():
             return [r[0] != r[1]]
 
-        # --- events: flipped when they happen; the shift of an event by a boolean, and the
-        # difference of two values of it, are both the exclusive or of their booleans ---
-        case _ev.Xor():
-            return [r[0] ^ r[1]]
-
         # --- distributions: sampled pointwise, each entry independently, by those of
         # `torch.distributions`, which raise a `ValueError` for a parameter out of its
         # range only while argument validation is on (see the module docstring); they
@@ -384,25 +375,31 @@ def eval_itype(itype, read, out_sort=None):
 # ============================================================================
 
 
-def _execute_block(state, atoms, get_block):
-    """Evaluate a block from each atom."""
+def _execute_block(block, inputs):
+    """The values of the outputs of `block`, in order, from those of its inputs: each
+    block is evaluated over its own wires, by position."""
+    env = {w.id: v for w, v in zip(block.read, inputs)}
+    for term in block:
+        results = eval_itype(term.itype, [env[w.id] for w in term.read])
+        env.update(zip([w.id for w in term.write], results))
+    return [env[w.id] for w in block.write]
+
+
+def execute_init(nexts, atoms):
+    """Evaluate the init block of each atom, in order, adding the next values of its
+    controlled variables to `nexts`, which holds those of the variables it awaits."""
     for atom in atoms:
-        for term in get_block(atom):
-            read = [state[w] for w in term.read]
-            out_sort = term.write[0].dtype if len(term.write) else None
-            results = eval_itype(term.itype, read, out_sort)
-            for w, val in zip(term.write, results):
-                state[w] = val
+        outputs = _execute_block(atom.init, [nexts[v] for v in atom.wait])
+        nexts.update(zip(atom.ctrl, outputs))
 
 
-def execute_init(state, atoms):
-    """Evaluate the init block of all atoms."""
-    _execute_block(state, atoms, lambda a: a.init)
-
-
-def execute_update(state, atoms):
-    """Evaluate the update block of all atoms."""
-    _execute_block(state, atoms, lambda a: a.update)
+def execute_next(latched, nexts, atoms):
+    """Evaluate the next block of each atom, in order, from the latched values of the
+    variables it reads, in `latched`, and the next values of those it awaits, in `nexts`,
+    adding the next values of its controlled variables to `nexts`."""
+    for atom in atoms:
+        inputs = [latched[v] for v in atom.read] + [nexts[v] for v in atom.wait]
+        nexts.update(zip(atom.ctrl, _execute_block(atom.next, inputs)))
 
 
 def read_wire(state, wire):

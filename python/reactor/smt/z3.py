@@ -19,21 +19,22 @@ SMT-LIB2 symbols, distinct for the members of two enumerations of the same names
 
 The encoder creates no fresh variables. The caller declares every variable of the
 formula, and handles non-determinism and the sure semantics itself. The encoder raises
-an error on ``Havoc`` and on the distributions of ``reactor.random``: were it to encode
-one as the choice of any value in its support, it would put into a quantifier-free
-formula a variable that takes whatever quantifier the caller applies later, without
-committing to the question the caller asks about the outcome, whether it is sure or
-never, or their negations. Only the caller knows that question, so the caller declares
-the variable and quantifies it to match.
+an error on the distributions of ``reactor.random``: were it to encode one as the choice
+of any value in its support, it would put into a quantifier-free formula a variable that
+takes whatever quantifier the caller applies later, without committing to the question
+the caller asks about the outcome, whether it is sure or never, or their negations. Only
+the caller knows that question, so the caller declares the variable and quantifies it to
+match.
 """
 
 import z3 as _z3
-from ..reactor import Havoc, Skip
+from ..reactor import Drop, Skip
 from ..real import Real
 from ..int import Int
 from ..bool import Bool
 from ..word import Word
 from ..enum import Enum
+from ..event import Event
 from .. import real as _rl
 from ..real import broadcast as _rb
 from .. import int as _ii
@@ -47,6 +48,7 @@ from ..word import signed as _ws
 from ..word import unsigned as _wu
 from .. import zero as _zz
 from .. import enum as _en
+from .. import event as _ev
 from .. import random as _rd
 import numpy as _np
 import operator
@@ -76,7 +78,7 @@ def sort(dtype):
     match dtype:
         case Real():
             return _z3.RealSort()
-        case Bool():
+        case Bool() | Event():
             return _z3.BoolSort()
         case Int():
             return _z3.IntSort()
@@ -123,9 +125,6 @@ def _interpret(itype):
         # structural
         case Skip():
             return lambda x: x
-        case Havoc():
-            # no encoding, see the module docstring
-            raise NotImplementedError(f"{itype} has no Z3 encoding")
         case _zz.Zero():
             # the singleton sort is the rate of change of discrete values, which are
             # never integrated: nothing encodes it
@@ -138,6 +137,8 @@ def _interpret(itype):
             raise NotImplementedError(f"the distribution {itype} has no Z3 encoding")
 
         # constants
+        case _ev.Even():
+            return lambda: _np.array([[_z3.BoolVal(False)]], dtype=object)
         case _bl.Truth(t):
             return lambda: _np.vectorize(_z3.BoolVal, otypes=[object])(t.detach().numpy())
         case _rl.Num(t):
@@ -191,7 +192,7 @@ def _interpret(itype):
             return _np.frompyfunc(lambda x, y: _z3.Or(x, y), 2, 1)
         case _bl.Not():
             return _np.frompyfunc(lambda x: _z3.Not(x), 1, 1)
-        case _bl.Xor():
+        case _bl.Xor() | _ev.Xor():
             return _np.frompyfunc(lambda x, y: _z3.Xor(x, y), 2, 1)
         case _br.And(axis):
             # the conjunction folded along the axis, which it keeps, of length 1
@@ -332,5 +333,8 @@ def eval(itype, read):
             "their [n,m] sorts; a 1-D operand broadcasts incorrectly in matrix ops"
         )
 
+    # the dropping of a value writes nothing, and constrains nothing
+    if isinstance(itype, Drop):
+        return []
     result = _interpret(itype)(*read)
     return [result]

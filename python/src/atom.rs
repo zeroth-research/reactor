@@ -1,17 +1,22 @@
 use crate::Op;
-use crate::term::{Term, TermInterfaceType};
+use crate::block::Block;
 use crate::var::Var;
-use crate::wire::Wire;
-use crate::{try_iter_borrow, try_term_iter_cloned, try_var_iter_cloned, wires_untyped_to_repr};
-use pyo3::exceptions::{PyException, PyIndexError};
+use crate::{try_iter_borrow, try_var_iter_cloned};
+use pyo3::exceptions::{PyException, PyIndexError, PyTypeError};
 use pyo3::prelude::*;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use theory::Any;
 
 #[pyclass(module = "reactor", frozen)]
+#[allow(clippy::type_complexity)]
 pub(crate) struct Atom {
-    base: reactive::Atom<Op, Op, Op, Any>,
+    base: reactive::Atom<
+        dataflow::diagram::Block<Op, Any>,
+        dataflow::diagram::Block<Op, Any>,
+        dataflow::diagram::Block<Op, Any>,
+        Any,
+    >,
 }
 
 // SAFETY: the operations of the atom may hold `tch::Tensor`s, which are not
@@ -20,149 +25,274 @@ pub(crate) struct Atom {
 // tensor atomically, as for the classes of `theory::torch`.
 unsafe impl Sync for Atom {}
 
-impl From<reactive::Atom<Op, Op, Op, Any>> for Atom {
-    fn from(base: reactive::Atom<Op, Op, Op, Any>) -> Self {
+impl
+    From<
+        reactive::Atom<
+            dataflow::diagram::Block<Op, Any>,
+            dataflow::diagram::Block<Op, Any>,
+            dataflow::diagram::Block<Op, Any>,
+            Any,
+        >,
+    > for Atom
+{
+    fn from(
+        base: reactive::Atom<
+            dataflow::diagram::Block<Op, Any>,
+            dataflow::diagram::Block<Op, Any>,
+            dataflow::diagram::Block<Op, Any>,
+            Any,
+        >,
+    ) -> Self {
         Self { base }
     }
 }
 
 #[pymethods]
 impl Atom {
+    /// The atom controlling `ctrl`, by the constructor of the blocks given:
+    ///
+    /// - `init`, `next`, `flow`: [`Atom::hybrid`]
+    /// - `init`, `next`: [`Atom::sequential`]
+    /// - `init`, `flow`: [`Atom::differential`]
+    /// - `init`: [`Atom::constant`]
+    /// - `init`, and the same block as `next`: [`Atom::combinatorial`]
+    ///
+    /// and without `init`, by the constructor of the same name with the default
+    /// init, [`Atom::default_hybrid`] and the others. A missing `read` or
+    /// `wait` is empty. A constant atom reads its controlled variables only:
+    /// its `read` is empty or `ctrl`; a default constant one awaits nothing, and a
+    /// combinatorial one reads nothing.
     #[new]
-    #[pyo3(signature = (vars, init = None, delay = None, update = None))]
-    fn new(
-        vars: &Bound<'_, PyAny>,
-        init: Option<&Bound<'_, PyAny>>,
-        delay: Option<&Bound<'_, PyAny>>,
-        update: Option<&Bound<'_, PyAny>>,
+    #[pyo3(signature = (ctrl, read = None, wait = None, init = None, next = None, flow = None))]
+    pub(crate) fn new(
+        ctrl: &Bound<'_, PyAny>,
+        read: Option<&Bound<'_, PyAny>>,
+        wait: Option<&Bound<'_, PyAny>>,
+        init: Option<&Bound<'_, Block>>,
+        next: Option<&Bound<'_, Block>>,
+        flow: Option<&Bound<'_, Block>>,
     ) -> PyResult<Self> {
-        match (init, delay, update) {
-            (Some(init), None, Some(update)) => Self::sequential(vars, init, update),
-            (Some(init), Some(delay), None) => Self::differential(vars, init, delay),
-            (Some(init), Some(delay), Some(update)) => Self::hybrid(vars, init, update, delay),
-            (None, None, Some(update)) => Self::jump(vars, update),
-            (None, Some(delay), Some(update)) => Self::uninitialized(vars, update, delay),
-            (Some(init), None, None) => Self::constant(vars, init),
-            (None, Some(delay), None) => Self::flow(vars, delay),
-            (None, None, None) => Self::hold(vars),
-        }
+        let ctrl: Vec<_> = try_var_iter_cloned(ctrl)?.collect();
+        let read: Vec<_> = match read {
+            Some(read) => try_var_iter_cloned(read)?.collect(),
+            None => Vec::new(),
+        };
+        let wait: Vec<_> = match wait {
+            Some(wait) => try_var_iter_cloned(wait)?.collect(),
+            None => Vec::new(),
+        };
+        let block = |b: &Bound<'_, Block>| b.get().base().clone();
+
+        let atom = match (init, next, flow) {
+            // the same block, by identity, as init and as next
+            (Some(init), Some(next), None) if init.is(next) => {
+                if !read.is_empty() {
+                    return Err(PyTypeError::new_err("A combinatorial atom reads nothing"));
+                }
+                reactive::Atom::combinatorial(ctrl, wait, block(init))
+            }
+            (Some(init), Some(next), Some(flow)) => {
+                reactive::Atom::hybrid(ctrl, read, wait, block(init), block(next), block(flow))
+            }
+            (Some(init), Some(next), None) => {
+                reactive::Atom::sequential(ctrl, read, wait, block(init), block(next))
+            }
+            (Some(init), None, Some(flow)) => {
+                reactive::Atom::differential(ctrl, read, wait, block(init), block(flow))
+            }
+            (Some(init), None, None) => {
+                if !read.is_empty() && read != ctrl {
+                    return Err(PyTypeError::new_err(
+                        "A constant atom reads its controlled variables only",
+                    ));
+                }
+                reactive::Atom::constant(ctrl, wait, block(init))
+            }
+            (None, Some(next), Some(flow)) => {
+                reactive::Atom::default_hybrid(ctrl, read, wait, block(next), block(flow))
+            }
+            (None, Some(next), None) => {
+                reactive::Atom::default_sequential(ctrl, read, wait, block(next))
+            }
+            (None, None, Some(flow)) => {
+                reactive::Atom::default_differential(ctrl, read, wait, block(flow))
+            }
+            (None, None, None) => {
+                if !read.is_empty() && read != ctrl {
+                    return Err(PyTypeError::new_err(
+                        "A constant atom reads its controlled variables only",
+                    ));
+                }
+                if !wait.is_empty() {
+                    return Err(PyTypeError::new_err(
+                        "An atom with the default init and no update awaits nothing",
+                    ));
+                }
+                reactive::Atom::default_constant(ctrl)
+            }
+        };
+        atom.map(Into::into).map_err(PyException::new_err)
     }
 
     #[staticmethod]
-    fn sequential(
-        vars: &Bound<'_, PyAny>,
-        init: &Bound<'_, PyAny>,
-        update: &Bound<'_, PyAny>,
+    pub(crate) fn sequential(
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        init: &Bound<'_, Block>,
+        next: &Bound<'_, Block>,
     ) -> PyResult<Self> {
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let init = try_term_iter_cloned(init)?;
-        let update = try_term_iter_cloned(update)?;
+        let ctrl = try_var_iter_cloned(ctrl)?;
+        let read = try_var_iter_cloned(read)?;
+        let wait = try_var_iter_cloned(wait)?;
+        let init = init.get().base().clone();
+        let next = next.get().base().clone();
 
-        match reactive::Atom::sequential(vars.iter(), init, update) {
+        match reactive::Atom::sequential(ctrl, read, wait, init, next) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
     }
 
     #[staticmethod]
-    fn differential(
-        vars: &Bound<'_, PyAny>,
-        init: &Bound<'_, PyAny>,
-        delay: &Bound<'_, PyAny>,
+    pub(crate) fn differential(
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        init: &Bound<'_, Block>,
+        flow: &Bound<'_, Block>,
     ) -> PyResult<Self> {
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let init = try_term_iter_cloned(init)?;
-        let delay = try_term_iter_cloned(delay)?;
+        let ctrl = try_var_iter_cloned(ctrl)?;
+        let read = try_var_iter_cloned(read)?;
+        let wait = try_var_iter_cloned(wait)?;
+        let init = init.get().base().clone();
+        let flow = flow.get().base().clone();
 
-        match reactive::Atom::differential(vars.iter(), init, delay) {
+        match reactive::Atom::differential(ctrl, read, wait, init, flow) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
     }
 
     #[staticmethod]
-    fn hybrid(
-        vars: &Bound<'_, PyAny>,
-        init: &Bound<'_, PyAny>,
-        update: &Bound<'_, PyAny>,
-        delay: &Bound<'_, PyAny>,
+    pub(crate) fn hybrid(
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        init: &Bound<'_, Block>,
+        next: &Bound<'_, Block>,
+        flow: &Bound<'_, Block>,
     ) -> PyResult<Self> {
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let init = try_term_iter_cloned(init)?;
-        let update = try_term_iter_cloned(update)?;
-        let delay = try_term_iter_cloned(delay)?;
+        let ctrl = try_var_iter_cloned(ctrl)?;
+        let read = try_var_iter_cloned(read)?;
+        let wait = try_var_iter_cloned(wait)?;
+        let init = init.get().base().clone();
+        let next = next.get().base().clone();
+        let flow = flow.get().base().clone();
 
-        match reactive::Atom::hybrid(vars.iter(), init, update, delay) {
+        match reactive::Atom::hybrid(ctrl, read, wait, init, next, flow) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
     }
 
     #[staticmethod]
-    fn jump(vars: &Bound<'_, PyAny>, update: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let update = try_term_iter_cloned(update)?;
-
-        match reactive::Atom::jump(vars.iter(), update) {
-            Ok(base) => Ok(base.into()),
-            Err(msg) => Err(PyException::new_err(msg)),
-        }
-    }
-
-    #[staticmethod]
-    fn uninitialized(
-        vars: &Bound<'_, PyAny>,
-        update: &Bound<'_, PyAny>,
-        delay: &Bound<'_, PyAny>,
+    pub(crate) fn constant(
+        ctrl: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        init: &Bound<'_, Block>,
     ) -> PyResult<Self> {
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let update = try_term_iter_cloned(update)?;
-        let delay = try_term_iter_cloned(delay)?;
+        let ctrl = try_var_iter_cloned(ctrl)?;
+        let wait = try_var_iter_cloned(wait)?;
+        let init = init.get().base().clone();
 
-        match reactive::Atom::uninitialized(vars.iter(), update, delay) {
+        match reactive::Atom::constant(ctrl, wait, init) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
     }
 
     #[staticmethod]
-    fn constant(vars: &Bound<'_, PyAny>, init: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let init = try_term_iter_cloned(init)?;
+    pub(crate) fn combinatorial(
+        ctrl: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        assign: &Bound<'_, Block>,
+    ) -> PyResult<Self> {
+        let ctrl = try_var_iter_cloned(ctrl)?;
+        let wait = try_var_iter_cloned(wait)?;
+        let assign = assign.get().base().clone();
 
-        match reactive::Atom::constant(vars.iter(), init) {
+        match reactive::Atom::combinatorial(ctrl, wait, assign) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
     }
 
+    /// [`reactive::Atom::default_hybrid`]
     #[staticmethod]
-    fn hold(vars: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
+    pub(crate) fn default_hybrid(
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        next: &Bound<'_, Block>,
+        flow: &Bound<'_, Block>,
+    ) -> PyResult<Self> {
+        let ctrl = try_var_iter_cloned(ctrl)?;
+        let read = try_var_iter_cloned(read)?;
+        let wait = try_var_iter_cloned(wait)?;
+        let next = next.get().base().clone();
+        let flow = flow.get().base().clone();
 
-        match reactive::Atom::hold(vars.iter()) {
+        match reactive::Atom::default_hybrid(ctrl, read, wait, next, flow) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
     }
 
+    /// [`reactive::Atom::default_sequential`]
     #[staticmethod]
-    fn flow(vars: &Bound<'_, PyAny>, delay: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let delay = try_term_iter_cloned(delay)?;
+    pub(crate) fn default_sequential(
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        next: &Bound<'_, Block>,
+    ) -> PyResult<Self> {
+        let ctrl = try_var_iter_cloned(ctrl)?;
+        let read = try_var_iter_cloned(read)?;
+        let wait = try_var_iter_cloned(wait)?;
+        let next = next.get().base().clone();
 
-        match reactive::Atom::flow(vars.iter(), delay) {
+        match reactive::Atom::default_sequential(ctrl, read, wait, next) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
     }
 
+    /// [`reactive::Atom::default_differential`]
     #[staticmethod]
-    fn combinatorial(vars: &Bound<'_, PyAny>, assign: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let vars: Vec<_> = try_var_iter_cloned(vars)?.collect();
-        let assign = try_term_iter_cloned::<Op>(assign)?;
+    pub(crate) fn default_differential(
+        ctrl: &Bound<'_, PyAny>,
+        read: &Bound<'_, PyAny>,
+        wait: &Bound<'_, PyAny>,
+        flow: &Bound<'_, Block>,
+    ) -> PyResult<Self> {
+        let ctrl = try_var_iter_cloned(ctrl)?;
+        let read = try_var_iter_cloned(read)?;
+        let wait = try_var_iter_cloned(wait)?;
+        let flow = flow.get().base().clone();
 
-        match reactive::Atom::combinatorial(vars.iter(), assign) {
+        match reactive::Atom::default_differential(ctrl, read, wait, flow) {
+            Ok(base) => Ok(base.into()),
+            Err(msg) => Err(PyException::new_err(msg)),
+        }
+    }
+
+    /// [`reactive::Atom::default_constant`]
+    #[staticmethod]
+    pub(crate) fn default_constant(ctrl: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let ctrl = try_var_iter_cloned(ctrl)?;
+
+        match reactive::Atom::default_constant(ctrl) {
             Ok(base) => Ok(base.into()),
             Err(msg) => Err(PyException::new_err(msg)),
         }
@@ -184,27 +314,18 @@ impl Atom {
     }
 
     #[getter]
-    fn init(slf: Bound<'_, Self>) -> AtomBlock {
-        AtomBlock {
-            atom: slf.unbind(),
-            block: BlockType::Init,
-        }
+    fn init(&self) -> Block {
+        self.base.init().clone().into()
     }
 
     #[getter]
-    fn update(slf: Bound<'_, Self>) -> AtomBlock {
-        AtomBlock {
-            atom: slf.unbind(),
-            block: BlockType::Update,
-        }
+    fn next(&self) -> Block {
+        self.base.next().clone().into()
     }
 
     #[getter]
-    fn delay(slf: Bound<'_, Self>) -> AtomBlock {
-        AtomBlock {
-            atom: slf.unbind(),
-            block: BlockType::Delay,
-        }
+    fn flow(&self) -> Block {
+        self.base.flow().clone().into()
     }
 
     /// Renders the atom with variables named by `names`; variables
@@ -224,7 +345,15 @@ impl Atom {
 }
 
 impl Atom {
-    pub(crate) fn base(&self) -> &reactive::Atom<Op, Op, Op, Any> {
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn base(
+        &self,
+    ) -> &reactive::Atom<
+        dataflow::diagram::Block<Op, Any>,
+        dataflow::diagram::Block<Op, Any>,
+        dataflow::diagram::Block<Op, Any>,
+        Any,
+    > {
         &self.base
     }
 
@@ -249,7 +378,7 @@ struct AtomInterface {
 }
 
 impl AtomInterface {
-    fn base(&self) -> &reactive::Interface<Any> {
+    fn base(&self) -> &reactive::atom::Interface<Any> {
         let atom = &self.atom.get().base;
         match self.interface {
             AtomInterfaceType::Read => atom.read(),
@@ -261,12 +390,12 @@ impl AtomInterface {
 #[pymethods]
 impl AtomInterface {
     fn __repr__(&self) -> String {
-        wires_untyped_to_repr(self.base())
+        format!("{:?}", self.base().iter().collect::<Vec<_>>())
     }
 
     fn __getitem__(&self, index: usize) -> PyResult<Var> {
         self.base()
-            .nth(index)
+            .get(index)
             .map(|v| Var::from(v.clone()))
             .ok_or(PyIndexError::new_err("index out of bounds"))
     }
@@ -297,147 +426,9 @@ impl AtomInterface {
     }
 
     fn __contains__(&self, item: &Bound<'_, PyAny>) -> bool {
-        if let Ok(var) = item.extract::<PyRef<Var>>() {
-            return self.base().contains(var.base());
+        match item.extract::<PyRef<Var>>() {
+            Ok(var) => self.base().contains(var.base()),
+            Err(_) => false,
         }
-        //also checking containment of any wire (latched, next, derived)
-        if let Ok(wire) = item.extract::<PyRef<Wire>>() {
-            return self.base().var(wire.base()).is_some();
-        }
-        false
-    }
-}
-
-#[derive(Clone)]
-enum BlockType {
-    Init,
-    Update,
-    Delay,
-}
-
-#[pyclass(module = "reactor", sequence, frozen)]
-pub(crate) struct AtomBlock {
-    atom: Py<Atom>,
-    block: BlockType,
-}
-
-// impl AtomBlock {
-//     fn base(&self) -> &dataflow::diagram::Block<Sequential, Any> {
-//         let atom = &self.atom.get().base;
-//         match self.block {
-//             BlockType::Init => atom.init(),
-//             BlockType::Update => atom.update(),
-//             BlockType::Delay => atom.delay(),
-//         }
-//     }
-// }
-
-#[pymethods]
-impl AtomBlock {
-    // requires display in base - do you need that now?
-    // fn __str__(&self) -> String {
-    //     self.base().to_string()
-    // }
-
-    fn __repr__(&self) -> String {
-        let atom = &self.atom.get().base;
-        match self.block {
-            BlockType::Init => format!("{:?}", atom.init()),
-            BlockType::Update => format!("{:?}", atom.update()),
-            BlockType::Delay => format!("{:?}", atom.delay()),
-        }
-    }
-
-    fn read(slf: Bound<'_, Self>) -> AtomBlockInterface {
-        AtomBlockInterface {
-            block: slf.unbind(),
-            interface: TermInterfaceType::Read,
-        }
-    }
-
-    fn write(slf: Bound<'_, Self>) -> AtomBlockInterface {
-        AtomBlockInterface {
-            block: slf.unbind(),
-            interface: TermInterfaceType::Write,
-        }
-    }
-
-    fn __getitem__(&self, index: usize) -> PyResult<Term> {
-        let atom = &self.atom.get().base;
-        let item: Option<dataflow::diagram::Term<Op, Any>> = match self.block {
-            BlockType::Init => atom.init().get(index).cloned(),
-            BlockType::Update => atom.update().get(index).cloned(),
-            BlockType::Delay => atom.delay().get(index).cloned(),
-        };
-        item.map(Into::into)
-            .ok_or(PyIndexError::new_err("index out of bounds"))
-    }
-
-    fn __len__(&self) -> usize {
-        let atom = &self.atom.get().base;
-        match self.block {
-            BlockType::Init => atom.init().len(),
-            BlockType::Update => atom.update().len(),
-            BlockType::Delay => atom.delay().len(),
-        }
-    }
-}
-
-#[pyclass(module = "reactor", sequence)]
-struct AtomBlockInterface {
-    block: Py<AtomBlock>,
-    interface: TermInterfaceType,
-}
-
-impl AtomBlockInterface {
-    fn base(&self) -> &[dataflow::diagram::Wire<Any>] {
-        let atom = &self.block.get().atom.get().base;
-        match (&self.block.get().block, &self.interface) {
-            (BlockType::Init, TermInterfaceType::Read) => atom.init().read(),
-            (BlockType::Init, TermInterfaceType::Write) => atom.init().write(),
-            (BlockType::Update, TermInterfaceType::Read) => atom.update().read(),
-            (BlockType::Update, TermInterfaceType::Write) => atom.update().write(),
-            (BlockType::Delay, TermInterfaceType::Read) => atom.delay().read(),
-            (BlockType::Delay, TermInterfaceType::Write) => atom.delay().write(),
-        }
-    }
-}
-
-#[pymethods]
-impl AtomBlockInterface {
-    fn __repr__(&self) -> String {
-        wires_untyped_to_repr(self.base())
-    }
-
-    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
-        let other = match try_iter_borrow::<Wire>(other) {
-            Ok(other) => other,
-            Err(_) => return false,
-        };
-
-        let mut this = self.base().iter();
-        let mut other = other.into_iter();
-        loop {
-            match (this.next(), other.next()) {
-                (Some(this), Some(Ok(other))) => {
-                    if this != other.base() {
-                        return false;
-                    }
-                }
-                (None, None) => return true,
-                _ => return false,
-            }
-        }
-    }
-
-    fn __getitem__(&self, index: usize) -> PyResult<Wire> {
-        self.base()
-            .get(index)
-            .map(|w| w.clone().into())
-            .ok_or(PyIndexError::new_err("index out of bounds"))
-    }
-
-    fn __len__(&self) -> usize {
-        self.base().len()
     }
 }

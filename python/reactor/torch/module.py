@@ -1,11 +1,28 @@
 import inspect
 import torch.nn as nn
 
-from ..reactor import Module as _BaseModule, X
+from ..reactor import Module as _BaseModule, Wire, Block
 from ..real import Real
 from ..int import Int
 from ..builder import builder_for
 from ..analyzer import convert_method, resolve_wire
+
+
+# The wires of the variables: minted here, a (latched, next) pair for each, over which
+# `forward` is converted and the atom is built.
+_PAIRS = {}
+
+
+def _pair(v):
+    """The (latched, next) wires of the variable `v`, minted on first use."""
+    if v not in _PAIRS:
+        _PAIRS[v] = (Wire(v.dtype), Wire(v.dtype))
+    return _PAIRS[v]
+
+
+def X(v):
+    """The wire of the next value of the variable `v`."""
+    return _pair(v)[1]
 
 
 def _numeric_sort(number_sort, n):
@@ -41,18 +58,14 @@ def _validate_weight_dtypes(live_layers, number_sort):
                 )
 
 
-def _extract_nn_module(nn_instance, number_sort=Real, combinatorial=False, **kwargs):
+def _extract_nn_module(nn_instance, number_sort=Real, **kwargs):
     """Analyze an nn.Module instance and extract a symbolic Module.
 
     Uses live tensor references for weight/bias so that training updates
     flow through to the symbolic module automatically.
 
-    ``combinatorial`` selects the kind of module built from ``forward``:
-      * ``False`` (default) — a **sequential** module over the latched input,
-        e.g. V(s): ``update`` reads the *latched* input and writes the next
-        output; the initial output is havoced.
-      * ``True`` — a **combinatorial** module: ``forward`` reads the awaited
-        *next* input, so it computes the output in the same step, e.g. V(s').
+    The module is **combinatorial**: ``forward`` reads the awaited *next* input, so it
+    computes the output in the same step, e.g. V(s').
     """
     nn_cls = type(nn_instance)
 
@@ -88,23 +101,16 @@ def _extract_nn_module(nn_instance, number_sort=Real, combinatorial=False, **kwa
 
     layer_out_features = {name: out for name, (_, out) in layers.items()}
 
-    def _forward_terms(read_next: bool):
-        # `forward` reads its input as the variable's *latched* slot (index 0). Put the
-        # next wire there (read_next=True) to read s'; put the latched wire there
-        # (read_next=False) to read s. The output is always the next intf wire.
-        in_wire, other = (X(extl), extl) if read_next else (extl, X(extl))
-        return convert_method(
-            nn_cls.forward, {obs_param: [in_wire, other]}, [X(ctrl)], cls=nn_cls,
-            layers=layer_out_features, live_layers=live_layers, builder=builder_for(number_sort),
-        )
-
-    if combinatorial:
-        # V(s'): memoryless, reads the awaited next input.
-        assign = _forward_terms(True)
-        return dict(init=assign, update=assign, vars=[ctrl, extl])
-    else:
-        # V(s): init havocs; update reads the latched input.
-        return dict(update=_forward_terms(False), vars=[ctrl, extl])
+    # `forward` reads its input as the variable's *latched* slot (index 0): the next wire
+    # goes there, to read s'. The output is the next intf wire.
+    latched, nxt = _pair(extl)
+    assign = convert_method(
+        nn_cls.forward, {obs_param: [nxt, latched]}, [X(ctrl)], cls=nn_cls,
+        layers=layer_out_features, live_layers=live_layers, builder=builder_for(number_sort),
+    )
+    # one block, over the next values of `wait`, serves as init and as update
+    assign = Block([X(extl)], [X(ctrl)], assign)
+    return dict(ctrl=[ctrl], wait=[extl], init=assign, next=assign)
 
 
 class Module(_BaseModule, nn.Module):
@@ -115,31 +121,26 @@ class Module(_BaseModule, nn.Module):
     Usage:
         from reactor.torch import Module
 
-        wrapped = Module(nn_module_instance)                     # sequential, V(s)
+        wrapped = Module(nn_module_instance)                     # combinatorial, V(s')
         wrapped = Module(nn_module_instance, number_sort=Int)    # integer (e.g. quantised) net
-        wrapped = Module(nn_module_instance, combinatorial=True) # combinatorial, V(s')
         wrapped.parameters()   # returns original nn.Module parameters
         wrapped(x)             # runs forward pass via original nn.Module
         wrapped.atoms          # symbolic module structure
 
     ``number_sort`` selects the numeric sort of the interface and the weights, ``Real``
-    (default) or ``Int``. ``combinatorial`` selects whether
-    ``forward`` becomes a sequential atom over the latched input (``False``,
-    default) or a combinatorial atom over the next input (``True``).
+    (default) or ``Int``. ``forward`` becomes a combinatorial atom over the next input.
 
     Training the original nn.Module automatically updates the symbolic module
     because the Linear op holds a reference to the live weight tensors.
     """
 
-    def __new__(cls, nn_module, number_sort=Real, combinatorial=False, **kwargs):
+    def __new__(cls, nn_module, number_sort=Real, **kwargs):
         if not isinstance(nn_module, nn.Module):
             raise TypeError(f"Expected nn.Module, got {type(nn_module)}")
-        parts = _extract_nn_module(
-            nn_module, number_sort=number_sort, combinatorial=combinatorial, **kwargs
-        )
+        parts = _extract_nn_module(nn_module, number_sort=number_sort, **kwargs)
         return _BaseModule.__new__(cls, **parts)
 
-    def __init__(self, nn_module, number_sort=Real, combinatorial=False, **kwargs):
+    def __init__(self, nn_module, number_sort=Real, **kwargs):
         nn.Module.__init__(self)
         self.inner = nn_module
 

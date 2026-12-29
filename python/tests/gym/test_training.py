@@ -5,7 +5,7 @@ from .agent import DQNAgent
 from .train import train
 from reactor.gym import Env
 from reactor.torch import Module
-from reactor import Var, X
+from reactor import Var
 from reactor.real import Real
 from reactor import real
 
@@ -44,7 +44,7 @@ def test_training():
     ]
     found = 0
     for atom in wrapped_nn.atoms:
-        for term in atom.update:
+        for term in atom.next:
             match term.itype:
                 case real.Affine(weight, _bias):
                     assert any(
@@ -65,16 +65,9 @@ def test_training_with_shared_wires():
     wrapped_env = Env(plain_env, action=action, attrs=Real([1, 1]))
     wrapped_nn = Module(plain_nn, extl=input_wire)
 
-    print(f'Env action wires: {wrapped_env.obs[0]}')
-    print(f'Env observation wires: {wrapped_env.obs[1]}')
-    print(f'NN input wires: {wrapped_nn.obs[0]}')
-    print(f'NN output wires: {wrapped_nn.obs[1]}')
-
     # Verify shared wires match
-    assert wrapped_env.obs[0].id == action.id
-    assert X(wrapped_env.obs[0]).id == X(action).id
-    assert wrapped_nn.obs[0].id == input_wire.id
-    assert X(wrapped_nn.obs[0]).id == X(input_wire).id
+    assert action in set(wrapped_env.obs)
+    assert input_wire in set(wrapped_nn.obs)
 
 
 if __name__ == "__main__":

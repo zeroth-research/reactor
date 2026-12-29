@@ -1,12 +1,116 @@
 use crate::atom::Atom;
 use crate::topological_order;
-use crate::var::{Interface, Var};
-use dataflow::diagram::Wire;
+use crate::var::Var;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::fmt::Debug;
-use theory::{Combinatorial, Differential, Sequential};
+
+//============================================================
+// Interface
+//============================================================
+
+#[derive(Clone)]
+pub struct Interface<S> {
+    vars: Vec<Var<S>>,
+}
+
+impl<S> Interface<S> {
+    pub fn empty() -> Self {
+        Self { vars: Vec::new() }
+    }
+
+    /// Returns true if the variables of self are disjoint from the variables of other
+    /// This function runs in place, in O(self.len() * log(other.len())) time
+    pub fn is_disjoint(&self, other: &Interface<S>) -> bool {
+        for a in self.vars.iter() {
+            if other.vars.binary_search(a).is_ok() {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn len(&self) -> usize {
+        self.vars.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.vars.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Var<S>> {
+        self.vars.iter()
+    }
+
+    pub fn contains(&self, var: &Var<S>) -> bool {
+        self.vars.binary_search(var).is_ok()
+    }
+}
+
+impl<S: Debug> Interface<S> {
+    /// The interface of the given variables, sorted and without duplicates.
+    pub(crate) fn from_iter<I>(iter: I) -> Self
+    where
+        I: IntoIterator<Item = Var<S>>,
+    {
+        let mut vars: Vec<Var<S>> = iter.into_iter().collect();
+        vars.sort_unstable();
+        vars.dedup();
+        Self { vars }
+    }
+
+    pub(crate) fn from_iter_unchecked<I>(iter: I) -> Self
+    where
+        I: IntoIterator<Item = Var<S>>,
+    {
+        let vars: Vec<Var<S>> = iter.into_iter().collect();
+        Self::from_exact_iter_unchecked(vars)
+    }
+
+    pub(crate) fn from_exact_iter_unchecked<I>(iter: I) -> Self
+    where
+        I: IntoIterator<Item = Var<S>>,
+        I::IntoIter: ExactSizeIterator,
+    {
+        let iter = iter.into_iter();
+        let mut vars = Vec::with_capacity(iter.len());
+        vars.extend(iter);
+
+        // variables must be unique and sorted
+        debug_assert!(
+            vars.is_sorted_by(|a, b| a < b),
+            "duplicate or unsorted {:?}",
+            vars
+        );
+
+        Self { vars }
+    }
+}
+
+impl<S> IntoIterator for Interface<S> {
+    type Item = Var<S>;
+    type IntoIter = std::vec::IntoIter<Var<S>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.vars.into_iter()
+    }
+}
+
+impl<'a, S> IntoIterator for &'a Interface<S> {
+    type Item = &'a Var<S>;
+    type IntoIter = std::slice::Iter<'a, Var<S>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.vars.iter()
+    }
+}
+
+impl<S: Debug> Debug for Interface<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Interface {{ vars: {:?} }}", self.vars)
+    }
+}
 
 //============================================================
 // Module
@@ -14,12 +118,7 @@ use theory::{Combinatorial, Differential, Sequential};
 
 /// This data structure corresponds to the module of reactive modules.
 #[derive(Debug, Clone)]
-pub struct Module<I, J, F, S>
-where
-    I: Combinatorial<S>,
-    J: Sequential<S>,
-    F: Differential<S>,
-{
+pub struct Module<I, X, F, S> {
     /// Correspond to the wires of the module divided by visibility
     /// ```text
     ///     *====================*
@@ -39,21 +138,11 @@ where
     /// The atoms of this module.
     /// The atoms must be stored in a *consistent* linear order
     /// according to their await relation.
-    atoms: Vec<Atom<I, J, F, S>>,
-
-    /// cache of all wires local to blocks
-    local: Vec<Wire<S>>,
-    /// cache of all wires used in blocks
-    used: Vec<Wire<S>>,
+    atoms: Vec<Atom<I, X, F, S>>,
 }
 
-impl<I, J, F, S> Module<I, J, F, S>
-where
-    I: Combinatorial<S>,
-    J: Sequential<S>,
-    F: Differential<S>,
-{
-    pub fn atoms(&self) -> &[Atom<I, J, F, S>] {
+impl<I, X, F, S> Module<I, X, F, S> {
+    pub fn atoms(&self) -> &[Atom<I, X, F, S>] {
         &self.atoms
     }
 
@@ -93,8 +182,6 @@ where
             obs: Interface::empty(),
             ctrl: Interface::empty(),
             atoms: Vec::new(),
-            used: Vec::new(),
-            local: Vec::new(),
         }
     }
 }
@@ -103,11 +190,8 @@ where
 // Private routines
 //============================================================
 
-impl<I, J, F, S> Module<I, J, F, S>
+impl<I, X, F, S> Module<I, X, F, S>
 where
-    I: Combinatorial<S>,
-    J: Sequential<S>,
-    F: Differential<S>,
     S: Debug,
 {
     /// Constructs a module **without performing any consistency or visibility checks**.
@@ -152,18 +236,15 @@ where
     ///
     /// # See Also
     /// - [`Atom::sequential`], [`Atom::combinatorial`] for creating individual atoms.
-    /// - [`Module::partially_observable`], [`Module::observable`] for checked,
+    /// - [`Module::new`], [`Module::observable`] for checked,
     ///   automated module construction
-    #[allow(clippy::too_many_arguments)]
     fn new_unchecked(
         extl: Interface<S>,
         intf: Interface<S>,
         prvt: Interface<S>,
         obs: Interface<S>,
         ctrl: Interface<S>,
-        atoms: Vec<Atom<I, J, F, S>>,
-        used: Vec<Wire<S>>,
-        local: Vec<Wire<S>>,
+        atoms: Vec<Atom<I, X, F, S>>,
     ) -> Self {
         #[cfg(debug_assertions)]
         {
@@ -199,9 +280,6 @@ where
                     debug_assert!(module_vars.contains(var));
                     debug_assert!(written.insert(var));
                 }
-
-                debug_assert!(atom.used().iter().all(|w| used.binary_search(w).is_ok()));
-                debug_assert!(atom.local().iter().all(|w| local.binary_search(w).is_ok()));
             }
 
             // check that all module control vars are written/controlled by an atom
@@ -214,37 +292,7 @@ where
             atom_decl_vars.extend(atoms.iter().flat_map(Atom::read));
             atom_decl_vars.extend(atoms.iter().flat_map(Atom::ctrl));
             atom_decl_vars.extend(atoms.iter().flat_map(Atom::wait));
-            debug_assert_eq!(atom_decl_vars, module_vars);
-
-            // check wires consistency
-            debug_assert!(used.is_sorted());
-            debug_assert!(local.is_sorted());
-            debug_assert!(used.windows(2).all(|w| w[0] < w[1]));
-            debug_assert!(local.windows(2).all(|w| w[0] < w[1]));
-
-            let mut atom_used_wires = HashSet::new();
-            atom_used_wires.extend(atoms.iter().flat_map(Atom::used));
-
-            let atom_decl_wires: HashSet<_> =
-                atom_decl_vars.into_iter().flat_map(Var::wires).collect();
-            let atom_local_wires: HashSet<_> = atom_used_wires
-                .difference(&atom_decl_wires)
-                .cloned()
-                .collect();
-
-            // used == atom_used_wires and local == atom_local_wires
-            debug_assert!(used.iter().all(|w| atom_used_wires.contains(w)));
-            debug_assert!(
-                atom_used_wires
-                    .iter()
-                    .all(|w| used.binary_search(w).is_ok())
-            );
-            debug_assert!(local.iter().all(|w| atom_local_wires.contains(w)));
-            debug_assert!(
-                atom_local_wires
-                    .iter()
-                    .all(|w| local.binary_search(w).is_ok())
-            );
+            debug_assert!(atom_decl_vars.is_subset(&module_vars));
         }
 
         Module {
@@ -254,8 +302,6 @@ where
             obs,
             ctrl,
             atoms,
-            used,
-            local,
         }
     }
 }
@@ -264,21 +310,47 @@ where
 // Public constructors
 //============================================================
 
-impl<I, J, F, S> Module<I, J, F, S>
+impl<I, X, F, S> Module<I, X, F, S>
 where
-    I: Combinatorial<S>,
-    J: Sequential<S>,
-    F: Differential<S>,
     S: Clone + Debug,
 {
+    /// Constructs a module from its atoms and its **observable** variables,
+    /// inferring the rest.
+    ///
+    /// The controlled variables are those the atoms control. Of the
+    /// observables, those the module controls form the interface and the
+    /// others are external; the controlled variables that are not observable
+    /// are private. An external variable need not be used by any atom: the
+    /// observables are declared, not inferred.
+    ///
+    /// It is the fully observable module of the atoms, [`Module::observable`],
+    /// observing exactly `obs`, [`Module::observe`]: the first checks the
+    /// atoms, the second the observables.
+    ///
+    /// # Parameters
+    /// - `atoms`: The atoms defining the module's behaviour, ordered
+    ///   consistently with their await relation.
+    /// - `obs`: The observable variables of the module.
+    ///
+    /// # Returns
+    /// A `Result` containing the constructed module if successful, or an
+    /// error string if [`Module::observable`] or [`Module::observe`] fails.
+    pub fn new<A, O>(atoms: A, obs: O) -> Result<Self, String>
+    where
+        A: IntoIterator<Item = Atom<I, X, F, S>>,
+        O: IntoIterator<Item = Var<S>>,
+    {
+        Self::observable(atoms)?.observe(obs)
+    }
+
     /// Constructs a **fully observable module** from a set of atoms.
     ///
     /// A fully observable module exposes all of its variables publicly, so
     /// that no internal state remains hidden. The variables and their roles
     /// (external or interface) are inferred entirely from the atoms: the
     /// controlled variables become the interface, the remaining read or
-    /// awaited variables are external. Equivalent to
-    /// [`Module::partially_observable`] with nothing hidden.
+    /// awaited variables are external. Restrict the observables with
+    /// [`Module::observe`] or [`Module::hide`].
     ///
     /// The atoms must be presented in a linear order consistent with their
     /// **await relation**: an atom that awaits a variable (reads its next
@@ -295,57 +367,16 @@ where
     /// or an error string if inference or consistency checks fail.
     ///
     /// # See Also
-    /// - [`Module::partially_observable`], for modules with private state.
+    /// - [`Module::new`], for modules with private state.
     /// - [`Atom::sequential`], [`Atom::combinatorial`] for creating individual atoms.
     pub fn observable<A>(atoms: A) -> Result<Self, String>
     where
-        A: IntoIterator<Item = Atom<I, J, F, S>> + Sized,
+        A: IntoIterator<Item = Atom<I, X, F, S>> + Sized,
     {
-        Self::partially_observable(atoms, |_| false)
-    }
-
-    /// Constructs a **partially observable module** from a sequence of atoms,
-    /// hiding the given variables.
-    ///
-    /// The variables and their roles are inferred from the atoms — the
-    /// controlled variables form the interface, the remaining read or awaited
-    /// variables are external — and the `hide` variables are then moved
-    /// from the interface into the private state. Only controlled variables
-    /// can be hidden: privates must be controlled by the module.
-    ///
-    /// The atoms must be presented in a linear order consistent with their
-    /// **await relation**: an atom that awaits a variable (reads its next
-    /// value within the round) must come after the atom controlling it. The
-    /// given sequence is kept as the module's execution order — it is
-    /// checked, not sorted — and an inconsistent order is rejected.
-    ///
-    /// # Parameters
-    /// - `atoms`: An iterable collection of atoms defining the module's
-    ///   behaviour, ordered consistently with their await relation.
-    /// - `hide`: The variables to hide from the environment; hiding nothing
-    ///   yields a fully observable module.
-    ///
-    /// # Returns
-    /// A `Result` containing the constructed partially observable module if successful,
-    /// or an error string if inference or consistency checks fail.
-    ///
-    /// # See Also
-    /// - [`Module::observable`], the fully observable special case.
-    /// - [`Atom::sequential`], [`Atom::combinatorial`] for creating individual atoms.
-    pub fn partially_observable<A, H>(atoms: A, hide: H) -> Result<Self, String>
-    where
-        A: IntoIterator<Item = Atom<I, J, F, S>> + Sized,
-        H: Fn(&Var<S>) -> bool,
-    {
-        let mut used: BTreeSet<Wire<S>> = BTreeSet::new();
-        let mut local: BTreeSet<Wire<S>> = BTreeSet::new();
-
         let mut obs: BTreeSet<Var<S>> = BTreeSet::new();
         let mut ctrl: BTreeSet<Var<S>> = BTreeSet::new();
-        let atoms = atoms.into_iter();
-        let mut past_atoms: Vec<Atom<I, J, F, S>> = Vec::with_capacity(atoms.size_hint().0);
-
-        for (n, atom) in atoms.enumerate() {
+        let mut past_atoms: Vec<Atom<I, X, F, S>> = Vec::new();
+        for (n, atom) in atoms.into_iter().enumerate() {
             //============================================================
             // Collect variables
             //============================================================
@@ -363,23 +394,6 @@ where
             }
 
             //============================================================
-            // Check coupling
-            //============================================================
-            for lc in atom.local() {
-                if used.contains(lc) {
-                    return Err(format!("Local wire {:?} is coupled", lc));
-                }
-            }
-            for ud in atom.used() {
-                if local.contains(ud) {
-                    return Err(format!("Local wire {:?} is coupled", ud));
-                }
-            }
-
-            local.extend(atom.local().iter().cloned());
-            used.extend(atom.used().iter().cloned());
-
-            //============================================================
             // Check await order
             //============================================================
             for past_atom in past_atoms.iter() {
@@ -391,38 +405,128 @@ where
         }
 
         //============================================================
-        // Determine private, interface, and external
+        // Determine interface and external
         //============================================================
-        let prvt: Vec<Var<S>> = obs.extract_if(.., &hide).collect();
-        let intf = ctrl.iter().filter(|v| prvt.binary_search(v).is_err());
-        let extl = obs.difference(&ctrl);
+        let extl = obs.difference(&ctrl).cloned();
+        let intf = ctrl.iter().cloned();
+        let extl = Interface::from_iter_unchecked(extl);
+        let intf = Interface::from_exact_iter_unchecked(intf);
+        let prvt = Interface::from_exact_iter_unchecked([]);
+        let obs = Interface::from_exact_iter_unchecked(obs);
+        let ctrl = Interface::from_exact_iter_unchecked(ctrl);
 
-        for var in prvt.iter() {
-            if !ctrl.contains(var) {
-                return Err(format!("Hiding uncontrolled variable {:?}", var));
+        Ok(Self::new_unchecked(extl, intf, prvt, obs, ctrl, past_atoms))
+    }
+
+    /// The **observation operator**: makes exactly the `obs` variables of
+    /// this module observable.
+    ///
+    /// Consumes the module and returns one with the same atoms, and so the
+    /// same behaviour. It hides a controlled variable left out of `obs`,
+    /// unhides a private variable put in, and widens the module with a
+    /// variable it does not use, which becomes external. The atoms and the
+    /// controlled variables are unchanged, so it checks the observables only.
+    ///
+    /// An external variable the atoms read or await cannot be left out, as
+    /// privates must be controlled.
+    ///
+    /// # Parameters
+    /// - `obs`: The observable variables of the resulting module.
+    ///
+    /// # Returns
+    ///
+    /// - `Ok(Module)` containing the module with the given observables.
+    /// - `Err(Error)` if a variable an atom reads or awaits is neither
+    ///   controlled nor observable.
+    pub fn observe<O>(mut self, obs: O) -> Result<Self, String>
+    where
+        O: IntoIterator<Item = Var<S>>,
+    {
+        //============================================================
+        // Collect observables
+        //============================================================
+        self.obs = Interface::from_iter(obs);
+
+        //============================================================
+        // Check observables
+        //============================================================
+        for atom in self.atoms.iter() {
+            for var in atom.read().iter().chain(atom.wait().iter()) {
+                if !self.ctrl.contains(var) & !self.obs.contains(var) {
+                    return Err(format!(
+                        "Variable {:?} is read or awaited, but is neither controlled nor observable",
+                        var
+                    ));
+                }
             }
         }
 
-        let extl = Interface::from_iter_unchecked(extl.cloned());
-        let intf = Interface::from_iter_unchecked(intf.cloned());
-        let prvt = Interface::from_exact_iter_unchecked(prvt);
-        let obs = Interface::from_exact_iter_unchecked(obs);
-        let ctrl = Interface::from_exact_iter_unchecked(ctrl);
-        let used = used.into_iter().collect();
-        let local = local.into_iter().collect();
+        //============================================================
+        // Determine private, interface, and external
+        //============================================================
+        let controlled = |v: &Var<S>| self.ctrl.contains(v);
+        let hidden = |v: &&Var<S>| !self.obs.contains(v);
+        (self.intf.vars, self.extl.vars) = self.obs.iter().cloned().partition(controlled);
+        self.prvt.vars = self.ctrl.iter().filter(hidden).cloned().collect();
 
-        Ok(Self::new_unchecked(
-            extl, intf, prvt, obs, ctrl, past_atoms, used, local,
-        ))
+        Ok(self)
+    }
+}
+
+impl<I, X, F, S> Module<I, X, F, S>
+where
+    S: Debug,
+{
+    /// The **hiding operator**: hides the given variables of this module.
+    ///
+    /// Consumes the module and returns one with the same behaviour in which
+    /// the `hide` variables have left the interface and become private. The
+    /// atoms are unchanged, so it moves the variables without cloning the
+    /// module or checking it again.
+    ///
+    /// Only interface variables can be hidden: hiding an external variable
+    /// is rejected, since privates must be controlled.
+    ///
+    /// # Parameters
+    /// - `hide`: Whether to hide a variable, called at most once on each;
+    ///   hiding nothing returns the module unchanged.
+    ///
+    /// # Returns
+    ///
+    /// - `Ok(Module)` containing the module with the variables hidden.
+    /// - `Err(Error)` describing the reason hiding failed.
+    pub fn hide<H>(mut self, hide: H) -> Result<Self, String>
+    where
+        H: Fn(&Var<S>) -> bool,
+    {
+        //============================================================
+        // Check externals
+        //============================================================
+        if let Some(var) = self.extl.iter().find(|v| hide(v)) {
+            return Err(format!("External variable {:?} cannot be hidden", var));
+        }
+
+        //============================================================
+        // Move hidden interface to private
+        //============================================================
+        let hidden = self.intf.vars.extract_if(.., |v| hide(v));
+        self.prvt.vars.extend(hidden);
+        self.prvt.vars.sort_unstable();
+        self.obs.vars.retain(|v| !self.prvt.contains(v));
+
+        Ok(self)
     }
 
-    /// Constructs the **pure parallel composition** of several modules.
+    /// Constructs the **parallel composition** of several modules.
     ///
     /// This function takes an iterator of modules and returns a new module
     /// that represents all of them composed in parallel, coupling all shared
-    /// observable variables. It is the special case of the *hiding
-    /// composition* [`Module::compose_hiding`] that hides nothing: every observable
-    /// of the components stays observable in the composite.
+    /// observable variables. Every observable of the components stays
+    /// observable in the composite, and every private stays private; compose
+    /// with [`Module::observe`] to change that.
+    ///
+    /// The atoms of the components are reordered consistently with their
+    /// await relation.
     ///
     /// # Semantics
     ///
@@ -432,7 +536,7 @@ where
     ///
     /// # Error Conditions
     ///
-    /// - A module attempts to couple a *private* or *temporary* wire with another module
+    /// - A module attempts to couple a *private* variable with another module
     /// - A coupled variable is *controlled by more than one module*
     /// - Await dependency is cyclic
     ///
@@ -440,145 +544,36 @@ where
     ///
     /// - `Ok(Module)` containing the composed module.
     /// - `Err(Error)` describing the reason composition failed.
-    ///
-    /// # See Also
-    /// - [`Module::compose_hiding`], the general form that also hides variables.
     pub fn compose<M>(modules: M) -> Result<Self, String>
     where
         M: IntoIterator<Item = Self>,
     {
-        Self::compose_hiding(modules, |_| false)
-    }
-
-    /// The **hiding operator**: hides the given variables of this module.
-    ///
-    /// Consumes the module and returns one with the same behaviour in which
-    /// the `hide` variables have left the observables and become private.
-    /// It is the hiding composition [`Module::compose_hiding`] of the
-    /// module alone, and composes with it: hiding after composing equals
-    /// hiding at composition.
-    ///
-    /// Only interface variables can be hidden: hiding an external variable
-    /// is rejected, since privates must be controlled.
-    ///
-    /// # Parameters
-    /// - `hide`: The variables to hide; hiding nothing returns the module unchanged.
-    ///
-    /// # Returns
-    ///
-    /// - `Ok(Module)` containing the module with the variables hidden.
-    /// - `Err(Error)` describing the reason hiding failed.
-    ///
-    /// # See Also
-    /// - [`Module::compose_hiding`], hiding several modules at their composition.
-    pub fn hide<H>(self, hide: H) -> Result<Self, String>
-    where
-        H: Fn(&Var<S>) -> bool,
-    {
-        Self::compose_hiding(std::iter::once(self), hide)
-    }
-
-    /// Constructs the **hiding composition** of several modules: parallel
-    /// composition that simultaneously hides the given variables.
-    ///
-    /// The modules are composed as in [`Module::compose`], coupling all shared
-    /// observable variables; the `hide` variables are then removed from the
-    /// composite's observables and become private. The coupling still takes
-    /// place — hiding restricts the visibility of the *composite*, not the
-    /// communication between the components.
-    ///
-    /// Only variables controlled by one of the components can be hidden:
-    /// hiding an external variable is rejected, since privates must be
-    /// controlled.
-    ///
-    /// # Parameters
-    /// - `modules`: The modules to compose.
-    /// - `hide`: The variables to hide in the composite; hiding nothing is
-    ///   exactly [`Module::compose`].
-    ///
-    /// # Error Conditions
-    ///
-    /// All error conditions of [`Module::compose`], and additionally:
-    ///
-    /// - A prvt variable is external to the composition
-    ///
-    /// # Returns
-    ///
-    /// - `Ok(Module)` containing the composed module.
-    /// - `Err(Error)` describing the reason composition failed.
-    pub fn compose_hiding<M, H>(modules: M, hide: H) -> Result<Self, String>
-    where
-        M: IntoIterator<Item = Self>,
-        H: Fn(&Var<S>) -> bool,
-    {
-        let mut used: BTreeSet<Wire<S>> = BTreeSet::new();
-        let mut local: BTreeSet<Wire<S>> = BTreeSet::new();
-
-        let mut prvt_pre_hiding: HashSet<usize> = HashSet::new();
-
         let mut extl: BTreeSet<Var<S>> = BTreeSet::new();
         let mut intf: BTreeSet<Var<S>> = BTreeSet::new();
         let mut prvt: BTreeSet<Var<S>> = BTreeSet::new();
         let mut obs: BTreeSet<Var<S>> = BTreeSet::new();
         let mut ctrl: BTreeSet<Var<S>> = BTreeSet::new();
 
-        let mut atoms_pre_ordering: Vec<Atom<I, J, F, S>> = Vec::new();
+        // each atom is taken out once, in the order of the topological sort
+        let mut atoms_pre_ordering: Vec<Option<Atom<I, X, F, S>>> = Vec::new();
         let mut await_graph: Vec<Vec<usize>> = Vec::new();
 
         for module in modules {
             //============================================================
-            // Ensure decoupling and restrict visibility
+            // Ensure decoupling of privates
             //============================================================
-
-            // Check that observables are either uncoupled or coupled in right direction
             for var in module.obs {
-                if prvt_pre_hiding.contains(&var.id()) {
+                if prvt.contains(&var) {
                     return Err(format!("Coupling private variable {:?}", var));
                 }
-
-                // visit every observable no more than once, and skip otherwise
-                if !obs.contains(&var) & !prvt.contains(&var) {
-                    // hidden variables leave the observables and join the privates;
-                    // we check at the end whether this has affected uncoupled externals
-                    // hide() is called exactly once (no more no less) on each observable
-                    if hide(&var) {
-                        prvt.insert(var);
-                    } else {
-                        obs.insert(var);
-                    }
-                }
+                obs.insert(var);
             }
-
-            // Check that privates are uncoupled and restrict them
             for var in module.prvt {
-                // visit every private no more than once, and raise otherwise
                 if obs.contains(&var) | prvt.contains(&var) {
                     return Err(format!("Coupling private variable {:?}", var));
                 }
-
-                for wire in var.wires() {
-                    debug_assert!(!prvt_pre_hiding.contains(&wire.id()));
-                    prvt_pre_hiding.insert(wire.id());
-                }
-
                 prvt.insert(var);
             }
-
-            // Check that locals are uncoupled and restrict them
-            for lc in module.local.iter() {
-                if used.contains(lc) {
-                    return Err(format!("Local wire {:?} is coupled", lc));
-                }
-            }
-
-            for ud in module.used.iter() {
-                if local.contains(ud) {
-                    return Err(format!("Local wire {:?} is coupled", ud));
-                }
-            }
-
-            local.extend(module.local);
-            used.extend(module.used);
 
             //============================================================
             // Couple external and interface variables
@@ -600,9 +595,7 @@ where
                     return Err(format!("Variable {:?} is doubly controlled", var));
                 }
 
-                if !prvt.contains(&var) {
-                    intf.insert(var);
-                }
+                intf.insert(var);
             }
 
             ctrl.extend(module.ctrl);
@@ -613,7 +606,7 @@ where
             for this_atom in module.atoms {
                 let this_idx = atoms_pre_ordering.len();
                 let mut this_adj = Vec::new();
-                for (other_idx, other_atom) in atoms_pre_ordering.iter().enumerate() {
+                for (other_idx, other_atom) in atoms_pre_ordering.iter().flatten().enumerate() {
                     if this_atom.awaits(other_atom) {
                         await_graph[other_idx].push(this_idx);
                     }
@@ -621,48 +614,36 @@ where
                         this_adj.push(other_idx);
                     }
                 }
-                atoms_pre_ordering.push(this_atom);
+                atoms_pre_ordering.push(Some(this_atom));
                 await_graph.push(this_adj);
-            }
-        }
-
-        //============================================================
-        // Check that no hidden variables are externals
-        //============================================================
-
-        for var in prvt.iter() {
-            if extl.contains(var) {
-                return Err(format!("Hiding uncontrolled var {:?}", var));
             }
         }
 
         //============================================================
         // Reorder atoms
         //============================================================
-
         let await_order = topological_order(&await_graph).ok_or("Invalid await dependency")?;
         debug_assert_eq!(await_order.len(), await_graph.len());
 
-        let mut atoms: Vec<Atom<I, J, F, S>> = Vec::with_capacity(await_graph.len());
-        for idx in await_order {
-            atoms.push(std::mem::take(&mut atoms_pre_ordering[idx]));
-        }
+        let atoms: Vec<Atom<I, X, F, S>> = await_order
+            .into_iter()
+            .map(|idx| {
+                atoms_pre_ordering[idx]
+                    .take()
+                    .expect("each atom is ordered once")
+            })
+            .collect();
 
         //============================================================
         // Collect and construct
         //============================================================
-
         let extl = Interface::from_exact_iter_unchecked(extl);
         let intf = Interface::from_exact_iter_unchecked(intf);
         let prvt = Interface::from_exact_iter_unchecked(prvt);
         let obs = Interface::from_exact_iter_unchecked(obs);
         let ctrl = Interface::from_exact_iter_unchecked(ctrl);
-        let used = used.into_iter().collect();
-        let local = local.into_iter().collect();
 
-        Ok(Module::new_unchecked(
-            extl, intf, prvt, obs, ctrl, atoms, used, local,
-        ))
+        Ok(Module::new_unchecked(extl, intf, prvt, obs, ctrl, atoms))
     }
 }
 
@@ -670,21 +651,16 @@ where
 // Display routines
 //============================================================
 
-pub struct Display<'a, I, J, F, S, N>
-where
-    I: Combinatorial<S>,
-    J: Sequential<S>,
-    F: Differential<S>,
-{
-    module: &'a Module<I, J, F, S>,
+pub struct Display<'a, I, X, F, S, N> {
+    module: &'a Module<I, X, F, S>,
     name: N,
 }
 
-impl<'a, I, J, F, S, N> Display<'a, I, J, F, S, N>
+impl<'a, I, X, F, S, N> Display<'a, I, X, F, S, N>
 where
-    I: Combinatorial<S> + fmt::Display,
-    J: Sequential<S> + fmt::Display,
-    F: Differential<S> + fmt::Display,
+    I: fmt::Display,
+    X: fmt::Display,
+    F: fmt::Display,
     S: fmt::Display,
     N: Fn(&Var<S>) -> Cow<'a, str>,
 {
@@ -723,11 +699,11 @@ where
     }
 }
 
-impl<'a, I, J, F, S, N> fmt::Display for Display<'a, I, J, F, S, N>
+impl<'a, I, X, F, S, N> fmt::Display for Display<'a, I, X, F, S, N>
 where
-    I: Combinatorial<S> + fmt::Display,
-    J: Sequential<S> + fmt::Display,
-    F: Differential<S> + fmt::Display,
+    I: fmt::Display,
+    X: fmt::Display,
+    F: fmt::Display,
     S: fmt::Display,
     N: Fn(&Var<S>) -> Cow<'a, str>,
 {
@@ -736,11 +712,11 @@ where
     }
 }
 
-impl<I, J, D, S> Module<I, J, D, S>
+impl<I, X, D, S> Module<I, X, D, S>
 where
-    I: Combinatorial<S> + fmt::Display,
-    J: Sequential<S> + fmt::Display,
-    D: Differential<S> + fmt::Display,
+    I: fmt::Display,
+    X: fmt::Display,
+    D: fmt::Display,
     S: fmt::Display,
 {
     /// Displays the module with variables under the names the given
@@ -750,7 +726,7 @@ where
     pub fn with_varnames<'a, N, R>(
         &'a self,
         name: N,
-    ) -> Display<'a, I, J, D, S, impl Fn(&Var<S>) -> Cow<'a, str>>
+    ) -> Display<'a, I, X, D, S, impl Fn(&Var<S>) -> Cow<'a, str>>
     where
         N: Fn(&Var<S>) -> R,
         R: Into<Cow<'a, str>>,

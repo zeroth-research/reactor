@@ -1,11 +1,39 @@
 import pytest
 import torch
-from reactor import Wire, Term, Atom, Module, T, Var, X, d
+from reactor import Wire, Term, Block, Atom, Module, T, Var
 import reactor as rr
 from reactor.bool import Bool
 from reactor.int import Int
 from reactor.real import Real
 from reactor import real, Skip
+
+
+# The wires of the variables, minted here on first use: the latched, the next and the
+# derivative wire of each.
+_LTCS = {}
+_NEXTS = {}
+_DERIVS = {}
+
+
+def ltc(v):
+    """The wire of the latched value of the variable `v`."""
+    if v not in _LTCS:
+        _LTCS[v] = Wire(v.dtype)
+    return _LTCS[v]
+
+
+def X(v):
+    """The wire of the next value of the variable `v`."""
+    if v not in _NEXTS:
+        _NEXTS[v] = Wire(v.dtype)
+    return _NEXTS[v]
+
+
+def d(v):
+    """The wire of the derivative of the variable `v`."""
+    if v not in _DERIVS:
+        _DERIVS[v] = Wire(T(v.dtype))
+    return _DERIVS[v]
 
 
 def _bool_t(v):
@@ -36,44 +64,37 @@ def test_term_new():
     Term.constant(rr.int.Num(torch.tensor([[3, 2, 1]]), Int([1, 3])), [Wire(Int([1, 3]))])
 
 
-def test_var_derefs_to_wire():
+def test_var_is_an_identity_and_a_sort():
     v = Var(Real([2, 3]))
-
-    # attributes Var does not define fall through to the latched wire,
-    # mirroring Rust's Deref
     assert v.dtype == Real([2, 3])
-    assert v.id == Wire(Real([1, 1])).id - 3  # ltc is first of the var's three wires
 
-    # unknown attributes still raise, from the wire's lookup
+    # a variable has no wires: attributes it does not define raise
     with pytest.raises(AttributeError):
         _ = v.no_such_attribute
 
-    # a variable equals its latched wire (both directions), and they are
-    # interchangeable dictionary keys; the other views stay distinct
-    ltc = Term(Skip(Real([2, 3])), [X(v)], [v]).read[0]
-    assert v == ltc and ltc == v
-    assert v is not ltc
-    assert hash(v) == hash(ltc)
-    assert {v: "found"}[ltc] == "found"
-    assert v != X(v) and v != d(v)
+    # equality and hashing go by identity: a variable is a dictionary key, distinct
+    # from every other variable of its sort and from every wire
+    u = Var(Real([2, 3]))
+    assert v == v and v != u and v.id != u.id
+    assert {v: "found"}[v] == "found"
+    assert v != Wire(Real([2, 3]))
 
     # ordering among variables is by creation
-    u = Var(Real([1, 1]))
     assert v < u and sorted([u, v]) == [v, u]
 
 
 def test_module_sequential():
     x = Var(Bool([1, 1]))
-    init = [Term.constant(rr.bool.Truth(_bool_t(True), Bool([1, 1])), [X(x)])]
-    update = [Term(Skip(Bool([1, 1])), [X(x)], [x])]
-    _ = Module.sequential([x], init, update)
+    init = Block([], [X(x)], [Term.constant(rr.bool.Truth(_bool_t(True), Bool([1, 1])), [X(x)])])
+    nxt = Block([ltc(x)], [X(x)], [Term(Skip(Bool([1, 1])), [X(x)], [ltc(x)])])
+    _ = Module.sequential([x], [x], [], init, nxt)
 
 
 def test_module_combinatorial():
     x = Var(Bool([1, 1]))
 
-    assign = [Term.constant(rr.bool.Truth(_bool_t(False), Bool([1, 1])), [X(x)])]
-    _ = Module.combinatorial([x], assign)
+    assign = Block([], [X(x)], [Term.constant(rr.bool.Truth(_bool_t(False), Bool([1, 1])), [X(x)])])
+    _ = Module.combinatorial([x], [], assign)
 
 
 def test_module_parallel():
@@ -83,19 +104,28 @@ def test_module_parallel():
     w = Var(Bool([1, 1]))
     v = Var(Bool([1, 1]))
 
-    init = [Term.constant(rr.bool.Truth(_bool_t(False), Bool([1, 1])), [X(x)])]
-    update = [Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [X(x)], [x, X(y)])]
-    p = Module.sequential([x, y], init, update)
+    # p controls x, reading x and awaiting y
+    init = Block([X(y)], [X(x)], [Term.constant(rr.bool.Truth(_bool_t(False), Bool([1, 1])), [X(x)])])
+    nxt = Block(
+        [ltc(x), X(y)], [X(x)],
+        [Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [X(x)], [ltc(x), X(y)])],
+    )
+    p = Module.sequential([x], [x], [y], init, nxt)
 
-    init = [
+    # q controls v and y, reading v and x, and hides v
+    init = Block([], [X(v), X(y)], [
         Term.constant(rr.bool.Truth(_bool_t(False), Bool([1, 1])), [X(v)]),
         Term.constant(rr.bool.Truth(_bool_t(False), Bool([1, 1])), [X(y)]),
-    ]
-    update = [Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [X(v)], [v, x]), Term(Skip(Bool([1, 1])), [X(y)], [x])]
-    q = Module.sequential([x, y, v], init, update, hide=[v])
+    ])
+    nxt = Block([ltc(v), ltc(x)], [X(v), X(y)], [
+        Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [X(v)], [ltc(v), ltc(x)]),
+        Term(Skip(Bool([1, 1])), [X(y)], [ltc(x)]),
+    ])
+    q = Module.sequential([v, y], [v, x], [], init, nxt, hide=[v])
 
-    assign = [Term(rr.bool.Or([Bool([1, 1]), Bool([1, 1])]), [X(z)], [X(y), X(w)])]
-    r = Module.combinatorial((z, y, w), assign)
+    # r controls z, awaiting y and w
+    assign = Block([X(y), X(w)], [X(z)], [Term(rr.bool.Or([Bool([1, 1]), Bool([1, 1])]), [X(z)], [X(y), X(w)])])
+    r = Module.combinatorial([z], [y, w], assign)
 
     m = Module.compose(p, q, r)
 
@@ -139,105 +169,104 @@ def test_interface():
 
 
 def _stateful_blocks():
-    """Helper: two variables with init, update, and delay blocks over them."""
+    """Helper: two variables, each controlled and read, with init, update, and flow
+    blocks over them."""
     zero = torch.tensor([[0.0]])
     x = Var(Real([1, 1]))
     p = Var(Real([1, 1]))
-    init = [Term(real.Num(zero, Real([1, 1])), [X(x)]), Term(real.Num(zero, Real([1, 1])), [X(p)])]
-    update = [Term(Skip(Real([1, 1])), [X(x)], [x]), Term(Skip(Real([1, 1])), [X(p)], [p])]
+    x0, x1, p0, p1 = ltc(x), X(x), ltc(p), X(p)
+    init = Block([], [x1, p1], [Term(real.Num(zero, Real([1, 1])), [x1]), Term(real.Num(zero, Real([1, 1])), [p1])])
+    nxt = Block([x0, p0], [x1, p1], [Term(Skip(Real([1, 1])), [x1], [x0]), Term(Skip(Real([1, 1])), [p1], [p0])])
     # the zero rate of change of a real: the zero matrix, of degree 1
     rest = real.Zero(T(Real([1, 1])))
-    delay = [Term(rest, [d(x)]), Term(rest, [d(p)])]
-    return x, p, init, update, delay
+    flow = Block([x0, p0], [d(x), d(p)], [Term(rest, [d(x)]), Term(rest, [d(p)])])
+    return x, p, init, nxt, flow
 
 
 def test_module_new_dispatches_on_blocks():
-    x, p, init, update, delay = _stateful_blocks()
+    x, p, init, nxt, flow = _stateful_blocks()
 
     # each block combination selects the corresponding constructor
-    sequential = Module(init=init, update=update, vars=[x, p])
-    differential = Module(init=init, delay=delay, vars=[x, p])
-    hybrid = Module(init=init, update=update, delay=delay, vars=[x, p])
-    jump = Module(update=update, vars=[x, p])
-    constant = Module(init=init, vars=[x, p])
+    sequential = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, next=nxt)
+    differential = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, flow=flow)
+    hybrid = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, next=nxt, flow=flow)
+    constant = Module(ctrl=[x, p], wait=[], init=init)
 
-    for m in (sequential, differential, hybrid, jump, constant):
+    for m in (sequential, differential, hybrid, constant):
         assert m.closed()
         assert m.intf == [x, p]
 
     # the hybrid keeps all three blocks as given, the others synthesise
     atom = hybrid.atoms[0]
-    assert len(atom.init) == 2 and len(atom.update) == 2 and len(atom.delay) == 2
+    assert len(atom.init) == 2 and len(atom.next) == 2 and len(atom.flow) == 2
 
 
 def test_module_new_partially_observable():
-    x, p, init, update, delay = _stateful_blocks()
+    x, p, init, nxt, flow = _stateful_blocks()
 
     for kwargs in (
-            dict(init=init, update=update),
-            dict(init=init, delay=delay),
-            dict(init=init, update=update, delay=delay),
-            dict(update=update),
-            dict(update=update, delay=delay),
+            dict(read=[x, p], wait=[], init=init, next=nxt),
+            dict(read=[x, p], wait=[], init=init, flow=flow),
+            dict(read=[x, p], wait=[], init=init, next=nxt, flow=flow),
     ):
-        m = Module(**kwargs, vars=[x, p], hide=[p])
+        m = Module(ctrl=[x, p], **kwargs, hide=[p])
         assert m.intf == [x]
         assert m.prvt == [p]
 
 
 def test_module_hide_accepts_predicate_set_and_iterable():
-    x, p, init, update, _delay = _stateful_blocks()
+    x, p, init, nxt, _flow = _stateful_blocks()
 
     # hide accepts a callable predicate over variables ...
-    m = Module.sequential([x, p], init, update, hide=lambda v: v == p)
+    m = Module.sequential([x, p], [x, p], [], init, nxt, hide=lambda v: v == p)
     assert m.intf == [x]
     assert m.prvt == [p]
 
-    m = Module.sequential([x, p], init, update, hide={p})
+    m = Module.sequential([x, p], [x, p], [], init, nxt, hide={p})
     assert m.intf == [x]
     assert m.prvt == [p]
 
     S = {p}
-    m = Module.sequential([x, p], init, update, hide=S.__contains__)
+    m = Module.sequential([x, p], [x, p], [], init, nxt, hide=S.__contains__)
     assert m.intf == [x]
     assert m.prvt == [p]
 
-    m = Module.sequential([x, p], init, update, hide=[p])
+    m = Module.sequential([x, p], [x, p], [], init, nxt, hide=[p])
     assert m.intf == [x]
     assert m.prvt == [p]
 
-    m = Module.sequential([x, p], init, update, hide=iter([p]))
+    m = Module.sequential([x, p], [x, p], [], init, nxt, hide=iter([p]))
     assert m.intf == [x]
     assert m.prvt == [p]
 
     # hiding nothing yields a fully observable module
-    m = Module.sequential([x, p], init, update, hide=lambda v: False)
+    m = Module.sequential([x, p], [x, p], [], init, nxt, hide=lambda v: False)
     assert m.intf == [x, p] and m.prvt == []
 
 
 def test_module_hide_predicate_errors_propagate():
-    x, p, init, update, _delay = _stateful_blocks()
+    x, p, init, nxt, _flow = _stateful_blocks()
 
     def broken(v):
         raise ValueError("boom")
 
     with pytest.raises(ValueError, match="boom"):
-        Module.sequential([x, p], init, update, hide=broken)
+        Module.sequential([x, p], [x, p], [], init, nxt, hide=broken)
 
 
 def test_module_new_positional_is_parallel():
-    x, p, init, update, _ = _stateful_blocks()
+    x, p, init, nxt, _ = _stateful_blocks()
     y = Var(Real([1, 1]))
 
-    p1 = Module(init=init, update=update, vars=[x, p])
-    p2 = Module(init=[Term(real.Num(torch.tensor([[0.0]]), Real([1, 1])), [X(y)])], vars=[y])
+    p1 = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, next=nxt)
+    p2 = Module(ctrl=[y], wait=[], init=Block([], [X(y)], [Term(real.Num(torch.tensor([[0.0]]), Real([1, 1])), [X(y)])]))
 
     m = Module(p1, p2)
     assert m.intf == [x, p, y]
 
     # positional arguments cannot be combined with keyword blocks
     with pytest.raises(TypeError, match="take atoms or modules"):
-        Module(p1, init=init, vars=[x])
+        Module(p1, ctrl=[x, p], wait=[], init=init)
 
     # module composition with hiding
     m1 = Module(p1, p2, hide=[p])
@@ -251,16 +280,17 @@ def test_compose_hiding_coupled_variables():
     y = Var(Real([1, 1]))
     z = Var(Real([1, 1]))
     w = Var(Real([1, 1]))
+    y0, w0 = ltc(y), ltc(w)
 
     # m1 controls x and y, reading the shared input w; m2 reads y and w and
     # controls z: y couples the two, w is external on both sides
-    init = [Term(real.Num(zero, Real([1, 1])), [X(x)]), Term(real.Num(zero, Real([1, 1])), [X(y)])]
-    update = [Term(Skip(Real([1, 1])), [X(x)], [w]), Term(Skip(Real([1, 1])), [X(y)], [y])]
-    m1 = Module.sequential([x, y, w], init, update)
+    init = Block([], [X(x), X(y)], [Term(real.Num(zero, Real([1, 1])), [X(x)]), Term(real.Num(zero, Real([1, 1])), [X(y)])])
+    nxt = Block([y0, w0], [X(x), X(y)], [Term(Skip(Real([1, 1])), [X(x)], [w0]), Term(Skip(Real([1, 1])), [X(y)], [y0])])
+    m1 = Module.sequential([x, y], [y, w], [], init, nxt)
 
-    init = [Term(real.Num(zero, Real([1, 1])), [X(z)])]
-    update = [Term(real.Add([Real([1, 1]), Real([1, 1])]), [X(z)], [y, w])]
-    m2 = Module.sequential([y, z, w], init, update)
+    init = Block([], [X(z)], [Term(real.Num(zero, Real([1, 1])), [X(z)])])
+    nxt = Block([y0, w0], [X(z)], [Term(real.Add([Real([1, 1]), Real([1, 1])]), [X(z)], [y0, w0])])
+    m2 = Module.sequential([z], [y, w], [], init, nxt)
 
     assert y in m1.intf and y in m2.extl
     assert w in m1.extl and w in m2.extl
@@ -270,7 +300,7 @@ def test_compose_hiding_coupled_variables():
     def coupled(v):
         return (v in m1.intf and v in m2.extl) or (v in m1.extl and v in m2.intf)
 
-    m = Module.compose(m1, m2, hide=coupled)
+    m = Module.compose(m1, m2).hide(coupled)
 
     assert m.prvt == [y]
     assert m.intf == [x, z]
@@ -281,10 +311,10 @@ def test_compose_hiding_coupled_variables():
 
 
 def test_module_new_positional_atoms():
-    x, p, init, update, _ = _stateful_blocks()
+    x, p, init, nxt, _ = _stateful_blocks()
 
     # a sequence of atoms builds an observable module...
-    atom = Atom.sequential([x, p], init, update)
+    atom = Atom.sequential([x, p], [x, p], [], init, nxt)
     m = Module(atom)
     assert m.closed() and m.intf == [x, p]
 
@@ -292,109 +322,118 @@ def test_module_new_positional_atoms():
     m = Module(atom, hide=[p])
     assert m.intf == [x] and m.prvt == [p]
 
-    # the explicit `proc` staticmethod behaves the same
-    m = Module(atom)
-    assert m.closed() and m.intf == [x, p]
-    m = Module(atom, hide=[p])
-    assert m.intf == [x] and m.prvt == [p]
-
     # several atoms compose into one module
     y = Var(Real([1, 1]))
     zero = torch.tensor([[0.0]])
-    other = Atom.constant([y], [Term(real.Num(zero, Real([1, 1])), [X(y)])])
+    other = Atom.constant([y], [], Block([], [X(y)], [Term(real.Num(zero, Real([1, 1])), [X(y)])]))
     m = Module(atom, other)
     assert m.intf == [x, p, y]
     assert len(m.atoms) == 2
 
 
 def test_module_new_rejects_bad_declarations():
-    x, p, init, update, delay = _stateful_blocks()
+    x, p, init, nxt, flow = _stateful_blocks()
 
-    # a module needs its observable variables
-    with pytest.raises(TypeError, match="vars"):
-        Module(init=init, update=update)
+    # an atomic module needs its controlled variables
+    with pytest.raises(TypeError, match="ctrl"):
+        Module(read=[x, p], wait=[], init=init, next=nxt)
 
-    # constant and hold modules can be partially observable too
-    m = Module(init=init, vars=[x, p], hide=[p])
-    assert m.intf == [x] and m.prvt == [p]
-    m = Module(vars=[x, p], hide=[p])
+    # without init, the init is the default, which a real and an integer cannot have
+    with pytest.raises(Exception, match="has no initial value"):
+        Module(ctrl=[x, p], read=[x, p], wait=[], next=nxt)
+    with pytest.raises(Exception, match="has no initial value"):
+        Module(ctrl=[x, p])
+
+    # constant modules can be partially observable too
+    m = Module(ctrl=[x, p], wait=[], init=init, hide=[p])
     assert m.intf == [x] and m.prvt == [p]
 
 
 def test_atom_constructors():
-    x, p, init, update, delay = _stateful_blocks()
+    x, p, init, nxt, flow = _stateful_blocks()
 
     # each staticmethod builds an atom controlling both variables
     for atom in (
-            Atom.sequential([x, p], init, update),
-            Atom.differential([x, p], init, delay),
-            Atom.hybrid([x, p], init, update, delay),
-            Atom.jump([x, p], update),
-            Atom.constant([x, p], init),
+            Atom.sequential([x, p], [x, p], [], init, nxt),
+            Atom.differential([x, p], [x, p], [], init, flow),
+            Atom.hybrid([x, p], [x, p], [], init, nxt, flow),
+            Atom.constant([x, p], [], init),
     ):
         assert len(atom.ctrl) == 2
         assert atom.ctrl == [x, p]
         assert len(atom.wait) == 0
 
     # combinatorial reuses the assignments for init and update
-    atom = Atom.combinatorial([x, p], init)
+    atom = Atom.combinatorial([x, p], [], init)
     assert atom.ctrl == [x, p]
-    assert len(atom.init) == len(atom.update) == 2
+    assert len(atom.init) == len(atom.next) == 2
 
 
 def test_atom_new_dispatches_on_blocks():
-    x, p, init, update, delay = _stateful_blocks()
+    x, p, init, nxt, flow = _stateful_blocks()
 
     # the hybrid keeps the three explicit blocks, the others synthesise
-    atom = Atom([x, p], init=init, update=update, delay=delay)
-    assert len(atom.init) == 2 and len(atom.update) == 2 and len(atom.delay) == 2
+    atom = Atom([x, p], read=[x, p], wait=[], init=init, next=nxt, flow=flow)
+    assert len(atom.init) == 2 and len(atom.next) == 2 and len(atom.flow) == 2
 
     # a synthesised block per controlled variable where a block is implicit
-    atom = Atom([x, p], init=init, update=update)  # sequential: delay is zero
-    assert len(atom.delay) == 2
-    atom = Atom([x, p], init=init, delay=delay)  # differential: update is skip
-    assert len(atom.update) == 2
-    atom = Atom([x, p], update=update)  # jump: init is havoc
-    assert len(atom.init) == 2
-    atom = Atom([x, p], update=update, delay=delay)  # uninitialized: init is havoc
-    assert len(atom.init) == 2 and len(atom.delay) == 2
-    atom = Atom([x, p], init=init)  # constant: update skip, delay zero
-    assert len(atom.update) == 2 and len(atom.delay) == 2
-    atom = Atom([x, p], delay=delay)  # flow: init havoc, update skip
-    assert len(atom.init) == 2 and len(atom.update) == 2
-    atom = Atom([x, p])  # hold: everything synthesised
-    assert len(atom.init) == 2 and len(atom.update) == 2 and len(atom.delay) == 2
+    atom = Atom([x, p], read=[x, p], wait=[], init=init, next=nxt)  # sequential: flow is zero
+    assert len(atom.flow) == 4  # each of the 2 reads dropped, each of the 2 ctrl at rest
+    atom = Atom([x, p], read=[x, p], wait=[], init=init, flow=flow)  # differential: update is skip
+    assert len(atom.next) == 2
+    atom = Atom([x, p], wait=[], init=init)  # constant: update skip, flow zero
+    assert len(atom.next) == 2  # each of the 2 ctrl kept
+    assert len(atom.flow) == 4  # each of the 2 reads dropped, each of the 2 ctrl at rest
+
+    # the same block as init and as update: combinatorial
+    atom = Atom([x, p], wait=[], init=init, next=init)
+    assert len(atom.init) == len(atom.next) == 2
+
+    # without init, the init is the default: the initial value of each controlled variable,
+    # which a real and an integer do not have
+    for kwargs in (
+            dict(read=[x, p], wait=[], next=nxt),
+            dict(read=[x, p], wait=[], next=nxt, flow=flow),
+            dict(read=[x, p], wait=[], flow=flow),
+            dict(),
+    ):
+        with pytest.raises(Exception, match="has no initial value"):
+            Atom([x, p], **kwargs)
+
+    # a constant atom reads its controlled variables: given as read, or not at all
+    assert Atom([x, p], read=[x, p], wait=[], init=init).read == [x, p]
+    with pytest.raises(TypeError, match="controlled variables only"):
+        Atom([x, p], read=[x], init=init)
+    # a combinatorial atom reads nothing, and a default constant one awaits nothing
+    with pytest.raises(TypeError, match="reads nothing"):
+        Atom([x, p], read=[x, p], init=init, next=init)
+    with pytest.raises(TypeError, match="awaits nothing"):
+        Atom([x], wait=[p])
 
 
-def test_module_hold_and_flow():
-    x, p, init, update, delay = _stateful_blocks()
 
-    # hold: no blocks, every variable a symbolic constant
-    m = Module(vars=[x, p])
-    assert m.closed() and m.intf == [x, p]
-    m = Module.hold([x, p])
-    assert m.intf == [x, p] and len(m.prvt) == 0
-    m = Module.hold([x, p], hide=[p])
-    assert m.intf == [x] and m.prvt == [p]
+def test_default_constructors_initialise_an_event():
+    # an event has an initial value: a constant event is initialised, kept and at rest
+    e = Var(rr.event.Event())
+    for atom in (
+            Atom([e]),
+            Atom.default_constant([e]),
+            Module(ctrl=[e]).atoms[0],
+            Module.default_constant([e]).atoms[0],
+    ):
+        assert atom.ctrl == [e] and len(atom.wait) == 0
+        assert len(atom.init) == 1 and len(atom.next) == 1 and len(atom.flow) == 2
+    assert Module.default_constant([e], hide=[e]).closed()
 
-    # flow: only the continuous dynamics, initial state havoced
-    m = Module(delay=delay, vars=[x, p])
-    assert m.closed()
-    atom = m.atoms[0]
-    assert len(atom.init) == 2 and len(atom.delay) == 2
-    m = Module.flow([x, p], delay, hide=[p])
-    assert m.intf == [x] and m.prvt == [p]
-
-
-def test_atom_infers_awaited_variables():
+def test_atom_awaits_declared_variables():
     zero = torch.tensor([[0.0]])
     x = Var(Real([1, 1]))
     t = Var(Real([1, 1]))
 
     # x' = X(t): the atom awaits t rather than controlling it
-    init = [Term(real.Num(zero, Real([1, 1])), [X(x)])]
-    update = [Term(Skip(Real([1, 1])), [X(x)], [X(t)])]
-    atom = Atom([x, t], init=init, update=update)
+    init = Block([X(t)], [X(x)], [Term(real.Num(zero, Real([1, 1])), [X(x)])])
+    nxt = Block([X(t)], [X(x)], [Term(Skip(Real([1, 1])), [X(x)], [X(t)])])
+    atom = Atom([x], read=[], wait=[t], init=init, next=nxt)
 
     assert atom.ctrl == [x]
     assert atom.wait == [t]
@@ -403,20 +442,27 @@ def test_atom_infers_awaited_variables():
 def test_atom_rejects_ill_formed_blocks():
     zero = torch.tensor([[0.0]])
     x = Var(Real([1, 1]))
+    b = Var(Bool([1, 1]))
 
-    # the update writes the latched wire instead of the next wire
-    init = [Term(real.Num(zero, Real([1, 1])), [X(x)])]
-    update = [Term(Skip(Real([1, 1])), [x], [X(x)])]
+    init = Block([], [X(x)], [Term(real.Num(zero, Real([1, 1])), [X(x)])])
+
+    # the update reads nothing, but the atom reads x
+    nxt = Block([], [X(x)], [Term(real.Num(zero, Real([1, 1])), [X(x)])])
     with pytest.raises(Exception):
-        Atom.sequential([x], init, update)
+        Atom.sequential([x], [x], [], init, nxt)
+
+    # the update reads x, but where the atom reads b, of another sort
+    nxt = Block([ltc(x)], [X(x)], [Term(Skip(Real([1, 1])), [X(x)], [ltc(x)])])
+    with pytest.raises(Exception):
+        Atom.sequential([x], [b], [], init, nxt)
 
 
 def test_atoms_compose_into_modules():
-    x, p, init, update, _ = _stateful_blocks()
+    x, p, init, nxt, _ = _stateful_blocks()
 
     # an explicitly built atom yields the same module as the shorthand
-    atom = Atom.sequential([x, p], init, update)
-    direct = Module(init=init, update=update, vars=[x, p], hide=[p])
+    atom = Atom.sequential([x, p], [x, p], [], init, nxt)
+    direct = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, next=nxt, hide=[p])
 
     assert len(direct.atoms) == 1
     assert direct.atoms[0].ctrl == atom.ctrl
@@ -424,14 +470,13 @@ def test_atoms_compose_into_modules():
 
 
 def test_show_named_rendering():
-    x, p, init, update, delay = _stateful_blocks()
-    m = Module(init=init, update=update, vars=[x, p])
+    x, p, init, nxt, flow = _stateful_blocks()
+    m = Module(ctrl=[x, p], read=[x, p], wait=[], init=init, next=nxt)
 
-    # named variables render by name, in interfaces and wire positions
+    # named variables render by name in the interfaces; the wires of the blocks are
+    # their own, of no variable, and render by number
     out = m.with_varnames({x: "x", p: "p"})
-    # scalar [1, 1] shapes are omitted from the sort rendering
-    assert "x" in out and "Real" in out
-    assert "X(x)" in out and "X(p)" in out
+    assert "x : Real" in out and "p : Real" in out
 
     # unnamed variables fall back to question mark
     # this test is meant to fail when this convention changes, or errors are raised
@@ -441,7 +486,7 @@ def test_show_named_rendering():
 
     # the atom renders with the same naming
     out = m.atoms[0].show({x: "x", p: "p"})
-    assert "controls" in out and "X(x)" in out
+    assert "controls" in out and "x : Real" in out
 
     print(m.with_varnames({x: "x"}))
 
@@ -452,16 +497,16 @@ def test_heterogeneous_composition():
     z = Var(Real([1, 1]))
 
     zero = torch.tensor([[0.0]])
-    init = [Term(real.Num(zero, Real([1, 1])), [X(x)])]
-    update = [Term(Skip(Real([1, 1])), [X(x)], [x])]
-    P = Module.sequential([x], init, update)
+    init = Block([], [X(x)], [Term(real.Num(zero, Real([1, 1])), [X(x)])])
+    nxt = Block([ltc(x)], [X(x)], [Term(Skip(Real([1, 1])), [X(x)], [ltc(x)])])
+    P = Module.sequential([x], [x], [], init, nxt)
 
-    init = [Term(real.Num(zero, Real([1, 1])), [X(y)])]
-    flow = [Term(real.Zero(T(Real([1, 1]))), [d(y)])]
-    Q = Module.differential([y], init, flow)
+    init = Block([], [X(y)], [Term(real.Num(zero, Real([1, 1])), [X(y)])])
+    flow = Block([ltc(y)], [d(y)], [Term(real.Zero(T(Real([1, 1]))), [d(y)])])
+    Q = Module.differential([y], [y], [], init, flow)
 
-    comb = [Term(real.Add([Real([1, 1]), Real([1, 1])]), [X(z)], [X(x), X(y)])]
-    R = Module.combinatorial([x, y, z], comb)
+    comb = Block([X(x), X(y)], [X(z)], [Term(real.Add([Real([1, 1]), Real([1, 1])]), [X(z)], [X(x), X(y)])])
+    R = Module.combinatorial([z], [x, y], comb)
 
     S = Module.compose(P, Q, R)
     assert S.intf == [x, y, z]
