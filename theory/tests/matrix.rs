@@ -66,21 +66,21 @@ mod op {
             ])
             .unwrap(),
         );
-        let dom: Poly<Any> = base::mono![
+        let dom: Poly<Sort> = base::mono![
             real::Real::new_unchecked([2, 3]).into(),
             real::Real::new_unchecked([3, 4]).into()
         ]
         .into();
-        let cod: Poly<Any> = base::mono![real::Real::new_unchecked([2, 4]).into()].into();
+        let cod: Poly<Sort> = base::mono![real::Real::new_unchecked([2, 4]).into()].into();
         assert_eq!(op.dom(), dom);
         assert_eq!(op.cod(), cod);
 
         let op = int(int::Transpose::with_dom([int::Int::new_unchecked([2, 3]); 1]).unwrap());
-        let cod: Poly<Any> = base::mono![int::Int::new_unchecked([3, 2]).into()].into();
+        let cod: Poly<Sort> = base::mono![int::Int::new_unchecked([3, 2]).into()].into();
         assert_eq!(op.cod(), cod);
 
         let op = boolean(bool::Not::with_dom([bool::Bool::new_unchecked([2, 3]); 1]).unwrap());
-        let dom: Poly<Any> = base::mono![bool::Bool::new_unchecked([2, 3]).into()].into();
+        let dom: Poly<Sort> = base::mono![bool::Bool::new_unchecked([2, 3]).into()].into();
         assert_eq!(op.dom(), dom);
     }
 
@@ -89,7 +89,7 @@ mod op {
         let c =
             real(real::Num::with_cod(Mat([2, 3]), [real::Real::new_unchecked([2, 3])]).unwrap());
         assert_eq!(c.dom(), Poly::unit());
-        let cod: Poly<Any> = base::mono![real::Real::new_unchecked([2, 3]).into()].into();
+        let cod: Poly<Sort> = base::mono![real::Real::new_unchecked([2, 3]).into()].into();
         assert_eq!(c.cod(), cod);
 
         // `A` of shape `[2, 3]` and `B` of shape `[2, 4]` take `[3, 4]` to `[2, 4]`
@@ -98,14 +98,14 @@ mod op {
                 int::Affine::with_dom(Mat([2, 3]), Mat([2, 4]), [int::Int::new_unchecked([3, 4])])
                     .unwrap(),
             );
-        let dom: Poly<Any> = base::mono![int::Int::new_unchecked([3, 4]).into()].into();
-        let cod: Poly<Any> = base::mono![int::Int::new_unchecked([2, 4]).into()].into();
+        let dom: Poly<Sort> = base::mono![int::Int::new_unchecked([3, 4]).into()].into();
+        let cod: Poly<Sort> = base::mono![int::Int::new_unchecked([2, 4]).into()].into();
         assert_eq!(l.dom(), dom);
         assert_eq!(l.cod(), cod);
 
         let w =
             word(word::Num::with_cod(Mat([1, 2]), [word::Word::new(8, [1, 2]).unwrap()]).unwrap());
-        let cod: Poly<Any> = base::mono![word::Word::new_unchecked(8, [1, 2]).into()].into();
+        let cod: Poly<Sort> = base::mono![word::Word::new_unchecked(8, [1, 2]).into()].into();
         assert_eq!(w.cod(), cod);
 
         // constants are linear
@@ -244,13 +244,13 @@ mod op {
 
     #[test]
     fn broadcast_ite_chooses_the_whole_matrix_by_a_scalar_condition_in_each_theory() {
-        let c: Any = bool::Bool::new_unchecked([1, 1]).into();
+        let c: Sort = bool::Bool::new_unchecked([1, 1]).into();
         let r = real::Real::new_unchecked([4, 4]);
         let dr = T(r);
         let i = int::Int::new_unchecked([4, 4]);
         let b = bool::Bool::new_unchecked([4, 4]);
         let w = word::Word::new_unchecked(8, [4, 4]);
-        let ops: [(Op, Any); 5] = [
+        let ops: [(Op, Sort); 5] = [
             (
                 real::NRA::from(
                     real::broadcast::Ite::with_dom([
@@ -340,8 +340,8 @@ mod op {
             let and = bool::reduce::And::with_dom(axis, [b([2, 3])]).unwrap();
             let or = bool::reduce::Or::with_dom(axis, [b([2, 3])]).unwrap();
             for op in [boolean(and), boolean(or)] {
-                let dom: Poly<Any> = base::mono![b([2, 3]).into()].into();
-                let cod: Poly<Any> = base::mono![b(cod).into()].into();
+                let dom: Poly<Sort> = base::mono![b([2, 3]).into()].into();
+                let cod: Poly<Sort> = base::mono![b(cod).into()].into();
                 assert_eq!(op.dom(), dom);
                 assert_eq!(op.cod(), cod);
             }
@@ -363,7 +363,7 @@ mod op {
     fn zero_writes_the_singleton_sort() {
         let op = Op::Zero(theory::zero::Zero);
         assert_eq!(op.dom(), Poly::unit());
-        let cod: Poly<Any> = base::mono![theory::zero::Real0.into()].into();
+        let cod: Poly<Sort> = base::mono![theory::zero::Real0.into()].into();
         assert_eq!(op.cod(), cod);
     }
 
@@ -371,7 +371,7 @@ mod op {
     fn the_rate_at_rest_of_a_real_is_the_zero_matrix_of_its_tangent() {
         use base::mono::Rest;
         // of a real: the zero matrix, of the next degree, a linear operation
-        let r: Any = real::Real::new_unchecked([2, 3]).into();
+        let r: Sort = real::Real::new_unchecked([2, 3]).into();
         let op = Op::rest(r.clone()).unwrap();
         assert!(matches!(&op, Op::Real(real::NRA::Zero(_))));
         assert!(LRA::try_from(Op::rest(r.clone()).unwrap()).is_ok());
@@ -386,8 +386,9 @@ mod op {
 
     #[test]
     fn real_operations_take_the_degree_of_their_operands() {
-        let r = |shape, degree| -> Any { tangent(degree, real::Real::new_unchecked(shape)).into() };
-        let b = |shape| -> Any { bool::Bool::new_unchecked(shape).into() };
+        let r =
+            |shape, degree| -> Sort { tangent(degree, real::Real::new_unchecked(shape)).into() };
+        let b = |shape| -> Sort { bool::Bool::new_unchecked(shape).into() };
 
         // kept by maps, choices and extrema
         let op = real(real::Abs::with_dom([T(real::Real::new_unchecked([2, 3])); 1]).unwrap());
@@ -460,7 +461,7 @@ mod op {
 
     #[test]
     fn division_takes_off_the_degree_of_the_divisor_and_is_partial() {
-        let r = |degree| -> Any { tangent(degree, real::Real::new_unchecked([2, 3])).into() };
+        let r = |degree| -> Sort { tangent(degree, real::Real::new_unchecked([2, 3])).into() };
         let op = real(
             real::Div::with_dom([
                 T(T(real::Real::new_unchecked([2, 3]))),
@@ -495,7 +496,7 @@ mod op {
     #[test]
     fn negation_keeps_the_degree_of_reals() {
         let op = real(real::Neg::with_dom([T(real::Real::new_unchecked([2, 3])); 1]).unwrap());
-        let sort: Poly<Any> = base::mono![T(real::Real::new_unchecked([2, 3])).into()].into();
+        let sort: Poly<Sort> = base::mono![T(real::Real::new_unchecked([2, 3])).into()].into();
         assert_eq!(op.dom(), sort);
         assert_eq!(op.cod(), sort);
         let x = real::Real::new_unchecked([2, 3]);
@@ -509,7 +510,7 @@ mod op {
     fn scale_maps_matrices_of_the_shape_of_its_constant() {
         let op =
             real(real::Scale::with_dom(Mat([2, 3]), [real::Real::new_unchecked([2, 3])]).unwrap());
-        let shape: Poly<Any> = base::mono![real::Real::new_unchecked([2, 3]).into()].into();
+        let shape: Poly<Sort> = base::mono![real::Real::new_unchecked([2, 3]).into()].into();
         assert_eq!(op.dom(), shape);
         assert_eq!(op.cod(), shape);
         assert_eq!(
@@ -794,16 +795,16 @@ mod op {
     #[test]
     fn word_ops_have_their_boundary_in_sort() {
         let op = word(word::Add::with_dom([word::Word::new(8, [2, 3]).unwrap(); 2]).unwrap());
-        let w: Any = word::Word::new_unchecked(8, [2, 3]).into();
-        let dom: Poly<Any> = base::mono![w.clone(), w.clone()].into();
-        let cod: Poly<Any> = base::mono![w].into();
+        let w: Sort = word::Word::new_unchecked(8, [2, 3]).into();
+        let dom: Poly<Sort> = base::mono![w.clone(), w.clone()].into();
+        let cod: Poly<Sort> = base::mono![w].into();
         assert_eq!(op.dom(), dom);
         assert_eq!(op.cod(), cod);
 
         // comparisons write the booleans of `bool`
         let op =
             word(word::signed::Lt::with_dom([word::Word::new(8, [2, 3]).unwrap(); 2]).unwrap());
-        let cod: Poly<Any> = base::mono![bool::Bool::new_unchecked([2, 3]).into()].into();
+        let cod: Poly<Sort> = base::mono![bool::Bool::new_unchecked([2, 3]).into()].into();
         assert_eq!(op.dom(), dom);
         assert_eq!(op.cod(), cod);
 
@@ -825,9 +826,9 @@ mod op {
     #[test]
     fn comparisons_read_numbers_and_write_booleans() {
         let op = int(int::Lt::with_dom([int::Int::new_unchecked([2, 3]); 2]).unwrap());
-        let i: Any = int::Int::new_unchecked([2, 3]).into();
-        let dom: Poly<Any> = base::mono![i.clone(), i].into();
-        let cod: Poly<Any> = base::mono![bool::Bool::new_unchecked([2, 3]).into()].into();
+        let i: Sort = int::Int::new_unchecked([2, 3]).into();
+        let dom: Poly<Sort> = base::mono![i.clone(), i].into();
+        let cod: Poly<Sort> = base::mono![bool::Bool::new_unchecked([2, 3]).into()].into();
         assert_eq!(op.dom(), dom);
         assert_eq!(op.cod(), cod);
     }
@@ -1618,24 +1619,27 @@ mod sort {
     #[test]
     fn tangent_is_each_sorts_tangent() {
         let r = Real::new_unchecked([2, 3]);
-        assert_eq!(T(Any::from(r)), Any::Real(T(r)));
-        assert_eq!(T(Any::from(Int::new_unchecked([2, 3]))), Any::Zero(Real0));
-        assert_eq!(T(Any::from(Bool::new_unchecked([2, 3]))), Any::Zero(Real0));
+        assert_eq!(T(Sort::from(r)), Sort::Real(T(r)));
+        assert_eq!(T(Sort::from(Int::new_unchecked([2, 3]))), Sort::Zero(Real0));
         assert_eq!(
-            T(Any::from(Word::new_unchecked(8, [2, 3]))),
-            Any::Zero(Real0)
+            T(Sort::from(Bool::new_unchecked([2, 3]))),
+            Sort::Zero(Real0)
         );
-        assert_eq!(T(Any::from(Real0)), Any::Zero(Real0));
+        assert_eq!(
+            T(Sort::from(Word::new_unchecked(8, [2, 3]))),
+            Sort::Zero(Real0)
+        );
+        assert_eq!(T(Sort::from(Real0)), Sort::Zero(Real0));
     }
 
     #[test]
     fn subsets_hold_the_tangents_of_their_sorts() {
         let sorts = [
-            Any::Real(Real::new_unchecked([2, 3])),
-            Any::Int(Int::new_unchecked([2, 3])),
-            Any::Bool(Bool::new_unchecked([2, 3])),
-            Any::Word(Word::new_unchecked(8, [2, 3])),
-            Any::Zero(Real0),
+            Sort::Real(Real::new_unchecked([2, 3])),
+            Sort::Int(Int::new_unchecked([2, 3])),
+            Sort::Bool(Bool::new_unchecked([2, 3])),
+            Sort::Word(Word::new_unchecked(8, [2, 3])),
+            Sort::Zero(Real0),
         ];
         for s in sorts {
             if Bools::try_from(s.clone()).is_ok() {
@@ -1664,21 +1668,21 @@ mod sort {
         let w = Word::new_unchecked(8, [2, 3]);
 
         // each sort casts up from the subsets that hold it
-        assert_eq!(Any::from(Reals::from(r)), Any::Real(r));
-        assert_eq!(Any::from(Ints::from(i)), Any::Int(i));
-        assert_eq!(Any::from(Nums::from(r)), Any::Real(r));
-        assert_eq!(Any::from(Nums::from(i)), Any::Int(i));
-        assert_eq!(Any::from(Words::from(w)), Any::Word(w));
+        assert_eq!(Sort::from(Reals::from(r)), Sort::Real(r));
+        assert_eq!(Sort::from(Ints::from(i)), Sort::Int(i));
+        assert_eq!(Sort::from(Nums::from(r)), Sort::Real(r));
+        assert_eq!(Sort::from(Nums::from(i)), Sort::Int(i));
+        assert_eq!(Sort::from(Words::from(w)), Sort::Word(w));
 
         // and down to them only
-        assert_eq!(Words::try_from(Any::Word(w)).ok(), Some(Words::Word(w)));
-        assert!(Words::try_from(Any::Real(r)).is_err());
-        assert!(Reals::try_from(Any::Int(i)).is_err());
-        assert!(Ints::try_from(Any::Real(r)).is_err());
-        assert!(Nums::try_from(Any::Word(w)).is_err());
+        assert_eq!(Words::try_from(Sort::Word(w)).ok(), Some(Words::Word(w)));
+        assert!(Words::try_from(Sort::Real(r)).is_err());
+        assert!(Reals::try_from(Sort::Int(i)).is_err());
+        assert!(Ints::try_from(Sort::Real(r)).is_err());
+        assert!(Nums::try_from(Sort::Word(w)).is_err());
 
         // every subset holds the booleans and `Real0`
-        for s in [Any::Bool(b), Any::Zero(Real0)] {
+        for s in [Sort::Bool(b), Sort::Zero(Real0)] {
             assert!(Bools::try_from(s.clone()).is_ok());
             assert!(Reals::try_from(s.clone()).is_ok());
             assert!(Ints::try_from(s.clone()).is_ok());
@@ -1687,9 +1691,9 @@ mod sort {
         }
 
         // `Bools` holds only those
-        assert!(Bools::try_from(Any::Real(r)).is_err());
-        assert!(Bools::try_from(Any::Int(i)).is_err());
-        assert!(Bools::try_from(Any::Word(w)).is_err());
+        assert!(Bools::try_from(Sort::Real(r)).is_err());
+        assert!(Bools::try_from(Sort::Int(i)).is_err());
+        assert!(Bools::try_from(Sort::Word(w)).is_err());
     }
 }
 

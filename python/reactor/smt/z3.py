@@ -28,7 +28,7 @@ match.
 """
 
 import z3 as _z3
-from ..reactor import Drop, Skip
+from ..reactor import All
 from ..real import Real
 from ..int import Int
 from ..bool import Bool
@@ -123,8 +123,6 @@ def _abs(x):
 def _interpret(itype):
     match itype:
         # structural
-        case Skip():
-            return lambda x: x
         case _zz.Zero():
             # the singleton sort is the rate of change of discrete values, which are
             # never integrated: nothing encodes it
@@ -333,8 +331,9 @@ def eval(itype, read):
             "their [n,m] sorts; a 1-D operand broadcasts incorrectly in matrix ops"
         )
 
-    # the dropping of a value writes nothing, and constrains nothing
-    if isinstance(itype, Drop):
-        return []
+    # `n` copies of the word read, in order: none drop it, writing nothing and
+    # constraining nothing, and one is the identity
+    if isinstance(itype, All):
+        return [x for _ in range(itype.n) for x in read]
     result = _interpret(itype)(*read)
     return [result]

@@ -4,7 +4,7 @@
 /// Tests for the sort of the scalar theory.
 mod sort {
     use base::differentiable::T;
-    use theory::Any;
+    use theory::Sort;
     use theory::event::Event;
     use theory::zero::Real0;
 
@@ -15,7 +15,7 @@ mod sort {
         let name = ev.to_string();
         assert!(name.starts_with("Event#"), "{name}");
         assert_ne!(name, Event::new().to_string());
-        assert_eq!(Any::from(ev).to_string(), name);
+        assert_eq!(Sort::from(ev).to_string(), name);
     }
 
     #[test]
@@ -30,7 +30,7 @@ mod sort {
         // a copy is the same event
         let g = e;
         assert_eq!(g, e);
-        assert_ne!(Any::from(e), Any::from(f));
+        assert_ne!(Sort::from(e), Sort::from(f));
     }
 }
 
@@ -117,7 +117,7 @@ mod op {
     use base::mono;
     use base::poly::Boundary;
     use theory::bool::Bool;
-    use theory::{Any, Matrix};
+    use theory::{Matrix, Sort};
     use theory::{event, event::Event};
 
     /// No matrix: the scalar operations carry none.
@@ -143,13 +143,13 @@ mod op {
         let b = Bool::new_unchecked([1, 1]);
         let ev = Event::new();
         let op = Op::Event(event::Xor::with_dom([ev.into(), b.into()]).unwrap().into());
-        assert_eq!(op.dom(), mono![Any::from(ev), Any::from(b)].into());
-        assert_eq!(op.cod(), mono![Any::from(ev)].into());
+        assert_eq!(op.dom(), mono![Sort::from(ev), Sort::from(b)].into());
+        assert_eq!(op.cod(), mono![Sort::from(ev)].into());
         assert_eq!(op.to_string(), "Xor");
 
         let op = Op::Event(event::Even::with_cod([ev]).into());
         assert_eq!(op.dom(), mono![].into());
-        assert_eq!(op.cod(), mono![Any::from(ev)].into());
+        assert_eq!(op.cod(), mono![Sort::from(ev)].into());
         assert_eq!(op.to_string(), "Even");
     }
 
@@ -159,7 +159,7 @@ mod op {
         let op = Op::Event(event::Xor::with_dom([ev.into(), ev.into()]).unwrap().into());
         assert_eq!(
             op.cod(),
-            mono![Any::Bool(Bool::new_unchecked([1, 1]))].into()
+            mono![Sort::Bool(Bool::new_unchecked([1, 1]))].into()
         );
     }
 }

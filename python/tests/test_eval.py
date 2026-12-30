@@ -12,7 +12,7 @@ from reactor.bool import Bool
 from reactor.real import Real
 from reactor.int import Int
 from reactor.word import Word
-from reactor import real, word, Skip
+from reactor import real, word, All
 from reactor.eval import eval_itype, execute_init, execute_next
 
 
@@ -119,11 +119,11 @@ def test_drop_writes_nothing():
     e = rr.event.Event()
     y, a = Var(e), Var(e)
     na, ny = Wire(e), Wire(e)
-    nxt = Block([na], [ny], [Term(Skip(e), [ny], [na])])
+    nxt = Block([na], [ny], [Term(All(1, e), [ny], [na])])
     atom = rr.Atom.default_sequential([y], [], [a], nxt)
-    assert any(isinstance(t.itype, rr.Drop) for t in atom.init)
+    assert any(isinstance(t.itype, rr.All) and t.itype.n == 0 for t in atom.init)
 
-    assert eval_itype(rr.Drop(e), [torch.tensor([[True]])]) == []
+    assert eval_itype(rr.All(0, e), [torch.tensor([[True]])]) == []
     nexts = {a: torch.tensor([[True]])}
     execute_init(nexts, [atom])
     assert nexts[y].item() is False
@@ -294,7 +294,7 @@ def test_comparisons():
     nxt = [
         Term(rr.int.Num(torch.tensor([[1]], dtype=torch.int64), Int([1, 1])), [one]),
         Term(rr.int.Add([Int([1, 1]), Int([1, 1])]), [X(a)], [ltc(a), one]),
-        Term(Skip(Int([1, 1])), [X(b)], [ltc(b)]),
+        Term(All(1, Int([1, 1])), [X(b)], [ltc(b)]),
         Term(rr.int.Eq([Int([1, 1]), Int([1, 1])]), [X(eq)], [ltc(a), ltc(b)]),
         Term(rr.int.Lt([Int([1, 1]), Int([1, 1])]), [X(lt)], [ltc(a), ltc(b)]),
     ]
@@ -508,7 +508,11 @@ def test_real_constants_of_integer_tensors_are_rejected():
 def test_structural_ops():
     s = Real([1, 2])
     x = torch.tensor([[1., 2.]])
-    assert torch.equal(eval_itype(Skip(s), [x])[0], x)
+    assert torch.equal(eval_itype(All(1, s), [x])[0], x)
+    # copies of the value read
+    out = eval_itype(All(3, s), [x])
+    assert len(out) == 3 and all(torch.equal(o, x) for o in out)
+    assert eval_itype(All(0, s), [x]) == []
     # Zero writes the singleton sort, which is never evaluated
     with pytest.raises(RuntimeError, match="singleton"):
         eval_itype(Zero(), [])

@@ -3,7 +3,7 @@ import torch
 import inspect
 import gymnasium as gym
 
-from ..reactor import Module, Wire, Var, Term, Block, Skip
+from ..reactor import Module, Wire, Var, Term, Block, All
 from ..real import Real
 from ..int import Int
 from ..bool import Bool
@@ -277,7 +277,7 @@ def _extract_env_module(env_instance, number_sort=Real, **kwargs):
         for v in ctrl:
             if X(v) not in written:
                 if keep:
-                    terms.append(Term(Skip(v.dtype), [X(v)], [_pair(v)[0]]))
+                    terms.append(Term(All(1, v.dtype), [X(v)], [_pair(v)[0]]))
                 else:
                     raise ValueError(f"reset leaves {next(n for n, w in wire_names.items() if w == v)} unwritten")
     init = Block([], [X(v) for v in ctrl], reset_terms)

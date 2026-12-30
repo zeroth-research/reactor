@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from lark import Lark, Transformer, Tree, Token
 
-from ..reactor import Wire, Term, Block, Module, Var, Skip
+from ..reactor import Wire, Term, Block, Module, Var, All
 from ..real import Real
 from ..int import Int
 from ..bool import Bool
@@ -596,7 +596,7 @@ class _Lowerer:
             op = _ww.Ite([cond.dtype, one.dtype, zero.dtype])
             w = self._emit(op, Word(1, _SCALAR), [cond, one, zero])
         elif fn_name in ("signed", "unsigned"):
-            w = self._emit(Skip(arg_w.dtype), arg_w.dtype, [arg_w])
+            w = self._emit(All(1, arg_w.dtype), arg_w.dtype, [arg_w])
             self._wire_types[id(w)] = _SMVType(w.dtype, signed=(fn_name == "signed"))
         elif fn_name == "extend":
             extra = int(str(_peel(exprs[1])))
@@ -719,7 +719,7 @@ class _Lowerer:
 
     def _enforce(self, wire: Wire, target: Wire | None) -> Wire:
         if target is not None and target != wire:
-            self.terms.append(Term(Skip(wire.dtype), [target], [wire]))
+            self.terms.append(Term(All(1, wire.dtype), [target], [wire]))
             t = self._smv_type(wire)
             if t is not None:
                 self._wire_types[id(target)] = t
@@ -789,7 +789,7 @@ def _build_module(
         if next_expr is not None:
             next_low.lower(next_expr, nxt)
         else:
-            next_low.terms.append(Term(Skip(var.dtype), [nxt], [ltc]))
+            next_low.terms.append(Term(All(1, var.dtype), [nxt], [ltc]))
 
     # The atom controls the state variables; it reads the variables whose latched values
     # `next` reads, and awaits the inputs whose next values are read, as `init` reads

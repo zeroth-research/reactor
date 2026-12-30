@@ -6,7 +6,7 @@ https://pyo3.rs/v0.29.0/python-typing-hints).
 
 The extension holds the structural layer `Wire` / `Var` / `Term` / `Block` / `Atom` /
 `Module`;
-the structural operations `Skip` and `Drop`, which belong to no theory; and the
+the structural operations `All` and `Any`, which belong to no theory; and the
 namespaces of the sorts and the other operations, mirroring the `theory` crate: `zero`
 holds the singleton sort `Real0`, shared by all theories, and the operation `Zero`
 writing its only value; `real`, `int`, `bool` and `word` (with `word.signed` and
@@ -40,16 +40,17 @@ to its declared interfaces by position and sort:
 
 import builtins
 from types import ModuleType
-from typing import Any, Callable, Iterable, Mapping, Sequence, override
+import typing
+from typing import Callable, Iterable, Mapping, Sequence, override
 
 # A `hide` argument selects the variables to make private: a predicate over
 # variables, or any iterable of them (preferably a set); None hides nothing.
 type Hide = Callable[[Var], builtins.bool] | Iterable[Var] | None
 
-# A sort, of one of the namespaces, and an operation, `Skip`, `Drop` or of one of the
+# A sort, of one of the namespaces, and an operation, `All` or of one of the
 # namespaces.
-type Sort = Any
-type Op = Any
+type Sort = typing.Any
+type Op = typing.Any
 
 # The namespaces of the sorts and operations; `int` and `bool` shadow the builtins here,
 # which this stub names `builtins.int` and `builtins.bool`.
@@ -63,28 +64,39 @@ enum: ModuleType
 random: ModuleType
 
 
-class Skip:
-    """The identity of the sort `dom`, whose codomain `cod`, when given, must be it."""
+class All:
+    """`n` copies of a value of the sort `sort`: the diagonal `s -> s * ... * s`. With
+    `n = 0` it drops the value, and with `n = 1` it is the identity."""
 
-    def __init__(self, dom: Sort, cod: Sort | None = None) -> None: ...
+    def __init__(self, n: builtins.int, sort: Sort) -> None: ...
+
+    @property
+    def n(self) -> builtins.int: ...
+
+    @property
+    def sort(self) -> Sort: ...
 
     @property
     def dom(self) -> tuple[Sort]: ...
 
     @property
-    def cod(self) -> tuple[Sort]: ...
+    def cod(self) -> tuple[Sort, ...]: ...
 
 
-class Drop:
-    """The dropping of a value of the sort `dom`: it reads it and writes nothing."""
+class Any:
+    """`n` branches of the word `cod`, a list of sorts, joined into one: the codiagonal
+    `m + ... + m -> m`. Its domain is a sum, so it is no operation of a `Term`."""
 
-    def __init__(self, dom: Sort) -> None: ...
-
-    @property
-    def dom(self) -> tuple[Sort]: ...
+    def __init__(self, n: builtins.int, cod: Sequence[Sort]) -> None: ...
 
     @property
-    def cod(self) -> tuple[()]: ...
+    def n(self) -> builtins.int: ...
+
+    @property
+    def dom(self) -> tuple[tuple[Sort, ...], ...]: ...
+
+    @property
+    def cod(self) -> tuple[Sort, ...]: ...
 
 
 class Wire:
@@ -353,7 +365,7 @@ class Module:
             flow: Block | None = None,
             obs: Iterable[Var] | None = None,
             hide: Hide = None,
-            **kwargs: Any,
+            **kwargs: typing.Any,
     ) -> None:
         """Positional atoms build a single module of them, positional modules compose
         in parallel, and with `ctrl` the module is atomic, of the atom `Atom(ctrl, read,

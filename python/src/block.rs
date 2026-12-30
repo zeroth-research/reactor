@@ -4,14 +4,14 @@ use crate::{Op, try_term_iter_cloned, try_wire_iter_cloned, wires_untyped_to_rep
 use base::mono::{Boundary, Mono};
 use pyo3::exceptions::{PyException, PyIndexError};
 use pyo3::prelude::*;
-use theory::Any;
+use theory::Sort;
 
 /// The Python class of a [`dataflow::diagram::Block`]: terms over declared
 /// read and write interfaces, kept as given, as in
 /// [`dataflow::diagram::Block::new`].
 #[pyclass(module = "reactor", frozen, sequence)]
 pub(crate) struct Block {
-    base: dataflow::diagram::Block<Op, Any>,
+    base: dataflow::diagram::Block<Op, Sort>,
 }
 
 // SAFETY: as for `Term`, the terms of the block may hold `tch::Tensor`s,
@@ -52,13 +52,13 @@ impl Block {
 
     /// The domain: the sorts of the inputs.
     #[getter]
-    fn dom(&self) -> Mono<Any> {
+    fn dom(&self) -> Mono<Sort> {
         self.base.dom()
     }
 
     /// The codomain: the sorts of the outputs.
     #[getter]
-    fn cod(&self) -> Mono<Any> {
+    fn cod(&self) -> Mono<Sort> {
         self.base.cod()
     }
 
@@ -86,13 +86,13 @@ impl Block {
 }
 
 impl Block {
-    pub(crate) fn base(&self) -> &dataflow::diagram::Block<Op, Any> {
+    pub(crate) fn base(&self) -> &dataflow::diagram::Block<Op, Sort> {
         &self.base
     }
 }
 
-impl From<dataflow::diagram::Block<Op, Any>> for Block {
-    fn from(base: dataflow::diagram::Block<Op, Any>) -> Self {
+impl From<dataflow::diagram::Block<Op, Sort>> for Block {
+    fn from(base: dataflow::diagram::Block<Op, Sort>) -> Self {
         Self { base }
     }
 }
