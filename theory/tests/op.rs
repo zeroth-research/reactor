@@ -189,8 +189,9 @@ fn any_joins_n_branches_of_a_word_into_one() {
         theory::Any::new(1, m.clone())
     );
     assert!(theory::Any::with_dom(Poly::zero()).is_err());
-    // the codiagonal of two branches of the empty word
-    let join = theory::Any::with_dom(Mono::unit() + Mono::unit()).unwrap();
+    // the codiagonal of two branches of the empty word joins those of a test
+    let test = theory::bool::Test::with_dom([Bool::new_unchecked([1, 1])]).unwrap();
+    let join = theory::Any::with_dom(test.cod().map(Sort::from)).unwrap();
     assert_eq!(join, theory::Any::new(2, Mono::unit()));
     assert_eq!(join.cod(), Poly::unit());
     // branches of different words are no domain of a codiagonal

@@ -963,6 +963,16 @@ mod bool {
             "Ne"
         );
     }
+
+    #[test]
+    fn a_test_reads_a_scalar_boolean_and_writes_nothing_in_either_of_two_variants() {
+        let op = Test::with_dom([Bool::new_unchecked([1, 1])]).unwrap();
+        assert_eq!(op.dom(), one(Bool::new_unchecked([1, 1])));
+        assert_eq!(op.cod(), mono![] + mono![]);
+        assert_eq!(op.cod().to_string(), "I ⊕ I");
+        assert_eq!(op.to_string(), "Test");
+        assert!(Test::with_dom([Bool::new_unchecked([2, 1])]).is_err());
+    }
 }
 
 /// Tests for `int`.

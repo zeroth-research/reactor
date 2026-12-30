@@ -15,6 +15,9 @@ information to compute its [`Boundary`](base::mono::Boundary):
   `c` of the shape `[1, 1]`.
 - [`reduce::And`], [`reduce::Or`] — the conjunction and disjunction of the
   entries of a matrix along an axis: all and any.
+- [`Test`] — the choice by a scalar boolean of the shape `[1, 1]`, from data
+  to control: its codomain is `I ⊕ I`, of two variants, so its boundary is
+  [polynomial](base::poly::Boundary) and it is no operation of [`Prop`].
 */
 
 use crate::Matrix;
@@ -635,6 +638,43 @@ impl Ite {
 }
 
 impl_boundary!(Ite, Bool);
+
+/// Choice by the scalar boolean `c`, of the shape `[1, 1]`: the select of a
+/// two-way branch, passing from data to control. It reads `c` and writes
+/// nothing, in the first variant of `I ⊕ I` when `c` holds and in the second
+/// otherwise.
+///
+/// SMT-LIB2: the condition of `(ite c x y)`, with the branches left to
+/// control.
+#[derive(Clone, Copy, PartialEq, Debug, Eq, Display)]
+#[display("Test")]
+pub struct Test;
+
+impl Test {
+    /// The choice reading the scalar boolean of `dom`; fails unless it is of
+    /// the shape `[1, 1]`.
+    pub fn with_dom(dom: [Bool; 1]) -> Result<Self, crate::Error> {
+        let [c] = dom;
+        if c.shape() != [1, 1] {
+            return Err(crate::unexpected_dom("a condition Bool([1, 1])", &dom));
+        }
+        Ok(Test)
+    }
+}
+
+/// The scalar boolean it reads, then nothing in either of its two variants:
+/// the true one first.
+impl base::poly::Boundary for Test {
+    type Gen = Bool;
+
+    fn dom(&self) -> base::poly::Poly<Bool> {
+        mono![Bool::new_unchecked([1, 1])].into()
+    }
+
+    fn cod(&self) -> base::poly::Poly<Bool> {
+        Mono::unit() + Mono::unit()
+    }
+}
 
 /// The operations of the theory that broadcast a scalar operand, of the
 /// shape `[1, 1]`, to the shape of the others; the others are in the parent

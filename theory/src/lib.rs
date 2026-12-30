@@ -34,9 +34,9 @@ arithmetic to its linear operations where the logic is linear:
 The structural operations, [`All`] and [`zero::Zero`], belong to no
 theory and so to no logic. [`All`], the diagonal, copies a value any number
 of times: it drops it, copied none, and is the identity, copied once. Nor
-does the codiagonal [`Any`], which joins the branches of a choice; it is
-no variant of [`Op`], whose operations read a single word, as the domain of
-[`Any`] is a sum.
+does the codiagonal [`Any`], which joins the branches of a choice, such as
+[`bool::Test`]; it is no variant of [`Op`], whose operations read a single
+word, as the domain of [`Any`] is a sum.
 
 The operations that carry data, the constants and the coefficients of the
 affine maps, hold it in matrices of a type `T` implementing [`Matrix`], over
@@ -451,7 +451,8 @@ impl_boundary!(All, Sort);
 /// codiagonal `[id, …, id] : m ⊕ … ⊕ m → m`, which forgets the branch it came
 /// from. With `n = 0`, it reads the empty type `0`, and is never run; with
 /// `n = 1`, it is the identity; with `n = 2`, it joins the two branches of a
-/// choice. Its dual is the diagonal [`All`].
+/// choice, such as the variants `I ⊕ I` of [`bool::Test`] when `m` is the
+/// empty word `I`. Its dual is the diagonal [`All`].
 #[derive(Clone, PartialEq, Debug, Eq, Display)]
 #[display("Any")]
 #[cfg_attr(
