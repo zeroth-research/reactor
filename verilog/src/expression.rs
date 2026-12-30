@@ -1324,9 +1324,10 @@ fn lower_unary(
 /// ├── + - * / % & | ^ ~^             in the context          a word
 /// ├── << <<< >> >>>                  the left one in the     a word
 /// │                                  context, the amount
-/// │                                  unsigned, of its own
-/// │                                  type; both extended to
-/// │                                  the wider of the two
+/// │                                  of its own type, its
+/// │                                  value unsigned; both
+/// │                                  extended to the wider
+/// │                                  of the two
 /// ├── **                             ✗
 /// ├── comparisons                    in the context of both  a boolean
 /// │                                  signed when both are
@@ -1370,9 +1371,9 @@ fn lower_binary(
         | BinOp::Iff => assert!(!signed, "{:?} in a signed context", op),
     }
     // the word operators extend their operands to the context, and so does a shift its left
-    // operand, reading the amount unsigned, of its own type; a comparison extends its
-    // operands to the wider of the two, signed when both are; a logical operator reads them
-    // of their own types
+    // operand, reading the amount of its own type, its value unsigned; a comparison extends
+    // its operands to the wider of the two, signed when both are; a logical operator reads
+    // them of their own types
     #[rustfmt::skip]
     let (left, right, circuit) = match op {
         BinOp::BvAdd => (
@@ -1432,27 +1433,27 @@ fn lower_binary(
             lower(right, width, signed)?,
             bvxnor(width),
         ),
-        // a shift reads its left operand in the context, and the amount unsigned, of its own
-        // type, and writes a word of the context; `>>>` shifts in the sign in a signed
+        // a shift reads its left operand in the context, and the amount of its own type, its
+        // value unsigned; it writes a word of the context; `>>>` shifts in the sign in a signed
         // context, and zeros otherwise
         BinOp::BvShl => (
             lower(left, width, signed)?,
-            lower(right, right.width, false)?,
+            lower(right, right.width, right.signed)?,
             bvshl(width, right.width, width),
         ),
         BinOp::BvLshr => (
             lower(left, width, signed)?,
-            lower(right, right.width, false)?,
+            lower(right, right.width, right.signed)?,
             bvlshr(width, right.width, width),
         ),
         BinOp::BvAshr if signed => (
             lower(left, width, signed)?,
-            lower(right, right.width, false)?,
+            lower(right, right.width, right.signed)?,
             bvashr(width, right.width, width),
         ),
         BinOp::BvAshr => (
             lower(left, width, signed)?,
-            lower(right, right.width, false)?,
+            lower(right, right.width, right.signed)?,
             bvlshr(width, right.width, width),
         ),
         // synthesis takes constant operands, or a base of 2, a shift; SMT-LIB has no power
