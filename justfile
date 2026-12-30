@@ -208,7 +208,7 @@ nb-run: nb-build
 # (REACTOR_NO_BROWSER keeps reactor.visual.show from opening browser pages during the run)
 
 # Execute the tutorial notebooks against the current python crate without modifying them; fails on the first cell that errors.
-# sir_control trains for half an hour and is left to an explicit argument.
+# sir_control trains for several minutes and is left to an explicit argument.
 nb-test *notebooks="tutorials/spn_simulation.ipynb tutorials/abc.ipynb tutorials/spn_rl.ipynb": py-build nb-sync
     REACTOR_NO_BROWSER=1 uv run jupyter nbconvert --to notebook --execute --stdout \
         --ExecutePreprocessor.timeout=600 {{ notebooks }} > /dev/null
