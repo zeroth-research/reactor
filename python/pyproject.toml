@@ -25,6 +25,12 @@ dependencies = [
     "z3-solver>=4.12",
 ]
 
+[project.optional-dependencies]
+# for reactor.omega; built from source, see `just py-sync`
+omega = [
+    "spot @ https://www.lrde.epita.fr/dload/spot/spot-2.16.3.tar.gz",
+]
+
 # [project.optional-dependencies]
 # torch = [
 #     "torch==2.15.0",
