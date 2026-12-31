@@ -212,7 +212,7 @@ pub trait Boundary {
 }
 
 // The structural morphisms of a single base type `x`, each a morphism with a monomial
-// boundary: they create, keep, rate and drop a value of `x`, and compute nothing.
+// boundary. They create, keep, rate, copy and drop a value of `x`, and compute nothing.
 // None is total: a type need not have them, and then the constructor fails, with the
 // error of its trait; a constructor that never fails takes `std::convert::Infallible`.
 
@@ -245,6 +245,16 @@ where
 
     /// The rate at rest of `x`, or an error if `x` has none.
     fn rest(x: Self::Gen) -> Result<Self, Self::Error>;
+}
+
+/// The copy of `x`, a morphism `x -> x ⊗ x` that reads a value and writes it twice. Name it
+/// `mono::Copy` where it would shadow `std::marker::Copy`.
+pub trait Copy: Boundary + Sized {
+    /// The failure of [`copy`](Self::copy).
+    type Error;
+
+    /// The copy of `x`, or an error if `x` has none.
+    fn copy(x: Self::Gen) -> Result<Self, Self::Error>;
 }
 
 /// The dropping of `x`: a morphism `x -> I`, reading a value and writing nothing. It
