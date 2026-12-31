@@ -46,7 +46,8 @@ Two nets compose through an arc: one gives a place an output arc with no transit
 it, the other gives that same arc to a transition, and composition fills it. Two nets that
 each hold the shared place in full, one as its output place (tokens come in, none leave)
 and the other as its input place (tokens leave, none come in), fuse by `place_fusion`
-instead: the two places become one, with the arcs of both.
+instead: the two places become one, with the arcs of both. `fused` is that one place on
+its own, of any places standing for the same one, for a net that is composed by hand.
 """
 
 from .reactor import Var
@@ -165,7 +166,8 @@ class Transition(Module):
 class Place(Module):
     """A place: `count` is its token count, `inputs` the arcs tokens come in through,
     `outputs` the arcs they leave through, whose `enabled` it writes. `count=` makes it
-    control an existing `Var(Int([1, 1]))` instead of a new one."""
+    control an existing variable instead of a new `Var(Int([1, 1]))`: an integer one, or
+    a `Var(Real([1, 1]))` for a count that a transition's `scale` reads."""
 
     def __new__(cls, initial=0, *, inputs=(), outputs=(), count=None, name=None):
         if isinstance(initial, bool) or not isinstance(initial, int) or initial < 0:
@@ -211,8 +213,10 @@ class Place(Module):
 def place_fusion(*modules, pairs):
     """The composition of `modules` with each pair of places in `pairs` fused into one:
     the first of a pair an output place of its module, with no output arcs, the second
-    an input place of another, with no input arcs. The fused place controls the count of
-    the first; nothing reads the count of the second any more."""
+    an input place of another, with no input arcs, so that one net feeds the place and
+    the other drains it (`fused` itself takes any places). The fused place controls the
+    count of the first; nothing may read the count of the second any more. What the
+    modules hide stays hidden."""
     pairs = [tuple(pair) for pair in pairs]
     places = [p for pair in pairs for p in pair]
     if len(set(places)) != len(places):
