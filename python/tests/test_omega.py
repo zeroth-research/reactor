@@ -183,3 +183,47 @@ def test_the_state_is_a_member_of_the_enumeration_of_the_automatons_states():
     positions = run.series(monitor.q)
     assert all(p in range(len(states)) for p in positions)
     assert run.series(monitor.accepting[0]) == [p == 0 for p in positions]
+
+
+def test_every_acceptance_set_follows_the_state_over_a_run():
+    def recurs_and_settles(n):
+        return G(F(n == 0)) & F(G(n < 5))
+
+    net, queue = birth_death()
+    monitor = Automaton(recurs_and_settles, extl=(queue.count,))
+    assert monitor.acceptance == "Inf(0) & Fin(1)" and len(monitor.accepting) == 2
+    run = simulate(compose(net, monitor), horizon=20.0, seed=1)
+    positions = run.series(monitor.q)
+    for i, accepting in enumerate(monitor.accepting):
+        members = {s for s in range(monitor.spot.num_states()) if i in monitor.spot.state_acc_sets(s).sets()}
+        assert run.series(accepting) == [p in members for p in positions]
+    assert len(set(positions)) > 1
+
+
+def test_an_atom_may_test_a_member_of_an_enumeration():
+    net, queue = birth_death()
+    monitor = Automaton(bounded, extl=(queue.count,))
+    states = monitor.q.dtype
+    watcher = Automaton(lambda q: F(q == states.q1), extl=(monitor.q,))
+    run = simulate(compose(net, monitor, watcher), horizon=20.0, seed=1)
+    # the watcher turns true in the round the monitor reaches its sink
+    assert run.series(watcher.accepting[0]) == [not ok for ok in run.series(monitor.accepting[0])]
+    assert run.series(watcher.accepting[0])[-1]
+
+
+def test_an_automaton_is_shown_by_its_name_or_its_formula():
+    _, queue = birth_death()
+    assert repr(Automaton(bounded, extl=(queue.count,))) == "Automaton(G(!(p0)), acceptance=Inf(0))"
+    assert repr(Automaton(bounded, extl=(queue.count,), name="bounded")) == "Automaton(bounded, acceptance=Inf(0))"
+
+
+def test_the_arguments_of_an_automaton_are_checked():
+    _, queue = birth_death()
+    with pytest.raises(TypeError, match="a function of its variables"):
+        Automaton("G(n < 3)", extl=(queue.count,))
+    with pytest.raises(TypeError, match="over variables"):
+        Automaton(bounded, extl=(3,))
+    with pytest.raises(ValueError, match="twice"):
+        Automaton(lambda n, m: G(n >= m), extl=(queue.count, queue.count))
+    with pytest.raises(TypeError, match="no truth value"):
+        Automaton(lambda n: G(n >= 3) and F(n >= 3), extl=(queue.count,))
