@@ -1,8 +1,8 @@
 use super::Term;
 use super::Wire;
 use base::differentiable::Differentiable;
-use base::mono;
 use base::mono::{Boundary, Init, Mono, Rest, Skip};
+use base::{mono, poly};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::fmt::Debug;
@@ -321,5 +321,64 @@ where
         let no_write: [Wire<S>; 0] = [];
         let term = Term::function(op, no_write, [r.clone()])?;
         Block::new([r], [], [Ok(term)])
+    }
+}
+
+// The structural blocks of a whole summand `x`: the tensor product of the structural blocks
+// of its sorts, in order, failing where the first of them does.
+
+/// The block `I -> x` of the initial values of `x`.
+impl<T, S> poly::Init for Block<T, S>
+where
+    T: Init<Gen = S>,
+    T::Error: Debug,
+    S: Clone + Debug + Eq,
+{
+    type Error = String;
+
+    fn init(x: Mono<S>) -> Result<Self, String> {
+        x.into_iter().map(<Self as Init>::init).product()
+    }
+}
+
+/// The block `x -> x` of the identity of `x`.
+impl<T, S> poly::Skip for Block<T, S>
+where
+    T: Skip<Gen = S>,
+    T::Error: Debug,
+    S: Clone + Debug + Eq,
+{
+    type Error = String;
+
+    fn skip(x: Mono<S>) -> Result<Self, String> {
+        x.into_iter().map(<Self as Skip>::skip).product()
+    }
+}
+
+/// The block `I -> T(x)` of the rates at rest of `x`.
+impl<T, S> poly::Rest for Block<T, S>
+where
+    T: Rest<Gen = S>,
+    T::Error: Debug,
+    S: Clone + Debug + Eq + Differentiable<Tangent = S>,
+{
+    type Error = String;
+
+    fn rest(x: Mono<S>) -> Result<Self, String> {
+        x.into_iter().map(<Self as Rest>::rest).product()
+    }
+}
+
+/// The block `x -> I` of the dropping of `x`.
+impl<T, S> poly::Drop for Block<T, S>
+where
+    T: mono::Drop<Gen = S>,
+    T::Error: Debug,
+    S: Clone + Debug + Eq,
+{
+    type Error = String;
+
+    fn drop(x: Mono<S>) -> Result<Self, String> {
+        x.into_iter().map(<Self as mono::Drop>::drop).product()
     }
 }

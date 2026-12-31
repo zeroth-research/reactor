@@ -368,6 +368,47 @@ pub trait Skip: Boundary + Sized {
     fn skip(x: Mono<Self::Gen>) -> Result<Self, Self::Error>;
 }
 
+/// The initial values of `x`: a morphism `I -> x`, reading nothing.
+///
+/// It is [`mono::Init`](crate::mono::Init) for a whole summand, and for types whose
+/// boundary is not a monomial.
+pub trait Init: Boundary + Sized {
+    /// The failure of [`init`](Self::init).
+    type Error;
+
+    /// The initial values of the summand `x`, or an error if `x` has none.
+    fn init(x: Mono<Self::Gen>) -> Result<Self, Self::Error>;
+}
+
+/// The rates of `x` at rest: a morphism `I -> T(x)`, reading nothing and writing the rates
+/// of change of values of `x` that nothing drives.
+///
+/// It is [`mono::Rest`](crate::mono::Rest) for a whole summand, and for types whose
+/// boundary is not a monomial.
+pub trait Rest: Boundary + Sized
+where
+    Self::Gen: crate::differentiable::Differentiable<Tangent = Self::Gen>,
+{
+    /// The failure of [`rest`](Self::rest).
+    type Error;
+
+    /// The rates at rest of the summand `x`, or an error if `x` has none.
+    fn rest(x: Mono<Self::Gen>) -> Result<Self, Self::Error>;
+}
+
+/// The dropping of `x`: a morphism `x -> I`, reading values and writing nothing. It
+/// shadows `std::ops::Drop` where it is imported: name it `poly::Drop` there.
+///
+/// It is [`mono::Drop`](crate::mono::Drop) for a whole summand, and for types whose
+/// boundary is not a monomial.
+pub trait Drop: Boundary + Sized {
+    /// The failure of [`drop`](Self::drop).
+    type Error;
+
+    /// The dropping of the summand `x`, or an error if `x` has none.
+    fn drop(x: Mono<Self::Gen>) -> Result<Self, Self::Error>;
+}
+
 /// The fold of `x`, a morphism `x ⊕ x -> x` that reads a value of either summand and writes
 /// it as it is. It forgets which of the two it was, and so joins the two branches of a choice.
 ///

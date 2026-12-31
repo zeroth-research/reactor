@@ -4,9 +4,10 @@ use std::fmt;
 
 use crate::var::Var;
 use base::differentiable::{Differentiable, T};
-use base::mono::{Boundary, Drop, Init, Mono, Rest, Skip};
+use base::mono::Mono;
+use base::poly::{Boundary, Drop, Init, Poly, Rest, Skip};
 use std::fmt::Debug;
-use std::iter::Product;
+use std::ops::Mul;
 
 //============================================================
 // Interface
@@ -124,6 +125,10 @@ impl<S: Debug> Debug for Interface<S> {
 /// ```
 ///
 /// where each variable stands for its sort and `T` for the tangent sort.
+///
+/// The boundaries of the blocks are [polynomial](base::poly::Boundary), so
+/// that a block may branch and join inside, but each side of each is the
+/// single summand above: the variables hold a value each, on every run.
 #[derive(Debug, Clone)]
 pub struct Atom<I, X, F, S> {
     /// Corresponds to ctr wires.
@@ -227,12 +232,12 @@ where
             //   next   : read * wait      -> ctrl
             //   flow   : read * T(wait)   -> T(ctrl)
             //================================================================================
-            debug_assert_eq!(init.dom(), wait.dtype());
-            debug_assert_eq!(init.cod(), ctrl.dtype());
-            debug_assert_eq!(next.dom(), read.dtype() * wait.dtype());
-            debug_assert_eq!(next.cod(), ctrl.dtype());
-            debug_assert_eq!(flow.dom(), read.dtype() * wait.dtype().map(T));
-            debug_assert_eq!(flow.cod(), ctrl.dtype().map(T));
+            debug_assert_eq!(init.dom(), Poly::from(wait.dtype()));
+            debug_assert_eq!(init.cod(), Poly::from(ctrl.dtype()));
+            debug_assert_eq!(next.dom(), Poly::from(read.dtype() * wait.dtype()));
+            debug_assert_eq!(next.cod(), Poly::from(ctrl.dtype()));
+            debug_assert_eq!(flow.dom(), Poly::from(read.dtype() * wait.dtype().map(T)));
+            debug_assert_eq!(flow.cod(), Poly::from(ctrl.dtype().map(T)));
         }
 
         Self {
@@ -290,22 +295,22 @@ where
         //   next   : read * wait     -> ctrl
         //   flow   : read * T(wait)  -> T(ctrl)
         //================================================================================
-        if init.dom() != wait.dtype() {
+        if init.dom() != Poly::from(wait.dtype()) {
             return Err("Init domain mismatch".to_string());
         }
-        if init.cod() != ctrl.dtype() {
+        if init.cod() != Poly::from(ctrl.dtype()) {
             return Err("Init codomain mismatch".to_string());
         }
-        if next.dom() != read.dtype() * wait.dtype() {
+        if next.dom() != Poly::from(read.dtype() * wait.dtype()) {
             return Err("Next domain mismatch".to_string());
         }
-        if next.cod() != ctrl.dtype() {
+        if next.cod() != Poly::from(ctrl.dtype()) {
             return Err("Next codomain mismatch".to_string());
         }
-        if flow.dom() != read.dtype() * wait.dtype().map(T) {
+        if flow.dom() != Poly::from(read.dtype() * wait.dtype().map(T)) {
             return Err("Flow domain mismatch".to_string());
         }
-        if flow.cod() != ctrl.dtype().map(T) {
+        if flow.cod() != Poly::from(ctrl.dtype().map(T)) {
             return Err("Flow codomain mismatch".to_string());
         }
 
@@ -344,20 +349,14 @@ where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        F: Rest<Error = String> + Drop<Error = String> + Product,
+        F: Rest<Error = String> + Drop<Error = String> + Mul<Output = F>,
     {
         let ctrl = Interface::from_iter(ctrl);
         let read = Interface::from_iter(read);
         let wait = Interface::from_iter(wait);
 
         // flow : read * T(wait) -> T(ctrl)
-        let drop_read = read.iter().map(Var::dtype).cloned().map(Drop::drop);
-        let drop_wait = wait.iter().map(Var::dtype).cloned().map(T).map(Drop::drop);
-        let rest_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Rest::rest);
-        let flow = drop_read
-            .chain(drop_wait)
-            .chain(rest_ctrl)
-            .product::<Result<F, String>>()?;
+        let flow = F::drop(read.dtype() * wait.dtype().map(T))? * F::rest(ctrl.dtype())?;
 
         Self::new(ctrl, read, wait, init, next, flow)
     }
@@ -367,10 +366,9 @@ where
     /// A differential atom specifies an initialisation (`init`) and a
     /// continuous evolution (`flow`) driving the derivative wires. The
     /// discrete update is synthesised as the product of the identity of
-    /// each controlled variable, from its first latched port in `read`, and
-    /// the dropping of every other input, so all change comes from the
-    /// continuous dynamics; the controlled variables must therefore be in
-    /// `read`, in the order of `ctrl`.
+    /// the controlled variables and the dropping of every other input, so
+    /// all change comes from the continuous dynamics; `read` must therefore
+    /// start with the controlled variables, in the order of `ctrl`.
     ///
     /// # Parameters
     /// - `ctrl`, `read`, `wait`: The controlled, read, and awaited variables,
@@ -380,8 +378,9 @@ where
     ///
     /// # Returns
     /// A `Result` containing the constructed differential atom if successful,
-    /// or an error string if the controlled variables are not read in their
-    /// order, or if the blocks do not conform to the interfaces.
+    /// or an error string if `read` does not start with the controlled
+    /// variables, in their order, or if the blocks do not conform to the
+    /// interfaces.
     ///
     /// # See Also
     /// - [`Atom::sequential`], the discrete dual: only an update, zero flow.
@@ -397,32 +396,26 @@ where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        X: Skip<Error = String> + Drop<Error = String> + Product,
+        X: Skip<Error = String> + Drop<Error = String> + Mul<Output = X>,
     {
         let ctrl = Interface::from_iter(ctrl);
         let read = Interface::from_iter(read);
         let wait = Interface::from_iter(wait);
-        // next : read * wait -> ctrl, keeping the controlled variables, in order, from
-        // the ports of `read`, and dropping every other port
-        let mut due = ctrl.iter().peekable();
-        let skip_or_drop_read: Vec<_> = read
-            .iter()
-            .map(|v| match due.next_if_eq(&v) {
-                Some(_) => Skip::skip(v.dtype().clone()),
-                None => Drop::drop(v.dtype().clone()),
-            })
-            .collect();
-        if due.peek().is_some() {
+        // next : ctrl * rest * wait -> ctrl, keeping the controlled variables, read
+        // first, and dropping every other port
+        if !read.iter().take(ctrl.len()).eq(ctrl.iter()) {
             return Err(format!(
-                "Controlled variables {:?} are not read in order",
+                "Controlled variables {:?} are not read first, in order",
                 ctrl
             ));
         }
-        let drop_wait = wait.iter().map(Var::dtype).cloned().map(Drop::drop);
-        let next = skip_or_drop_read
-            .into_iter()
-            .chain(drop_wait)
-            .product::<Result<X, String>>()?;
+        let rest: Mono<S> = read
+            .iter()
+            .skip(ctrl.len())
+            .map(Var::dtype)
+            .cloned()
+            .collect();
+        let next = X::skip(ctrl.dtype())? * X::drop(rest * wait.dtype())?;
 
         Self::new(ctrl, read, wait, init, next, flow)
     }
@@ -495,8 +488,8 @@ where
     where
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        X: Skip<Error = String> + Drop<Error = String> + Product,
-        F: Rest<Error = String> + Drop<Error = String> + Product,
+        X: Skip<Error = String> + Drop<Error = String> + Mul<Output = X>,
+        F: Rest<Error = String> + Drop<Error = String> + Mul<Output = F>,
     {
         let ctrl = Interface::from_iter(ctrl);
         let wait = Interface::from_iter(wait);
@@ -504,17 +497,9 @@ where
         let read: Interface<S> = ctrl.clone();
 
         // next : read * wait -> ctrl
-        let skip_read = read.iter().map(Var::dtype).cloned().map(Skip::skip);
-        let drop_wait = wait.iter().map(Var::dtype).cloned().map(Drop::drop);
-        let next = skip_read.chain(drop_wait).product::<Result<X, String>>()?;
+        let next = X::skip(read.dtype())? * X::drop(wait.dtype())?;
         // flow : read * T(wait) -> T(ctrl)
-        let drop_read = read.iter().map(Var::dtype).cloned().map(Drop::drop);
-        let drop_wait = wait.iter().map(Var::dtype).cloned().map(T).map(Drop::drop);
-        let rest_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Rest::rest);
-        let flow = drop_read
-            .chain(drop_wait)
-            .chain(rest_ctrl)
-            .product::<Result<F, String>>()?;
+        let flow = F::drop(read.dtype() * wait.dtype().map(T))? * F::rest(ctrl.dtype())?;
 
         Self::new(ctrl, read, wait, init, next, flow)
     }
@@ -546,7 +531,7 @@ where
         A: Clone + Into<I> + Into<X>,
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        F: Rest<Error = String> + Drop<Error = String> + Product,
+        F: Rest<Error = String> + Drop<Error = String> + Mul<Output = F>,
     {
         let ctrl = Interface::from_iter(ctrl);
         let wait = Interface::from_iter(wait);
@@ -555,9 +540,7 @@ where
         let init: I = assign.clone().into();
         let next: X = assign.into();
         // flow : T(wait) -> T(ctrl)
-        let drop_wait = wait.iter().map(Var::dtype).cloned().map(T).map(Drop::drop);
-        let rest_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Rest::rest);
-        let flow = drop_wait.chain(rest_ctrl).product::<Result<F, String>>()?;
+        let flow = F::drop(wait.dtype().map(T))? * F::rest(ctrl.dtype())?;
 
         Self::new(ctrl, Interface::empty(), wait, init, next, flow)
     }
@@ -602,15 +585,13 @@ where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        I: Init<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String> + Drop<Error = String> + Mul<Output = I>,
     {
         let ctrl = Interface::from_iter(ctrl);
         let wait = Interface::from_iter(wait);
 
         // init : wait -> ctrl, default
-        let drop_wait = wait.iter().map(Var::dtype).cloned().map(Drop::drop);
-        let init_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Init::init);
-        let init = drop_wait.chain(init_ctrl).product::<Result<I, String>>()?;
+        let init = I::drop(wait.dtype())? * I::init(ctrl.dtype())?;
 
         Self::hybrid(ctrl, read, wait, init, next, flow)
     }
@@ -642,16 +623,14 @@ where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        I: Init<Error = String> + Drop<Error = String> + Product,
-        F: Rest<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String> + Drop<Error = String> + Mul<Output = I>,
+        F: Rest<Error = String> + Drop<Error = String> + Mul<Output = F>,
     {
         let ctrl = Interface::from_iter(ctrl);
         let wait = Interface::from_iter(wait);
 
         // init : wait -> ctrl, default
-        let drop_wait = wait.iter().map(Var::dtype).cloned().map(Drop::drop);
-        let init_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Init::init);
-        let init = drop_wait.chain(init_ctrl).product::<Result<I, String>>()?;
+        let init = I::drop(wait.dtype())? * I::init(ctrl.dtype())?;
 
         Self::sequential(ctrl, read, wait, init, next)
     }
@@ -683,16 +662,14 @@ where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        I: Init<Error = String> + Drop<Error = String> + Product,
-        X: Skip<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String> + Drop<Error = String> + Mul<Output = I>,
+        X: Skip<Error = String> + Drop<Error = String> + Mul<Output = X>,
     {
         let ctrl = Interface::from_iter(ctrl);
         let wait = Interface::from_iter(wait);
 
         // init : wait -> ctrl, default
-        let drop_wait = wait.iter().map(Var::dtype).cloned().map(Drop::drop);
-        let init_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Init::init);
-        let init = drop_wait.chain(init_ctrl).product::<Result<I, String>>()?;
+        let init = I::drop(wait.dtype())? * I::init(ctrl.dtype())?;
 
         Self::differential(ctrl, read, wait, init, flow)
     }
@@ -717,15 +694,14 @@ where
     pub fn default_constant<C>(ctrl: C) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
-        I: Init<Error = String> + Product,
-        X: Skip<Error = String> + Drop<Error = String> + Product,
-        F: Rest<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String>,
+        X: Skip<Error = String> + Drop<Error = String> + Mul<Output = X>,
+        F: Rest<Error = String> + Drop<Error = String> + Mul<Output = F>,
     {
         let ctrl = Interface::from_iter(ctrl);
 
         // init : I -> ctrl, default
-        let init_ctrl = ctrl.iter().map(Var::dtype).cloned().map(Init::init);
-        let init = init_ctrl.product::<Result<I, String>>()?;
+        let init = I::init(ctrl.dtype())?;
 
         Self::constant(ctrl, [], init)
     }
@@ -902,7 +878,7 @@ where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        F: Rest<Error = String> + Drop<Error = String> + Product,
+        F: Rest<Error = String> + Drop<Error = String> + Mul<Output = F>,
     {
         let atom = Atom::sequential(ctrl, read, wait, init, next)?;
         Self::observable(std::iter::once(atom))
@@ -941,7 +917,7 @@ where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        X: Skip<Error = String> + Drop<Error = String> + Product,
+        X: Skip<Error = String> + Drop<Error = String> + Mul<Output = X>,
     {
         let atom = Atom::differential(ctrl, read, wait, init, flow)?;
         Self::observable(std::iter::once(atom))
@@ -1010,8 +986,8 @@ where
     where
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        X: Skip<Error = String> + Drop<Error = String> + Product,
-        F: Rest<Error = String> + Drop<Error = String> + Product,
+        X: Skip<Error = String> + Drop<Error = String> + Mul<Output = X>,
+        F: Rest<Error = String> + Drop<Error = String> + Mul<Output = F>,
     {
         let atom = Atom::constant(ctrl, wait, init)?;
         Self::observable(std::iter::once(atom))
@@ -1043,7 +1019,7 @@ where
         A: Clone + Into<I> + Into<X>,
         C: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        F: Rest<Error = String> + Drop<Error = String> + Product,
+        F: Rest<Error = String> + Drop<Error = String> + Mul<Output = F>,
     {
         let atom = Atom::combinatorial(ctrl, wait, assign)?;
         Self::observable(std::iter::once(atom))
@@ -1084,7 +1060,7 @@ where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        I: Init<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String> + Drop<Error = String> + Mul<Output = I>,
     {
         let atom = Atom::default_hybrid(ctrl, read, wait, next, flow)?;
         Self::observable(std::iter::once(atom))
@@ -1119,8 +1095,8 @@ where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        I: Init<Error = String> + Drop<Error = String> + Product,
-        F: Rest<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String> + Drop<Error = String> + Mul<Output = I>,
+        F: Rest<Error = String> + Drop<Error = String> + Mul<Output = F>,
     {
         let atom = Atom::default_sequential(ctrl, read, wait, next)?;
         Self::observable(std::iter::once(atom))
@@ -1155,8 +1131,8 @@ where
         C: IntoIterator<Item = Var<S>>,
         R: IntoIterator<Item = Var<S>>,
         W: IntoIterator<Item = Var<S>>,
-        I: Init<Error = String> + Drop<Error = String> + Product,
-        X: Skip<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String> + Drop<Error = String> + Mul<Output = I>,
+        X: Skip<Error = String> + Drop<Error = String> + Mul<Output = X>,
     {
         let atom = Atom::default_differential(ctrl, read, wait, flow)?;
         Self::observable(std::iter::once(atom))
@@ -1182,9 +1158,9 @@ where
     pub fn default_constant<C>(ctrl: C) -> Result<Self, String>
     where
         C: IntoIterator<Item = Var<S>>,
-        I: Init<Error = String> + Product,
-        X: Skip<Error = String> + Drop<Error = String> + Product,
-        F: Rest<Error = String> + Drop<Error = String> + Product,
+        I: Init<Error = String>,
+        X: Skip<Error = String> + Drop<Error = String> + Mul<Output = X>,
+        F: Rest<Error = String> + Drop<Error = String> + Mul<Output = F>,
     {
         let atom = Atom::default_constant(ctrl)?;
         Self::observable(std::iter::once(atom))
