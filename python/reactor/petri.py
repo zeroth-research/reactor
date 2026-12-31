@@ -229,19 +229,14 @@ def place_fusion(*modules, pairs):
     for out_place, in_place in pairs:
         if where[out_place] == where[in_place]:
             raise ValueError(f"{out_place!r} and {in_place!r} are in the same module")
-    new = {where[out_place]: [] for out_place, _ in pairs}
-    for out_place, in_place in pairs:
-        new[where[out_place]].append(fused(out_place, in_place).atoms[0])
     counts = {p.count for p in places}
-    rebuilt = []
-    for i, module in enumerate(modules):
-        atoms = [a for a in module.atoms if not any(v in counts for v in a.ctrl)]
-        rebuilt.append(_compose(*atoms, *new.get(i, ()), hide=set(module.prvt)))
-    result = _compose(*rebuilt)
+    kept = [a for module in modules for a in module.atoms if not any(v in counts for v in a.ctrl)]
+    result = _compose(*(_compose(a) for a in kept), *(fused(*pair) for pair in pairs))
     for out_place, in_place in pairs:
         if in_place.count in result.extl:
             raise ValueError(f"the count of {in_place!r} is still read after the fusion: read {out_place!r} instead")
-    return result
+    hidden = {v for module in modules for v in module.prvt} & set(result.ctrl)
+    return _compose(result, hide=hidden) if hidden else result
 
 
 def _module_of(places, modules):

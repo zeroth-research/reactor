@@ -399,6 +399,57 @@ def test_place_fusion_refuses_a_reader_of_the_dropped_place():
     assert flag in set(place_fusion(netAB, netBC, pairs=[(B_ab, B_bc)]).ctrl)
 
 
+def test_place_fusion_keeps_an_atom_that_awaits_the_fused_count():
+    class Echo(Module):
+        def init(self, n):
+            return X(n)
+
+        def next(self, copy, n):
+            return X(n)
+
+    (planned, A, B, C), (TAB, A2, B_ab), (TBC, B_bc, C2) = _chain()
+    copy = Var(Int([1, 1]))
+    netAB, netBC = compose(TAB, A2, B_ab, Echo(ctrl=(copy,), extl=(B_ab.count,))), compose(TBC, B_bc, C2)
+    two = simulate(place_fusion(netAB, netBC, pairs=[(B_ab, B_bc)]), horizon=15.0, seed=1)
+    one = simulate(planned, horizon=15.0, seed=1)
+    assert one.times == two.times and two.series(copy) == two.series(B_ab.count) == one.series(B.count)
+
+
+def test_place_fusion_keeps_hidden_what_the_nets_hid():
+    (planned, A, B, C), (TAB, A2, B_ab), (TBC, B_bc, C2) = _chain()
+    [b_in], [b_out] = B_ab.inputs, B_bc.outputs
+    netAB = compose(TAB, A2, B_ab, hide={b_in.fired})
+    netBC = compose(TBC, B_bc, C2, hide={b_out.fired, b_out.enabled, B_bc.count})
+    fused_net = place_fusion(netAB, netBC, pairs=[(B_ab, B_bc)])
+    # the arcs of the fused place cross the two nets and stay private; the dropped count is gone
+    assert set(fused_net.prvt) == {TAB.clock, TBC.clock, b_in.fired, b_out.fired, b_out.enabled}
+    one, two = simulate(planned, horizon=15.0, seed=1), simulate(fused_net, horizon=15.0, seed=1)
+    assert one.times == two.times and one.series(B.count) == two.series(B_ab.count)
+
+
+def test_place_fusion_fuses_several_pairs():
+    def halves(shared):
+        """A source feeding two places, each drained by its own transition; `shared` makes
+        the two places, as one each or as an output half and an input half."""
+        ins, outs = (Arc("production"), Arc("production")), (Arc("consumption"), Arc("consumption"))
+        source = Transition(2.0, outputs=ins, name="source")
+        drains = [Transition(1.0, inputs=[out], name=f"drain{i}") for i, out in enumerate(outs)]
+        return source, drains, [shared(i, arc_in, arc_out) for i, (arc_in, arc_out) in enumerate(zip(ins, outs))]
+
+    source, drains, places = halves(lambda i, arc_in, arc_out: Place(i, inputs=[arc_in], outputs=[arc_out]))
+    planned = compose(source, *drains, *places)
+    source2, drains2, pairs = halves(
+        lambda i, arc_in, arc_out: (Place(i, inputs=[arc_in]), Place(i, outputs=[arc_out]))
+    )
+    upstream = compose(source2, *[up for up, _ in pairs])
+    downstream = compose(*drains2, *[down for _, down in pairs])
+    fused_net = place_fusion(upstream, downstream, pairs=pairs)
+    one, two = simulate(planned, horizon=15.0, seed=1), simulate(fused_net, horizon=15.0, seed=1)
+    assert one.times == two.times and len(one) > 10
+    for place, (up, _) in zip(places, pairs):
+        assert one.series(place.count) == two.series(up.count)
+
+
 def test_fusing_checks_its_places():
     _, (_, _, B_ab), (_, B_bc, _) = _chain()
     assert fused(B_ab, Place(3, outputs=B_bc.outputs), initial=1).initial == 1
