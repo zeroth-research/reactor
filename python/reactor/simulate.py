@@ -707,7 +707,10 @@ class Simulation:
         which the trace also records. The driven inputs come from `inputs`, else from the
         policy; a round due at the instant they are driven, a module reading them in the
         same instant, is taken before the flow, so a driven input takes effect where it is
-        written, as a controlled one does."""
+        written, as a controlled one does. `until` bounds the flow, and is required when
+        nothing would ever end it."""
+        if not until > self.now:
+            raise ValueError(f"step at {self.now}: `until` is {until}, which is not after it")
         if self.inputs:
             if inputs is None and self.policy is not None:
                 inputs = self.policy(self.now, self._snapshot())
@@ -731,6 +734,8 @@ class Simulation:
             delta = self.pick(min(hi, left), self.rng)
             if not 0.0 < delta <= min(hi, left):
                 raise ValueError(f"the scheduler chose {delta}, outside (0, {min(hi, left)}]")
+            if delta == math.inf:
+                raise ValueError("nothing will ever happen and the step would flow forever; pass `until`")
         self.latched = _advanced(self.latched, self.clocks, rates, self.t, delta, pins)
         self.nexts = _awaited(self.nexts, self.latched, self.t)
         self.now += delta

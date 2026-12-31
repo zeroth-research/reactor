@@ -659,6 +659,24 @@ def test_a_quiescent_step_needs_an_until():
     assert sim.step(until=3.0)[0] == 3.0 and sim.quiescent
 
 
+def test_a_step_that_would_flow_forever_needs_an_until():
+    class Running(Module):
+        def init(self, t):
+            return 0.0
+
+        def flow(self, c, t):
+            return 1.0 * d(t)
+
+    c, t = Var(Real([1, 1])), Var(Real([1, 1]))
+    sim = Simulation(Running(ctrl=(c,), extl=(t,)), t=t)
+    with pytest.raises(ValueError, match="flow forever"):
+        sim.step()
+    assert sim.now == 0.0 and sim.step(until=3.0)[2][c] == 3.0
+    with pytest.raises(ValueError, match="not after it"):
+        sim.step(until=3.0)
+    assert Simulation(Running(ctrl=(c,), extl=(t,)), t=t, scheduler=first(0.5)).step()[0] == 0.5
+
+
 def test_a_matrix_valued_state_is_compared_entry_by_entry():
     # a vector written from a count: latched and watched for change like a scalar, no extra rounds
     out = Arc("production")
