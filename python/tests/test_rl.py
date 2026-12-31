@@ -139,3 +139,48 @@ def test_ppo_learns_to_enable_and_is_reproducible():
     assert sum(history[-3:]) > sum(history[:3])
     assert seen == list(range(12))
     assert train() == (history, p_enable, seen)
+
+
+def test_a_batch_of_one_decision_trains_nothing_rather_than_breaking_the_parameters():
+    system, go, count = gated_counter()
+    logits, one = nn.Linear(1, 2), torch.ones(1)
+    before = [p.clone() for p in logits.parameters()]
+
+    def act(state):
+        a = torch.distributions.Categorical(logits=logits(one)).sample()
+        return {go.enabled: bool(a.item())}, a
+
+    def logp(state, a):
+        return torch.distributions.Categorical(logits=logits(one)).log_prob(a)
+
+    reward = lambda state, inputs, dt: dt  # noqa: E731
+    # held on a constant, an episode is one decision, and a batch of one episode has no spread
+    history = reinforce(system, logits, act, logp, reward=reward, horizon=2.0, iterations=3, batch=1, hold=lambda s: 0)
+    assert history == pytest.approx([2.0] * 3)
+    assert all(torch.equal(p, b) for p, b in zip(logits.parameters(), before))
+
+
+def test_logp_gives_one_number_for_a_decision():
+    system, go, count = gated_counter()
+    one = torch.ones(1)
+    reward = lambda state, inputs, dt: state[count.count] * dt  # noqa: E731
+
+    def trained(shape):
+        torch.manual_seed(0)
+        logits = nn.Linear(1, 2)
+
+        def act(state):
+            a = torch.distributions.Categorical(logits=logits(one)).sample()
+            return {go.enabled: bool(a.item())}, a
+
+        def logp(state, a):
+            every = torch.log_softmax(logits(one), 0)
+            return every if shape is None else every[a].reshape(shape)
+
+        reinforce(system, logits, act, logp, reward=reward, horizon=5.0, iterations=2, batch=4, lr=0.1)
+        return [p.tolist() for p in logits.parameters()]
+
+    with pytest.raises(ValueError, match="one log-probability for a decision"):
+        trained(None)
+    # a log-probability in a tensor of one entry is that number, not a column to broadcast
+    assert trained((1,)) == trained(())

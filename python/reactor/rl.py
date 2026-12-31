@@ -102,6 +102,21 @@ def _batch(system, act, reward, horizon, batch, seed, t, hold) -> list:
     return [rollout(system, act, horizon=horizon, reward=reward, seed=seed + b, t=t, hold=hold) for b in range(batch)]
 
 
+def _standardised(values) -> torch.Tensor:
+    """`values` at zero mean and unit spread; a single one has no spread and is zero."""
+    x = torch.tensor(values)
+    return (x - x.mean()) / (x.std() + 1e-6) if len(values) > 1 else torch.zeros_like(x)
+
+
+def _logps(logp, states, actions) -> torch.Tensor:
+    """The log-probability of every decision, one entry each."""
+    out = [logp(s, a) for s, a in zip(states, actions)]
+    for lp in out:
+        if lp.numel() != 1:
+            raise ValueError(f"logp gives one log-probability for a decision, got a tensor of shape {tuple(lp.shape)}")
+    return torch.stack([lp.reshape(()) for lp in out])
+
+
 def reinforce(
     system,
     policy,
@@ -128,10 +143,8 @@ def reinforce(
         episodes = _batch(system, act, reward, horizon, batch, seed + iteration * batch, t, hold)
         states = [s for e in episodes for s in e.states]
         actions = [a for e in episodes for a in e.actions]
-        credit = torch.tensor([g for e in episodes for g in returns_to_go(e.rewards, e.lengths, discount)])
-        credit = (credit - credit.mean()) / (credit.std() + 1e-6)
-        logps = torch.stack([logp(s, a) for s, a in zip(states, actions)])
-        loss = -(logps * credit).sum() / batch
+        credit = _standardised([g for e in episodes for g in returns_to_go(e.rewards, e.lengths, discount)])
+        loss = -(_logps(logp, states, actions) * credit).sum() / batch
         opt.zero_grad()
         loss.backward()
         opt.step()
@@ -179,13 +192,12 @@ def ppo(
                 values = [value(s).item() for s in e.states]
             A = advantages(e.rewards, e.lengths, values, discount, lam)
             estimates += [(a, a + v) for a, v in zip(A, values)]
-        advantage = torch.tensor([a for a, _ in estimates])
-        advantage = (advantage - advantage.mean()) / (advantage.std() + 1e-6)
+        advantage = _standardised([a for a, _ in estimates])
         target = torch.tensor([g for _, g in estimates])
         with torch.no_grad():
-            old = torch.stack([logp(s, a) for s, a in zip(states, actions)])
+            old = _logps(logp, states, actions)
         for _ in range(epochs):
-            ratio = torch.exp(torch.stack([logp(s, a) for s, a in zip(states, actions)]) - old)
+            ratio = torch.exp(_logps(logp, states, actions) - old)
             surrogate = torch.minimum(ratio * advantage, ratio.clamp(1 - clip, 1 + clip) * advantage).mean()
             predicted = torch.stack([value(s) for s in states]).reshape(-1)
             loss = -surrogate + ((predicted - target) ** 2).mean()
