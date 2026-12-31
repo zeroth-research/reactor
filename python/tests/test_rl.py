@@ -5,8 +5,11 @@ import torch
 import torch.nn as nn
 
 from reactor import Module as compose
+from reactor import Var
+from reactor.bool import Bool
 from reactor.petri import Arc, Place, Transition
 from reactor.rl import advantages, ppo, reinforce, returns_to_go, rollout
+from reactor.sugar import Module, X
 
 
 def gated_counter():
@@ -46,6 +49,30 @@ def test_a_held_decision_joins_the_steps_it_lasts():
     assert all(a // 3 != b // 3 for a, b in zip(decisions, decisions[1:]))
     assert math.isclose(sum(whole.lengths), 5.0) and math.isclose(sum(whole.rewards), 5.0)
     assert len(decisions) < len(rollout(system, act, horizon=5.0, reward=reward, seed=1).states)
+
+
+def test_a_decision_at_time_zero_is_recorded_with_the_state_it_saw():
+    class Echo(Module):
+        def init(self, go):
+            return X(go)
+
+        def next(self, seen, go):
+            return X(go)
+
+    system, go, count = gated_counter()
+    echoed = Var(Bool([1, 1]))
+    system = compose(system, Echo(ctrl=(echoed,), extl=(go.enabled,)))
+    asked = []
+
+    def act(state):
+        asked.append(state)
+        return {go.enabled: True}, torch.tensor(len(asked))
+
+    episode = rollout(system, act, horizon=3.0, reward=lambda state, inputs, dt: dt, seed=1)
+    # the init of Echo waits for the input, so the first decision sees the state without it
+    assert echoed not in asked[0] and count.count in asked[0]
+    assert episode.states == asked and [a.item() for a in episode.actions] == list(range(1, len(asked) + 1))
+    assert math.isclose(sum(episode.rewards), 3.0)
 
 
 def test_returns_to_go_undiscounted_and_discounted():

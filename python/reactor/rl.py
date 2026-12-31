@@ -47,12 +47,14 @@ class Episode:
 
 def rollout(system, act, *, horizon, reward, seed, t=None, hold=None):
     """One run of `system` up to `horizon` under `act`, as an `Episode`; see the module
-    docstring for `hold`."""
+    docstring for `hold`. When an `init` of the system reads a driven input, `act` is
+    asked at time zero on the state initialised so far, and that decision, with the state
+    it saw, is the first entry of the episode."""
     first = []
 
     def at_init(time, state):
         inputs, action = act(state)
-        first.append((inputs, action))
+        first.append((state, inputs, action))
         return inputs
 
     sim = Simulation(system, t=t, seed=seed, policy=at_init)
@@ -61,9 +63,9 @@ def rollout(system, act, *, horizon, reward, seed, t=None, hold=None):
     while sim.now < horizon:
         state = sim.trace.states[-1]
         if hold is None or not episode.states or hold(state) != key:
-            inputs, action = first.pop() if first else act(state)
+            seen, inputs, action = first.pop() if first else (state, *act(state))
             key = hold(state) if hold is not None else None
-            episode.states.append(state)
+            episode.states.append(seen)
             episode.actions.append(action)
             episode.rewards.append(0.0)
             episode.lengths.append(0.0)
