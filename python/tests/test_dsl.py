@@ -170,6 +170,30 @@ def test_methods_take_the_external_variables_as_varargs():
     assert _update(m, {y.id: f, a.id: t, b.id: f, c.id: t})[y.id].item() is False
 
 
+def test_a_module_is_built_from_methods_made_at_run_time():
+    # a sum of however many inputs there are, its methods closed over the count
+    def summing(n):
+        def init(self, *xs):
+            return 0
+
+        def next(self, acc, *xs):
+            assert len(xs) == n
+            for x in xs:
+                acc = acc + x
+            return acc
+
+        return {"init": init, "next": next}
+
+    class Sum(sugar.Module):
+        pass
+
+    acc, xs = Int(), [Int() for _ in range(3)]
+    m = Sum.from_methods(summing(3), ctrl=(acc,), extl=tuple(xs))
+    assert isinstance(m, Sum) and type(m).__name__ == "Sum" and set(m.extl) == set(xs)
+    one = torch.tensor([[1]])
+    assert _update(m, {acc.id: one, **{x.id: one for x in xs}})[acc.id].item() == 4
+
+
 # --- a scalar condition chooses between matrices ----------------------------
 
 
