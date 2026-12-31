@@ -143,6 +143,12 @@ def test_a_formula_must_read_the_same_every_time_it_is_called():
         Automaton(drifting, extl=(queue.count,))
 
 
+def test_a_formula_cannot_read_an_event():
+    arc = Arc("production")
+    with pytest.raises(TypeError, match="cannot read the event"):
+        Automaton(lambda fired: G(fired.rx), extl=(arc.fired,))
+
+
 def test_a_controller_reads_the_verdict_latched_in_the_loop():
     bth, dth, gate = Arc("production"), Arc("consumption"), Arc("enabling")
     birth = Transition(rate=2.0, inputs=[gate], outputs=[bth])

@@ -14,11 +14,12 @@ A formula is a function of the variables it is over, written like a module's blo
     run.series(monitor.accepting[0])      # True while the queue has stayed below 3
 
 The atoms are the Bool expressions over the variables, written as in any block (`n >= 3`,
-`q == 1`, `e != 0`); `G`, `F`, `X` (the LTL next, not the sugar's), `U` and `~`, `&`, `|`
-combine them and whole subformulas. The automaton reads one letter per round, the state of
-that round: each block calls the formula on the variables' next values, in `init` too, so
-the initial state is the first letter and the state after a round judges that round's marking.
-The formula is therefore called more than once and must give the same formula each time.
+`q == 1`, `e != 0`), over any variable but an event, which has no value to test; `G`, `F`,
+`X` (the LTL next, not the sugar's), `U` and `~`, `&`, `|` combine them and whole
+subformulas. The automaton reads one letter per round, the state of that round: each block
+calls the formula on the variables' next values, in `init` too, so the initial state is the
+first letter and the state after a round judges that round's marking. The formula is
+therefore called more than once and must give the same formula each time.
 Readers of the automaton's variables take them latched.
 
 Spot translates the formula into a deterministic and complete automaton with state-based
@@ -33,6 +34,7 @@ once the sink is reached.
 from . import bool as _bl
 from .bool import Bool
 from .enum import Enum
+from .event import Event
 from .reactor import Var
 from .sugar import Module, ite
 from .sugar import X as next_value
@@ -172,6 +174,10 @@ class Automaton(Module):
         for v in extl:
             if not isinstance(v, Var):
                 raise TypeError(f"a formula is over variables, got {v!r}")
+            if isinstance(v.dtype, Event):
+                raise TypeError(
+                    f"a formula cannot read the event {v}: give it a Bool that a module sets when the event happens"
+                )
         if len(set(extl)) != len(extl):
             raise ValueError("a variable appears twice in extl")
 
