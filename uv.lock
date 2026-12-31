@@ -575,6 +575,11 @@ dependencies = [
     { name = "z3-solver" },
 ]
 
+[package.optional-dependencies]
+omega = [
+    { name = "spot" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "cvc5" },
@@ -588,11 +593,13 @@ requires-dist = [
     { name = "maturin", specifier = "==1.9" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pysmt", specifier = ">=0.9.6" },
+    { name = "spot", marker = "extra == 'omega'", url = "https://www.lrde.epita.fr/dload/spot/spot-2.16.3.tar.gz" },
     { name = "textual", specifier = ">=8.0.0" },
     { name = "torch", specifier = "==2.15.0" },
     { name = "websockets", specifier = ">=15.0" },
     { name = "z3-solver", specifier = ">=4.12" },
 ]
+provides-extras = ["omega"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -621,6 +628,12 @@ sdist = { url = "https://files.pythonhosted.org/packages/34/26/f5d29e25ffdb535af
 wheels = [
     { url = "https://files.pythonhosted.org/packages/5d/40/e1e72872c6354b306daef1703549e8e83b4d43cfea356311bf722a043752/setuptools-83.0.0-py3-none-any.whl", hash = "sha256:29b23c360f22f414dc7336bb39178cc7bcbf6021ed2733cde173f09dba19abb3", size = 1008090, upload-time = "2026-07-04T15:31:20.885Z" },
 ]
+
+[[package]]
+name = "spot"
+version = "2.16.3"
+source = { url = "https://www.lrde.epita.fr/dload/spot/spot-2.16.3.tar.gz" }
+sdist = { hash = "sha256:c17eb7f3d7634c8b4e1587ab37303a118805bbf5740bdd28e90589db3c7d2034" }
 
 [[package]]
 name = "sympy"
