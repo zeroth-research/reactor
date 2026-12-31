@@ -355,3 +355,15 @@ impl<B: crate::mono::Boundary> Boundary for B {
         crate::mono::Boundary::cod(self).into()
     }
 }
+
+/// The fold of `x`, a morphism `x ⊕ x -> x` that reads a value of either summand and writes
+/// it as it is. It forgets which of the two it was, and so joins the two branches of a choice.
+///
+/// It is to `⊕` what [`mono::Copy`](crate::mono::Copy) is to `⊗`, with the arrow reversed.
+pub trait Fold: Boundary + Sized {
+    /// The failure of [`fold`](Self::fold).
+    type Error;
+
+    /// The fold of the summand `x`, or an error if `x` has none.
+    fn fold(x: Mono<Self::Gen>) -> Result<Self, Self::Error>;
+}
