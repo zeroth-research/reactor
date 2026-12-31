@@ -376,8 +376,8 @@ pub enum LIA<T> {
 /// Reads a value of the sort `s` and writes `n` copies of it: the diagonal
 /// `⟨id, …, id⟩ : s → s ⊗ … ⊗ s`. With `n = 0`, it drops the value, which
 /// [`mono::Drop`] builds; with `n = 1`, it is the identity, which
-/// [`mono::Skip`] builds; with `n = 2`, it copies. Its dual is the
-/// codiagonal [`Any`].
+/// [`mono::Skip`] builds; with `n = 2`, it copies, which
+/// [`mono::Copy`] builds. Its dual is the codiagonal [`Any`].
 #[derive(Clone, PartialEq, Debug, Eq, Display)]
 #[display("All")]
 #[cfg_attr(
@@ -609,6 +609,15 @@ impl<T: Matrix> mono::Skip for Op<T> {
 
     fn skip(x: Sort) -> Result<Self, Self::Error> {
         Ok(Op::All(All::new(1, x)))
+    }
+}
+
+/// The copy of any sort: [`All`] of two copies.
+impl<T: Matrix> mono::Copy for Op<T> {
+    type Error = std::convert::Infallible;
+
+    fn copy(x: Sort) -> Result<Self, Self::Error> {
+        Ok(Op::All(All::new(2, x)))
     }
 }
 
