@@ -236,6 +236,53 @@ def test_a_place_nets_several_arcs():
         assert n[i] == expected
 
 
+def test_competing_consumers_are_served_in_the_order_of_outputs():
+    class Both(Module):
+        """Fires two events in the same round, when its clock expires."""
+
+        def init(self, t):
+            return 1.0, Even, Even
+
+        def next(self, c, one, two, t):
+            fires = c == 0.0
+            return ite(fires, 5.0, c), one.tx(fires), two.tx(fires)
+
+        def flow(self, c, one, two, t):
+            return -1.0 * d(t), 0, 0
+
+    def left(outputs):
+        """What two tokens come to when a firing for one and a firing for two compete."""
+        one, two = Arc("consumption"), Arc("consumption", 2)
+        place = Place(2, outputs=[one, two] if outputs == "one first" else [two, one])
+        both = Both(ctrl=(Var(Real([1, 1])), one.fired, two.fired), extl=(TIME,))
+        return simulate(compose(both, place), horizon=2.0).series(place.count)
+
+    # the first is served; the second finds too few tokens and its firing is dropped
+    assert left("one first") == [2, 1, 1] and left("two first") == [2, 0, 0]
+
+
+def test_an_expiry_while_disabled_is_a_lost_attempt():
+    go, serve, served = _controlled()
+    sim = Simulation(compose(serve, served))
+    for _ in range(5):
+        time, seen, after = sim.step({go.enabled: False})
+        assert seen[serve.clock] == 0.0 and after[serve.clock] > 0.0
+        assert after[go.fired] == seen[go.fired] and after[served.count] == 0
+
+
+def test_the_arcs_of_a_real_count_test_it_as_those_of_an_integer_one():
+    fill, full, pair = Arc("production"), Arc("inhibitor", 3), Arc("enabling", 2)
+    level = Var(Real([1, 1]))
+    tank = Place(inputs=[fill], outputs=[full, pair], count=level)
+    pump = Transition(rate=4.0, inputs=[full], outputs=[fill])
+    trace = simulate(compose(pump, tank), horizon=20.0, seed=2)
+    levels = trace.series(level)
+    # the inhibitor stops the pump at three tokens, and the count stays a real
+    assert levels[0] == 0.0 and levels[-1] == 3.0 and all(isinstance(v, float) for v in levels)
+    for s in trace.states:
+        assert s[full.enabled] == (s[level] < 3.0) and s[pair.enabled] == (s[level] >= 2.0)
+
+
 def test_a_join_fires_only_when_every_input_is_enabled():
     part, machine, done = Arc("consumption"), Arc("consumption"), Arc("production")
     work = Transition(rate=1.0, inputs=[part, machine], outputs=[done])
