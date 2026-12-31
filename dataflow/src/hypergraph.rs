@@ -20,6 +20,17 @@
 //! are numbered are isomorphic, but not equal. Hashing, when the labels can
 //! be hashed, agrees with this equality.
 //!
+//! # Gluing
+//!
+//! Two operations glue hypergraphs together:
+//!
+//! - the [disjoint union](Hypergraph::disjoint_union) puts two hypergraphs
+//!   side by side, the second numbered after the first;
+//! - [attaching](Hypergraph::attach) one to another does the same, but makes
+//!   some vertices of the second one with vertices of the first.
+//!
+//! Both take time linear in the size of the second.
+//!
 //! # Visibility
 //!
 //! Hypergraphs are internal to this crate, as storage for its diagrams:
@@ -194,6 +205,92 @@ impl<V, E> Hypergraph<V, E> {
                 })
                 .collect(),
         }
+    }
+
+    /// The disjoint union of `self` and `other`: the vertices and hyperedges
+    /// of `self`, then those of `other`.
+    ///
+    /// The vertices and hyperedges of `self` keep their numbers. Those of
+    /// `other` are numbered after them, in their order: vertex `Vertex(i)` of
+    /// `other` becomes `Vertex(i + n)`, where `n` is the number of vertices
+    /// of `self`, and likewise for hyperedges.
+    ///
+    /// `self` is extended in place and `other` is moved into it, its vertex
+    /// numbers shifted, so this takes time linear in the size of `other`. To build a hypergraph by
+    /// repeated unions, keep the growing hypergraph as `self`.
+    #[must_use = "the union is returned, and both hypergraphs consumed"]
+    pub fn disjoint_union(mut self, other: Self) -> Self {
+        let n = self.vertices.len();
+        let shift = |vertices: Vec<Vertex>| -> Vec<Vertex> {
+            vertices.into_iter().map(|v| Vertex(v.0 + n)).collect()
+        };
+        self.vertices.extend(other.vertices);
+        self.edges
+            .extend(other.edges.into_iter().map(|e| Hyperedge {
+                label: e.label,
+                sources: shift(e.sources),
+                targets: shift(e.targets),
+            }));
+        self
+    }
+
+    /// `other` added to `self`, with vertex `v` of `other` made one with
+    /// vertex `glue[v.0]` of `self` when that is `Some`.
+    ///
+    /// The vertices and hyperedges of `self` keep their numbers and labels.
+    /// The other vertices of `other`, then its hyperedges, follow in order.
+    /// A glued vertex keeps the label of `self`. Several vertices of `other`
+    /// may be glued to the same vertex of `self`.
+    ///
+    /// With no vertex glued, it is the
+    /// [disjoint union](Self::disjoint_union). It takes time linear in the
+    /// size of `other`.
+    ///
+    /// Returns the hypergraph, and the vertex each vertex of `other` became,
+    /// indexed by its number.
+    ///
+    /// # Panics
+    ///
+    /// If `glue` has another length than the number of vertices of `other`,
+    /// or gives a vertex that is not a vertex of `self`.
+    #[must_use = "the hypergraph is returned, and both hypergraphs consumed"]
+    #[track_caller]
+    pub fn attach(
+        mut self,
+        other: Self,
+        glue: impl IntoIterator<Item = Option<Vertex>>,
+    ) -> (Self, Vec<Vertex>) {
+        let glue: Vec<Option<Vertex>> = glue.into_iter().collect();
+        let n = self.vertices.len();
+        assert!(
+            glue.len() == other.vertices.len(),
+            "the glue has {} vertices, but the hypergraph attached has {}",
+            glue.len(),
+            other.vertices.len()
+        );
+        for v in glue.iter().flatten() {
+            assert!(
+                v.0 < n,
+                "{v:?} is out of range: the hypergraph has {n} vertices"
+            );
+        }
+        let mut map = Vec::with_capacity(glue.len());
+        for (label, glued) in other.vertices.into_iter().zip(glue) {
+            map.push(glued.unwrap_or_else(|| self.add_vertex(label)));
+        }
+        let rename = |mut list: Vec<Vertex>| -> Vec<Vertex> {
+            for v in &mut list {
+                *v = map[v.0];
+            }
+            list
+        };
+        self.edges
+            .extend(other.edges.into_iter().map(|e| Hyperedge {
+                label: e.label,
+                sources: rename(e.sources),
+                targets: rename(e.targets),
+            }));
+        (self, map)
     }
 }
 
@@ -621,6 +718,151 @@ mod tests {
             let m: Hypergraph<After, After> = g.map(|Before| After, |Before| After);
             assert_eq!(m.vertex_count(), 1);
             assert_eq!(m.sources(Edge(0)), [x]);
+        }
+    }
+
+    /// Disjoint unions.
+    mod union {
+        use super::*;
+
+        #[test]
+        fn union_puts_the_second_graph_after_the_first() {
+            let first = graph("xy", &[("f", &[0], &[1])]);
+            let second = graph("zw", &[("g", &[1, 0], &[1]), ("h", &[], &[0])]);
+            let expected = graph(
+                "xyzw",
+                &[("f", &[0], &[1]), ("g", &[3, 2], &[3]), ("h", &[], &[2])],
+            );
+            assert_eq!(first.disjoint_union(second), expected);
+        }
+
+        #[test]
+        fn union_with_the_empty_graph_changes_nothing() {
+            let g = graph("xy", &[("f", &[0, 0], &[1])]);
+            assert_eq!(g.clone().disjoint_union(TestHypergraph::new()), g);
+            assert_eq!(TestHypergraph::new().disjoint_union(g.clone()), g);
+        }
+
+        #[test]
+        fn union_is_associative() {
+            let a = graph("x", &[("f", &[0], &[0])]);
+            let b = graph("yz", &[("g", &[1], &[0])]);
+            let c = graph("w", &[("h", &[], &[0])]);
+            let left = a
+                .clone()
+                .disjoint_union(b.clone())
+                .disjoint_union(c.clone());
+            let right = a.disjoint_union(b.disjoint_union(c));
+            assert_eq!(left, right);
+        }
+
+        #[test]
+        fn union_needs_nothing_of_its_labels() {
+            struct Opaque;
+            let mut first = Hypergraph::<Opaque, Opaque>::new();
+            let x = first.add_vertex(Opaque);
+            first.add_edge(Opaque, [x], [x]);
+            let mut second = Hypergraph::<Opaque, Opaque>::new();
+            let y = second.add_vertex(Opaque);
+            second.add_edge(Opaque, [y], []);
+            let g = first.disjoint_union(second);
+            assert_eq!(g.vertex_count(), 2);
+            assert_eq!(g.sources(Edge(1)), [Vertex(1)]);
+        }
+    }
+
+    /// Attaching a hypergraph to another at some of its vertices.
+    mod attach {
+        use super::*;
+
+        #[test]
+        fn glued_vertices_become_those_of_the_first_and_the_rest_follow() {
+            let first = graph("xy", &[("f", &[0], &[1])]);
+            let second = graph("abc", &[("g", &[0, 1], &[2]), ("h", &[2], &[0])]);
+            let (g, map) = first.attach(second, [Some(Vertex(1)), None, None]);
+            let expected = graph(
+                "xybc",
+                &[("f", &[0], &[1]), ("g", &[1, 2], &[3]), ("h", &[3], &[1])],
+            );
+            assert_eq!(g, expected);
+            assert_eq!(map, vertices(&[1, 2, 3]));
+        }
+
+        #[test]
+        fn a_glued_vertex_takes_the_label_of_the_first() {
+            let (g, _) = graph("x", &[]).attach(graph("a", &[]), [Some(Vertex(0))]);
+            assert_eq!(g, graph("x", &[]));
+        }
+
+        #[test]
+        fn several_vertices_may_be_glued_to_one() {
+            let second = graph("ab", &[("g", &[0, 1], &[])]);
+            let (g, map) = graph("x", &[]).attach(second, [Some(Vertex(0)); 2]);
+            assert_eq!(g, graph("x", &[("g", &[0, 0], &[])]));
+            assert_eq!(map, vertices(&[0, 0]));
+        }
+
+        #[test]
+        fn with_no_vertex_glued_is_the_disjoint_union() {
+            let first = graph("xy", &[("f", &[0], &[1])]);
+            let second = graph("zw", &[("g", &[1, 0], &[1]), ("h", &[], &[0])]);
+            let (g, map) = first.clone().attach(second.clone(), [None, None]);
+            assert_eq!(g, first.disjoint_union(second));
+            assert_eq!(map, vertices(&[2, 3]));
+        }
+
+        #[test]
+        fn vertices_may_be_glued_in_any_order() {
+            let first = graph("xyz", &[("f", &[0], &[1, 2])]);
+            let second = graph("abcd", &[("g", &[2, 0], &[1]), ("h", &[1, 3], &[])]);
+            let glue = [Some(Vertex(2)), None, Some(Vertex(0)), Some(Vertex(2))];
+            let (g, map) = first.attach(second, glue);
+            let expected = graph(
+                "xyzb",
+                &[
+                    ("f", &[0], &[1, 2]),
+                    ("g", &[0, 2], &[3]),
+                    ("h", &[3, 2], &[]),
+                ],
+            );
+            assert_eq!(g, expected);
+            assert_eq!(map, vertices(&[2, 3, 0, 2]));
+        }
+
+        #[test]
+        fn attaching_the_empty_graph_changes_nothing() {
+            let g = graph("xy", &[("f", &[0, 0], &[1])]);
+            let (attached, map) = g.clone().attach(TestHypergraph::new(), []);
+            assert_eq!(attached, g);
+            assert_eq!(map, vertices(&[]));
+        }
+
+        #[test]
+        fn attaching_needs_nothing_of_its_labels() {
+            struct Opaque;
+            let mut first = Hypergraph::<Opaque, Opaque>::new();
+            let x = first.add_vertex(Opaque);
+            let mut second = Hypergraph::<Opaque, Opaque>::new();
+            let [a, b] = [second.add_vertex(Opaque), second.add_vertex(Opaque)];
+            second.add_edge(Opaque, [a], [b]);
+            let (g, _) = first.attach(second, [Some(x), None]);
+            assert_eq!(g.vertex_count(), 2);
+            assert_eq!(
+                (g.sources(Edge(0)), g.targets(Edge(0))),
+                (&[x][..], &[Vertex(1)][..])
+            );
+        }
+
+        #[test]
+        #[should_panic(expected = "the glue has 1 vertices, but the hypergraph attached has 2")]
+        fn a_short_glue_panics() {
+            let _ = graph("x", &[]).attach(graph("ab", &[]), [None]);
+        }
+
+        #[test]
+        #[should_panic(expected = "Vertex(1) is out of range: the hypergraph has 1 vertices")]
+        fn a_glued_vertex_out_of_range_panics() {
+            let _ = graph("x", &[]).attach(graph("a", &[]), [Some(Vertex(1))]);
         }
     }
 }
