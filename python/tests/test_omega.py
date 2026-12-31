@@ -11,6 +11,8 @@ from reactor.petri import Arc, Place, Transition
 from reactor.simulate import simulate
 from reactor.sugar import Module
 
+pytest.importorskip("spot")
+
 
 def birth_death(initial=0):
     bth, dth = Arc("production"), Arc("consumption")

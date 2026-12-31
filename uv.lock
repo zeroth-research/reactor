@@ -1752,11 +1752,15 @@ dependencies = [
     { name = "maturin" },
     { name = "numpy" },
     { name = "pysmt" },
-    { name = "spot" },
     { name = "textual" },
     { name = "torch" },
     { name = "websockets" },
     { name = "z3-solver" },
+]
+
+[package.optional-dependencies]
+omega = [
+    { name = "spot" },
 ]
 
 [package.dev-dependencies]
@@ -1778,12 +1782,13 @@ requires-dist = [
     { name = "maturin", specifier = "==1.9" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pysmt", specifier = ">=0.9.6" },
-    { name = "spot", url = "https://www.lrde.epita.fr/dload/spot/spot-2.16.3.tar.gz" },
+    { name = "spot", marker = "extra == 'omega'", url = "https://www.lrde.epita.fr/dload/spot/spot-2.16.3.tar.gz" },
     { name = "textual", specifier = ">=8.0.0" },
     { name = "torch", specifier = "==2.15.0" },
     { name = "websockets", specifier = ">=15.0" },
     { name = "z3-solver", specifier = ">=4.12" },
 ]
+provides-extras = ["omega"]
 
 [package.metadata.requires-dev]
 dev = [

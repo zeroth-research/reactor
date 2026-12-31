@@ -18,7 +18,6 @@ dependencies = [
     "maturin==1.9",
     # for toy and smt crates
     "pysmt>=0.9.6",
-    "spot @ https://www.lrde.epita.fr/dload/spot/spot-2.16.3.tar.gz",
     # for torch crate
     "textual>=8.0.0",
     "torch==2.15.0",
@@ -29,6 +28,12 @@ dependencies = [
 [project.scripts]
 # `uv run vis path/to/module.py:module_fun --open`
 vis = "reactor.visual.cli:main"
+
+[project.optional-dependencies]
+# for reactor.omega; built from source, see `just py-sync`
+omega = [
+    "spot @ https://www.lrde.epita.fr/dload/spot/spot-2.16.3.tar.gz",
+]
 
 # [project.optional-dependencies]
 # torch = [

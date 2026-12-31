@@ -22,11 +22,11 @@ first letter and the state after a round judges that round's marking. The formul
 therefore called more than once and must give the same formula each time.
 Readers of the automaton's variables take them latched.
 
-Spot translates the formula into a deterministic and complete automaton with state-based
-acceptance (parity when no Büchi one exists). Its state `q` is a value of the enumeration
-of the automaton's states, `q0` to `qn-1` in Spot's numbering, and `accepting[i]` is "q is
-in acceptance set i"; `acceptance` spells the condition over the
-sets (`Inf(0)`: set 0 visited infinitely often), which is what a solver needs for a
+Spot, installed by the `omega` extra, translates the formula into a deterministic and
+complete automaton with state-based acceptance (parity when no Büchi one exists). Its
+state `q` is a value of the enumeration of the automaton's states, `q0` to `qn-1` in
+Spot's numbering, and `accepting[i]` is "q is in acceptance set i"; `acceptance` spells
+the condition over the sets (`Inf(0)`: set 0 visited infinitely often), which is what a solver needs for a
 liveness formula, while for a safety formula `accepting[0]` is the running verdict, false
 once the sink is reached.
 """
@@ -166,7 +166,10 @@ class Automaton(Module):
     `acceptance` the condition over the sets, `text` the formula as Spot reads it."""
 
     def __new__(cls, formula, *, extl=(), name=None):
-        import spot
+        try:
+            import spot
+        except ImportError as e:
+            raise ImportError("reactor.omega needs Spot: install the `omega` extra (`just py-sync` builds it)") from e
 
         if not callable(formula):
             raise TypeError(f"a formula is a function of its variables, got {formula!r}")
