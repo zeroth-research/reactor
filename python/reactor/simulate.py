@@ -144,16 +144,19 @@ def _tensor(value, sort):
 
 
 class _Sample:
-    """An exponential sample not drawn yet: drawn where it is used, by the branch of a
-    conditional that is taken, by any other operation reading it, or when latched."""
+    """An exponential sample not drawn yet: drawn once, where it is first used, by the
+    branch of a conditional that is taken, by any other operation reading it, or when
+    latched; every later use reads the same value."""
 
-    __slots__ = ("rate",)
+    __slots__ = ("rate", "value")
 
     def __init__(self, rate):
-        self.rate = rate
+        self.rate, self.value = rate, None
 
     def draw(self, rng):
-        return rng.expovariate(self.rate)
+        if self.value is None:
+            self.value = rng.expovariate(self.rate)
+        return self.value
 
 
 def _drawn(value, rng):

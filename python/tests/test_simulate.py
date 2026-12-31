@@ -254,6 +254,47 @@ def test_a_sample_is_drawn_only_where_it_is_used():
     assert together.series(copy) == alone.series(n)
 
 
+def test_a_sample_read_twice_is_one_value():
+    class Twice(Module):
+        def init(self, t):
+            sample = exponential(2.0)
+            return sample, sample + 1.0
+
+        def flow(self, a, b, t):
+            return 0.0 * d(t), 0.0 * d(t)
+
+    a, b, t = Var(Real([1, 1])), Var(Real([1, 1])), Var(Real([1, 1]))
+    state = Simulation(Twice(ctrl=(a, b), extl=(t,)), t=t, seed=3).trace.states[0]
+    assert state[b] == state[a] + 1.0
+
+
+def test_the_policy_at_time_zero_sees_the_sample_that_is_latched():
+    class Armed(Module):
+        def init(self, t):
+            return exponential(2.0)
+
+        def flow(self, c, t):
+            return 0.0 * d(t)
+
+    class Reader(Module):
+        def init(self, u):
+            return X(u)
+
+        def next(self, copy, u):
+            return copy
+
+    c, t, u, copy = Var(Real([1, 1])), Var(Real([1, 1])), Var(Real([1, 1])), Var(Real([1, 1]))
+    module = compose(Armed(ctrl=(c,), extl=(t,)), Reader(ctrl=(copy,), extl=(u,)))
+    seen = []
+
+    def policy(time, state):
+        seen.append(state[c])
+        return {u: 0.0}
+
+    sim = Simulation(module, t=t, seed=3, policy=policy)
+    assert seen == [sim.trace.states[0][c]]
+
+
 # --- schedulers -------------------------------------------------------------------
 
 
