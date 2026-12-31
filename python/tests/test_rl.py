@@ -7,7 +7,7 @@ import torch.nn as nn
 from reactor import Module as compose
 from reactor import Var
 from reactor.bool import Bool
-from reactor.petri import Arc, Place, Transition
+from reactor.petri import TIME, Arc, Place, Transition
 from reactor.rl import advantages, ppo, reinforce, returns_to_go, rollout
 from reactor.sugar import Module, X
 
@@ -211,3 +211,38 @@ def test_logp_gives_one_number_for_a_decision():
         trained(None)
     # a log-probability in a tensor of one entry is that number, not a column to broadcast
     assert trained((1,)) == trained(())
+
+
+def test_the_trainers_pass_the_time_reference_the_hold_and_the_discount_to_the_episodes():
+    system, go, count = gated_counter()
+    one = torch.ones(1)
+    reward = lambda state, inputs, dt: state[count.count] * dt  # noqa: E731
+
+    def trained(trainer, **options):
+        torch.manual_seed(0)
+        logits, critic = nn.Linear(1, 2), nn.Linear(1, 1)
+        asked = []
+
+        def act(state):
+            asked.append(state[count.count])
+            a = torch.distributions.Categorical(logits=logits(one)).sample()
+            return {go.enabled: bool(a.item())}, a
+
+        def logp(state, a):
+            return torch.distributions.Categorical(logits=logits(one)).log_prob(a)
+
+        def value(state):
+            return critic(torch.tensor([state[count.count]], dtype=torch.float32)).reshape(())
+
+        models = (logits, act, logp) if trainer is reinforce else (logits, critic, act, logp, value)
+        history = trainer(system, *models, reward=reward, horizon=5.0, iterations=3, batch=4, lr=0.1, **options)
+        return history, [p.tolist() for p in logits.parameters()], asked
+
+    for trainer in (reinforce, ppo):
+        plain = trained(trainer)
+        assert trained(trainer, t=TIME) == plain
+        discounted = trained(trainer, discount=2.0)
+        assert discounted[0][0] == plain[0][0] and discounted[1] != plain[1]
+        held = trained(trainer, hold=lambda state: state[count.count] // 3)
+        assert all(a // 3 != b // 3 for a, b in zip(held[2], held[2][1:]) if b != 0)
+        assert len(held[2]) < len(plain[2])
