@@ -475,7 +475,12 @@ def _tangents(atoms, latched, t, inputs) -> dict:
     return tangents
 
 
-def _rates(tangents, clocks) -> dict:
+def _rates(tangents, clocks, still) -> dict:
+    """The rate of every clock, a number; any other variable must stand still."""
+    for v in still:
+        k = tangents[v]
+        if k.any() if isinstance(k, torch.Tensor) else k:
+            raise FlowNotSolvable(f"{v} flows and is not a scalar real: only a Real([1, 1]) is advanced")
     rates = {}
     for v in clocks:
         k = tangents[v]
@@ -537,12 +542,12 @@ def _probes(breakpoints) -> list:
     return points
 
 
-def _oracle(atoms, latched, nexts, clocks, t, inputs):
+def _oracle(atoms, latched, nexts, clocks, still, t, inputs):
     """`(hi, rates, pins)`: how long nothing happens, the rates the clocks run at until
     then, and what a breakpoint pins exactly. The predicates are constant on each open
     interval between breakpoints, so one probe per interval tells everything about it."""
     tangents = _tangents(atoms, latched, t, inputs)
-    rates = _rates(tangents, clocks)
+    rates = _rates(tangents, clocks, still)
     pins = _breakpoints(atoms, latched, nexts, tangents, clocks, rates, t)
     points = _probes(pins)
     for (delta, at_breakpoint), (prev, _) in zip(points, [(None, None)] + points):
@@ -644,6 +649,7 @@ class Simulation:
         self.ctrl = list(module.ctrl)
         self.atoms = _compile(module)
         self.clocks = [v for v in self.ctrl if v.dtype == Real([1, 1])]
+        self.still = [v for v in self.ctrl if v.dtype != Real([1, 1])]
         self._instant = 0
         self.latched, self.nexts = {}, {}
         self._initial(inputs or {})
@@ -688,7 +694,7 @@ class Simulation:
             self.latched[v] = self.nexts[v] = val
 
     def _oracle(self):
-        return _oracle(self.atoms, self.latched, self.nexts, self.clocks, self.t, self.inputs)
+        return _oracle(self.atoms, self.latched, self.nexts, self.clocks, self.still, self.t, self.inputs)
 
     def step(self, inputs=None, *, until=math.inf):
         """The rounds due at the current instant, then a flow, then one round; returns

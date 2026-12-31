@@ -149,6 +149,19 @@ def test_a_rate_may_not_read_a_real_that_is_running():
     assert Simulation(Braked(ctrl=(x, v), extl=(t,)), t=t).step(until=2.0)[2][x] == 2.0
 
 
+def test_only_a_scalar_real_may_flow():
+    class Spreading(Module):
+        def init(self, t):
+            return num(torch.zeros(1, 2), over="R")
+
+        def flow(self, v, t):
+            return d(t) @ num(torch.ones(1, 2), over="R")
+
+    v, t = Var(Real([1, 2])), Var(Real([1, 1]))
+    with pytest.raises(FlowNotSolvable, match="not a scalar real"):
+        Simulation(Spreading(ctrl=(v,), extl=(t,)), t=t).step(until=2.0)
+
+
 def test_a_guard_that_holds_only_past_its_flip_is_skipped():
     class M(Ticker):
         def next(self, c, k, t):
