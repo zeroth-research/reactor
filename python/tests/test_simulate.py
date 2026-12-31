@@ -1,5 +1,5 @@
 """The simulator: exact expiries, a round at the first instant something happens, the gap
-schedulers, skipped guards, driven inputs, and a birth-death net over a long run."""
+schedulers, skipped guards, driven inputs, and a birth-death queue over a long run."""
 
 import pytest
 import torch
@@ -21,17 +21,54 @@ from reactor.simulate import (
     simulate,
     uniform,
 )
-from reactor.petri import Arc, Place, Transition
 from reactor.sugar import bernoulli, d, Even, exponential, ite, Module, normal, num, poisson, X
 
 
+TIME = Var(Real([1, 1]))
+
+
+def firing(rate, allowed=()):
+    """A hidden clock of exponential delays and the event it toggles at each expiry where
+    every Bool in `allowed` holds: the module and the event."""
+
+    class Firing(Module):
+        def init(self, t, *allowed):
+            return exponential(rate), Even
+
+        def next(self, clock, fired, t, *allowed):
+            expired = clock <= 0.0
+            fires = expired
+            for a in allowed:
+                fires = fires & a
+            return ite(expired, exponential(rate), clock), fired.tx(fires)
+
+        def flow(self, clock, fired, t, *allowed):
+            return -1.0 * d(t), 0
+
+    clock, fired = Var(Real([1, 1])), Var(Event())
+    return Firing(ctrl=(clock, fired), extl=(TIME, *allowed), hide={clock}), fired
+
+
+class Queue(Module):
+    """A count that a birth raises and a death lowers, and whether there is one to take."""
+
+    def init(self, born, died):
+        return 0, False
+
+    def next(self, n, some, born, died):
+        n = ite(born.rx, n + 1, n)
+        n = ite(died.rx & (n >= 1), n - 1, n)
+        return n, n >= 1
+
+
 def birth_death():
-    """Births at rate 2, deaths at rate 1: the net, its count and the two firing events."""
-    bth, dth = Arc("production"), Arc("consumption")
-    birth = Transition(rate=2.0, outputs=[bth])
-    death = Transition(rate=1.0, inputs=[dth])
-    queue = Place(initial=0, inputs=[bth], outputs=[dth])
-    return compose(birth, death, queue), queue.count, bth.fired, dth.fired
+    """Births at rate 2, deaths at rate 1 while the queue is not empty: the system, its
+    count and the two events."""
+    count, some = Var(Int([1, 1])), Var(Bool([1, 1]))
+    birth, born = firing(2.0)
+    death, died = firing(1.0, allowed=(some,))
+    queue = Queue(ctrl=(count, some), extl=(born, died))
+    return compose(birth, death, queue), count, born, died
 
 
 class Ticker(Module):
@@ -376,10 +413,10 @@ def test_a_sample_is_drawn_only_where_it_is_used():
         def next(self, copy, n):
             return X(n)
 
-    net, n, _, _ = birth_death()
+    system, n, _, _ = birth_death()
     copy = Var(Int([1, 1]))
-    echoed = compose(net, Echo(ctrl=(copy,), extl=(n,)))
-    alone, together = simulate(net, horizon=30.0, seed=5), simulate(echoed, horizon=30.0, seed=5)
+    echoed = compose(system, Echo(ctrl=(copy,), extl=(n,)))
+    alone, together = simulate(system, horizon=30.0, seed=5), simulate(echoed, horizon=30.0, seed=5)
     assert together.times == alone.times and together.series(n) == alone.series(n)
     assert together.series(copy) == alone.series(n)
 
@@ -591,17 +628,17 @@ def _toggles(values):
 
 def test_birth_death_over_a_long_run():
     horizon = 200.0
-    net, count, bth, dth = birth_death()
-    trace = simulate(net, horizon=horizon, seed=1)
+    system, count, born, died = birth_death()
+    trace = simulate(system, horizon=horizon, seed=1)
     n = trace.series(count)
     assert all(v >= 0 for v in n)
-    births, deaths = set(_toggles(trace.series(bth))), set(_toggles(trace.series(dth)))
-    # the place decides: a birth alone adds a token, a death alone takes one if there is
-    # one, both at once cancel out
+    births, deaths = set(_toggles(trace.series(born))), set(_toggles(trace.series(died)))
+    # the queue decides: a birth alone adds one, a death alone takes one if there is one,
+    # both at once cancel out
     for i in range(1, len(n)):
-        born, died = i in births, i in deaths
-        assert n[i] == n[i - 1] + (born and not died) - (died and not born and n[i - 1] > 0)
-    # births at 2 per unit time, deaths at 1: the place drifts up at about 1 per unit time
+        birth, death = i in births, i in deaths
+        assert n[i] == n[i - 1] + (birth and not death) - (death and not birth and n[i - 1] > 0)
+    # births at 2 per unit time, deaths at 1: the count drifts up at about 1 per unit time
     assert 0.85 * 2 * horizon < len(births) < 1.15 * 2 * horizon
     assert 0.8 * horizon < len(deaths) < 1.2 * horizon
     assert 0.6 * horizon < n[-1] < 1.4 * horizon
@@ -609,19 +646,19 @@ def test_birth_death_over_a_long_run():
 
 
 def test_the_same_seed_gives_the_same_run():
-    net, n, _, _ = birth_death()
-    a = simulate(net, horizon=20.0, seed=3)
-    b = simulate(net, horizon=20.0, seed=3)
-    c = simulate(net, horizon=20.0, seed=4)
+    system, n, _, _ = birth_death()
+    a = simulate(system, horizon=20.0, seed=3)
+    b = simulate(system, horizon=20.0, seed=3)
+    c = simulate(system, horizon=20.0, seed=4)
     assert a.times == b.times and a.series(n) == b.series(n)
     assert a.times != c.times
 
 
 def test_stuttering_rounds_do_not_change_what_fires():
-    net, count, bth, dth = birth_death()
-    trace = simulate(net, horizon=20.0, seed=3, scheduler=first(0.05))
-    births = _toggles(trace.series(bth))
-    deaths = _toggles(trace.series(dth))
+    system, count, born, died = birth_death()
+    trace = simulate(system, horizon=20.0, seed=3, scheduler=first(0.05))
+    births = _toggles(trace.series(born))
+    deaths = _toggles(trace.series(died))
     n = trace.series(count)
     assert len(trace) > 400  # a round every 0.05 plus the expiries
     assert all(n[i] == n[i - 1] + 1 for i in births if i not in deaths)
@@ -632,12 +669,12 @@ def test_stuttering_rounds_do_not_change_what_fires():
 
 
 def test_stepping_by_hand_is_the_same_run():
-    net, n, _, _ = birth_death()
-    sim = Simulation(net, seed=3)
+    system, n, _, _ = birth_death()
+    sim = Simulation(system, seed=3)
     steps = []
     while sim.now < 20.0:
         steps.append(sim.step(until=20.0))
-    whole = simulate(net, horizon=20.0, seed=3)
+    whole = simulate(system, horizon=20.0, seed=3)
     assert sim.trace.times == whole.times and sim.trace.series(n) == whole.series(n)
     assert [time for time, _, _ in steps] == whole.times[1:]
     time, seen, after = steps[0]
@@ -781,10 +818,16 @@ def test_a_step_that_would_flow_forever_needs_an_until():
 
 def test_a_matrix_valued_state_is_compared_entry_by_entry():
     # a vector written from a count: latched and watched for change like a scalar, no extra rounds
-    out = Arc("production")
-    ticks = Place(inputs=[out], count=Var(Real([1, 1])))
-    tick = Transition(rate=1.0, outputs=[out])
-    vec = Var(Real([1, 2]))
+    class Count(Module):
+        def init(self, ticked):
+            return 0.0
+
+        def next(self, n, ticked):
+            return ite(ticked.rx, n + 1.0, n)
+
+    tick, ticked = firing(1.0)
+    n, vec = Var(Real([1, 1])), Var(Real([1, 2]))
+    count = Count(ctrl=(n,), extl=(ticked,))
 
     class Pack(Module):
         def init(self, n):
@@ -793,11 +836,11 @@ def test_a_matrix_valued_state_is_compared_entry_by_entry():
         def next(self, v, n):
             return X(n) @ num(torch.tensor([[1.0, 2.0]]), over="R")
 
-    packed = compose(tick, ticks, Pack(ctrl=(vec,), extl=(ticks.count,)))
-    one, two = simulate(packed, horizon=10.0, seed=1), simulate(compose(tick, ticks), horizon=10.0, seed=1)
+    packed = compose(tick, count, Pack(ctrl=(vec,), extl=(n,)))
+    one, two = simulate(packed, horizon=10.0, seed=1), simulate(compose(tick, count), horizon=10.0, seed=1)
     assert one.times == two.times and len(one) > 3
-    n = one.states[-1][ticks.count]
-    assert torch.equal(one.states[-1][vec], torch.tensor([[n, 2 * n]]))
+    last_n = one.states[-1][n]
+    assert torch.equal(one.states[-1][vec], torch.tensor([[last_n, 2 * last_n]]))
 
 
 def test_a_matrix_may_be_chosen_by_a_guard_on_a_clock():
@@ -815,10 +858,7 @@ def test_a_matrix_may_be_chosen_by_a_guard_on_a_clock():
 
 
 def test_an_enumeration_is_simulated_as_the_position_of_its_member():
-    bth, dth = Arc("production"), Arc("consumption")
-    birth = Transition(rate=2.0, outputs=[bth])
-    death = Transition(rate=1.0, inputs=[dth])
-    queue = Place(initial=0, inputs=[bth], outputs=[dth])
+    queue, count, _, _ = birth_death()
     light = Enum("red", "green")
     colour = Var(light)
 
@@ -829,8 +869,8 @@ def test_an_enumeration_is_simulated_as_the_position_of_its_member():
         def next(self, colour, n):
             return ite(X(n) >= 1, light.green, light.red)
 
-    run = simulate(compose(birth, death, queue, Light(ctrl=(colour,), extl=(queue.count,))), horizon=10.0, seed=1)
-    counts = run.series(queue.count)
+    run = simulate(compose(queue, Light(ctrl=(colour,), extl=(count,))), horizon=10.0, seed=1)
+    counts = run.series(count)
     assert 0 in counts and 1 in counts
     assert run.series(colour) == [int(c >= 1.0) for c in counts]
 
