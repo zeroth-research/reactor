@@ -34,6 +34,7 @@ same expiries see the same draws however many rounds they take.
 import math
 import random
 from dataclasses import dataclass, field
+from functools import partial
 
 import torch
 
@@ -72,7 +73,9 @@ class NoFlow(Exception):
     """The run cannot go on: time does not pass, the rounds at one instant change the
     state over and over. `trace` holds the run up to there."""
 
-    trace = None
+    def __init__(self, message, trace):
+        super().__init__(message)
+        self.trace = trace
 
 
 class _TimeDependent:
@@ -98,9 +101,13 @@ class _Aff:
 class Trace:
     """The snapshots of a run: `states[i]` maps every controlled variable (and the time
     reference) to its value at `times[i]`, after the round taken there; the first is the
-    initial state, then one per round, stuttering rounds included. `before[i]` is the
-    state that round saw, at the same instant: a clock that expired reads exactly 0.0
-    there and its re-armed value in `states[i]` (`before[0]` is None: no round at init).
+    initial state, then one per step, after the round the step ends with, stuttering
+    rounds included. `before[i]` is the state that round saw, at the same instant: a
+    clock that expired reads exactly 0.0 there and its re-armed value in `states[i]`
+    (`before[0]` is None: no round at init). The further rounds an instant may need to
+    settle are taken by the next step before it flows and leave no state of their own:
+    what they change is first seen in the next `before`. `quiescent` says that the run
+    ended because nothing will ever happen.
     A driven input is in a state from the step that first drives it: in the initial state
     only when `init` reads it or `inputs=` gives it."""
 
@@ -358,6 +365,8 @@ def _affine(term, r, in_flow, breakpoints):
 # reference and the driven inputs have both, equal. The tangents, a third map, live only
 # while the oracle computes the rates.
 
+_exact = partial(_eval, rng=None)
+
 
 @dataclass(frozen=True)
 class _Term:
@@ -432,52 +441,12 @@ def _round(atoms, latched, nexts, fn):
         nexts.update(zip(atom.ctrl, _run(atom.next, inputs, fn)))
 
 
-def _latch(latched, nexts, ctrl, rng) -> bool:
-    changed = False
-    for v in ctrl:
-        nxt = nexts[v] = _drawn(nexts[v], rng)
-        if v not in latched or _differs(nxt, latched[v]):
-            changed = True
-        latched[v] = nxt
-    return changed
-
-
-def _advanced(latched, clocks, rates, t, delta, pins):
-    """The latched state `delta` later: clocks moved at their rates, then the ones a
-    breakpoint at `delta` pins set exactly (a clock expiring is exactly 0.0, not 1e-17)."""
-    s = dict(latched)
-    for v in clocks:
-        s[v] = latched[v] + rates[v] * delta
-    if t is not None:
-        s[t] = latched[t] + delta
-    for v, val in pins.get(delta, ()):
-        s[v] = val
-    return s
-
-
 def _awaited(nexts, latched, t):
     """`nexts` with the time reference at its latched value: what a round awaiting it reads."""
     n = dict(nexts)
     if t is not None:
         n[t] = latched[t]
     return n
-
-
-# ---------------------------------------------------------------------------
-# The oracle
-# ---------------------------------------------------------------------------
-
-
-def _tangents(atoms, latched, t, inputs) -> dict:
-    """The derivative of every variable: 1 for the time reference, 0 for a driven input,
-    which a step holds, and what its atom's `flow` gives for a controlled one."""
-    tangents = dict.fromkeys(inputs, 0.0)
-    if t is not None:
-        tangents[t] = 1.0
-    for atom in atoms:
-        reads = [latched[v] for v in atom.read] + [tangents[v] for v in atom.wait]
-        tangents.update(zip(atom.ctrl, _run(atom.flow, reads, lambda term, r: _eval(term, r, None))))
-    return tangents
 
 
 def _rates(tangents, clocks, still) -> dict:
@@ -493,36 +462,6 @@ def _rates(tangents, clocks, still) -> dict:
             raise FlowNotSolvable(f"the rate of {v} is not a number: {k!r}")
         rates[v] = float(k)
     return rates
-
-
-def _breakpoints(atoms, latched, nexts, tangents, clocks, rates, t) -> dict:
-    s = dict(latched)
-    for v in clocks:
-        s[v] = _Aff(latched[v], rates[v], v)
-    if t is not None:
-        s[t] = _Aff(latched[t], 1.0, t)
-    breakpoints = {}
-    for atom in atoms:
-        reads = [s[v] for v in atom.read] + [tangents[v] for v in atom.wait]
-        slopes = _run(atom.flow, reads, lambda term, r: _affine(term, r, True, breakpoints))
-        for v, k in zip(atom.ctrl, slopes):
-            if k is TDEP or isinstance(k, _Aff):
-                raise FlowNotSolvable(
-                    f"the rate of {v} changes while it flows: it reads the time reference or a "
-                    "real that is running; a rate is a constant between rounds"
-                )
-    _round(atoms, s, _awaited(nexts, s, t), lambda term, r: _affine(term, r, False, breakpoints))
-    return breakpoints
-
-
-def _changing(atoms, latched, nexts, clocks, rates, t, delta, pins) -> list:
-    """The atoms whose round at `delta` would change their state. The probe draws its
-    samples from a scratch generator: the run's draws are those of the rounds taken."""
-    s = _advanced(latched, clocks, rates, t, delta, pins)
-    n = _awaited(nexts, s, t)
-    scratch = random.Random(0)
-    _round(atoms, s, n, lambda term, r: _eval(term, r, scratch))
-    return [i for i, atom in enumerate(atoms) if any(_differs(n[v], s[v]) for v in atom.ctrl)]
 
 
 def _differs(a, b) -> bool:
@@ -547,29 +486,8 @@ def _probes(breakpoints) -> list:
     return points
 
 
-def _oracle(atoms, latched, nexts, clocks, still, t, inputs):
-    """`(hi, rates, pins)`: how long nothing happens, the rates the clocks run at until
-    then, and what a breakpoint pins exactly. The predicates are constant on each open
-    interval between breakpoints, so one probe per interval tells everything about it."""
-    tangents = _tangents(atoms, latched, t, inputs)
-    rates = _rates(tangents, clocks, still)
-    pins = _breakpoints(atoms, latched, nexts, tangents, clocks, rates, t)
-    points = _probes(pins)
-    for (delta, at_breakpoint), (prev, _) in zip(points, [(None, None)] + points):
-        changing = _changing(atoms, latched, nexts, clocks, rates, t, delta, pins)
-        if not changing:
-            continue
-        if at_breakpoint:
-            return delta, rates, pins
-        raise GuardSkipped(
-            f"atom {changing[0]} changes just past {prev} but not at it: no instant to take "
-            "the round at; write the guard so that it holds where it starts"
-        )
-    return math.inf, rates, pins
-
-
 # ---------------------------------------------------------------------------
-# Schedulers and the run
+# Schedulers, the oracle and the run
 # ---------------------------------------------------------------------------
 
 
@@ -651,6 +569,7 @@ class Simulation:
         self.pick = last() if scheduler is None else scheduler
         self.policy = policy
         self.rng = random.Random(seed)
+        self._sampled = partial(_eval, rng=self.rng)
         self.ctrl = list(module.ctrl)
         self.atoms = _compile(module)
         self.clocks = [v for v in self.ctrl if v.dtype == Real([1, 1])]
@@ -667,18 +586,17 @@ class Simulation:
         if self.t is not None:
             self.latched[self.t] = self.nexts[self.t] = 0.0
         self._drive(inputs)
-        fn = lambda term, r: _eval(term, r, self.rng)  # noqa: E731
-        deferred = [atom for atom in self.atoms if not _initialises(atom, self.nexts, fn)]
+        deferred = [atom for atom in self.atoms if not _initialises(atom, self.nexts, self._sampled)]
         if deferred and self.policy is not None:
             seen = {v: _drawn(self.nexts[v], self.rng) for v in self._recorded if v in self.nexts}
             self._drive(self.policy(0.0, seen))
-            deferred = [atom for atom in deferred if not _initialises(atom, self.nexts, fn)]
+            deferred = [atom for atom in deferred if not _initialises(atom, self.nexts, self._sampled)]
         if deferred:
             missing = sorted(
                 {v for atom in deferred for v in atom.wait if v in self.inputs and v not in self.nexts}, key=str
             )
             raise TypeError(f"init reads the driven input {missing[0]}: pass its value as `inputs` or a policy")
-        _latch(self.latched, self.nexts, self.ctrl, self.rng)
+        self._latch()
 
     @property
     def quiescent(self) -> bool:
@@ -698,8 +616,87 @@ class Simulation:
                 raise TypeError(f"{v} is not a driven input of the module")
             self.latched[v] = self.nexts[v] = val
 
+    def _latch(self) -> bool:
+        """Latch the next values, drawing what is still a sample; whether any changed."""
+        changed = False
+        for v in self.ctrl:
+            nxt = self.nexts[v] = _drawn(self.nexts[v], self.rng)
+            if v not in self.latched or _differs(nxt, self.latched[v]):
+                changed = True
+            self.latched[v] = nxt
+        return changed
+
+    def _tangents(self) -> dict:
+        """The derivative of every variable: 1 for the time reference, 0 for a driven input,
+        which a step holds, and what its atom's `flow` gives for a controlled one."""
+        tangents = dict.fromkeys(self.inputs, 0.0)
+        if self.t is not None:
+            tangents[self.t] = 1.0
+        for atom in self.atoms:
+            reads = [self.latched[v] for v in atom.read] + [tangents[v] for v in atom.wait]
+            tangents.update(zip(atom.ctrl, _run(atom.flow, reads, _exact)))
+        return tangents
+
+    def _breakpoints(self, tangents, rates) -> dict:
+        """Where a clock predicate flips, `delta -> what to pin exactly there`, from the
+        flows and one round run over the clocks as lines."""
+        s = dict(self.latched)
+        for v in self.clocks:
+            s[v] = _Aff(self.latched[v], rates[v], v)
+        if self.t is not None:
+            s[self.t] = _Aff(self.latched[self.t], 1.0, self.t)
+        breakpoints = {}
+        for atom in self.atoms:
+            reads = [s[v] for v in atom.read] + [tangents[v] for v in atom.wait]
+            slopes = _run(atom.flow, reads, partial(_affine, in_flow=True, breakpoints=breakpoints))
+            for v, k in zip(atom.ctrl, slopes):
+                if k is TDEP or isinstance(k, _Aff):
+                    raise FlowNotSolvable(
+                        f"the rate of {v} changes while it flows: it reads the time reference or a "
+                        "real that is running; a rate is a constant between rounds"
+                    )
+        awaited = _awaited(self.nexts, s, self.t)
+        _round(self.atoms, s, awaited, partial(_affine, in_flow=False, breakpoints=breakpoints))
+        return breakpoints
+
+    def _advanced(self, rates, delta, pins) -> dict:
+        """The latched state `delta` later: clocks moved at their rates, then the ones a
+        breakpoint at `delta` pins set exactly (a clock expiring is exactly 0.0, not 1e-17)."""
+        s = dict(self.latched)
+        for v in self.clocks:
+            s[v] = self.latched[v] + rates[v] * delta
+        if self.t is not None:
+            s[self.t] = self.latched[self.t] + delta
+        for v, val in pins.get(delta, ()):
+            s[v] = val
+        return s
+
+    def _changing(self, rates, delta, pins) -> list:
+        """The atoms whose round at `delta` would change their state. The probe draws its
+        samples from a scratch generator: the run's draws are those of the rounds taken."""
+        s = self._advanced(rates, delta, pins)
+        n = _awaited(self.nexts, s, self.t)
+        _round(self.atoms, s, n, partial(_eval, rng=random.Random(0)))
+        return [i for i, atom in enumerate(self.atoms) if any(_differs(n[v], s[v]) for v in atom.ctrl)]
+
     def _oracle(self):
-        return _oracle(self.atoms, self.latched, self.nexts, self.clocks, self.still, self.t, self.inputs)
+        """`(hi, rates, pins)`: how long nothing happens, the rates the clocks run at until
+        then, and what a breakpoint pins exactly. The predicates are constant on each open
+        interval between breakpoints, so one probe per interval tells everything about it."""
+        rates = _rates(tangents := self._tangents(), self.clocks, self.still)
+        pins = self._breakpoints(tangents, rates)
+        points = _probes(pins)
+        for (delta, at_breakpoint), (prev, _) in zip(points, [(None, None)] + points):
+            changing = self._changing(rates, delta, pins)
+            if not changing:
+                continue
+            if at_breakpoint:
+                return delta, rates, pins
+            raise GuardSkipped(
+                f"atom {changing[0]} changes just past {prev} but not at it: no instant to take "
+                "the round at; write the guard so that it holds where it starts"
+            )
+        return math.inf, rates, pins
 
     def step(self, inputs=None, *, until=math.inf):
         """The rounds due at the current instant, then a flow, then one round; returns
@@ -721,7 +718,7 @@ class Simulation:
             self._drive(inputs)
         hi, rates, pins = self._oracle()
         while hi == 0.0:
-            self._round()
+            self._take_round()
             hi, rates, pins = self._oracle()
         self._instant = 0
         left = until - self.now
@@ -736,33 +733,31 @@ class Simulation:
                 raise ValueError(f"the scheduler chose {delta}, outside (0, {min(hi, left)}]")
             if delta == math.inf:
                 raise ValueError("nothing will ever happen and the step would flow forever; pass `until`")
-        self.latched = _advanced(self.latched, self.clocks, rates, self.t, delta, pins)
+        self.latched = self._advanced(rates, delta, pins)
         self.nexts = _awaited(self.nexts, self.latched, self.t)
         self.now += delta
         seen = self._snapshot()
         if self.quiescent:
             after = seen
         else:
-            self._round()
+            self._take_round()
             after = self._snapshot()
         self.trace.times.append(self.now)
         self.trace.states.append(after)
         self.trace.before.append(seen)
         return self.now, seen, after
 
-    def _round(self):
+    def _take_round(self):
         """One round at the current instant, every atom's `next` once, latched."""
-        _round(self.atoms, self.latched, self.nexts, lambda term, r: _eval(term, r, self.rng))
-        if _latch(self.latched, self.nexts, self.ctrl, self.rng):
+        _round(self.atoms, self.latched, self.nexts, self._sampled)
+        if self._latch():
             self._instant += 1
         if self._instant > ROUNDS_PER_INSTANT:
             stuck = self._snapshot()
             self.trace.times.append(self.now)
             self.trace.states.append(stuck)
             self.trace.before.append(stuck)
-            e = NoFlow(f"stuck at {self.now}: the rounds there change the state over and over")
-            e.trace = self.trace
-            raise e
+            raise NoFlow(f"stuck at {self.now}: the rounds there change the state over and over", self.trace)
 
     def run(self, horizon, inputs=None):
         """Steps up to `horizon`; a module with driven inputs needs their values."""
