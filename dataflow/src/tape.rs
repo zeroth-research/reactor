@@ -303,7 +303,8 @@ where
 #[cfg(test)]
 mod tests {
     //! Unit tests of tapes, which read their vertices, hyperedges, inputs and
-    //! outputs.
+    //! outputs. A whole program built through the public API
+    //! alone is in `tests/tape.rs`.
 
     use base::mono;
     use base::mono::{Copy, Drop, Mono};
