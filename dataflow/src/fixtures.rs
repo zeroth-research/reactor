@@ -1,11 +1,16 @@
-//! A small language for the tests of string diagrams, with operations on
-//! integers and booleans, and an evaluator of operations and string diagrams.
+//! A small language that the tests of string diagrams and of tapes share, with
+//! operations and steps on integers and booleans, and an evaluator of
+//! operations, string diagrams and tapes.
+
+use std::iter;
 
 use base::mono;
 use base::mono::Mono;
+use base::poly::{self, Fold, Poly};
 
 use crate::hypergraph::Vertex;
 use crate::string::String;
+use crate::tape::Tape;
 
 /// The sorts of the tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -156,4 +161,92 @@ impl<O: Run> Run for String<Sort, O> {
 /// Integer values.
 pub(super) fn ints(values: &[i64]) -> Vec<Value> {
     values.iter().map(|&x| Value::Int(x)).collect()
+}
+
+/// The steps of the tapes of the tests.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Step {
+    /// Runs a string diagram.
+    Run(Diagram),
+    /// The test `l ⊗ Bool ⊗ r → l ⊗ r ⊕ l ⊗ r`, which goes to the first
+    /// summand if the boolean is true, and to the second if it is false.
+    Test { left: Mono<Sort>, right: Mono<Sort> },
+    /// The merge of this many summands, `p ⊕ … ⊕ p → p`.
+    Merge(Mono<Sort>, usize),
+}
+
+impl poly::Boundary for Step {
+    type Gen = Sort;
+
+    fn dom(&self) -> Poly<Sort> {
+        match self {
+            Step::Run(d) => poly::Boundary::dom(d),
+            Step::Test { left, right } => (left.clone() * mono![Bool] * right.clone()).into(),
+            Step::Merge(p, n) => iter::repeat_n(p.clone(), *n).collect(),
+        }
+    }
+
+    fn cod(&self) -> Poly<Sort> {
+        match self {
+            Step::Run(d) => poly::Boundary::cod(d),
+            Step::Test { left, right } => iter::repeat_n(left.clone() * right.clone(), 2).collect(),
+            Step::Merge(p, _) => p.clone().into(),
+        }
+    }
+}
+
+/// Every summand is folded but those that hold a `Key`.
+impl Fold for Step {
+    type Error = &'static str;
+
+    fn fold(x: Mono<Sort>) -> Result<Self, Self::Error> {
+        match x.iter().any(|&s| s == Key) {
+            true => Err("a key is not folded"),
+            false => Ok(Step::Merge(x, 2)),
+        }
+    }
+}
+
+/// The tapes of the tests.
+pub(super) type T = Tape<Sort, Step>;
+
+/// The tape that runs `d`.
+pub(super) fn run(d: Diagram) -> T {
+    T::lift(Step::Run(d))
+}
+
+/// The test of a boolean between the sorts `left` and `right`.
+pub(super) fn test_between(left: Mono<Sort>, right: Mono<Sort>) -> Step {
+    Step::Test { left, right }
+}
+
+/// The test of a boolean alone.
+pub(super) fn test() -> Step {
+    test_between(mono![], mono![])
+}
+
+/// Runs `t` from summand `k` of its domain on `values`, and returns the summand
+/// at which it leaves and the values it holds then.
+pub(super) fn run_from(t: &T, k: usize, values: &[Value]) -> (usize, Vec<Value>) {
+    let (h, inputs, outputs) = t.parts();
+    let (mut at, mut values) = (inputs[k], values.to_vec());
+    for e in h.edges() {
+        if !h.sources(e).contains(&at) {
+            continue;
+        }
+        let target = match h.edge_label(e) {
+            Step::Run(d) => {
+                values = d.run(&values);
+                0
+            }
+            Step::Test { left, .. } => match values.remove(left.len()) {
+                Value::Bool(b) => usize::from(!b),
+                x => panic!("a test cannot read {x:?}"),
+            },
+            Step::Merge(..) => 0,
+        };
+        at = h.targets(e)[target];
+    }
+    let leaves = outputs.iter().position(|&v| v == at);
+    (leaves.expect("a run leaves at an output"), values)
 }
