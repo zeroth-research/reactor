@@ -242,3 +242,13 @@ fn a_program_of_programs_side_by_side() {
     assert_eq!(poly::Boundary::dom(&t), mono![Int, Int] + mono![Int, Int]);
     assert_eq!(poly::Boundary::cod(&t), mono![Int].into());
 }
+
+#[test]
+fn two_programs_on_separate_values() {
+    let two = program().tensor(program()).unwrap();
+    let first = program().whisker(mono![], mono![Int, Int]).unwrap();
+    let second = program().whisker(mono![Int], mono![]).unwrap();
+    assert_eq!(two, first.then(second).unwrap());
+    assert_eq!(poly::Boundary::dom(&two), mono![Int; 4].into());
+    assert_eq!(poly::Boundary::cod(&two), mono![Int; 2].into());
+}

@@ -68,8 +68,9 @@ use crate::hypergraph::{Hypergraph, Vertex};
 /// each case, then a fold. [`Skip`] is the identity of one summand, for any
 /// steps.
 ///
-/// [`whisker`](Self::whisker) carries values along every summand, for steps
-/// that have identities and a product.
+/// For steps that have identities and a product,
+/// [`whisker`](Self::whisker) carries values along every summand, and
+/// [`tensor`](Self::tensor) runs two tapes on separate values.
 #[derive(Clone, Debug)]
 pub struct Tape<S, D> {
     /// The points, labelled by their summands, and the steps between them.
@@ -229,6 +230,74 @@ impl<S, D> Tape<S, D> {
             |step| [before.clone(), step, after.clone()].into_iter().product(),
         );
         Ok(Self { hypergraph, ..self })
+    }
+
+    /// The product `self ⊗ other`, which runs `self` on the values before and
+    /// then `other` on those after.
+    ///
+    /// For `self` from `A` to `B` and `other` from `C` to `D`, it goes from
+    /// `A ⊗ C` to `B ⊗ D`. The summands of `A ⊗ C` are the products of one of
+    /// `A` and one of `C`, in lexicographic order, so that
+    /// `(a ⊕ b) ⊗ (c ⊕ d) = a ⊗ c ⊕ a ⊗ d ⊕ b ⊗ c ⊕ b ⊗ d`.
+    ///
+    /// The product is `(self ▷ C) ; (B ◁ other)`. Here `self ▷ C` is a copy of
+    /// `self` for each summand of `C`, [carried](Self::whisker) after its
+    /// values, and `B ◁ other` is a copy of `other` for each summand of `B`,
+    /// carried before them. Steps are only multiplied by identities.
+    ///
+    /// # Laws
+    ///
+    /// The identity on the summand `I` is the unit. The product is associative,
+    /// and distributes over a sum on its left, up to the order of independent
+    /// steps, which equality compares. All this holds when the product of steps
+    /// is associative, with the identity of `I` as its unit, and the product of
+    /// two identities is an identity.
+    ///
+    /// The product does not preserve composition, even up to that order, since
+    /// it copies steps. A step of `other` is there once for each summand of
+    /// `B`, so running `other` first gives another tape.
+    ///
+    /// Takes time linear in the size of the result, plus the time of the
+    /// products of steps.
+    ///
+    /// # Errors
+    ///
+    /// The error of the identity of the steps for a summand of `B` or of `C`,
+    /// written by `Debug`.
+    pub fn tensor(self, other: Self) -> Result<Self, String>
+    where
+        D: Skip<Gen = S> + std::iter::Product + Clone,
+        D::Error: Debug,
+        S: Clone + PartialEq,
+    {
+        let (a, b) = (poly::Boundary::dom(&self), poly::Boundary::cod(&self));
+        let c = poly::Boundary::dom(&other);
+        // The summands of `A ⊗ C` form a table, with a row for each summand of
+        // `A` and a column for each of `C`. The product lists it by rows, as
+        // `a₁c₁ ⊕ a₁c₂ ⊕ a₂c₁ ⊕ a₂c₂`. The copies of `self`, one for each
+        // summand of `C`, list it by columns, as `a₁c₁ ⊕ a₂c₁ ⊕ a₁c₂ ⊕ a₂c₂`.
+        //
+        // This gives the positions in the list by rows, in the order of the
+        // list by columns.
+        let by_columns = |rows: usize, columns: usize| {
+            (0..columns).flat_map(move |j| (0..rows).map(move |i| i * columns + j))
+        };
+        let group_by_c = Self::permutation(
+            (a.iter()).flat_map(|a| c.iter().map(move |c| a.clone() * c.clone())),
+            by_columns(a.len(), c.len()),
+        )?;
+        let first = (c.iter())
+            .map(|c| self.clone().whisker(Mono::unit(), c.clone()))
+            .sum::<Result<Self, String>>()?;
+        // The copies of `self` leave at the summands of `B ⊗ C` still grouped
+        // by those of `C`, and each copy of `other` starts from those of one
+        // summand of `B`.
+        let group_by_b =
+            Self::permutation(poly::Boundary::cod(&first), by_columns(c.len(), b.len()))?;
+        let second = (b.iter())
+            .map(|b| other.clone().whisker(b.clone(), Mono::unit()))
+            .sum::<Result<Self, String>>()?;
+        group_by_c.then(first)?.then(group_by_b)?.then(second)
     }
 }
 
@@ -765,6 +834,210 @@ mod tests {
             let error = |l, r| opposite_if().whisker(l, r).unwrap_err();
             assert_eq!(error(mono![Key], mono![]), "\"a key has no identity\"");
             assert_eq!(error(mono![], mono![Key]), "\"a key has no identity\"");
+        }
+    }
+
+    /// Two tapes on separate values.
+    mod tensor {
+        use super::*;
+
+        /// `a ⊗ b`.
+        fn tensor(a: &T, b: &T) -> T {
+            a.clone().tensor(b.clone()).unwrap()
+        }
+
+        /// Tapes with no step, one or several, and with no summand, one or
+        /// several, on either side.
+        fn tapes() -> Vec<T> {
+            let test_before = || T::lift(test_between(mono![], mono![Int]));
+            let opposite_or_same = run(lift(Op::Neg)).sum(T::identity([mono![Int]]));
+            vec![
+                T::identity([]),
+                T::identity([mono![]]),
+                T::permutation([mono![Int], mono![Bool]], [1, 0]).unwrap(),
+                run(lift(Op::DivMod)),
+                run(lift(Op::Lt)).then(T::lift(test())).unwrap(),
+                merge(mono![Int], 2),
+                merge(mono![Bool], 0),
+                T::lift(test()).sum(merge(mono![], 2)),
+                (test_before().then(opposite_or_same))
+                    .and_then(|t| t.then(merge(mono![Int], 2)))
+                    .unwrap(),
+            ]
+        }
+
+        /// Some values of the sorts `x`.
+        fn values(x: &Mono<Sort>) -> Vec<Vec<Value>> {
+            x.iter().fold(vec![vec![]], |all, sort| {
+                let of_sort = match sort {
+                    Bool => [Value::Bool(true), Value::Bool(false)],
+                    _ => [Value::Int(3), Value::Int(8)],
+                };
+                (all.iter())
+                    .flat_map(|values| of_sort.map(|v| [&values[..], &[v]].concat()))
+                    .collect()
+            })
+        }
+
+        /// The products of a summand of `p` and one of `q`, in lexicographic order.
+        fn product(p: &Poly<Sort>, q: &Poly<Sort>) -> Poly<Sort> {
+            (p.iter())
+                .flat_map(|x| q.iter().map(move |y| x.clone() * y.clone()))
+                .collect()
+        }
+
+        #[test]
+        fn of_two_tests_has_the_second_for_each_outcome_of_the_first() {
+            let (first, second) = (T::lift(test()), T::lift(test_between(mono![Int], mono![])));
+            let edges: &[(Step, &[usize], &[usize])] = &[
+                (test_between(mono![], mono![Int, Bool]), &[0], &[1, 2]),
+                (test_between(mono![Int], mono![]), &[1], &[3, 4]),
+                (test_between(mono![Int], mono![]), &[2], &[5, 6]),
+            ];
+            let (whole, half, end) = (mono![Bool, Int, Bool], mono![Int, Bool], mono![Int]);
+            let summands = &[
+                whole,
+                half.clone(),
+                half,
+                end.clone(),
+                end.clone(),
+                end.clone(),
+                end,
+            ];
+            let expected = tape((summands, &[0], edges, &[3, 4, 5, 6]));
+            assert_eq!(tensor(&first, &second), expected);
+        }
+
+        #[test]
+        fn has_the_first_for_each_summand_the_second_starts_from() {
+            let opposite = Step::Run(lift(Op::Neg).tensor(Diagram::identity([Bool])));
+            let p = mono![Int, Bool];
+            let edges: &[(Step, &[usize], &[usize])] = &[
+                (opposite.clone(), &[0], &[2]),
+                (opposite, &[1], &[3]),
+                (Step::Merge(p.clone(), 2), &[2, 3], &[4]),
+            ];
+            let summands = &[p.clone(), p.clone(), p.clone(), p.clone(), p];
+            let expected = tape((summands, &[0, 1], edges, &[4]));
+            let t = tensor(&run(lift(Op::Neg)), &merge(mono![Bool], 2));
+            assert_eq!(t, expected);
+        }
+
+        #[test]
+        fn of_identities_is_the_identity_in_lexicographic_order() {
+            let first = T::identity([mono![Int], mono![Bool]]);
+            let second = T::identity([mono![], mono![Int], mono![Bool, Bool]]);
+            let expected = T::identity([
+                mono![Int],
+                mono![Int, Int],
+                mono![Int, Bool, Bool],
+                mono![Bool],
+                mono![Bool, Int],
+                mono![Bool, Bool, Bool],
+            ]);
+            assert_eq!(tensor(&first, &second), expected);
+        }
+
+        #[test]
+        fn goes_between_the_products_of_the_boundaries() {
+            for a in &tapes() {
+                for b in &tapes() {
+                    let t = tensor(a, b);
+                    assert!(is_well_formed(&t));
+                    let ((p, p2), (q, q2)) = (boundary(a), boundary(b));
+                    assert_eq!(boundary(&t), (product(&p, &q), product(&p2, &q2)));
+                }
+            }
+        }
+
+        #[test]
+        fn runs_both_tapes_each_on_its_own_values() {
+            for a in &tapes() {
+                for b in &tapes() {
+                    let t = tensor(a, b);
+                    let ((p, _), (q, q2)) = (boundary(a), boundary(b));
+                    for (i, x) in p.iter().enumerate() {
+                        for (j, y) in q.iter().enumerate() {
+                            for u in values(x) {
+                                for v in values(y) {
+                                    let (k, mut result) = run_from(a, i, &u);
+                                    let (l, after) = run_from(b, j, &v);
+                                    result.extend(after);
+                                    assert_eq!(
+                                        run_from(&t, i * q.len() + j, &[&u[..], &v].concat()),
+                                        (k * q2.len() + l, result)
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn with_the_identity_of_the_empty_summand_changes_nothing() {
+            let unit = T::identity([mono![]]);
+            for t in &tapes() {
+                assert_eq!(&tensor(t, &unit), t);
+                assert_eq!(&tensor(&unit, t), t);
+            }
+        }
+
+        #[test]
+        fn with_no_summand_has_no_summand() {
+            let none = T::identity([]);
+            for t in &tapes() {
+                assert_eq!(boundary(&tensor(t, &none)), (Poly::zero(), Poly::zero()));
+                assert_eq!(boundary(&tensor(&none, t)), (Poly::zero(), Poly::zero()));
+            }
+        }
+
+        #[test]
+        fn with_identities_is_the_whisker() {
+            let [l, r] = [mono![Int, Bool], mono![Bool]];
+            let [before, after] = [&l, &r].map(|x| T::identity([x.clone()]));
+            for t in &tapes() {
+                let whiskered = t.clone().whisker(l.clone(), r.clone()).unwrap();
+                assert_eq!(tensor(&tensor(&before, t), &after), whiskered);
+            }
+        }
+
+        #[test]
+        fn running_the_second_first_is_not_the_product() {
+            let (a, b) = (T::lift(test()), run(lift(Op::Neg)));
+            let second = tensor(&T::identity([mono![Bool]]), &b);
+            let first = tensor(&a, &T::identity([mono![Int]]));
+            let other = second.then(first).unwrap();
+            // The opposite is taken once, before the test, and not in each branch.
+            assert_eq!(other.parts().0.edges().len(), 2);
+            assert_eq!(tensor(&a, &b).parts().0.edges().len(), 3);
+        }
+
+        #[test]
+        fn is_associative_only_up_to_the_order_of_steps() {
+            let a = T::identity([mono![Int], mono![Bool]]);
+            let b = T::lift(test());
+            let (left, right) = (tensor(&tensor(&a, &b), &b), tensor(&a, &tensor(&b, &b)));
+            assert_ne!(left, right);
+            let steps = |t: &T| {
+                let h = t.parts().0;
+                let mut steps: Vec<_> = (h.edges())
+                    .map(|e| format!("{:?}", h.edge_label(e)))
+                    .collect();
+                steps.sort();
+                steps
+            };
+            assert_eq!(steps(&left), steps(&right));
+            assert_eq!(boundary(&left), boundary(&right));
+        }
+
+        #[test]
+        fn needs_an_identity_where_the_first_leaves_and_where_the_second_starts() {
+            let (key, t) = (T::identity([mono![Key]]), T::lift(test()));
+            let error = |a: &T, b: &T| a.clone().tensor(b.clone()).unwrap_err();
+            assert_eq!(error(&key, &t), "\"a key has no identity\"");
+            assert_eq!(error(&t, &key), "\"a key has no identity\"");
         }
     }
 
