@@ -135,6 +135,16 @@ fn skip_is_all_of_one_copy_the_identity_of_any_sort() {
 }
 
 #[test]
+fn copy_is_all_of_two_copies_of_any_sort() {
+    for s in sorts() {
+        let op = <Op as mono::Copy>::copy(s.clone()).unwrap();
+        assert!(matches!(&op, Op::All(a) if a.n() == 2));
+        assert_eq!(op.dom(), mono![s.clone()].into());
+        assert_eq!(op.cod(), mono![s; 2].into());
+    }
+}
+
+#[test]
 fn drop_is_all_of_no_copies_reading_any_sort_and_writing_nothing() {
     for s in sorts() {
         let op = <Op as mono::Drop>::drop(s.clone()).unwrap();
