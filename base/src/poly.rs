@@ -356,6 +356,18 @@ impl<B: crate::mono::Boundary> Boundary for B {
     }
 }
 
+/// The identity of `x`: a morphism `x -> x`, keeping the values it reads.
+///
+/// It is [`mono::Skip`](crate::mono::Skip) for a whole summand, and for types whose boundary
+/// is not a monomial.
+pub trait Skip: Boundary + Sized {
+    /// The failure of [`skip`](Self::skip).
+    type Error;
+
+    /// The identity of the summand `x`, or an error if `x` has none.
+    fn skip(x: Mono<Self::Gen>) -> Result<Self, Self::Error>;
+}
+
 /// The fold of `x`, a morphism `x ⊕ x -> x` that reads a value of either summand and writes
 /// it as it is. It forgets which of the two it was, and so joins the two branches of a choice.
 ///
