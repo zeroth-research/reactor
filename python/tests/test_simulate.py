@@ -670,6 +670,20 @@ def test_a_matrix_valued_state_is_compared_entry_by_entry():
     assert torch.equal(one.states[-1][vec], torch.tensor([[n, 2 * n]]))
 
 
+def test_a_matrix_may_be_chosen_by_a_guard_on_a_clock():
+    class Switched(Module):
+        def init(self, t):
+            return num(torch.zeros(1, 2), over="R")
+
+        def next(self, v, t):
+            return ite(t >= 1.5, num(torch.ones(1, 2), over="R"), v)
+
+    v, t = Var(Real([1, 2])), Var(Real([1, 1]))
+    trace = simulate(Switched(ctrl=(v,), extl=(t,)), t=t, horizon=4.0)
+    assert trace.times == [0.0, 1.5, 4.0]
+    assert [s[v].tolist() for s in trace.states] == [[[0.0, 0.0]], [[1.0, 1.0]], [[1.0, 1.0]]]
+
+
 def test_an_enumeration_is_simulated_as_the_position_of_its_member():
     bth, dth = Arc("production"), Arc("consumption")
     birth = Transition(rate=2.0, outputs=[bth])

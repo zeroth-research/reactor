@@ -251,7 +251,7 @@ def _fallback(term, r):
 def _same(a, b) -> bool:
     if isinstance(a, _Aff) and isinstance(b, _Aff):
         return (a.c, a.k) == (b.c, b.k)
-    return a is b or (type(a) is type(b) and a == b)
+    return a is b or (type(a) is type(b) and not _differs(a, b))
 
 
 def _aff(v):
