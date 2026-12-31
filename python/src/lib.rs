@@ -20,7 +20,7 @@ use crate::module::Module;
 use crate::term::Term;
 use crate::var::Var;
 use crate::wire::Wire;
-use theory::Any;
+use theory::Sort;
 
 /// The operations of all theories, with their tensors held as torch tensors.
 pub(crate) type Op = theory::Op<theory::torch::Tensor>;
@@ -38,8 +38,8 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // The structural operations, which belong to no theory, at the top
     // level, as in the `theory` crate.
-    m.add_class::<theory::Skip>()?;
-    m.add_class::<theory::Drop>()?;
+    m.add_class::<theory::All>()?;
+    m.add_class::<theory::Any>()?;
 
     // The sorts and the other operations, in namespaces mirroring the
     // `theory` crate: `zero` holds the singleton sort `Real0`, shared by all
@@ -277,7 +277,7 @@ fn reactor(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 /// `zero.Real0()` for a discrete sort.
 #[pyfunction]
 #[pyo3(name = "T")]
-fn tangent(sort: Any) -> Any {
+fn tangent(sort: Sort) -> Sort {
     base::differentiable::T(sort)
 }
 
@@ -295,7 +295,7 @@ where
 
 fn try_var_iter_cloned(
     seq: &Bound<'_, PyAny>,
-) -> PyResult<impl Iterator<Item = reactive::Var<Any>>> {
+) -> PyResult<impl Iterator<Item = reactive::Var<Sort>>> {
     // TODO: make base take result iterator to avoid unwrap
     let seq = try_iter_borrow::<Var>(seq)?;
     let seq = seq.into_iter().map(Result::unwrap);
@@ -305,10 +305,10 @@ fn try_var_iter_cloned(
 
 fn try_term_iter_cloned<T>(
     seq: &Bound<'_, PyAny>,
-) -> PyResult<impl Iterator<Item = dataflow::diagram::Term<T, Any>>>
+) -> PyResult<impl Iterator<Item = dataflow::diagram::Term<T, Sort>>>
 where
-    dataflow::diagram::Term<Op, Any>: TryInto<dataflow::diagram::Term<T, Any>>,
-    <dataflow::diagram::Term<Op, Any> as TryInto<dataflow::diagram::Term<T, Any>>>::Error: Debug,
+    dataflow::diagram::Term<Op, Sort>: TryInto<dataflow::diagram::Term<T, Sort>>,
+    <dataflow::diagram::Term<Op, Sort> as TryInto<dataflow::diagram::Term<T, Sort>>>::Error: Debug,
 {
     // TODO: make base take result iterator to avoid unwrap
     let seq = try_iter_borrow::<Term>(seq)?;
@@ -319,7 +319,7 @@ where
 
 fn try_wire_iter_cloned(
     seq: &Bound<'_, PyAny>,
-) -> PyResult<impl Iterator<Item = dataflow::diagram::Wire<Any>>> {
+) -> PyResult<impl Iterator<Item = dataflow::diagram::Wire<Sort>>> {
     // TODO: make base take result iterator to avoid unwrap
     let seq = seq.try_iter()?.map(|i| -> PyResult<_> {
         let i = i?;
@@ -336,7 +336,7 @@ fn try_wire_iter_cloned(
 /// variables (e.g. a lambda), or any iterable of variables (preferably a
 /// set); `None` hides nothing.
 pub(crate) enum Hide<'py> {
-    Set(HashSet<reactive::Var<Any>>),
+    Set(HashSet<reactive::Var<Sort>>),
     Call(
         &'py Bound<'py, PyAny>,
         // errors raised by the callable, surfaced after the base call
@@ -358,7 +358,7 @@ impl<'py> Hide<'py> {
     }
 
     /// The predicate handed to the base constructors.
-    pub(crate) fn as_fn(&self) -> impl Fn(&reactive::Var<Any>) -> bool + '_ {
+    pub(crate) fn as_fn(&self) -> impl Fn(&reactive::Var<Sort>) -> bool + '_ {
         move |var| match self {
             Hide::Set(set) => set.contains(var),
             Hide::Call(hide, err) => {

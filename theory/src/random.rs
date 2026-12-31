@@ -34,7 +34,7 @@ the theory of reals, as that of the comparisons is; as [`Poisson`] writes
 integers, its boundary is in [`Nums`], the sorts of both kinds of numbers;
 as [`Categorical`] reads reals and writes an enumeration, its boundary is in
 [`EReals`], the sorts of the reals extended with the enumerations. [`Op`]
-gathers the distributions, with their boundary in [`Any`], as no smaller
+gathers the distributions, with their boundary in [`Sort`], as no smaller
 subset holds both the integers and the enumerations.
 */
 
@@ -42,7 +42,7 @@ use crate::bool::Bool;
 use crate::r#enum::Enum;
 use crate::int::Int;
 use crate::real::Real;
-use crate::{Any, EReals, Nums, Reals};
+use crate::{EReals, Nums, Reals, Sort};
 use base::mono;
 use base::mono::Mono;
 use derive_more::{Display, From};
@@ -403,7 +403,7 @@ impl Categorical {
 
 impl_boundary!(Categorical, EReals);
 
-/// The probability distributions, with their boundary in [`Any`].
+/// The probability distributions, with their boundary in [`Sort`].
 #[derive(Clone, PartialEq, Debug, Eq, From, Display)]
 pub enum Op {
     Bernoulli(Bernoulli),
@@ -413,7 +413,7 @@ pub enum Op {
     Categorical(Categorical),
 }
 
-impl_boundary!(Op, Any; Bernoulli, Exponential, Normal, Poisson, Categorical);
+impl_boundary!(Op, Sort; Bernoulli, Exponential, Normal, Poisson, Categorical);
 
 /// Extracts a distribution from an instance of its class.
 #[cfg(feature = "pyo3")]

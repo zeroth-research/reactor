@@ -7,7 +7,7 @@ from reactor import Module, parse_smv, Var
 import reactor as rr
 from reactor.word import Word
 from reactor.bool import Bool
-from reactor import word, Skip
+from reactor import word, All
 from reactor.eval import eval_itype
 
 FIXTURES = Path(__file__).parent / "smv_fixtures"
@@ -156,9 +156,9 @@ def test_frozen_var():
     assert "c" in name_map
     assert "x" in name_map
 
-    # Should have a Skip term (the identity) in update for the frozen var
+    # Should have an All term of one copy (the identity) in update for the frozen var
     atom = module.atoms[0]
-    assert any(isinstance(t.itype, Skip) for t in atom.next)
+    assert any(isinstance(t.itype, All) and t.itype.n == 1 for t in atom.next)
 
 
 # ── booleans and words ───────────────────────────────────────────────────────

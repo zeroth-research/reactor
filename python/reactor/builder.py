@@ -12,7 +12,7 @@ gives their sort. ``builder_for`` makes the builder of a numeric sort family.
 
 import torch
 
-from .reactor import Wire, Term, Var, Skip
+from .reactor import Wire, Term, Var, All
 from .real import Real
 from .int import Int
 from .bool import Bool
@@ -98,7 +98,7 @@ class TermBuilder:
 
     def id_(self, src, output_wire=None) -> Term:
         w = output_wire or Wire(_dtype(src))
-        return Term(Skip(_dtype(src)), [w], [_wire(src)])
+        return Term(All(1, _dtype(src)), [w], [_wire(src)])
 
     def linear(self, x, weight, bias = None) -> list:
         """Emit [Transpose-in, Linear, Transpose-out]. Last write[0] is the output wire."""

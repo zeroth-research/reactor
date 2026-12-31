@@ -6,16 +6,16 @@ use pyo3::exceptions::{PyException, PyIndexError, PyTypeError};
 use pyo3::prelude::*;
 use std::borrow::Cow;
 use std::collections::HashMap;
-use theory::Any;
+use theory::Sort;
 
 #[pyclass(module = "reactor", frozen)]
 #[allow(clippy::type_complexity)]
 pub(crate) struct Atom {
     base: reactive::Atom<
-        dataflow::diagram::Block<Op, Any>,
-        dataflow::diagram::Block<Op, Any>,
-        dataflow::diagram::Block<Op, Any>,
-        Any,
+        dataflow::diagram::Block<Op, Sort>,
+        dataflow::diagram::Block<Op, Sort>,
+        dataflow::diagram::Block<Op, Sort>,
+        Sort,
     >,
 }
 
@@ -28,19 +28,19 @@ unsafe impl Sync for Atom {}
 impl
     From<
         reactive::Atom<
-            dataflow::diagram::Block<Op, Any>,
-            dataflow::diagram::Block<Op, Any>,
-            dataflow::diagram::Block<Op, Any>,
-            Any,
+            dataflow::diagram::Block<Op, Sort>,
+            dataflow::diagram::Block<Op, Sort>,
+            dataflow::diagram::Block<Op, Sort>,
+            Sort,
         >,
     > for Atom
 {
     fn from(
         base: reactive::Atom<
-            dataflow::diagram::Block<Op, Any>,
-            dataflow::diagram::Block<Op, Any>,
-            dataflow::diagram::Block<Op, Any>,
-            Any,
+            dataflow::diagram::Block<Op, Sort>,
+            dataflow::diagram::Block<Op, Sort>,
+            dataflow::diagram::Block<Op, Sort>,
+            Sort,
         >,
     ) -> Self {
         Self { base }
@@ -349,10 +349,10 @@ impl Atom {
     pub(crate) fn base(
         &self,
     ) -> &reactive::Atom<
-        dataflow::diagram::Block<Op, Any>,
-        dataflow::diagram::Block<Op, Any>,
-        dataflow::diagram::Block<Op, Any>,
-        Any,
+        dataflow::diagram::Block<Op, Sort>,
+        dataflow::diagram::Block<Op, Sort>,
+        dataflow::diagram::Block<Op, Sort>,
+        Sort,
     > {
         &self.base
     }
@@ -378,7 +378,7 @@ struct AtomInterface {
 }
 
 impl AtomInterface {
-    fn base(&self) -> &reactive::atom::Interface<Any> {
+    fn base(&self) -> &reactive::atom::Interface<Sort> {
         let atom = &self.atom.get().base;
         match self.interface {
             AtomInterfaceType::Read => atom.read(),

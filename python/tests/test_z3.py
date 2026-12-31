@@ -18,7 +18,7 @@ from reactor.enum import Enum
 from reactor.zero import Real0
 from reactor import real, word
 import reactor as rr
-from reactor import Skip
+from reactor import All
 from reactor.eval import eval_itype
 from reactor.smt import z3 as smt
 
@@ -44,7 +44,7 @@ AI = torch.tensor([[1, -1], [2, 0], [0, 3]])
 
 CASES = [
     # structural
-    (Skip(R), [RX]),
+    (All(1, R), [RX]),
     # the choice of whole matrices of each theory, by a scalar condition
     (real.broadcast.Ite([Bool([1, 1]), R, R]), [torch.tensor([[False]]), RX, RY]),
     (rr.int.broadcast.Ite([Bool([1, 1]), I, I]), [torch.tensor([[True]]), IX, IY]),
@@ -250,7 +250,7 @@ def test_the_initial_value_of_an_event_is_false():
 
 
 def test_drop_constrains_nothing():
-    assert smt.eval(rr.Drop(Int([1, 1])), [np.array([[z3.Int("x")]], dtype=object)]) == []
+    assert smt.eval(rr.All(0, Int([1, 1])), [np.array([[z3.Int("x")]], dtype=object)]) == []
 
 
 def test_an_event_is_a_boolean_and_its_xor_is_xor():

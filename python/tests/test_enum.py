@@ -6,7 +6,7 @@ import re
 
 import pytest
 import reactor
-from reactor import Skip, T, Term, Wire
+from reactor import All, T, Term, Wire
 from reactor.bool import Bool
 from reactor.zero import Real0
 from reactor.enum import Enum, Eq, Member, Ne
@@ -149,7 +149,7 @@ def test_the_comparisons_read_two_values_of_one_enumeration():
 def test_the_sort_goes_through_terms():
     e = Enum("idle", "busy")
     for op, read, write in [
-        (Skip(e), [Wire(e)], [Wire(e)]),
+        (All(1, e), [Wire(e)], [Wire(e)]),
     ]:
         term = Term(op, write, read) if read else Term(op, write)
         assert term.itype == op

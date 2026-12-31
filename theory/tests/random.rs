@@ -65,12 +65,12 @@ fn normal_samples_reals_of_the_shape_of_its_means_and_standard_deviations() {
     // the means and the standard deviations are of the same shape
     assert!(Normal::with_dom([x, Real::new_unchecked([2, 3])]).is_err());
     let op = theory::random::Op::from(op);
-    assert_eq!(op.dom(), mono![theory::Any::from(x); 2]);
+    assert_eq!(op.dom(), mono![theory::Sort::from(x); 2]);
 }
 
 #[test]
 fn the_distributions_are_operations_of_rand_and_of_all_theories() {
-    use theory::{Any, Matrix, Op};
+    use theory::{Matrix, Op, Sort};
 
     /// A matrix carrying its shape only, enough to compute boundaries.
     struct Mat([usize; 2]);
@@ -83,18 +83,18 @@ fn the_distributions_are_operations_of_rand_and_of_all_theories() {
 
     let p = Real::new_unchecked([2, 2]);
     let op = theory::random::Op::from(Bernoulli::with_dom([p]).unwrap());
-    assert_eq!(op.dom(), mono![Any::from(p)]);
+    assert_eq!(op.dom(), mono![Sort::from(p)]);
     assert_eq!(op.cod(), mono![Bool::new_unchecked([2, 2]).into()]);
     let op = theory::random::Op::from(Poisson::with_dom([p]).unwrap());
     assert_eq!(op.cod(), mono![Int::new_unchecked([2, 2]).into()]);
     let op = theory::random::Op::from(Exponential::with_dom([p]).unwrap());
-    assert_eq!(op.cod(), mono![Any::from(p)]);
+    assert_eq!(op.cod(), mono![Sort::from(p)]);
     let e = Enum::new(["idle", "busy"]).unwrap();
     let c = theory::random::Op::from(Categorical::with_cod([e.clone()]).unwrap());
-    assert_eq!(c.cod(), mono![Any::from(e)]);
+    assert_eq!(c.cod(), mono![Sort::from(e)]);
     let op: Op<Mat> = op.into();
-    assert_eq!(op.dom(), mono![Any::from(p)]);
-    assert_eq!(op.cod(), mono![Any::from(p)]);
+    assert_eq!(op.dom(), mono![Sort::from(p)]);
+    assert_eq!(op.cod(), mono![Sort::from(p)]);
 }
 
 #[test]

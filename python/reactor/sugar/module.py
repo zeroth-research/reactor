@@ -20,7 +20,7 @@ def _as_tuple(r) -> tuple:
 
 
 def _run(cls: type, name: str, outs: Sequence[Expr], args: Sequence[Expr]) -> list[_rr.Term] | None:
-    """The terms of the method `name` of `cls`, run on the variables `args`, with a `Skip`
+    """The terms of the method `name` of `cls`, run on the variables `args`, with an `All` of one copy
     writing each value it returns to the input of `outs` it is aligned with, the next value
     or the derivative of a controlled variable; `None` if `cls` has no such method."""
     fn = getattr(cls, name, None)
@@ -48,7 +48,7 @@ def _run(cls: type, name: str, outs: Sequence[Expr], args: Sequence[Expr]) -> li
                 val._emit(o._emit())
             else:
                 # an input, or read already: copied to `o`
-                terms.append(_rr.Term(_rr.Skip(o.dtype), [o._emit()], [val._emit()]))
+                terms.append(_rr.Term(_rr.All(1, o.dtype), [o._emit()], [val._emit()]))
     return terms
 
 

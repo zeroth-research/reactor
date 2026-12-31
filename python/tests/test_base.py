@@ -5,7 +5,7 @@ import reactor as rr
 from reactor.bool import Bool
 from reactor.int import Int
 from reactor.real import Real
-from reactor import real, Skip
+from reactor import real, All
 
 
 # The wires of the variables, minted here on first use: the latched, the next and the
@@ -86,7 +86,7 @@ def test_var_is_an_identity_and_a_sort():
 def test_module_sequential():
     x = Var(Bool([1, 1]))
     init = Block([], [X(x)], [Term.constant(rr.bool.Truth(_bool_t(True), Bool([1, 1])), [X(x)])])
-    nxt = Block([ltc(x)], [X(x)], [Term(Skip(Bool([1, 1])), [X(x)], [ltc(x)])])
+    nxt = Block([ltc(x)], [X(x)], [Term(All(1, Bool([1, 1])), [X(x)], [ltc(x)])])
     _ = Module.sequential([x], [x], [], init, nxt)
 
 
@@ -119,7 +119,7 @@ def test_module_parallel():
     ])
     nxt = Block([ltc(v), ltc(x)], [X(v), X(y)], [
         Term(rr.bool.And([Bool([1, 1]), Bool([1, 1])]), [X(v)], [ltc(v), ltc(x)]),
-        Term(Skip(Bool([1, 1])), [X(y)], [ltc(x)]),
+        Term(All(1, Bool([1, 1])), [X(y)], [ltc(x)]),
     ])
     q = Module.sequential([v, y], [v, x], [], init, nxt, hide=[v])
 
@@ -176,7 +176,7 @@ def _stateful_blocks():
     p = Var(Real([1, 1]))
     x0, x1, p0, p1 = ltc(x), X(x), ltc(p), X(p)
     init = Block([], [x1, p1], [Term(real.Num(zero, Real([1, 1])), [x1]), Term(real.Num(zero, Real([1, 1])), [p1])])
-    nxt = Block([x0, p0], [x1, p1], [Term(Skip(Real([1, 1])), [x1], [x0]), Term(Skip(Real([1, 1])), [p1], [p0])])
+    nxt = Block([x0, p0], [x1, p1], [Term(All(1, Real([1, 1])), [x1], [x0]), Term(All(1, Real([1, 1])), [p1], [p0])])
     # the zero rate of change of a real: the zero matrix, of degree 1
     rest = real.Zero(T(Real([1, 1])))
     flow = Block([x0, p0], [d(x), d(p)], [Term(rest, [d(x)]), Term(rest, [d(p)])])
@@ -285,7 +285,7 @@ def test_compose_hiding_coupled_variables():
     # m1 controls x and y, reading the shared input w; m2 reads y and w and
     # controls z: y couples the two, w is external on both sides
     init = Block([], [X(x), X(y)], [Term(real.Num(zero, Real([1, 1])), [X(x)]), Term(real.Num(zero, Real([1, 1])), [X(y)])])
-    nxt = Block([y0, w0], [X(x), X(y)], [Term(Skip(Real([1, 1])), [X(x)], [w0]), Term(Skip(Real([1, 1])), [X(y)], [y0])])
+    nxt = Block([y0, w0], [X(x), X(y)], [Term(All(1, Real([1, 1])), [X(x)], [w0]), Term(All(1, Real([1, 1])), [X(y)], [y0])])
     m1 = Module.sequential([x, y], [y, w], [], init, nxt)
 
     init = Block([], [X(z)], [Term(real.Num(zero, Real([1, 1])), [X(z)])])
@@ -432,7 +432,7 @@ def test_atom_awaits_declared_variables():
 
     # x' = X(t): the atom awaits t rather than controlling it
     init = Block([X(t)], [X(x)], [Term(real.Num(zero, Real([1, 1])), [X(x)])])
-    nxt = Block([X(t)], [X(x)], [Term(Skip(Real([1, 1])), [X(x)], [X(t)])])
+    nxt = Block([X(t)], [X(x)], [Term(All(1, Real([1, 1])), [X(x)], [X(t)])])
     atom = Atom([x], read=[], wait=[t], init=init, next=nxt)
 
     assert atom.ctrl == [x]
@@ -452,7 +452,7 @@ def test_atom_rejects_ill_formed_blocks():
         Atom.sequential([x], [x], [], init, nxt)
 
     # the update reads x, but where the atom reads b, of another sort
-    nxt = Block([ltc(x)], [X(x)], [Term(Skip(Real([1, 1])), [X(x)], [ltc(x)])])
+    nxt = Block([ltc(x)], [X(x)], [Term(All(1, Real([1, 1])), [X(x)], [ltc(x)])])
     with pytest.raises(Exception):
         Atom.sequential([x], [b], [], init, nxt)
 
@@ -498,7 +498,7 @@ def test_heterogeneous_composition():
 
     zero = torch.tensor([[0.0]])
     init = Block([], [X(x)], [Term(real.Num(zero, Real([1, 1])), [X(x)])])
-    nxt = Block([ltc(x)], [X(x)], [Term(Skip(Real([1, 1])), [X(x)], [ltc(x)])])
+    nxt = Block([ltc(x)], [X(x)], [Term(All(1, Real([1, 1])), [X(x)], [ltc(x)])])
     P = Module.sequential([x], [x], [], init, nxt)
 
     init = Block([], [X(y)], [Term(real.Num(zero, Real([1, 1])), [X(y)])])

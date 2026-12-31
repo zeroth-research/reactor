@@ -4,16 +4,16 @@ use pyo3::exceptions::{PyException, PyIndexError, PyTypeError};
 use pyo3::types::{PyDict, PyIterator, PyTuple};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use theory::Any;
+use theory::Sort;
 
 #[pyclass(module = "reactor", subclass, frozen)]
 #[allow(clippy::type_complexity)]
 pub(crate) struct Module {
     pub(crate) base: reactive::Module<
-        dataflow::diagram::Block<Op, Any>,
-        dataflow::diagram::Block<Op, Any>,
-        dataflow::diagram::Block<Op, Any>,
-        Any,
+        dataflow::diagram::Block<Op, Sort>,
+        dataflow::diagram::Block<Op, Sort>,
+        dataflow::diagram::Block<Op, Sort>,
+        Sort,
     >,
 }
 
@@ -28,10 +28,10 @@ impl Module {
     where
         A: IntoIterator<
             Item = reactive::Atom<
-                dataflow::diagram::Block<Op, Any>,
-                dataflow::diagram::Block<Op, Any>,
-                dataflow::diagram::Block<Op, Any>,
-                Any,
+                dataflow::diagram::Block<Op, Sort>,
+                dataflow::diagram::Block<Op, Sort>,
+                dataflow::diagram::Block<Op, Sort>,
+                Sort,
             >,
         >,
     {
@@ -56,10 +56,10 @@ impl Module {
     where
         A: IntoIterator<
             Item = reactive::Atom<
-                dataflow::diagram::Block<Op, Any>,
-                dataflow::diagram::Block<Op, Any>,
-                dataflow::diagram::Block<Op, Any>,
-                Any,
+                dataflow::diagram::Block<Op, Sort>,
+                dataflow::diagram::Block<Op, Sort>,
+                dataflow::diagram::Block<Op, Sort>,
+                Sort,
             >,
         >,
     {
@@ -357,19 +357,19 @@ impl Module {
 impl
     From<
         reactive::Module<
-            dataflow::diagram::Block<Op, Any>,
-            dataflow::diagram::Block<Op, Any>,
-            dataflow::diagram::Block<Op, Any>,
-            Any,
+            dataflow::diagram::Block<Op, Sort>,
+            dataflow::diagram::Block<Op, Sort>,
+            dataflow::diagram::Block<Op, Sort>,
+            Sort,
         >,
     > for Module
 {
     fn from(
         base: reactive::Module<
-            dataflow::diagram::Block<Op, Any>,
-            dataflow::diagram::Block<Op, Any>,
-            dataflow::diagram::Block<Op, Any>,
-            Any,
+            dataflow::diagram::Block<Op, Sort>,
+            dataflow::diagram::Block<Op, Sort>,
+            dataflow::diagram::Block<Op, Sort>,
+            Sort,
         >,
     ) -> Self {
         Self { base }
@@ -402,7 +402,7 @@ struct ModuleInterface {
 }
 
 impl ModuleInterface {
-    fn base(&self) -> &reactive::module::Interface<Any> {
+    fn base(&self) -> &reactive::module::Interface<Sort> {
         let module = &self.module.get().base;
         match self.interface {
             ModuleInterfaceType::Extl => module.extl(),

@@ -1,16 +1,16 @@
 use pyo3::prelude::*;
-use theory::Any;
+use theory::Sort;
 
 #[pyclass(module = "reactor", frozen, eq, hash, ord)]
 #[derive(Debug, Clone, Eq, PartialEq, Hash, PartialOrd, Ord)]
 pub(crate) struct Wire {
-    base: dataflow::diagram::Wire<Any>,
+    base: dataflow::diagram::Wire<Sort>,
 }
 
 #[pymethods]
 impl Wire {
     #[new]
-    pub(crate) fn new(dtype: Any) -> Self {
+    pub(crate) fn new(dtype: Sort) -> Self {
         let base = dataflow::diagram::Wire::new(dtype);
         Self { base }
     }
@@ -21,7 +21,7 @@ impl Wire {
     }
 
     #[getter]
-    fn dtype(&self) -> Any {
+    fn dtype(&self) -> Sort {
         self.base.dtype().clone()
     }
 
@@ -31,13 +31,13 @@ impl Wire {
 }
 
 impl Wire {
-    pub(crate) fn base(&self) -> &dataflow::diagram::Wire<Any> {
+    pub(crate) fn base(&self) -> &dataflow::diagram::Wire<Sort> {
         &self.base
     }
 }
 
-impl From<dataflow::diagram::Wire<Any>> for Wire {
-    fn from(base: dataflow::diagram::Wire<Any>) -> Self {
+impl From<dataflow::diagram::Wire<Sort>> for Wire {
+    fn from(base: dataflow::diagram::Wire<Sort>) -> Self {
         Self { base }
     }
 }

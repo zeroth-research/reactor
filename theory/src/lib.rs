@@ -10,7 +10,7 @@ the booleans of the shape `[1, 1]`. [`random`] holds the probability distributio
 [`random::Bernoulli`], [`random::Exponential`], [`random::Normal`],
 [`random::Poisson`] and [`random::Categorical`], which sample booleans, reals,
 integers and the members of enumerations from parameters they read as reals. Each module defines the sort of its
-theory, with its operations, which read and write the sorts of [`Any`] and
+theory, with its operations, which read and write the sorts of [`Sort`] and
 compute their own boundary.
 
 The operations are organised in two levels. Each theory module gathers its
@@ -31,8 +31,12 @@ arithmetic to its linear operations where the logic is linear:
 | [`LIA`] | [`int::LIA`], [`bool::Prop`] | `QF_LIA` |
 | [`BV`] | [`word::BV`], [`bool::Prop`] | `QF_BV` |
 
-The structural operations, [`Skip`], [`Drop`] and [`zero::Zero`], belong
-to no theory and so to no logic.
+The structural operations, [`All`] and [`zero::Zero`], belong to no
+theory and so to no logic. [`All`], the diagonal, copies a value any number
+of times: it drops it, copied none, and is the identity, copied once. Nor
+does the codiagonal [`Any`], which joins the branches of a choice, such as
+[`bool::Test`]; it is no variant of [`Op`], whose operations read a single
+word, as the domain of [`Any`] is a sum.
 
 The operations that carry data, the constants and the coefficients of the
 affine maps, hold it in matrices of a type `T` implementing [`Matrix`], over
@@ -43,10 +47,10 @@ the `torch` module).
 
 ## Sorts
 
-[`Any`] holds the sorts of all theories, just as [`Op`] holds the
+[`Sort`] holds the sorts of all theories, just as [`Op`] holds the
 operations of all theories. `subenum` defines the sorts of the matrix
-theories as subsets of them, and generates the casts between `Any` and each
-subset: `From` up to `Any`, and `TryFrom` down from it.
+theories as subsets of them, and generates the casts between `Sort` and each
+subset: `From` up to `Sort`, and `TryFrom` down from it.
 
 ### Naming the subsets
 
@@ -84,10 +88,10 @@ their operations, [`event::Op`], read and write the sorts of [`Bools`].
 Every subset also includes [`Real0`], which is not an SMT-LIB2 sort, but
 the trivial tangent of the discrete sorts [`Bool`], [`Int`] and [`Word`],
 and its own tangent. With it, each subset holds the tangents of its sorts,
-and so is closed under taking tangents, as [`Any`] is.
+and so is closed under taking tangents, as [`Sort`] is.
 
 The subsets hold sorts that are `Copy`, and so are `Copy` too, but for
-[`Enums`]: it is only `Clone`, as [`Any`] is, as an [`Enum`] shares the names
+[`Enums`]: it is only `Clone`, as [`Sort`] is, as an [`Enum`] shares the names
 of its members with its copies.
 */
 
@@ -157,6 +161,7 @@ use self::{bool::Bool, r#enum::Enum, event::Event, int::Int, real::Real, word::W
 use base::differentiable::Differentiable;
 use base::mono;
 use base::mono::{Init, Mono, Rest};
+use base::poly::Poly;
 use derive_more::{Display, From};
 #[cfg(feature = "pyo3")]
 use pyo3::{exceptions::PyTypeError, prelude::*};
@@ -164,7 +169,7 @@ use std::fmt;
 use subenum::subenum;
 use zero::Real0;
 
-/// The sorts of all theories: a value of `Any` is a sort of one of them, or
+/// The sorts of all theories: a value of `Sort` is a sort of one of them, or
 /// [`Real0`], which they all share.
 #[subenum(
     Bools(derive(Copy)),
@@ -176,7 +181,7 @@ use zero::Real0;
     EReals
 )]
 #[derive(Clone, PartialEq, Debug, Eq, From, Display)]
-pub enum Any {
+pub enum Sort {
     #[subenum(Reals, Nums, EReals)]
     Real(Real),
     #[subenum(Ints, Nums)]
@@ -193,20 +198,20 @@ pub enum Any {
     Zero(Real0),
 }
 
-/// Each sort's tangent, taken within `Any`: a real of one degree higher, and
+/// Each sort's tangent, taken within `Sort`: a real of one degree higher, and
 /// [`Real0`] for the discrete sorts and itself.
-impl Differentiable for Any {
-    type Tangent = Any;
+impl Differentiable for Sort {
+    type Tangent = Sort;
 
-    fn tangent(self) -> Any {
+    fn tangent(self) -> Sort {
         match self {
-            Any::Real(r) => r.tangent().into(),
-            Any::Int(i) => i.tangent().into(),
-            Any::Bool(b) => b.tangent().into(),
-            Any::Word(w) => w.tangent().into(),
-            Any::Enum(e) => e.tangent().into(),
-            Any::Event(e) => e.tangent().into(),
-            Any::Zero(z) => z.tangent().into(),
+            Sort::Real(r) => r.tangent().into(),
+            Sort::Int(i) => i.tangent().into(),
+            Sort::Bool(b) => b.tangent().into(),
+            Sort::Word(w) => w.tangent().into(),
+            Sort::Enum(e) => e.tangent().into(),
+            Sort::Event(e) => e.tangent().into(),
+            Sort::Zero(z) => z.tangent().into(),
         }
     }
 }
@@ -223,30 +228,30 @@ impl Differentiable for Words {
 
 /// Extracts a sort from an instance of its class.
 #[cfg(feature = "pyo3")]
-impl<'a, 'py> FromPyObject<'a, 'py> for Any {
+impl<'a, 'py> FromPyObject<'a, 'py> for Sort {
     type Error = PyErr;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
         if let Ok(s) = ob.extract::<Real>() {
-            return Ok(Any::Real(s));
+            return Ok(Sort::Real(s));
         }
         if let Ok(s) = ob.extract::<Int>() {
-            return Ok(Any::Int(s));
+            return Ok(Sort::Int(s));
         }
         if let Ok(s) = ob.extract::<Bool>() {
-            return Ok(Any::Bool(s));
+            return Ok(Sort::Bool(s));
         }
         if let Ok(s) = ob.extract::<Word>() {
-            return Ok(Any::Word(s));
+            return Ok(Sort::Word(s));
         }
         if let Ok(s) = ob.extract::<Enum>() {
-            return Ok(Any::Enum(s));
+            return Ok(Sort::Enum(s));
         }
         if let Ok(s) = ob.extract::<Event>() {
-            return Ok(Any::Event(s));
+            return Ok(Sort::Event(s));
         }
         if let Ok(s) = ob.extract::<Real0>() {
-            return Ok(Any::Zero(s));
+            return Ok(Sort::Zero(s));
         }
         Err(PyTypeError::new_err(format!(
             "expected a sort: Real, Int, Bool, Word, Enum, Event or Real0, got {}",
@@ -256,10 +261,10 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Any {
 }
 
 /// Extracts a sort of the theories of each subset from an instance of its
-/// class, as a sort of [`Any`] that the subset holds: the Python constructor
+/// class, as a sort of [`Sort`] that the subset holds: the Python constructor
 /// of `Ite`, of the matrix theories, of `event::Xor` and of the comparisons
 /// of enumerations read them. Converts
-/// it back into its class, as [`Any`] does: the getters `dom` and `cod` of the
+/// it back into its class, as [`Sort`] does: the getters `dom` and `cod` of the
 /// operations give the sorts of the subset of their theory.
 #[cfg(feature = "pyo3")]
 macro_rules! py_subset {
@@ -270,7 +275,7 @@ macro_rules! py_subset {
             type Error = PyErr;
 
             fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
-                Any::from(self).into_pyobject(py)
+                Sort::from(self).into_pyobject(py)
             }
         }
 
@@ -278,7 +283,7 @@ macro_rules! py_subset {
             type Error = PyErr;
 
             fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
-                let sort = ob.extract::<Any>()?;
+                let sort = ob.extract::<Sort>()?;
                 $subset::try_from(sort.clone()).map_err(|_| {
                     PyTypeError::new_err(format!(
                         "expected a sort of {}, got {sort}",
@@ -295,29 +300,29 @@ py_subset!(Bools, Reals, Ints, Nums, Words, Enums, EReals);
 
 /// Converts a sort into an instance of its class.
 #[cfg(feature = "pyo3")]
-impl<'py> IntoPyObject<'py> for Any {
+impl<'py> IntoPyObject<'py> for Sort {
     type Target = PyAny;
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
 
     fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
         match self {
-            Any::Real(s) => s.into_pyobject(py).map(Bound::into_any),
-            Any::Int(s) => s.into_pyobject(py).map(Bound::into_any),
-            Any::Bool(s) => s.into_pyobject(py).map(Bound::into_any),
-            Any::Word(s) => s.into_pyobject(py).map(Bound::into_any),
-            Any::Enum(s) => s.into_pyobject(py).map(Bound::into_any),
-            Any::Event(s) => s.into_pyobject(py).map(Bound::into_any),
-            Any::Zero(s) => s.into_pyobject(py).map(Bound::into_any),
+            Sort::Real(s) => s.into_pyobject(py).map(Bound::into_any),
+            Sort::Int(s) => s.into_pyobject(py).map(Bound::into_any),
+            Sort::Bool(s) => s.into_pyobject(py).map(Bound::into_any),
+            Sort::Word(s) => s.into_pyobject(py).map(Bound::into_any),
+            Sort::Enum(s) => s.into_pyobject(py).map(Bound::into_any),
+            Sort::Event(s) => s.into_pyobject(py).map(Bound::into_any),
+            Sort::Zero(s) => s.into_pyobject(py).map(Bound::into_any),
         }
     }
 }
 
 /// The operations of all theories: a value of `Op` is an operation of one
-/// of them, on the sorts in [`Any`], with the data of the matrix theories
+/// of them, on the sorts in [`Sort`], with the data of the matrix theories
 /// held in matrices of type `T`; or one of the structural operations
-/// [`Skip`], [`Drop`] and [`zero::Zero`], which belong to no theory and so
-/// to no logic.
+/// [`All`] and [`zero::Zero`], which belong to no theory and so to no
+/// logic.
 ///
 /// `subenum` defines the logics that take whole theories: [`Prop`],
 /// propositional logic; [`NRA`] and [`NIA`], non-linear real and integer
@@ -348,8 +353,7 @@ pub enum Op<T> {
     Enum(r#enum::Op),
     Event(event::Op),
     Random(random::Op),
-    Skip(Skip),
-    Drop(Drop),
+    All(All),
     Zero(zero::Zero),
 }
 
@@ -369,27 +373,168 @@ pub enum LIA<T> {
     Bool(bool::Prop<T>),
 }
 
-/// Writes the value it reads, of the given sort, of any theory: the identity.
+/// Reads a value of the sort `s` and writes `n` copies of it: the diagonal
+/// `⟨id, …, id⟩ : s → s ⊗ … ⊗ s`. With `n = 0`, it drops the value, which
+/// [`mono::Drop`] builds; with `n = 1`, it is the identity, which
+/// [`mono::Skip`] builds; with `n = 2`, it copies. Its dual is the
+/// codiagonal [`Any`].
 #[derive(Clone, PartialEq, Debug, Eq, Display)]
-#[display("Skip")]
+#[display("All")]
 #[cfg_attr(
     feature = "pyo3",
     pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor")
 )]
-pub struct Skip {
-    sort: Any,
+pub struct All {
+    n: usize,
+    sort: Sort,
 }
 
-/// Reads a value of the given sort, of any theory, and writes nothing: the value is
-/// dropped.
+impl All {
+    /// The copies of the sort of `cod`, as many as it has; fails unless it
+    /// has at least one sort, all equal. Its domain does not determine it,
+    /// nor does an empty codomain, which determines no sort: build those
+    /// with [`All::new`].
+    pub fn with_cod(cod: Mono<Sort>) -> Result<Self, Error> {
+        match cod.as_slice() {
+            [s, rest @ ..] if rest.iter().all(|r| r == s) => Ok(All {
+                n: cod.len(),
+                sort: s.clone(),
+            }),
+            _ => Err(unexpected_cod("one or more equal sorts", cod.as_slice())),
+        }
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl All {
+    /// The `n` copies of the sort `sort`.
+    #[cfg_attr(feature = "pyo3", new)]
+    pub fn new(n: usize, sort: Sort) -> Self {
+        All { n, sort }
+    }
+
+    /// The number of copies and the sort, then its domain and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str, &'static str, &'static str) {
+        ("n", "sort", "dom", "cod")
+    }
+
+    /// The sort it reads, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Mono<Sort> {
+        mono![self.sort.clone()]
+    }
+
+    /// The sorts it writes, `n` copies of its sort, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Sort> {
+        mono![self.sort.clone(); self.n]
+    }
+
+    /// The number of copies it writes.
+    #[cfg_attr(feature = "pyo3", getter)]
+    pub fn n(&self) -> usize {
+        self.n
+    }
+
+    /// The sort it copies.
+    #[cfg_attr(feature = "pyo3", getter)]
+    pub fn sort(&self) -> Sort {
+        self.sort.clone()
+    }
+}
+
+impl_boundary!(All, Sort);
+
+/// Reads the word `m` in any of `n` branches, and writes it as it is: the
+/// codiagonal `[id, …, id] : m ⊕ … ⊕ m → m`, which forgets the branch it came
+/// from. With `n = 0`, it reads the empty type `0`, and is never run; with
+/// `n = 1`, it is the identity; with `n = 2`, it joins the two branches of a
+/// choice, such as the variants `I ⊕ I` of [`bool::Test`] when `m` is the
+/// empty word `I`. Its dual is the diagonal [`All`].
 #[derive(Clone, PartialEq, Debug, Eq, Display)]
-#[display("Drop")]
+#[display("Any")]
 #[cfg_attr(
     feature = "pyo3",
     pyo3::pyclass(frozen, from_py_object, eq, str, module = "reactor")
 )]
-pub struct Drop {
-    sort: Any,
+pub struct Any {
+    n: usize,
+    cod: Mono<Sort>,
+}
+
+impl Any {
+    /// The codiagonal of the branches of `dom`, as many as it has; fails
+    /// unless it has at least one, all the same word. Its codomain does not
+    /// determine it, nor does the empty type `0`, which determines no word:
+    /// build those with [`Any::new`].
+    pub fn with_dom(dom: Poly<Sort>) -> Result<Self, Error> {
+        match dom.as_slice() {
+            [m, rest @ ..] if rest.iter().all(|r| r == m) => Ok(Any {
+                n: dom.len(),
+                cod: m.clone(),
+            }),
+            _ => Err(Error(format!(
+                "expected a domain of one or more equal variants, got {dom}"
+            ))),
+        }
+    }
+
+    /// The codiagonal of `n` branches of the word `cod`.
+    pub fn new(n: usize, cod: Mono<Sort>) -> Self {
+        Any { n, cod }
+    }
+}
+
+#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
+impl Any {
+    /// Python builds it from the number of branches `n` and the word `cod`,
+    /// a list of sorts.
+    #[cfg(feature = "pyo3")]
+    #[new]
+    fn py_new(n: usize, cod: Vec<Sort>) -> Self {
+        Self::new(n, cod.into_iter().collect())
+    }
+
+    /// The number of branches, then its domain and its codomain.
+    #[cfg(feature = "pyo3")]
+    #[classattr]
+    fn __match_args__() -> (&'static str, &'static str, &'static str) {
+        ("n", "dom", "cod")
+    }
+
+    /// The word it reads in any of `n` branches, as a tuple of the tuples of
+    /// its variants.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn dom(&self) -> Poly<Sort> {
+        std::iter::repeat_n(self.cod.clone(), self.n).sum::<Poly<Sort>>()
+    }
+
+    /// The word it writes, as a tuple.
+    #[cfg_attr(feature = "pyo3", getter)]
+    fn cod(&self) -> Mono<Sort> {
+        self.cod.clone()
+    }
+
+    /// The number of branches it joins.
+    #[cfg_attr(feature = "pyo3", getter)]
+    pub fn n(&self) -> usize {
+        self.n
+    }
+}
+
+/// The word in any of `n` branches, then the word.
+impl base::poly::Boundary for Any {
+    type Gen = Sort;
+
+    fn dom(&self) -> Poly<Sort> {
+        Any::dom(self)
+    }
+
+    fn cod(&self) -> Poly<Sort> {
+        Any::cod(self).into()
+    }
 }
 
 /// The failure of a `with_dom` constructor: `dom` is not the domain of an
@@ -446,124 +591,33 @@ where
     Ok(op)
 }
 
-impl Skip {
-    /// The identity reading the sort of `dom`.
-    pub fn with_dom(dom: [Any; 1]) -> Result<Self, Error> {
-        let [s] = dom;
-        Ok(Skip { sort: s })
-    }
-
-    /// The identity writing the sort of `cod`.
-    pub fn with_cod(cod: [Any; 1]) -> Result<Self, Error> {
-        let [s] = cod;
-        Ok(Skip { sort: s })
-    }
-}
-
-#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
-impl Skip {
-    /// Python builds it from the parameters that its boundary does not determine,
-    /// and its domain `dom`; its codomain `cod`, when given, must be the one it
-    /// writes.
-    #[cfg(feature = "pyo3")]
-    #[new]
-    #[pyo3(signature = (dom, cod = None))]
-    fn py_new(dom: Any, cod: Option<Any>) -> Result<Self, Error> {
-        check_cod(Self::with_dom([dom]), cod)
-    }
-
-    /// The parameters that its boundary does not determine, then its domain, when it
-    /// reads anything, and its codomain.
-    #[cfg(feature = "pyo3")]
-    #[classattr]
-    fn __match_args__() -> (&'static str, &'static str) {
-        ("dom", "cod")
-    }
-
-    /// The sorts it reads, as a tuple.
-    #[cfg_attr(feature = "pyo3", getter)]
-    fn dom(&self) -> Mono<Any> {
-        base::mono![self.sort.clone()]
-    }
-
-    /// The sorts it writes, as a tuple.
-    #[cfg_attr(feature = "pyo3", getter)]
-    fn cod(&self) -> Mono<Any> {
-        base::mono![self.sort.clone()]
-    }
-}
-
-impl_boundary!(Skip, Any);
-
-impl Drop {
-    /// The dropping of a value of the sort of `dom`.
-    pub fn with_dom(dom: [Any; 1]) -> Result<Self, Error> {
-        let [s] = dom;
-        Ok(Drop { sort: s })
-    }
-}
-
-#[cfg_attr(feature = "pyo3", cfg_eval::cfg_eval, pymethods)]
-impl Drop {
-    /// Python builds it from the parameters that its boundary does not determine,
-    /// and its domain `dom`.
-    #[cfg(feature = "pyo3")]
-    #[new]
-    #[pyo3(signature = (dom))]
-    fn py_new(dom: Any) -> Result<Self, Error> {
-        Self::with_dom([dom])
-    }
-
-    /// The parameters that its boundary does not determine, then its domain, when it
-    /// reads anything, and its codomain.
-    #[cfg(feature = "pyo3")]
-    #[classattr]
-    fn __match_args__() -> (&'static str, &'static str) {
-        ("dom", "cod")
-    }
-
-    /// The sorts it reads, as a tuple.
-    #[cfg_attr(feature = "pyo3", getter)]
-    fn dom(&self) -> Mono<Any> {
-        base::mono![self.sort.clone()]
-    }
-
-    /// The sorts it writes, as a tuple: none.
-    #[cfg_attr(feature = "pyo3", getter)]
-    fn cod(&self) -> Mono<Any> {
-        Mono::unit()
-    }
-}
-
-impl_boundary!(Drop, Any);
-
 /// The initial value of an event, [`event::Even`]; no other sort has one.
 impl<T: Matrix> Init for Op<T> {
     type Error = Error;
 
-    fn init(x: Any) -> Result<Self, Error> {
+    fn init(x: Sort) -> Result<Self, Error> {
         match x {
-            Any::Event(e) => Ok(Op::Event(event::Even::with_cod([e]).into())),
+            Sort::Event(e) => Ok(Op::Event(event::Even::with_cod([e]).into())),
             _ => Err(Error(format!("{:?} has no initial value", x))),
         }
     }
 }
 
-/// The identity of any sort, [`Skip`].
+/// The identity of any sort: [`All`] of one copy.
 impl<T: Matrix> mono::Skip for Op<T> {
     type Error = std::convert::Infallible;
 
-    fn skip(x: Any) -> Result<Self, Self::Error> {
-        Ok(Op::Skip(Skip { sort: x }))
+    fn skip(x: Sort) -> Result<Self, Self::Error> {
+        Ok(Op::All(All::new(1, x)))
     }
 }
 
-/// The dropping of any sort, [`Drop`].
+/// The dropping of any sort: [`All`] of no copies.
 impl<T: Matrix> mono::Drop for Op<T> {
     type Error = std::convert::Infallible;
 
-    fn drop(x: Any) -> Result<Self, Self::Error> {
-        Ok(Op::Drop(Drop { sort: x }))
+    fn drop(x: Sort) -> Result<Self, Self::Error> {
+        Ok(Op::All(All::new(0, x)))
     }
 }
 
@@ -573,9 +627,9 @@ impl<T: Matrix> mono::Drop for Op<T> {
 impl<T: Matrix> Rest for Op<T> {
     type Error = std::convert::Infallible;
 
-    fn rest(x: Any) -> Result<Self, Self::Error> {
+    fn rest(x: Sort) -> Result<Self, Self::Error> {
         Ok(match x {
-            Any::Real(r) => Op::Real(
+            Sort::Real(r) => Op::Real(
                 real::Zero::with_cod([r.tangent()])
                     .expect("a zero real matrix")
                     .into(),
@@ -586,7 +640,7 @@ impl<T: Matrix> Rest for Op<T> {
 }
 
 // The boundary of each operation, lifted into the sorts of all theories.
-impl_boundary!(Op<T: Matrix>, Any; Real, Int, Bool, Word, Enum, Event, Random, Skip, Drop, Zero);
+impl_boundary!(Op<T: Matrix>, Sort; Real, Int, Bool, Word, Enum, Event, Random, All, Zero);
 
 /// Extracts an operation from a Python object, trying each theory in turn
 /// through its own extraction: real, integer, boolean, bit-vector,
@@ -626,11 +680,8 @@ where
         if let Ok(op) = ob.extract::<random::Op>() {
             return Ok(Op::Random(op));
         }
-        if let Ok(op) = ob.extract::<Skip>() {
-            return Ok(Op::Skip(op));
-        }
-        if let Ok(op) = ob.extract::<Drop>() {
-            return Ok(Op::Drop(op));
+        if let Ok(op) = ob.extract::<All>() {
+            return Ok(Op::All(op));
         }
         if let Ok(op) = ob.extract::<zero::Zero>() {
             return Ok(Op::Zero(op));
@@ -691,7 +742,7 @@ impl<T> TryFrom<Op<T>> for LIA<T> {
 }
 
 /// The sorts of the reals embedded into those of both kinds of numbers,
-/// which `subenum` cannot express: it casts between `Any` and each subset,
+/// which `subenum` cannot express: it casts between `Sort` and each subset,
 /// but not between two of them.
 impl From<Reals> for Nums {
     fn from(sort: Reals) -> Self {

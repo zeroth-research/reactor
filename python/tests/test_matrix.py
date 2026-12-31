@@ -7,7 +7,7 @@ import pytest
 import torch
 import reactor
 from reactor.zero import Zero, Real0
-from reactor import Skip, real, word
+from reactor import All, Any, real, word
 import reactor as rr
 from reactor.real import Real
 from reactor.int import Int
@@ -161,10 +161,30 @@ def test_the_codomain_of_constants_is_optional_when_their_tensor_determines_it()
         word.Num(torch.ones(1, 2, dtype=torch.int64))
 
 
-def test_skip_reads_and_writes_its_sort():
-    op = Skip(Word(8, [1, 1]))
-    assert (op.dom, op.cod) == ((Word(8, [1, 1]),), (Word(8, [1, 1]),))
-    assert Skip(Word(8, [1, 1]), Word(8, [1, 1])) == op
+def test_all_reads_a_sort_and_writes_copies_of_it():
+    w = Word(8, [1, 1])
+    op = All(1, w)
+    assert (op.n, op.sort, op.dom, op.cod) == (1, w, (w,), (w,))
+    assert All(0, w).cod == ()
+    assert All(3, w).cod == (w, w, w)
+    match All(2, w):
+        case All(n, sort, dom, cod):
+            assert (n, sort, dom, cod) == (2, w, (w,), (w, w))
+    # a single sort, not a list of them
+    with pytest.raises(TypeError):
+        All(2, [w])
+
+
+def test_any_joins_branches_of_a_word():
+    w, b = Word(8, [1, 1]), Bool([1, 1])
+    op = Any(2, [w, b])
+    assert (op.n, op.dom, op.cod) == (2, ((w, b), (w, b)), (w, b))
+    assert Any(0, [w]).dom == ()
+    assert Any(2, []).dom == ((), ())
+    assert str(op) == "Any"
+    match op:
+        case Any(n, dom, cod):
+            assert (n, dom, cod) == (2, ((w, b), (w, b)), (w, b))
 
 
 def test_the_domain_is_optional_when_the_parameters_determine_it():
@@ -196,7 +216,7 @@ def test_the_singleton_sort_and_its_operation_belong_to_no_theory():
     # the namespaces of sorts, and of the matrix theories, are gone: each sort is in the
     # namespace of its theory, and the structural operations are at the top level
     assert not any(hasattr(reactor, n) for n in ["sort", "matrix", "scalar"])
-    assert Skip.__module__ == "reactor"
+    assert All.__module__ == Any.__module__ == "reactor"
     # the sorts are reached through their namespaces, not at the top level
     assert not any(hasattr(reactor, s) for s in ["Real", "Int", "Bool", "Word"])
     for theory, sort in [(real, Real), (rr.int, Int), (rr.bool, Bool), (word, Word)]:

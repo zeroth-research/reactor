@@ -27,7 +27,7 @@ fn full(rows: i64, cols: i64, value: f64, kind: tch::Kind) -> tch::Tensor {
 }
 
 /// The Python object of the sort `s`.
-fn sort<'py>(py: Python<'py>, s: impl Into<theory::Any>) -> Bound<'py, PyAny> {
+fn sort<'py>(py: Python<'py>, s: impl Into<theory::Sort>) -> Bound<'py, PyAny> {
     s.into().into_pyobject(py).unwrap()
 }
 
@@ -428,24 +428,24 @@ fn boundaries_convert_to_python_tuples_of_tuples() {
     Python::attach(|py| {
         let (x, b) = (Real::new_unchecked([2, 3]), Bool::new_unchecked([1, 1]));
         // `(x ⊗ b) ⊕ I`: the tuple of the tuples of its variants, in order
-        let p: Poly<theory::Any> = base::mono![x.into(), b.into()] + Mono::unit();
+        let p: Poly<theory::Sort> = base::mono![x.into(), b.into()] + Mono::unit();
         let o = p.into_pyobject(py).unwrap();
         assert!(o.get_item(0).unwrap().is_instance_of::<PyTuple>());
-        let sorts: Vec<Vec<theory::Any>> = o.extract().unwrap();
-        let expected: Vec<Vec<theory::Any>> = vec![vec![x.into(), b.into()], vec![]];
+        let sorts: Vec<Vec<theory::Sort>> = o.extract().unwrap();
+        let expected: Vec<Vec<theory::Sort>> = vec![vec![x.into(), b.into()], vec![]];
         assert_eq!(sorts, expected);
         // a product alone is a tuple
-        let m: Mono<theory::Any> = base::mono![x.into()];
+        let m: Mono<theory::Sort> = base::mono![x.into()];
         let t = m.into_pyobject(py).unwrap();
         assert_eq!(t.len(), 1);
         // the empty type is the empty tuple, and the unit the tuple of the empty tuple
-        let zero = Poly::<theory::Any>::zero().into_pyobject(py).unwrap();
+        let zero = Poly::<theory::Sort>::zero().into_pyobject(py).unwrap();
         assert!(zero.is_empty());
-        let unit: Vec<Vec<theory::Any>> = Poly::<theory::Any>::unit()
+        let unit: Vec<Vec<theory::Sort>> = Poly::<theory::Sort>::unit()
             .into_pyobject(py)
             .unwrap()
             .extract()
             .unwrap();
-        assert_eq!(unit, vec![Vec::<theory::Any>::new()]);
+        assert_eq!(unit, vec![Vec::<theory::Sort>::new()]);
     });
 }
