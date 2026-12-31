@@ -194,6 +194,30 @@ def test_a_module_is_built_from_methods_made_at_run_time():
     assert _update(m, {acc.id: one, **{x.id: one for x in xs}})[acc.id].item() == 4
 
 
+def test_a_connective_defers_to_an_operand_that_is_no_boolean_value():
+    # a formula over booleans, as `reactor.omega` builds them, combines with one on its left
+    class Formula:
+        def __rand__(self, left):
+            return ("and", left)
+
+        def __ror__(self, left):
+            return ("or", left)
+
+    seen = {}
+
+    class Reads(sugar.Module):
+        def init(self, x):
+            return False
+
+        def next(self, y, x):
+            seen["and"], seen["or"] = (x >= 3) & Formula(), (x >= 3) | Formula()
+            return (x >= 3) & True
+
+    Reads(ctrl=(Bool(),), extl=(Int(),))
+    assert seen["and"][0] == "and" and seen["or"][0] == "or"
+    assert all(isinstance(v[1], sugar.expr.BExpr) for v in seen.values())
+
+
 # --- a scalar condition chooses between matrices ----------------------------
 
 
