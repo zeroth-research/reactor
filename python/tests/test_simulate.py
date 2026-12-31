@@ -192,6 +192,39 @@ def test_a_guard_holds_from_its_flip_under_every_scheduler():
     assert fired_at(uniform(0.5)) == pytest.approx(2.0)
 
 
+def test_a_guard_may_do_arithmetic_on_a_clock():
+    class M(Module):
+        def init(self, t):
+            return 3.0, 0
+
+        def next(self, c, k, t):
+            fires = 2.0 * c - 1.0 <= 0.0
+            return ite(fires, 5.0, c), ite(fires, k + 1, k)
+
+        def flow(self, c, k, t):
+            return -1.0 * d(t), 0
+
+    m, c, k, t = _ticker(M)
+    trace = simulate(m, t=t, horizon=4.0)
+    assert trace.times == [0.0, 2.5, 4.0] and trace.before[1][c] == 0.5 and trace.series(k) == [0, 1, 1]
+
+
+def test_a_guard_may_compare_two_clocks():
+    class Crossing(Module):
+        def init(self, t):
+            return 0.0, 4.0, 0
+
+        def next(self, up, down, k, t):
+            return up, down, ite((up >= down) & (k == 0), 1, k)
+
+        def flow(self, up, down, k, t):
+            return 1.0 * d(t), -1.0 * d(t), 0
+
+    up, down, k, t = Var(Real([1, 1])), Var(Real([1, 1])), Var(Int([1, 1])), Var(Real([1, 1]))
+    trace = simulate(Crossing(ctrl=(up, down, k), extl=(t,)), t=t, horizon=3.0)
+    assert trace.times == [0.0, 2.0, 3.0] and trace.series(k) == [0, 1, 1]
+
+
 def test_the_only_external_is_the_time_reference():
     class M(Module):
         def init(self, t, other):
@@ -203,6 +236,24 @@ def test_the_only_external_is_the_time_reference():
     c, t, other = Var(Real([1, 1])), Var(Real([1, 1])), Var(Int([1, 1]))
     with pytest.raises(TypeError, match="driven inputs"):
         simulate(M(ctrl=(c,), extl=(t, other)), t=t, horizon=1.0)
+
+
+def test_the_time_reference_is_named_when_it_cannot_be_found():
+    class M(Module):
+        def init(self, t, u):
+            return 1.0
+
+        def flow(self, c, t, u):
+            return u * (-1.0 * d(t))
+
+    c, t, u = Var(Real([1, 1])), Var(Real([1, 1])), Var(Real([1, 1]))
+    m = M(ctrl=(c,), extl=(t, u))
+    with pytest.raises(TypeError, match="several external reals"):
+        Simulation(m)
+    with pytest.raises(TypeError, match="must be a Real"):
+        Simulation(m, t=Var(Int([1, 1])))
+    with pytest.raises(TypeError, match="not an external of the module"):
+        Simulation(m, t=Var(Real([1, 1])))
 
 
 # --- the end of a step ------------------------------------------------------------
@@ -606,6 +657,15 @@ def test_the_series_of_a_driven_input_starts_where_it_is_first_driven():
     assert sim.trace.series(pick) == [False]
     with pytest.raises(KeyError, match="not a variable of the run"):
         trace.series(Var(Bool([1, 1])))
+
+
+def test_run_steps_to_the_horizon_with_the_same_inputs():
+    t, clk, ev, pick = Var(Real([1, 1])), Var(Real([1, 1])), Var(Event()), Var(Bool([1, 1]))
+    sim = Simulation(Gated(ctrl=(clk, ev), extl=(t, pick)), t=t, inputs={pick: True})
+    assert sim.run(3.0, {pick: True}) is sim
+    assert sim.now == 3.0 and sim.trace.times == [0.0, 1.0, 2.0, 3.0]
+    assert sim.trace.series(pick) == [True] * 4
+    assert sim.run(3.0, {pick: True}).trace.times == [0.0, 1.0, 2.0, 3.0]
 
 
 def test_driven_inputs_are_scalars_or_events():
