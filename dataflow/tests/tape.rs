@@ -7,7 +7,7 @@ use std::iter;
 
 use base::mono;
 use base::mono::{Copy, Drop, Mono};
-use base::poly::{self, Fold, Poly};
+use base::poly::{self, Fold, Poly, Skip};
 use dataflow::string::String;
 use dataflow::tape::Tape;
 
@@ -116,6 +116,35 @@ impl Fold for Step {
     }
 }
 
+impl Skip for Step {
+    type Error = Infallible;
+
+    fn skip(x: Mono<Sort>) -> Result<Self, Infallible> {
+        Ok(Step::Run(Diagram::identity(x)))
+    }
+}
+
+/// The product of steps, where a test or a fold may only have
+/// identities beside it.
+impl iter::Product for Step {
+    fn product<I: Iterator<Item = Self>>(steps: I) -> Self {
+        // The sorts of a diagram that is an identity.
+        let sorts = |d: Diagram| {
+            let sorts = mono::Boundary::dom(&d);
+            assert_eq!(d, Diagram::identity(sorts.clone()));
+            sorts
+        };
+        steps.fold(Step::Run(Diagram::identity([])), |a, b| match (a, b) {
+            (Step::Run(a), Step::Run(b)) => Step::Run(a.tensor(b)),
+            (Step::Run(d), Step::Test { l, r }) => Step::Test { l: sorts(d) * l, r },
+            (Step::Test { l, r }, Step::Run(d)) => Step::Test { l, r: r * sorts(d) },
+            (Step::Run(d), Step::Fold(x)) => Step::Fold(sorts(d) * x),
+            (Step::Fold(x), Step::Run(d)) => Step::Fold(x * sorts(d)),
+            (a, b) => panic!("no step is the product of {a:?} and {b:?}"),
+        })
+    }
+}
+
 /// The tapes of the language.
 type T = Tape<Sort, Step>;
 
@@ -180,6 +209,26 @@ fn does_not_depend_on_how_its_parts_are_grouped() {
         .unwrap();
     let leave = (f.sum(first)).then(T::fold(mono![Int]).unwrap());
     assert_eq!(enter.then(leave.unwrap()).unwrap(), program());
+}
+
+#[test]
+fn whiskered_is_the_program_of_the_whiskered_parts() {
+    let (l, r) = (mono![Bool], mono![Int]);
+    let whisker = |t: T| t.whisker(l.clone(), r.clone()).unwrap();
+    let f = run(Diagram::lift(Op::F));
+    let first = run(Diagram::identity([Int]).tensor(Diagram::drop(Int).unwrap()));
+    let test = Step::Test {
+        l: l.clone(),
+        r: mono![Int, Int] * r.clone(),
+    };
+    let branch = branch(
+        test,
+        whisker(f),
+        whisker(first),
+        l.clone() * mono![Int] * r.clone(),
+    );
+    let expected = whisker(run(condition())).then(branch).unwrap();
+    assert_eq!(whisker(program()), expected);
 }
 
 #[test]

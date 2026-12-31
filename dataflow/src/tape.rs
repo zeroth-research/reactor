@@ -67,6 +67,9 @@ use crate::hypergraph::{Hypergraph, Vertex};
 /// equal summands. A branch is a test, then the sum of the tapes to run in
 /// each case, then a fold. [`Skip`] is the identity of one summand, for any
 /// steps.
+///
+/// [`whisker`](Self::whisker) carries values along every summand, for steps
+/// that have identities and a product.
 #[derive(Clone, Debug)]
 pub struct Tape<S, D> {
     /// The points, labelled by their summands, and the steps between them.
@@ -196,6 +199,36 @@ impl<S, D> Tape<S, D> {
             inputs: self.inputs,
             outputs: other.outputs.into_iter().map(|v| map[v.0]).collect(),
         })
+    }
+
+    /// The tape `left ⊗ self ⊗ right`, which carries values of the sorts `left`
+    /// and `right` along every summand, before and after its own.
+    ///
+    /// Each step of the tape becomes the [product](std::iter::Product) of the
+    /// [identity](Skip) of `left`, the step and the identity of `right`. That
+    /// product must go from `left ⊗ m ⊗ right`, for each summand `m` of the
+    /// domain of the step in order, to the same of its codomain.
+    ///
+    /// Takes time linear in the size of the tape times the number of sorts
+    /// carried, plus the time of the products.
+    ///
+    /// # Errors
+    ///
+    /// The error of the identity of the steps for `left` or for `right`,
+    /// written by `Debug`.
+    pub fn whisker(self, left: Mono<S>, right: Mono<S>) -> Result<Self, String>
+    where
+        D: Skip<Gen = S> + std::iter::Product + Clone,
+        D::Error: Debug,
+        S: Clone,
+    {
+        let skip = |x: &Mono<S>| D::skip(x.clone()).map_err(|e| format!("{e:?}"));
+        let (before, after) = (skip(&left)?, skip(&right)?);
+        let hypergraph = self.hypergraph.map(
+            |summand| left.clone() * summand * right.clone(),
+            |step| [before.clone(), step, after.clone()].into_iter().product(),
+        );
+        Ok(Self { hypergraph, ..self })
     }
 }
 
@@ -652,6 +685,86 @@ mod tests {
                 p.then(q).unwrap_err(),
                 "output 1 of the first tape and input 1 of the second have different summands"
             );
+        }
+    }
+
+    /// Values carried along every summand.
+    mod whisker {
+        use super::*;
+
+        /// Reads a boolean and an integer, and gives the opposite of the integer if
+        /// the boolean is true, and the integer itself if not.
+        fn opposite_if() -> T {
+            let test = test_between(mono![], mono![Int]);
+            let branches = run(lift(Op::Neg)).sum(T::identity([mono![Int]]));
+            (T::lift(test).then(branches))
+                .and_then(|t| t.then(merge(mono![Int], 2)))
+                .unwrap()
+        }
+
+        /// `t` with values of the sorts `l` and `r` carried along.
+        fn whisker(t: T, l: Mono<Sort>, r: Mono<Sort>) -> T {
+            t.whisker(l, r).unwrap()
+        }
+
+        #[test]
+        fn adds_the_sorts_to_every_vertex_and_whiskers_every_step() {
+            let t = T::lift(test()).then(merge(mono![], 2)).unwrap();
+            let t = whisker(t, mono![Int], mono![Bool, Int]);
+            let p = mono![Int, Bool, Int];
+            let edges: &[(Step, &[usize], &[usize])] = &[
+                (test_between(mono![Int], mono![Bool, Int]), &[0], &[1, 2]),
+                (Step::Merge(p.clone(), 2), &[1, 2], &[3]),
+            ];
+            let summands = &[mono![Int, Bool, Bool, Int], p.clone(), p.clone(), p];
+            assert_parts(&t, (summands, &[0], edges, &[3]));
+        }
+
+        #[test]
+        fn runs_with_the_values_passed_along() {
+            let t = whisker(opposite_if(), mono![Int], mono![Int]);
+            assert!(is_well_formed(&t));
+            let values = |b, x: i64| {
+                let [before, x, after] = [1, x, 2].map(Value::Int);
+                vec![before, Value::Bool(b), x, after]
+            };
+            assert_eq!(run_from(&t, 0, &values(true, 5)), (0, ints(&[1, -5, 2])));
+            assert_eq!(run_from(&t, 0, &values(false, 5)), (0, ints(&[1, 5, 2])));
+        }
+
+        #[test]
+        fn by_nothing_changes_nothing() {
+            assert_eq!(whisker(opposite_if(), mono![], mono![]), opposite_if());
+        }
+
+        #[test]
+        fn twice_is_once_by_both() {
+            let inner = whisker(opposite_if(), mono![Int], mono![Bool]);
+            assert_eq!(
+                whisker(inner, mono![Bool], mono![Int]),
+                whisker(opposite_if(), mono![Bool, Int], mono![Bool, Int])
+            );
+        }
+
+        #[test]
+        fn of_a_sequence_and_of_a_sum_is_that_of_the_whiskers() {
+            let whisker = |t: T| whisker(t, mono![Bool], mono![Int]);
+            let (a, b) = (T::lift(test()), merge(mono![], 2));
+            assert_eq!(
+                whisker(a.clone().then(b.clone()).unwrap()),
+                whisker(a.clone()).then(whisker(b.clone())).unwrap()
+            );
+            assert_eq!(
+                whisker(a.clone().sum(b.clone())),
+                whisker(a).sum(whisker(b))
+            );
+        }
+
+        #[test]
+        fn needs_an_identity_of_the_sorts_carried() {
+            let error = |l, r| opposite_if().whisker(l, r).unwrap_err();
+            assert_eq!(error(mono![Key], mono![]), "\"a key has no identity\"");
+            assert_eq!(error(mono![], mono![Key]), "\"a key has no identity\"");
         }
     }
 

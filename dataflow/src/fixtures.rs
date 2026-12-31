@@ -6,7 +6,7 @@ use std::iter;
 
 use base::mono;
 use base::mono::Mono;
-use base::poly::{self, Fold, Poly};
+use base::poly::{self, Fold, Poly, Skip};
 
 use crate::hypergraph::Vertex;
 use crate::string::String;
@@ -204,6 +204,45 @@ impl Fold for Step {
             true => Err("a key is not folded"),
             false => Ok(Step::Merge(x, 2)),
         }
+    }
+}
+
+/// Every summand has an identity but those that hold a `Key`.
+impl Skip for Step {
+    type Error = &'static str;
+
+    fn skip(x: Mono<Sort>) -> Result<Self, Self::Error> {
+        match x.iter().any(|&s| s == Key) {
+            true => Err("a key has no identity"),
+            false => Ok(Step::Run(Diagram::identity(x))),
+        }
+    }
+}
+
+/// The product of steps, where a test or a merge may only have
+/// identities beside it.
+impl iter::Product for Step {
+    fn product<I: Iterator<Item = Self>>(steps: I) -> Self {
+        // The sorts of a diagram that is an identity.
+        let sorts = |d: Diagram| {
+            let sorts = mono::Boundary::dom(&d);
+            assert_eq!(d, Diagram::identity(sorts.clone()));
+            sorts
+        };
+        steps.fold(Step::Run(Diagram::identity([])), |a, b| match (a, b) {
+            (Step::Run(a), Step::Run(b)) => Step::Run(a.tensor(b)),
+            (Step::Run(d), Step::Test { left, right }) => Step::Test {
+                left: sorts(d) * left,
+                right,
+            },
+            (Step::Test { left, right }, Step::Run(d)) => Step::Test {
+                left,
+                right: right * sorts(d),
+            },
+            (Step::Run(d), Step::Merge(p, n)) => Step::Merge(sorts(d) * p, n),
+            (Step::Merge(p, n), Step::Run(d)) => Step::Merge(p * sorts(d), n),
+            (a, b) => panic!("no step is the product of {a:?} and {b:?}"),
+        })
     }
 }
 
