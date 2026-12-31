@@ -228,3 +228,23 @@ def test_cli_rejects_bad_specs(module_py, tmp_path, spec, msg):
     with pytest.raises(SystemExit) as e:
         cli.main([spec.format(f=module_py), "--output", str(tmp_path / "o.html")])
     assert msg in str(e.value)
+
+
+def test_cli_writes_module_html_where_it_is_run_by_default(module_py, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main([f"{module_py}:module_fun"]) == 0
+    assert "const SNAPSHOT={" in (tmp_path / "module.html").read_text()
+    assert "module.html" in capsys.readouterr().out
+
+
+def test_cli_says_when_it_cannot_write_the_page(module_py, tmp_path):
+    with pytest.raises(SystemExit) as e:
+        cli.main([f"{module_py}:module_fun", "--output", str(tmp_path)])
+    assert "cannot write" in str(e.value)
+
+
+def test_cli_lets_the_file_import_its_siblings(module_py, tmp_path):
+    (tmp_path / "entry.py").write_text("from mymodule import module_fun as inner\n\n\ndef outer():\n    return inner()\n")
+    out = tmp_path / "module.html"
+    assert cli.main([f"{tmp_path / 'entry.py'}:outer", "--output", str(out)]) == 0
+    assert "const SNAPSHOT={" in out.read_text()

@@ -6,7 +6,7 @@ import z3
 from reactor import real
 from reactor.event import Event
 from reactor.enum import Enum
-from reactor.random import Categorical, Exponential, Poisson
+from reactor.random import Bernoulli, Categorical, Exponential, Normal, Poisson
 from reactor.real import Real
 from reactor.smt import nondet
 from reactor.smt import z3 as smt
@@ -23,6 +23,20 @@ def test_a_sample_is_a_fresh_variable_of_the_sort_it_writes():
     e = Enum("idle", "busy")
     [m] = nondet.eval(Categorical(e), [rate, rate])
     assert m.item().sort().eq(smt.sort(e))
+
+
+def test_a_coin_is_a_fresh_boolean_and_a_normal_a_fresh_real():
+    half = np.array([[z3.RealVal(0.5)]], dtype=object)
+    [coin] = nondet.eval(Bernoulli(Real([1, 1])), [half])
+    assert isinstance(coin.item(), z3.BoolRef)
+    [x] = nondet.eval(Normal([Real([1, 1]), Real([1, 1])]), [half, half])
+    assert x.item().is_real()
+
+
+def test_a_matrix_of_samples_is_a_matrix_of_distinct_variables():
+    rates = np.array([[z3.RealVal(1.0)] * 2] * 2, dtype=object)
+    [x] = nondet.eval(Exponential(Real([2, 2])), [rates])
+    assert x.shape == (2, 2) and len({str(v) for v in x.flat}) == 4
 
 
 def test_an_event_is_a_fresh_boolean():
