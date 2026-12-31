@@ -225,6 +225,48 @@ def test_a_guard_may_compare_two_clocks():
     assert trace.times == [0.0, 2.0, 3.0] and trace.series(k) == [0, 1, 1]
 
 
+class Periodic(Module):
+    """Fires when three times the time since `start` reaches 2, then starts again."""
+
+    def init(self, t):
+        return -0.37, 0
+
+    def next(self, start, k, t):
+        fires = 3.0 * (t - start) >= 2.0
+        return ite(fires, t, start), ite(fires, k + 1, k)
+
+
+class Raised(Module):
+    """A level: 1 from the instant three times the time since `start` reaches 2."""
+
+    def init(self, t):
+        return -0.37, 0
+
+    def next(self, start, k, t):
+        return start, ite(3.0 * (t - start) >= 2.0, k * 0 + 1, k * 0)
+
+
+@pytest.mark.parametrize("scheduler", [last(), first(0.013), uniform(0.01)])
+def test_a_guard_on_clock_arithmetic_is_taken_where_its_two_sides_meet(scheduler):
+    # computed in floating point the two sides may differ by a rounding at the crossing,
+    # and the guard would hold just past it and not at it
+    start, k, t = Var(Real([1, 1])), Var(Int([1, 1])), Var(Real([1, 1]))
+    trace = simulate(Periodic(ctrl=(start, k), extl=(t,)), t=t, horizon=20.0, seed=3, scheduler=scheduler)
+    fired = [time for i, time in enumerate(trace.times) if i and trace.states[i][k] != trace.before[i][k]]
+    period = 2.0 / 3.0
+    assert len(fired) == 30
+    assert fired == pytest.approx([period - 0.37 + i * period for i in range(30)])
+
+
+@pytest.mark.parametrize("scheduler", [last(), first(0.013), uniform(0.01)])
+def test_a_level_on_clock_arithmetic_holds_from_its_crossing_on(scheduler):
+    start, k, t = Var(Real([1, 1])), Var(Int([1, 1])), Var(Real([1, 1]))
+    trace = simulate(Raised(ctrl=(start, k), extl=(t,)), t=t, horizon=2.0, seed=3, scheduler=scheduler)
+    levels = trace.series(k)
+    assert levels == sorted(levels) and levels[0] == 0 and levels[-1] == 1
+    assert trace.times[levels.index(1)] == pytest.approx(2.0 / 3.0 - 0.37)
+
+
 def test_the_only_external_is_the_time_reference():
     class M(Module):
         def init(self, t, other):

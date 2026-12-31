@@ -33,6 +33,7 @@ same expiries see the same draws however many rounds they take.
 
 import math
 import random
+import sys
 from dataclasses import dataclass, field
 from functools import partial
 
@@ -90,11 +91,13 @@ TDEP = _TimeDependent()
 @dataclass(frozen=True)
 class _Aff:
     """A clock value `c + k*delta` over the time `delta` since the latched state; `var` is
-    the clock variable when the value is one, so a breakpoint can set it exactly."""
+    the clock variable when the value is one, so a breakpoint can set it exactly; `size`
+    is the largest magnitude the value was computed from, which bounds its rounding."""
 
     c: float
     k: float
     var: object = None
+    size: float = 0.0
 
 
 @dataclass
@@ -271,7 +274,7 @@ def _aff(v):
     if isinstance(v, _Aff):
         return v
     if isinstance(v, (int, float)) and not isinstance(v, bool):
-        return _Aff(float(v), 0.0)
+        return _Aff(float(v), 0.0, None, abs(float(v)))
     return None
 
 
@@ -280,16 +283,37 @@ def _number(v):
     return v.c if isinstance(v, _Aff) and v.k == 0.0 else v
 
 
-def _breakpoint(breakpoints, delta, pins):
-    """Record a flip `delta` ahead and what to pin there; a flip behind is nothing."""
-    if delta < 0.0:
-        return
-    breakpoints.setdefault(delta, []).extend(pins)
+_ROUNDING = 8 * sys.float_info.epsilon
+"""Two sides of a comparison closer than this, relative to what they were computed from,
+are at their crossing: the difference is rounding."""
+
+_HOLD_WHEN_EQUAL = (_rl.Eq, _rl.Le, _rl.Ge)
 
 
-def _compare(a, b, breakpoints):
-    """Where `a - b` crosses zero, recorded as a breakpoint; `None` when it never does,
-    the comparison then being constant in time."""
+class _Flips:
+    """Where the clock predicates flip. For each delay ahead: `pins`, the clocks to set
+    exactly there, and `ties`, the comparisons whose two sides are equal there, which a
+    round at that instant takes as equal instead of computing them in floating point."""
+
+    def __init__(self):
+        self.pins, self.ties = {}, {}
+
+    def add(self, delta, pins, term):
+        if delta >= 0.0:
+            self.pins.setdefault(delta, []).extend(pins)
+            self.ties.setdefault(delta, set()).add(id(term))
+
+
+def _tied(ties, fn):
+    """`fn`, with the comparisons in `ties` evaluated where their two sides are equal."""
+    if not ties:
+        return fn
+    return lambda term, r: isinstance(term.op, _HOLD_WHEN_EQUAL) if id(term) in ties else fn(term, r)
+
+
+def _compare(term, a, b, flips):
+    """Where `a - b` crosses zero, recorded as a flip of `term`; `None` when it never
+    does, the comparison then being constant in time."""
     k, c = a.k - b.k, a.c - b.c
     if k == 0.0:
         return None
@@ -298,14 +322,13 @@ def _compare(a, b, breakpoints):
         pins.append((a.var, b.c))
     if b.var is not None and a.k == 0.0:
         pins.append((b.var, a.c))
-    _breakpoint(breakpoints, -c / k, pins)
+    flips.add(0.0 if abs(c) <= _ROUNDING * max(a.size, b.size) else -c / k, pins, term)
     return TDEP
 
 
-def _affine(term, r, in_flow, breakpoints):
+def _affine(term, r, in_flow, flips):
     """Like `_eval`, over `_Aff` clock values and `TDEP` truth values. Records into
-    `breakpoints` (delta -> what to pin exactly at that instant) where every clock
-    predicate flips. A rate that switches on such a predicate cannot be solved: it raises."""
+    `flips` where every clock predicate flips. A rate that switches on such a predicate cannot be solved: it raises."""
     op = term.op
     match op:
         case _ if isinstance(op, _SCALAR_ITE):
@@ -323,27 +346,27 @@ def _affine(term, r, in_flow, breakpoints):
         case _rl.Eq() | _rl.Ne() | _rl.Lt() | _rl.Le() | _rl.Gt() | _rl.Ge():
             a, b = _aff(r[0]), _aff(r[1])
             if a is not None and b is not None and (a.k or b.k):
-                return _compare(a, b, breakpoints) or _eval(term, [a.c, b.c], None)
+                return _compare(term, a, b, flips) or _eval(term, [a.c, b.c], None)
         case _rl.Add() | _rl.Sub():
             a, b = _aff(r[0]), _aff(r[1])
             if a is not None and b is not None and (a.k or b.k):
                 s = 1.0 if isinstance(op, _rl.Add) else -1.0
-                return _Aff(a.c + s * b.c, a.k + s * b.k)
+                return _Aff(a.c + s * b.c, a.k + s * b.k, None, max(a.size, b.size))
         case _rl.Neg():
             a = _aff(r[0])
             if a is not None and a.k:
-                return _Aff(-a.c, -a.k)
+                return _Aff(-a.c, -a.k, None, a.size)
         case _rl.Scale(t) if t.numel() == 1:
             a = _aff(r[0])
             if a is not None and a.k:
-                return _Aff(_item(t) * a.c, _item(t) * a.k)
+                return _Aff(_item(t) * a.c, _item(t) * a.k, None, abs(_item(t)) * a.size)
         case _rl.Mul():
             a, b = _aff(r[0]), _aff(r[1])
             if a is not None and b is not None and (a.k or b.k):
                 if a.k and b.k:
                     return TDEP
                 (x, y) = (a, b) if b.k == 0.0 else (b, a)
-                return _Aff(y.c * x.c, y.c * x.k)
+                return _Aff(y.c * x.c, y.c * x.k, None, abs(y.c) * x.size)
         case _bl.And():
             if r[0] is False or r[1] is False:
                 return False
@@ -471,11 +494,11 @@ def _differs(a, b) -> bool:
     return a != b
 
 
-def _probes(breakpoints) -> list:
+def _probes(flips) -> list:
     """`(delta, at_breakpoint)` for now, each breakpoint ahead, the middle of every interval
     between them and a point past the last: where to probe the round."""
     deltas = [0.0]
-    for b in sorted(breakpoints):
+    for b in sorted(flips.pins):
         if b > deltas[-1]:
             deltas.append(b)
     points = [(0.0, True)]
@@ -637,18 +660,18 @@ class Simulation:
             tangents.update(zip(atom.ctrl, _run(atom.flow, reads, _exact)))
         return tangents
 
-    def _breakpoints(self, tangents, rates) -> dict:
-        """Where a clock predicate flips, `delta -> what to pin exactly there`, from the
-        flows and one round run over the clocks as lines."""
+    def _flips(self, tangents, rates) -> _Flips:
+        """Where the clock predicates flip, from the flows and one round run over the
+        clocks as lines."""
         s = dict(self.latched)
         for v in self.clocks:
-            s[v] = _Aff(self.latched[v], rates[v], v)
+            s[v] = _Aff(self.latched[v], rates[v], v, abs(self.latched[v]))
         if self.t is not None:
-            s[self.t] = _Aff(self.latched[self.t], 1.0, self.t)
-        breakpoints = {}
+            s[self.t] = _Aff(self.latched[self.t], 1.0, self.t, abs(self.latched[self.t]))
+        flips = _Flips()
         for atom in self.atoms:
             reads = [s[v] for v in atom.read] + [tangents[v] for v in atom.wait]
-            slopes = _run(atom.flow, reads, partial(_affine, in_flow=True, breakpoints=breakpoints))
+            slopes = _run(atom.flow, reads, partial(_affine, in_flow=True, flips=flips))
             for v, k in zip(atom.ctrl, slopes):
                 if k is TDEP or isinstance(k, _Aff):
                     raise FlowNotSolvable(
@@ -656,47 +679,47 @@ class Simulation:
                         "real that is running; a rate is a constant between rounds"
                     )
         awaited = _awaited(self.nexts, s, self.t)
-        _round(self.atoms, s, awaited, partial(_affine, in_flow=False, breakpoints=breakpoints))
-        return breakpoints
+        _round(self.atoms, s, awaited, partial(_affine, in_flow=False, flips=flips))
+        return flips
 
-    def _advanced(self, rates, delta, pins) -> dict:
+    def _advanced(self, rates, delta, flips) -> dict:
         """The latched state `delta` later: clocks moved at their rates, then the ones a
-        breakpoint at `delta` pins set exactly (a clock expiring is exactly 0.0, not 1e-17)."""
+        flip at `delta` pins set exactly (a clock expiring is exactly 0.0, not 1e-17)."""
         s = dict(self.latched)
         for v in self.clocks:
             s[v] = self.latched[v] + rates[v] * delta
         if self.t is not None:
             s[self.t] = self.latched[self.t] + delta
-        for v, val in pins.get(delta, ()):
+        for v, val in flips.pins.get(delta, ()):
             s[v] = val
         return s
 
-    def _changing(self, rates, delta, pins) -> list:
+    def _changing(self, rates, delta, flips) -> list:
         """The atoms whose round at `delta` would change their state. The probe draws its
         samples from a scratch generator: the run's draws are those of the rounds taken."""
-        s = self._advanced(rates, delta, pins)
+        s = self._advanced(rates, delta, flips)
         n = _awaited(self.nexts, s, self.t)
-        _round(self.atoms, s, n, partial(_eval, rng=random.Random(0)))
+        _round(self.atoms, s, n, _tied(flips.ties.get(delta), partial(_eval, rng=random.Random(0))))
         return [i for i, atom in enumerate(self.atoms) if any(_differs(n[v], s[v]) for v in atom.ctrl)]
 
     def _oracle(self):
-        """`(hi, rates, pins)`: how long nothing happens, the rates the clocks run at until
-        then, and what a breakpoint pins exactly. The predicates are constant on each open
-        interval between breakpoints, so one probe per interval tells everything about it."""
+        """`(hi, rates, flips)`: how long nothing happens, the rates the clocks run at until
+        then, and where the clock predicates flip. The predicates are constant on each open
+        interval between flips, so one probe per interval tells everything about it."""
         rates = _rates(tangents := self._tangents(), self.clocks, self.still)
-        pins = self._breakpoints(tangents, rates)
-        points = _probes(pins)
+        flips = self._flips(tangents, rates)
+        points = _probes(flips)
         for (delta, at_breakpoint), (prev, _) in zip(points, [(None, None)] + points):
-            changing = self._changing(rates, delta, pins)
+            changing = self._changing(rates, delta, flips)
             if not changing:
                 continue
             if at_breakpoint:
-                return delta, rates, pins
+                return delta, rates, flips
             raise GuardSkipped(
                 f"atom {changing[0]} changes just past {prev} but not at it: no instant to take "
                 "the round at; write the guard so that it holds where it starts"
             )
-        return math.inf, rates, pins
+        return math.inf, rates, flips
 
     def step(self, inputs=None, *, until=math.inf):
         """The rounds due at the current instant, then a flow, then one round; returns
@@ -716,10 +739,10 @@ class Simulation:
             if missing:
                 raise TypeError(f"step at {self.now}: no value for the driven inputs {missing}")
             self._drive(inputs)
-        hi, rates, pins = self._oracle()
+        hi, rates, flips = self._oracle()
         while hi == 0.0:
-            self._take_round()
-            hi, rates, pins = self._oracle()
+            self._take_round(flips.ties.get(0.0))
+            hi, rates, flips = self._oracle()
         self._instant = 0
         left = until - self.now
         if hi == math.inf and all(k == 0.0 for k in rates.values()) and not self.inputs:
@@ -733,23 +756,24 @@ class Simulation:
                 raise ValueError(f"the scheduler chose {delta}, outside (0, {min(hi, left)}]")
             if delta == math.inf:
                 raise ValueError("nothing will ever happen and the step would flow forever; pass `until`")
-        self.latched = self._advanced(rates, delta, pins)
+        self.latched = self._advanced(rates, delta, flips)
         self.nexts = _awaited(self.nexts, self.latched, self.t)
         self.now += delta
         seen = self._snapshot()
         if self.quiescent:
             after = seen
         else:
-            self._take_round()
+            self._take_round(flips.ties.get(delta))
             after = self._snapshot()
         self.trace.times.append(self.now)
         self.trace.states.append(after)
         self.trace.before.append(seen)
         return self.now, seen, after
 
-    def _take_round(self):
-        """One round at the current instant, every atom's `next` once, latched."""
-        _round(self.atoms, self.latched, self.nexts, self._sampled)
+    def _take_round(self, ties):
+        """One round at the current instant, every atom's `next` once, latched; `ties` are
+        the comparisons that flip at this instant."""
+        _round(self.atoms, self.latched, self.nexts, _tied(ties, self._sampled))
         if self._latch():
             self._instant += 1
         if self._instant > ROUNDS_PER_INSTANT:
