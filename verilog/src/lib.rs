@@ -36,10 +36,69 @@ pub type Words = theory::Words;
 /// A variable of a design.
 pub type Var = reactive::Var<Words>;
 
-/// A reactive module of a design.
-pub type Module = reactive::Module<String<Words, BV>, String<Words, BV>, String<Words, BV>, Words>;
+/// A reactive module of a design: its init and next are tapes of [`Step`]s, whose paths a
+/// procedural block chooses between, and its flow a string diagram, as the rates of words
+/// are at rest whatever the paths.
+pub type Module = reactive::Module<Tape<Words, Step>, Tape<Words, Step>, String<Words, BV>, Words>;
 
+/// A step of the tape of a design: a string diagram, which computes on the values of one
+/// path, the [`Test`](theory::bool::Test) of a scalar boolean, which chooses between two
+/// paths, or [`Any`](theory::Any), which joins paths of the same values into one.
+#[derive(Clone, Debug)]
+pub enum Step {
+    String(String<Words, BV>),
+    Test(theory::bool::Test),
+    Any(theory::Any),
+}
+
+impl From<String<Words, BV>> for Step {
+    fn from(d: String<Words, BV>) -> Self {
+        Step::String(d)
+    }
+}
+
+impl From<theory::bool::Test> for Step {
+    fn from(t: theory::bool::Test) -> Self {
+        Step::Test(t)
+    }
+}
+
+impl From<theory::Any> for Step {
+    fn from(a: theory::Any) -> Self {
+        Step::Any(a)
+    }
+}
+
+/// The boundary of a step, in the sorts of words: a string diagram reads and writes one
+/// summand, and the sorts of `Test` and `Any`, booleans and sorts of all theories, are
+/// sorts of words, as the elaboration builds them.
+impl poly::Boundary for Step {
+    type Gen = Words;
+
+    fn dom(&self) -> Poly<Words> {
+        match self {
+            Step::String(d) => base::mono::Boundary::dom(d).into(),
+            Step::Test(t) => poly::Boundary::dom(t).map(Words::from),
+            Step::Any(a) => {
+                poly::Boundary::dom(a).map(|s| Words::try_from(s).expect("a sort of words"))
+            }
+        }
+    }
+
+    fn cod(&self) -> Poly<Words> {
+        match self {
+            Step::String(d) => base::mono::Boundary::cod(d).into(),
+            Step::Test(t) => poly::Boundary::cod(t).map(Words::from),
+            Step::Any(a) => {
+                poly::Boundary::cod(a).map(|s| Words::try_from(s).expect("a sort of words"))
+            }
+        }
+    }
+}
+
+use base::poly::{self, Poly};
 use dataflow::string::String;
+use dataflow::tape::Tape;
 use scope::{Attr, Entry, Global, Local, Visibility};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -250,7 +309,11 @@ fn continuous_assign(
                         diagram: assign,
                         ..
                     } = synth_into(global, local, tree, driver, width(*var.dtype()))?;
-                    modules.push(Module::combinatorial([var], wait, assign)?);
+                    modules.push(Module::combinatorial(
+                        [var],
+                        wait,
+                        Tape::lift(Step::String(assign)),
+                    )?);
                 }
                 Module::compose(modules)
             }
@@ -269,7 +332,11 @@ fn continuous_assign(
                         diagram: assign,
                         ..
                     } = synth_into(global, local, tree, driver, width(*var.dtype()))?;
-                    modules.push(Module::combinatorial([var], wait, assign)?);
+                    modules.push(Module::combinatorial(
+                        [var],
+                        wait,
+                        Tape::lift(Step::String(assign)),
+                    )?);
                 }
                 Module::compose(modules)
             }
@@ -682,7 +749,7 @@ fn net_decl_assignment(
                         diagram: assign,
                         ..
                     } = synth_into(global, local, tree, driver, width(*var.dtype()))?;
-                    Module::combinatorial([var], wait, assign)
+                    Module::combinatorial([var], wait, Tape::lift(Step::String(assign)))
                 }
             }
         }

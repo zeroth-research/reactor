@@ -2,7 +2,7 @@
 
 use crate::event;
 use crate::scope::{Global, Local};
-use crate::{BV, Var, Words, rejected};
+use crate::{BV, Step, Var, Words, rejected};
 use base::mono::Mono;
 use sv_parser::{
     ProceduralTimingControl, ProceduralTimingControlStatement, Statement, StatementItem,
@@ -15,8 +15,8 @@ use sv_parser::{
 type String = dataflow::string::String<Words, BV>;
 
 /// A tape of a design, in this module: its summands are the paths through a procedural
-/// block, and its steps string diagrams over the sorts and the operations of the design.
-pub(crate) type Tape = dataflow::tape::Tape<Words, String>;
+/// block, and its steps [`Step`]s over the sorts and the operations of the design.
+pub(crate) type Tape = dataflow::tape::Tape<Words, Step>;
 
 /// A statement of a procedural block, elaborated, as an atom of a reactive module: the
 /// tape of its paths, from the values of the variables it reads latched or awaits, in any
