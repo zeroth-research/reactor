@@ -74,6 +74,27 @@ impl<'a, 'py> FromPyObject<'a, 'py> for crate::word::Num<super::Tensor> {
     }
 }
 
+impl crate::word::Num<super::Tensor> {
+    /// The single `width`-bit word `value`, held as the Python class holds it: in the low
+    /// bits of the one `int64` element of a `[1, 1]` tensor, a 64-bit word with its top
+    /// bit set as a negative element, its two's complement. Fails unless `value` fits in
+    /// `width` bits, at most 64.
+    pub fn scalar(value: u64, width: usize) -> Result<Self, crate::Error> {
+        if width > 64 {
+            return Err(crate::Error(format!(
+                "an int64 element holds words of at most 64 bits, got {width}"
+            )));
+        }
+        if width < 64 && value >> width != 0 {
+            return Err(crate::Error(format!(
+                "the value {value} does not fit in a word of {width} bits"
+            )));
+        }
+        let tensor = tch::Tensor::from_slice(&[value as i64]).reshape([1, 1]);
+        Self::with_cod(super::Tensor(tensor), [Word::scalar(width)?])
+    }
+}
+
 /// Converts an operation of the theory into its Python class: the
 /// operations carrying tensors into the classes of this module, holding the
 /// same tensors, and the others into their own classes.

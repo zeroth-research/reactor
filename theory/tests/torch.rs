@@ -114,6 +114,21 @@ fn constants_are_built_from_tensors_of_their_theory_only() {
 }
 
 #[test]
+fn single_words_are_built_from_values_that_fit_their_width() {
+    for (value, width, element) in [(5, 3, 5), (u64::MAX, 64, -1)] {
+        let op = theory::word::Num::<Tensor>::scalar(value, width).unwrap();
+        assert_eq!(
+            base::mono::Boundary::cod(&op),
+            base::mono![Word::scalar(width).unwrap().into()]
+        );
+        assert_eq!(op.tensor().int64_value(&[0, 0]), element);
+    }
+    assert!(theory::word::Num::<Tensor>::scalar(8, 3).is_err());
+    assert!(theory::word::Num::<Tensor>::scalar(0, 65).is_err());
+    assert!(theory::word::Num::<Tensor>::scalar(0, 0).is_err());
+}
+
+#[test]
 fn constants_extract_from_the_class_of_their_theory() {
     prepare_python_with_torch();
     Python::attach(|py| {
