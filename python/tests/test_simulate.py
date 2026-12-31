@@ -125,6 +125,30 @@ def test_a_rate_may_not_switch_on_a_clock_inside_a_flow():
         simulate(m, t=t, horizon=1.0)
 
 
+def test_a_rate_may_not_read_a_real_that_is_running():
+    class Accelerating(Module):
+        def init(self, t):
+            return 0.0, 1.0
+
+        def flow(self, x, v, t):
+            return v * d(t), 1.0 * d(t)
+
+    class Braked(Accelerating):
+        def flow(self, x, v, t):
+            return v * d(t), 0.0 * d(t)
+
+    class Timed(Accelerating):
+        def flow(self, x, v, t):
+            return t * d(t), 0.0 * d(t)
+
+    x, v, t = Var(Real([1, 1])), Var(Real([1, 1])), Var(Real([1, 1]))
+    for cls in (Accelerating, Timed):
+        with pytest.raises(FlowNotSolvable, match="changes while it flows"):
+            Simulation(cls(ctrl=(x, v), extl=(t,)), t=t).step(until=2.0)
+    # a real that stands still is a constant rate
+    assert Simulation(Braked(ctrl=(x, v), extl=(t,)), t=t).step(until=2.0)[2][x] == 2.0
+
+
 def test_a_guard_that_holds_only_past_its_flip_is_skipped():
     class M(Ticker):
         def next(self, c, k, t):

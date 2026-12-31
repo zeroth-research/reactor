@@ -15,7 +15,8 @@ in two parts:
 A guard that holds just past an instant but not at it (`clk < 0` on a clock running
 down) has no first instant to take the round at, so it raises `GuardSkipped`: write it so
 that it holds where it starts (`clk <= 0`). A rate that cannot be reduced to a number
-between rounds raises `FlowNotSolvable` rather than being integrated approximately.
+between rounds, one that reads the time or a real that is running, raises
+`FlowNotSolvable` rather than being integrated approximately.
 
 The values are Python scalars: a `float` for a real, an `int` for an integer, a `bool`
 for a boolean and for an event, which flips when it happens. A sample of a distribution,
@@ -493,7 +494,13 @@ def _breakpoints(atoms, latched, nexts, tangents, clocks, rates, t) -> dict:
     breakpoints = {}
     for atom in atoms:
         reads = [s[v] for v in atom.read] + [tangents[v] for v in atom.wait]
-        _run(atom.flow, reads, lambda term, r: _affine(term, r, True, breakpoints))
+        slopes = _run(atom.flow, reads, lambda term, r: _affine(term, r, True, breakpoints))
+        for v, k in zip(atom.ctrl, slopes):
+            if k is TDEP or isinstance(k, _Aff):
+                raise FlowNotSolvable(
+                    f"the rate of {v} changes while it flows: it reads the time reference or a "
+                    "real that is running; a rate is a constant between rounds"
+                )
     _round(atoms, s, _awaited(nexts, s, t), lambda term, r: _affine(term, r, False, breakpoints))
     return breakpoints
 
