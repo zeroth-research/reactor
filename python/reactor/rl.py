@@ -97,27 +97,28 @@ def advantages(rewards, lengths, values, discount=0.0, lam=0.95):
     return list(reversed(out))
 
 
+def _batch(system, act, reward, horizon, batch, seed, t, hold) -> list:
+    """`batch` episodes, seeded `seed`, `seed + 1`, and so on."""
+    return [rollout(system, act, horizon=horizon, reward=reward, seed=seed + b, t=t, hold=hold) for b in range(batch)]
+
+
 def reinforce(system, policy, act, logp, reward, horizon, iterations, batch=8, discount=0.0, lr=0.02, seed=0, t=None, hold=None):
     """REINFORCE on `system`; see the module docstring. Returns the mean episode return of
     each iteration."""
     opt = torch.optim.Adam(policy.parameters(), lr=lr)
     history = []
     for iteration in range(iterations):
-        states, actions, advantages, returns = [], [], [], []
-        for b in range(batch):
-            episode = rollout(system, act, horizon=horizon, reward=reward, seed=seed + iteration * batch + b, t=t, hold=hold)
-            states += episode.states
-            actions += episode.actions
-            advantages += returns_to_go(episode.rewards, episode.lengths, discount)
-            returns.append(sum(episode.rewards))
-        advantages = torch.tensor(advantages)
-        advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-6)
+        episodes = _batch(system, act, reward, horizon, batch, seed + iteration * batch, t, hold)
+        states = [s for e in episodes for s in e.states]
+        actions = [a for e in episodes for a in e.actions]
+        credit = torch.tensor([g for e in episodes for g in returns_to_go(e.rewards, e.lengths, discount)])
+        credit = (credit - credit.mean()) / (credit.std() + 1e-6)
         logps = torch.stack([logp(s, a) for s, a in zip(states, actions)])
-        loss = -(logps * advantages).sum() / batch
+        loss = -(logps * credit).sum() / batch
         opt.zero_grad()
         loss.backward()
         opt.step()
-        history.append(sum(returns) / batch)
+        history.append(sum(sum(e.rewards) for e in episodes) / batch)
     return history
 
 
@@ -149,16 +150,15 @@ def ppo(
     opt = torch.optim.Adam([*policy.parameters(), *critic.parameters()], lr=lr)
     history = []
     for iteration in range(iterations):
-        states, actions, estimates, returns = [], [], [], []
-        for b in range(batch):
-            episode = rollout(system, act, horizon=horizon, reward=reward, seed=seed + iteration * batch + b, t=t, hold=hold)
+        episodes = _batch(system, act, reward, horizon, batch, seed + iteration * batch, t, hold)
+        states = [s for e in episodes for s in e.states]
+        actions = [a for e in episodes for a in e.actions]
+        estimates = []
+        for e in episodes:
             with torch.no_grad():
-                values = [value(s).item() for s in episode.states]
-            A = advantages(episode.rewards, episode.lengths, values, discount, lam)
-            states += episode.states
-            actions += episode.actions
+                values = [value(s).item() for s in e.states]
+            A = advantages(e.rewards, e.lengths, values, discount, lam)
             estimates += [(a, a + v) for a, v in zip(A, values)]
-            returns.append(sum(episode.rewards))
         advantage = torch.tensor([a for a, _ in estimates])
         advantage = (advantage - advantage.mean()) / (advantage.std() + 1e-6)
         target = torch.tensor([g for _, g in estimates])
@@ -172,7 +172,7 @@ def ppo(
             opt.zero_grad()
             loss.backward()
             opt.step()
-        history.append(sum(returns) / batch)
+        history.append(sum(sum(e.rewards) for e in episodes) / batch)
         if after is not None:
             after(iteration)
     return history
