@@ -29,14 +29,15 @@ liveness formula, while for a safety formula `accepting[0]` is the running verdi
 once the sink is reached.
 """
 
+from . import bool as _bl
 from .bool import Bool
 from .enum import Enum
 from .reactor import Var
 from .sugar import Module, ite
 from .sugar import X as next_value
 from .sugar.expr import Expr
-from .sugar.expr import _expr as constant
-from .sugar.var import _expr as variable
+from .sugar.expr import _expr as _constant
+from .sugar.var import _expr as _variable
 
 
 class LTL:
@@ -115,12 +116,12 @@ def _spot(phi: LTL, atoms: dict) -> str:
 
 
 def _boolean(e: Expr, atoms: dict) -> str:
-    op = type(e._op).__name__ if e._op is not None else None
-    if op == "Not":
-        return f"!({_boolean(e._args[0], atoms)})"
-    if op in ("And", "Or"):
-        left, right = (_boolean(a, atoms) for a in e._args)
-        return f"({left}) {'&' if op == 'And' else '|'} ({right})"
+    match e._op:
+        case _bl.Not():
+            return f"!({_boolean(e._args[0], atoms)})"
+        case _bl.And() | _bl.Or() as op:
+            left, right = (_boolean(a, atoms) for a in e._args)
+            return f"({left}) {'&' if isinstance(op, _bl.And) else '|'} ({right})"
     for name, atom in atoms.items():
         if atom is e:
             return name
@@ -136,9 +137,9 @@ def _cond(f, label: dict) -> Expr:
     if kind == spot.op_ap:
         return label[f.ap_name()]
     if kind == spot.op_tt:
-        return constant(True)
+        return _constant(True)
     if kind == spot.op_ff:
-        return constant(False)
+        return _constant(False)
     if kind == spot.op_Not:
         return ~_cond(f[0], label)
     if kind in (spot.op_And, spot.op_Or):
@@ -167,7 +168,7 @@ class Automaton(Module):
         if len(set(extl)) != len(extl):
             raise ValueError("a variable appears twice in extl")
 
-        text = _spot(_ltl(formula(*(variable(v) for v in extl))), {})
+        text = _spot(_ltl(formula(*(_variable(v) for v in extl))), {})
 
         aut = spot.translate(spot.formula(text), "det", "generic", "complete", "sbacc")
         if not aut.is_deterministic() or not spot.is_complete(aut):
@@ -187,7 +188,7 @@ class Automaton(Module):
         accepting = tuple(Var(Bool([1, 1])) for _ in range(sets))
 
         def literal(s):
-            return constant(states[f"q{s}"])
+            return _constant(states[f"q{s}"])
 
         def step(s, label):
             out = edges[s]
@@ -198,8 +199,8 @@ class Automaton(Module):
 
         def within(new_q, members):
             if len(members) == n:
-                return constant(True)
-            r = constant(False)
+                return _constant(True)
+            r = _constant(False)
             for s in sorted(members):
                 r = r | (new_q == literal(s))
             return r
