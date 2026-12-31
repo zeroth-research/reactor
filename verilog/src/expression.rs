@@ -7,9 +7,10 @@ use crate::{BV, Var, Words};
 use base::mono::{Boundary, Mono};
 use std::cmp::max;
 use sv_parser::{
-    ClassQualifierOrPackageScope, ConditionalExpression, Expression, ExpressionBinary,
-    ExpressionOrCondPattern, ExpressionUnary, MintypmaxExpression, Number, Primary,
-    PrimaryConcatenation, PrimaryHierarchical, PrimaryLiteral, SyntaxTree,
+    ClassQualifierOrPackageScope, ConditionalExpression, DecimalNumber, Expression,
+    ExpressionBinary, ExpressionOrCondPattern, ExpressionUnary, IntegralNumber,
+    MintypmaxExpression, Number, Primary, PrimaryConcatenation, PrimaryHierarchical,
+    PrimaryLiteral, SyntaxTree,
 };
 use theory::bool;
 use theory::word::{self, Add, And, Mul, Or, Shl, Sub, Word, Xnor, Xor, signed, unsigned};
@@ -721,8 +722,7 @@ struct Checked {
 #[derive(Clone, Debug)]
 enum Kind {
     Var(Var),                                       // a
-    Const(i64),                                     // N, a parameter
-    Literal(std::string::String),                   // 8'hff 4'sd3 3, by its text
+    Num(u64),                                       // 8'hff 4'sd3 3 N, cut to its own width
     Fill(bool),                                     // '0 '1, filling its context
     Unary(UnOp, Box<Checked>),                      // -a
     Binary(BinOp, Box<Checked>, Box<Checked>),      // a + b
@@ -1029,31 +1029,37 @@ fn checked_literal(
 ) -> Result<Checked, std::string::String> {
     match literal {
         PrimaryLiteral::Number(number) => {
-            let Number::IntegralNumber(_) = number.as_ref() else {
+            let Number::IntegralNumber(number) = number.as_ref() else {
                 // `1.5`, a real
                 todo!()
             };
             let Some(text) = tree.get_str_trim(number.as_ref()) else {
                 return Err(format!("no text for the number {:?}", number));
             };
-            let (width, signed) = match text.split_once('\'') {
-                // `8'hff`, `4'sd3`, `'h3`: of its size, or of 32 bits, and signed with
-                // `s` after the apostrophe
-                Some((size, base)) => (
-                    match size.trim() {
-                        "" => 32,
-                        size => size
-                            .replace('_', "")
-                            .parse()
-                            .map_err(|e| format!("{:?}: {:?}", text, e))?,
-                    },
-                    base.trim_start().starts_with(['s', 'S']),
-                ),
-                // `3`, an integer of 32 signed bits
-                None => (32, true),
+            // `8'hff`, `4'sd3`, `'h3`: sized or not, and signed with `s` after the
+            // apostrophe; `3`: unsized and signed
+            let (size, signed) = match text.split_once('\'') {
+                Some((size, base)) => (size.trim(), base.trim_start().starts_with(['s', 'S'])),
+                None => ("", true),
             };
+            let value = number_value(tree, number).map_err(|e| format!("{text:?}: {e}"))?;
+            let width = if size.is_empty() {
+                // an unsized number is of 32 bits, and must fit in them
+                if value >> 32 != 0 {
+                    return Err(format!("{text:?} does not fit in 32 bits"));
+                }
+                32
+            } else {
+                size.replace('_', "")
+                    .parse()
+                    .map_err(|e| format!("{text:?}: {e:?}"))?
+            };
+            if width > 64 {
+                return Err(format!("{text:?} is wider than 64 bits, the widest word"));
+            }
+            // a sized number with more digits than its size is cut to it
             Ok(Checked {
-                kind: Kind::Literal(text.to_owned()),
+                kind: Kind::Num(cut(value, width)),
                 width,
                 signed,
             })
@@ -1071,6 +1077,50 @@ fn checked_literal(
         PrimaryLiteral::TimeLiteral(_) => Err(rejected(tree, literal)),
         // `"ab"`
         PrimaryLiteral::StringLiteral(_) => todo!(),
+    }
+}
+
+/// The value of the digits of the integral number `number`, read in its base; fails when
+/// they hold `x`, `z`, or `?`, which no 2-state word holds, or more than 64 bits.
+///
+/// ```text
+/// IntegralNumber            (size, base, digits)   base
+/// ├── DecimalNumber
+/// │   ├── UnsignedNumber    3, 1_000               10
+/// │   ├── BaseUnsigned      8'd255                 10
+/// │   └── BaseXNumber, BaseZNumber  8'dx, 8'dz     ✗
+/// ├── OctalNumber           6'o77                  8
+/// ├── BinaryNumber          4'b1010                2
+/// └── HexNumber             8'hff                  16
+/// ```
+fn number_value(tree: &SyntaxTree, number: &IntegralNumber) -> Result<u64, std::string::String> {
+    let (digits, base) = match number {
+        IntegralNumber::DecimalNumber(number) => match number.as_ref() {
+            DecimalNumber::UnsignedNumber(digits) => (tree.get_str_trim(digits.as_ref()), 10),
+            DecimalNumber::BaseUnsigned(number) => (tree.get_str_trim(&number.nodes.2), 10),
+            DecimalNumber::BaseXNumber(number) => (tree.get_str_trim(&number.nodes.2), 10),
+            DecimalNumber::BaseZNumber(number) => (tree.get_str_trim(&number.nodes.2), 10),
+        },
+        IntegralNumber::OctalNumber(number) => (tree.get_str_trim(&number.nodes.2), 8),
+        IntegralNumber::BinaryNumber(number) => (tree.get_str_trim(&number.nodes.2), 2),
+        IntegralNumber::HexNumber(number) => (tree.get_str_trim(&number.nodes.2), 16),
+    };
+    let Some(digits) = digits else {
+        return Err(format!("no text for the number {:?}", number));
+    };
+    let digits = digits.replace('_', "");
+    if digits.contains(['x', 'X', 'z', 'Z', '?']) {
+        return Err("x or z in a number of a 2-state design".to_owned());
+    }
+    u64::from_str_radix(&digits, base).map_err(|e| e.to_string())
+}
+
+/// The low `width` bits of `value`.
+fn cut(value: u64, width: usize) -> u64 {
+    if width < 64 {
+        value & ((1 << width) - 1)
+    } else {
+        value
     }
 }
 
@@ -1118,7 +1168,7 @@ fn checked_name(
             signed: *signed,
         }),
         Some(Entry::Const(value)) => Ok(Checked {
-            kind: Kind::Const(*value),
+            kind: Kind::Num(cut(*value as u64, 32)),
             width: 32,
             signed: true,
         }),
@@ -1172,7 +1222,7 @@ fn checked_concat(
 /// ```text
 /// Kind
 /// ├── Var             a              → lower_var
-/// ├── Const, Literal  N, 8'hff       ✗
+/// ├── Num             8'hff, 3, N    → lower_num
 /// ├── Fill            '0 '1          → lower_fill
 /// ├── Unary           -a, &a         → lower_unary
 /// ├── Binary          a + b, a < b   → lower_binary
@@ -1183,8 +1233,7 @@ fn lower(checked: &Checked, width: usize, signed: bool) -> Result<Expr, std::str
     debug_assert!(width >= checked.width);
     let value = match &checked.kind {
         Kind::Var(var) => lower_var(*var, width, signed),
-        // a constant needs a tensor of its bits
-        Kind::Const(_) | Kind::Literal(_) => todo!(),
+        Kind::Num(value) => lower_num(*value, checked.width, width, signed),
         Kind::Fill(bit) => lower_fill(*bit, width, signed),
         Kind::Unary(op, operand) => lower_unary(*op, operand, width, signed),
         Kind::Binary(op, left, right) => lower_binary(*op, left, right, width, signed),
@@ -1215,6 +1264,33 @@ fn lower_var(var: Var, width: usize, signed: bool) -> Result<Expr, std::string::
     } else {
         value.then(zero_extend(own, width))
     }
+}
+
+/// The value of the constant `value`, of `own` bits, in a context of `width` bits, signed
+/// when `signed` is, as [`lower`]: the word of its bits, extended to the context, by its
+/// sign in a signed context, and by zeros otherwise, reading nothing.
+fn lower_num(
+    value: u64,
+    own: usize,
+    width: usize,
+    signed: bool,
+) -> Result<Expr, std::string::String> {
+    let value = extend(value, own, width, signed);
+    let num = String::lift(BV::Word(word::Num::scalar(value, width)?.into()));
+    if signed {
+        Ok(Expr::lit_signed(num))
+    } else {
+        Ok(Expr::lit_unsigned(num))
+    }
+}
+
+/// The `own`-bit value `value` extended to `width` bits: by its sign when `signed`, by
+/// zeros otherwise.
+fn extend(value: u64, own: usize, width: usize, signed: bool) -> u64 {
+    let negative = signed && (value >> (own - 1)) & 1 == 1;
+    // the ones above its own bits, when it is negative
+    let ones = if negative { !cut(u64::MAX, own) } else { 0 };
+    cut(value | ones, width)
 }
 
 /// The value of `'0` or `'1`, of the bit `bit`, in a context of `width` bits, signed when
@@ -1832,5 +1908,95 @@ mod tests {
             }
         }
         assert_eq!(found, expected);
+    }
+
+    /// The checked trees of the right-hand sides of the `assign`s of `source`, which
+    /// declares no names.
+    fn checked_assigns(source: &str) -> Vec<Result<Checked, std::string::String>> {
+        let defines = std::collections::HashMap::new();
+        let includes: [std::path::PathBuf; 0] = [];
+        let (tree, _) =
+            sv_parser::parse_sv_str(source, "m.sv", &defines, &includes, false, false).unwrap();
+        let trees = [tree];
+        let global = Global::new(&trees).unwrap();
+        let local = Local { frames: vec![] };
+        let mut found = Vec::new();
+        for node in &trees[0] {
+            if let sv_parser::RefNode::NetAssignment(assignment) = node {
+                found.push(checked(&global, &local, &trees[0], &assignment.nodes.2));
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn numbers_are_read_in_their_base_and_cut_to_their_own_width() {
+        let source = "module m;
+            assign y = 8'hff;
+            assign y = 4'sd3;
+            assign y = 'b1010;
+            assign y = 3;
+            assign y = 1_000;
+            assign y = 6'o77;
+            assign y = 8'd255;
+            assign y = 4'hff;
+            assign y = 64'hffff_ffff_ffff_ffff;
+        endmodule";
+        let expected = [
+            (255, 8, false),
+            (3, 4, true),
+            (10, 32, false),
+            (3, 32, true),
+            (1000, 32, true),
+            (63, 6, false),
+            (255, 8, false),
+            (15, 4, false),
+            (u64::MAX, 64, false),
+        ];
+        let found: Vec<_> = checked_assigns(source)
+            .into_iter()
+            .map(|checked| {
+                let checked = checked.unwrap();
+                let Kind::Num(value) = checked.kind else {
+                    panic!("expected a number, got {:?}", checked.kind)
+                };
+                (value, checked.width, checked.signed)
+            })
+            .collect();
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn numbers_with_x_or_z_or_too_many_bits_are_rejected() {
+        let source = "module m;
+            assign y = 8'hxx;
+            assign y = 4'b10z1;
+            assign y = 8'dx;
+            assign y = 'h1_0000_0000;
+            assign y = 96'h0;
+        endmodule";
+        let expected = [
+            "x or z",
+            "x or z",
+            "x or z",
+            "does not fit in 32 bits",
+            "wider than 64",
+        ];
+        let found = checked_assigns(source);
+        assert_eq!(found.len(), expected.len());
+        for (checked, expected) in found.into_iter().zip(expected) {
+            let err = checked.err().unwrap();
+            assert!(err.contains(expected), "{err}");
+        }
+    }
+
+    #[test]
+    fn constants_extend_by_their_sign_only_in_a_signed_context() {
+        // -2 of 4 bits, and the parameter -1, of 32 bits
+        assert_eq!(extend(0b1110, 4, 8, true), 0b1111_1110);
+        assert_eq!(extend(0b1110, 4, 8, false), 0b0000_1110);
+        assert_eq!(extend(0xffff_ffff, 32, 64, false), 0x0000_0000_ffff_ffff);
+        assert_eq!(extend(0xffff_ffff, 32, 64, true), u64::MAX);
+        assert_eq!(extend(0b0110, 4, 8, true), 0b0000_0110);
     }
 }

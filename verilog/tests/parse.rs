@@ -77,6 +77,20 @@ fn signed_ports_elaborate() {
     assert!(verilog::module(&[path], "signed_port").is_ok());
 }
 
+/// Literals and parameters in expressions elaborate.
+#[test]
+fn literals_elaborate() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/examples/literals.sv");
+    assert!(verilog::module(&[path], "literals").is_ok());
+}
+
+/// A literal with an x digit is rejected.
+#[test]
+fn x_digits_are_rejected() {
+    let err = invalid("x_digit");
+    assert!(err.contains("x or z"), "{err}");
+}
+
 /// A range other than `[n:0]` is not supported yet, after evaluating its bounds.
 #[test]
 #[should_panic(expected = "not yet implemented")]

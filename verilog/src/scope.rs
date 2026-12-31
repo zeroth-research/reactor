@@ -164,7 +164,10 @@ mod tests {
         let global = Global::new(&trees).unwrap();
         let mut names: Vec<_> = global.modules.keys().cloned().collect();
         names.sort();
-        assert_eq!(names, ["counter", "header", "mux", "signed_port"]);
+        assert_eq!(
+            names,
+            ["counter", "header", "literals", "mux", "signed_port"]
+        );
     }
 
     /// A module declared twice, across files, is rejected.
