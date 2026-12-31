@@ -18,6 +18,7 @@ The atoms are the Bool expressions over the variables, written as in any block (
 combine them and whole subformulas. The automaton reads one letter per round, the state of
 that round: each block calls the formula on the variables' next values, in `init` too, so
 the initial state is the first letter and the state after a round judges that round's marking.
+The formula is therefore called more than once and must give the same formula each time.
 Readers of the automaton's variables take them latched.
 
 Spot translates the formula into a deterministic and complete automaton with state-based
@@ -129,6 +130,12 @@ def _boolean(e: Expr, atoms: dict) -> str:
     return f"p{len(atoms) - 1}"
 
 
+def _reading(formula, variables) -> tuple[str, dict]:
+    """The formula over `variables` in Spot's syntax, and its atoms by name."""
+    atoms = {}
+    return _spot(_ltl(formula(*variables)), atoms), atoms
+
+
 def _cond(f, label: dict) -> Expr:
     """A Spot Boolean formula over the atoms as a Bool expression."""
     import spot
@@ -168,7 +175,7 @@ class Automaton(Module):
         if len(set(extl)) != len(extl):
             raise ValueError("a variable appears twice in extl")
 
-        text = _spot(_ltl(formula(*(_variable(v) for v in extl))), {})
+        text, _ = _reading(formula, [_variable(v) for v in extl])
 
         aut = spot.translate(spot.formula(text), "det", "generic", "complete", "sbacc")
         if not aut.is_deterministic() or not spot.is_complete(aut):
@@ -206,8 +213,11 @@ class Automaton(Module):
             return r
 
         def read(variables):
-            atoms = {}
-            _spot(_ltl(formula(*(next_value(v) for v in variables))), atoms)
+            again, atoms = _reading(formula, [next_value(v) for v in variables])
+            if again != text:
+                raise ValueError(
+                    f"the formula is not a function of its variables alone: it read {text}, then {again}"
+                )
             return atoms
 
         def init(self, *variables):

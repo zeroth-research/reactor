@@ -131,6 +131,18 @@ def test_an_atom_must_be_a_bool_expression():
         Automaton(wrong, extl=(queue.count,))
 
 
+def test_a_formula_must_read_the_same_every_time_it_is_called():
+    calls = []
+
+    def drifting(n):
+        calls.append(n)
+        return G(n >= 3) if len(calls) == 1 else F(n >= 3)
+
+    _, queue = birth_death()
+    with pytest.raises(ValueError, match="not a function of its variables alone"):
+        Automaton(drifting, extl=(queue.count,))
+
+
 def test_a_controller_reads_the_verdict_latched_in_the_loop():
     bth, dth, gate = Arc("production"), Arc("consumption"), Arc("enabling")
     birth = Transition(rate=2.0, inputs=[gate], outputs=[bth])
