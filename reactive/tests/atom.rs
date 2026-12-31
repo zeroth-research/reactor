@@ -186,11 +186,11 @@ fn skip_requires_ctrl_read() {
     assert!(Atom::differential([x], [x], [], init(), flow(&[x])).is_ok());
 }
 
-/// The synthesised update of differential atoms keeps the read ports in their
-/// order, so the controlled variables must be read in the order of `ctrl`;
-/// every other read port, a repetition included, is dropped.
+/// The synthesised update of differential atoms keeps the controlled variables
+/// and drops every other read port, so `read` must start with them, in the
+/// order of `ctrl`; the ports after them, a repetition included, are dropped.
 #[test]
-fn skip_requires_ctrl_read_in_order() {
+fn skip_requires_ctrl_read_first_in_order() {
     let real = Sort("real");
     let (x, y, z) = (Var::new(real), Var::new(real), Var::new(real));
 
@@ -211,8 +211,10 @@ fn skip_requires_ctrl_read_in_order() {
 
     let ok = |read: &[Var<Sort>]| Atom::differential([x, y], read.to_vec(), [], init(), flow(read));
     assert!(ok(&[x, y]).is_ok());
-    assert!(ok(&[z, x, z, y]).is_ok());
-    assert_eq!(ok(&[x, x, y]).unwrap().next().len(), 3);
+    assert!(ok(&[x, y, z, x]).is_ok());
+    assert_eq!(ok(&[x, y, z, x]).unwrap().next().len(), 4);
+    assert!(ok(&[z, x, z, y]).is_err());
+    assert!(ok(&[x, x, y]).is_err());
     assert!(ok(&[y, x]).is_err());
 }
 
