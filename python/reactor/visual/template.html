@@ -31,6 +31,7 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
 .term-box { stroke-width: 1; rx: 4; cursor: pointer; }
 .term-box.init { fill: #1f2d3d; stroke: #58a6ff; }
 .term-box.next { fill: #1f3d2a; stroke: #3fb950; }
+.term-box.flow { fill: #3d2f1f; stroke: #d29922; }
 .term-box.extern { stroke-dasharray: 4 3; }
 .term-box:hover { stroke-width: 2; }
 .term-label.extern { font-style: italic; opacity: 0.85; }
@@ -62,7 +63,7 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
   <div style="display:inline-block;position:relative;">
     <span id="sec-label" class="dd-label">init ▾</span>
     <div id="sec-menu" class="dd-menu">
-      <div data-val="0">init</div><div data-val="1">next</div>
+      <div data-val="0">init</div><div data-val="1">next</div><div data-val="2">flow</div>
     </div>
   </div>
   <div style="display:inline-block;position:relative;">
@@ -84,12 +85,18 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
   let MOD=null, vb={x:0,y:0,w:800,h:600}, rendered=false;
   const exp={};
   let focus={level:'module',atom:null,term:null,wire:null};
-  let secMode=0; // 0=init, 1=next
+  let secMode=0; // an index into PHASES
+  const PHASES=['init','next','flow'];
+  const block=(a,k)=>a[k]||[];
+  const allTerms=a=>PHASES.flatMap(k=>block(a,k));
+  const phaseOf=s=>{const m=String(s).match(/^a\d+_([a-z]+)/);return m?m[1]:PHASES[0];};
+  // a derivative is its own wire, drawn from the circle of its variable
+  const der=w=>(MOD&&MOD.ders||[]).find(d=>d.id===w);
+  const circ=w=>{const d=der(w);return d?d.nxt:w;};
 
   // ── Dropdowns ──────────────────────────────────────────────
   const secLabel=document.getElementById('sec-label'), secMenu=document.getElementById('sec-menu');
   const expLabel=document.getElementById('exp-label'), expMenu=document.getElementById('exp-menu');
-  const secNames={0:'init',1:'next'};
 
   secLabel.addEventListener('click',e=>{e.stopPropagation();secMenu.style.display=secMenu.style.display==='none'?'block':'none';expMenu.style.display='none';});
   expLabel.addEventListener('click',e=>{e.stopPropagation();expMenu.style.display=expMenu.style.display==='none'?'block':'none';secMenu.style.display='none';});
@@ -104,7 +111,7 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
 
   function syncToggles(){
     if(!MOD)return;
-    secLabel.textContent=secNames[secMode]+' ▾';
+    secLabel.textContent=PHASES[secMode]+' ▾';
     const allExp=MOD.atoms.every(a=>exp[a.id]),allCol=MOD.atoms.every(a=>!exp[a.id]);
     expLabel.textContent=(allExp?'expand all':allCol?'collapse all':'- - -')+' ▾';
   }
@@ -152,7 +159,7 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
   function render(){
     if(!MOD)return;while(svg.firstChild)svg.removeChild(svg.firstChild);
     const mod=MOD,cls=classify(mod);
-    const td={};for(const a of mod.atoms)for(const ts of[a.init,a.next])for(const t of ts)td[t.id]=t;
+    const td={};for(const a of mod.atoms)for(const t of allTerms(a))td[t.id]=t;
     const pos={},ac={},grp={},wireEls=[];
 
     // Module circle lookup (populated after circles placed, used by section A)
@@ -169,7 +176,7 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
       const lcw=dLw.length?CCW:0,rcw=dRw.length?CCW:0;
 
       let aw=ACW,ah=ACH;
-      if(isExp){const activeKey=secMode===0?'init':'next';const activeTerms=activeKey==='init'?atom.init:atom.next;let ih=AHH+AP,mbw=200;if(activeTerms.length){ih+=SLH;const lo=layoutTerms(activeTerms,ax+lcw+AP,ay0+ih,`a${aid}_${activeKey}`,pos);ih+=lo.h;mbw=Math.max(mbw,lo.w);}aw=mbw+AP*2;ah=ih+AP;}
+      if(isExp){const activeKey=PHASES[secMode];const activeTerms=block(atom,activeKey);let ih=AHH+AP,mbw=200;if(activeTerms.length){ih+=SLH;const lo=layoutTerms(activeTerms,ax+lcw+AP,ay0+ih,`a${aid}_${activeKey}`,pos);ih+=lo.h;mbw=Math.max(mbw,lo.w);}aw=mbw+AP*2;ah=ih+AP;}
 
       const bx=ax+lcw;ac[aid]={x:bx,y:ay0,w:aw,h:ah};
       const cs2=CR*2+CG,lCx=lcw>0?ax+lcw/2:bx-CCW/2,rCx=rcw>0?bx+aw+rcw/2:bx+aw+CCW/2;
@@ -218,20 +225,20 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
       const ws=atom.wait.length?`  awaits: ${atom.wait.map(w=>'w'+w.id).join(', ')}`:'';
       const tg=el('text',{class:'toggle',x:a.x+12,y:a.y+18,textContent:isExp?'▼':'▶'});tg.addEventListener('click',e=>{e.stopPropagation();exp[aid]=!isExp;render();});g.appendChild(tg);
       g.appendChild(el('text',{class:'atom-label',x:a.x+26,y:a.y+18,textContent:`Atom ${aid}${ws}`}));
-      if(isExp){let ly=a.y+AHH+AP;const activeKey=secMode===0?'init':'next';const activeTerms=activeKey==='init'?atom.init:atom.next;if(activeTerms.length){g.appendChild(el('text',{class:'toggle',x:a.x+12,y:ly+14,textContent:`${activeKey} (${activeTerms.length})`,style:'cursor:default;'}));let bh=0;const ph=`a${aid}_${activeKey}`;for(const[,p]of Object.entries(pos))if(p.phase===ph)bh=Math.max(bh,p.y+p.h-(ly+SLH));ly+=SLH+bh;}}
+      if(isExp){let ly=a.y+AHH+AP;const activeKey=PHASES[secMode];const activeTerms=block(atom,activeKey);if(activeTerms.length){g.appendChild(el('text',{class:'toggle',x:a.x+12,y:ly+14,textContent:`${activeKey} (${activeTerms.length})`,style:'cursor:default;'}));let bh=0;const ph=`a${aid}_${activeKey}`;for(const[,p]of Object.entries(pos))if(p.phase===ph)bh=Math.max(bh,p.y+p.h-(ly+SLH));ly+=SLH+bh;}}
       g.addEventListener('click',e=>{e.stopPropagation();setFocus('atom',aid);});
       svg.appendChild(g);grp[`a_${aid}`]=g;
     }
 
     // Terms
-    for(const[k,p]of Object.entries(pos)){if(p.isCircle)continue;const g=el('g');const t=td[k];const ec=isExtern(t)?' extern':'';g.appendChild(el('rect',{class:`term-box ${p.phase.includes('init')?'init':'next'}${ec}`,x:p.x,y:p.y,width:p.w,height:p.h}));g.appendChild(el('text',{class:`term-label${ec}`,x:p.x+p.w/2,y:p.y+p.h/2+4,'text-anchor':'middle',textContent:shortLabel(t)}));if(t){const aid=k.match(/^a(\d+)_/);g.addEventListener('click',e=>{e.stopPropagation();setFocus('term',aid?+aid[1]:null,k);});}svg.appendChild(g);grp[`t_${k}`]=g;}
+    for(const[k,p]of Object.entries(pos)){if(p.isCircle)continue;const g=el('g');const t=td[k];const ec=isExtern(t)?' extern':'';g.appendChild(el('rect',{class:`term-box ${phaseOf(p.phase)}${ec}`,x:p.x,y:p.y,width:p.w,height:p.h}));g.appendChild(el('text',{class:`term-label${ec}`,x:p.x+p.w/2,y:p.y+p.h/2+4,'text-anchor':'middle',textContent:shortLabel(t)}));if(t){const aid=k.match(/^a(\d+)_/);g.addEventListener('click',e=>{e.stopPropagation();setFocus('term',aid?+aid[1]:null,k);});}svg.appendChild(g);grp[`t_${k}`]=g;}
 
     // Circles
     const names=wn();
     for(const[k,p]of Object.entries(pos)){if(!p.isCircle)continue;const g=el('g');g.appendChild(el('circle',{class:`circ ${p.role}`,cx:p.x,cy:p.y,r:p.r}));const cWid=p.did||p.wid;const lbl=names[cWid]||'';if(lbl)g.appendChild(el('text',{class:'clbl',x:p.x,y:p.y-p.r-3,'text-anchor':'middle',textContent:lbl}));g.addEventListener('mouseenter',()=>hlW(cWid,true));g.addEventListener('mouseleave',()=>hlW(cWid,false));g.addEventListener('click',e=>{e.stopPropagation();setFocus('wire',null,null,cWid);});svg.appendChild(g);grp[`c_${k}`]=g;}
 
     // ── Wires ────────────────────────────────────────────────
-    function addW(wid,x1,y1,x2,y2,tag,straight,aid){const d=straight?`M ${x1} ${y1} L ${x2} ${y2}`:bz(x1,y1,x2,y2);const p=el('path',{class:'wire',d,'data-wire-id':wid});if(tag)p.dataset.tag=tag;p.addEventListener('mouseenter',()=>hlW(wid,true));p.addEventListener('mouseleave',()=>hlW(wid,false));p.addEventListener('click',e=>{e.stopPropagation();setFocus('wire',null,null,wid);});svg.appendChild(p);wireEls.push({wid,el:p,tag:tag||'',aid:aid!=null?aid:null});}
+    function addW(wid,x1,y1,x2,y2,tag,straight,aid,at){const d=straight?`M ${x1} ${y1} L ${x2} ${y2}`:bz(x1,y1,x2,y2);const p=el('path',{class:'wire',d,'data-wire-id':wid});if(tag)p.dataset.tag=tag;p.addEventListener('mouseenter',()=>hlW(wid,true));p.addEventListener('mouseleave',()=>hlW(wid,false));p.addEventListener('click',e=>{e.stopPropagation();setFocus('wire',null,null,wid);});svg.appendChild(p);wireEls.push({wid,el:p,tag:tag||'',aid:aid!=null?aid:null,at:at||[]});}
 
     // A: Module circle ↔ atom circle (non-shared)
     // Populate module circle lookup
@@ -239,22 +246,22 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
     for(const[k,p]of Object.entries(pos)){
       if(!p.isCircle||p.atomId===undefined||cls.shared.has(p.wid))continue;
       const mk=p.side==='left'?modL.l[p.wid]:modL.r[p.wid];
-      if(mk){const mc=pos[mk];if(p.side==='left')addW(p.wid,mc.x+mc.r,mc.y,p.x-p.r,p.y,'seg_mc_ac');else addW(p.wid,p.x+p.r,p.y,mc.x-mc.r,mc.y,'seg_mc_ac');}
+      if(mk){const mc=pos[mk];if(p.side==='left')addW(p.wid,mc.x+mc.r,mc.y,p.x-p.r,p.y,'seg_mc_ac',false,null,[k,mk]);else addW(p.wid,p.x+p.r,p.y,mc.x-mc.r,mc.y,'seg_mc_ac',false,null,[k,mk]);}
     }
 
     // B: Atom circle ↔ terms/box
     for(const atom of mod.atoms){
       const aid=atom.id,a=ac[aid];
       if(exp[aid]){
-        const terms=secMode===0?atom.init:atom.next;
+        const terms=block(atom,PHASES[secMode]);
         const wr={};for(const t of terms)for(const w of t.writes)wr[w]=t.id;
-        for(const t of terms){const dst=pos[t.id];if(!dst)continue;for(const w of t.reads){if(!wr[w]){const ck=pos[`cl_${aid}_${w}`];if(ck)addW(w,ck.x+ck.r,ck.y,dst.x,dst.y+dst.h/2,'seg_ac_term',false,aid);}}}
-        for(const t of terms){const src=pos[t.id];if(!src)continue;for(const w of t.writes){if(terms.some(t2=>t2.reads.includes(w)))continue;const ck=pos[`cr_${aid}_${w}`];if(ck)addW(w,src.x+src.w,src.y+src.h/2,ck.x-ck.r,ck.y,'seg_ac_term',false,aid);}}
+        for(const t of terms){const dst=pos[t.id];if(!dst)continue;for(const w of t.reads){if(!wr[w]){const key=`cl_${aid}_${circ(w)}`,ck=pos[key];if(ck)addW(w,ck.x+ck.r,ck.y,dst.x,dst.y+dst.h/2,'seg_ac_term',false,aid,[key]);}}}
+        for(const t of terms){const src=pos[t.id];if(!src)continue;for(const w of t.writes){if(terms.some(t2=>t2.reads.includes(w)))continue;const key=`cr_${aid}_${circ(w)}`,ck=pos[key];if(ck)addW(w,src.x+src.w,src.y+src.h/2,ck.x-ck.r,ck.y,'seg_ac_term',false,aid,[key]);}}
       } else {
         for(const[kk,p]of Object.entries(pos)){
           if(!p.isCircle||p.atomId!==aid)continue;
-          if(p.side==='left')addW(p.wid,p.x+p.r,p.y,a.x,a.y+a.h/2,'seg_ac_box',true,aid);
-          else addW(p.wid,a.x+a.w,a.y+a.h/2,p.x-p.r,p.y,'seg_ac_box',true,aid);
+          if(p.side==='left')addW(p.wid,p.x+p.r,p.y,a.x,a.y+a.h/2,'seg_ac_box',true,aid,[kk]);
+          else addW(p.wid,a.x+a.w,a.y+a.h/2,p.x-p.r,p.y,'seg_ac_box',true,aid,[kk]);
         }
       }
     }
@@ -262,7 +269,7 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
     // C: Internal term→term
     for(const atom of mod.atoms){
       if(!exp[atom.id])continue;const aid=atom.id;
-      const terms=secMode===0?atom.init:atom.next;
+      const terms=block(atom,PHASES[secMode]);
       const wr={};for(const t of terms)for(const w of t.writes)wr[w]=t.id;
       for(const t of terms){const dst=pos[t.id];if(!dst)continue;for(const w of t.reads){if(wr[w]){const src=pos[wr[w]];if(src)addW(w,src.x+src.w,src.y+src.h/2,dst.x,dst.y+dst.h/2,'seg_internal',false,aid);}}}
     }
@@ -270,7 +277,7 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
     // D: Bypass lines (atom circle pass-through, shown in module view)
     for(const[k,p]of Object.entries(pos)){
       if(!p.isCircle||p.modCircle)continue;
-      addW(p.wid,p.x-p.r,p.y,p.x+p.r,p.y,'seg_bypass',true);
+      addW(p.wid,p.x-p.r,p.y,p.x+p.r,p.y,'seg_bypass',true,null,[k]);
     }
 
     // E+F: Shared wires (atom↔atom) + T-junction to module circle
@@ -278,24 +285,23 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
       let srcAid=null,dstAid=null;
       for(const a of mod.atoms){if(a.ctrl.some(w=>w.id===wid))srcAid=a.id;if([...a.read,...a.wait].some(w=>w.id===wid))dstAid=a.id;}
       if(srcAid===null||dstAid===null)continue;
-      const srcCk=pos[`cr_${srcAid}_${wid}`],dstCk=pos[`cl_${dstAid}_${wid}`];
+      const srcK=`cr_${srcAid}_${wid}`,dstK=`cl_${dstAid}_${wid}`,srcCk=pos[srcK],dstCk=pos[dstK];
       if(srcCk&&dstCk){
-        addW(wid,srcCk.x+srcCk.r,srcCk.y,dstCk.x-dstCk.r,dstCk.y,'seg_shared');
+        addW(wid,srcCk.x+srcCk.r,srcCk.y,dstCk.x-dstCk.r,dstCk.y,'seg_shared',false,null,[srcK,dstK]);
         const midX=(srcCk.x+srcCk.r+dstCk.x-dstCk.r)/2,midY=(srcCk.y+dstCk.y)/2;
-        const mr=pos[`mr_${wid}`];if(mr)addW(wid,midX,midY,mr.x-mr.r,mr.y,'seg_mc_shared');
+        const mr=pos[`mr_${wid}`];if(mr)addW(wid,midX,midY,mr.x-mr.r,mr.y,'seg_mc_shared',false,null,[srcK,dstK,`mr_${wid}`]);
       }
     }
 
     // ── Hide orphan circles and their wires ───────────────────
-    for(const[k,p]of Object.entries(pos)){
-      if(!p.isCircle)continue;
-      const hasWire=wireEls.some(w=>w.el.style.display!=='none'&&w.wid===p.wid&&(w.tag==='seg_ac_term'||w.tag==='seg_ac_box'||w.tag==='seg_shared'||w.tag==='seg_mc_shared'));
-      if(!hasWire){
-        const g=grp[`c_${k}`];if(g)g.style.display='none';
-        // Also hide all wires for this orphan circle
-        for(const w of wireEls)if(w.wid===p.wid&&(w.tag==='seg_mc_ac'||w.tag==='seg_bypass'||w.tag==='seg_mc_shared'))w.el.style.display='none';
-      }
-    }
+    // An atom circle is kept when a term, its collapsed box or another atom is wired to
+    // it; a module circle when it is wired to an atom circle that is kept. A wire
+    // records the circles it is attached to, since a variable has a circle on each side.
+    const kept=new Set(),onAtom=['seg_ac_term','seg_ac_box','seg_shared'],onMod=['seg_mc_ac','seg_mc_shared'];
+    for(const w of wireEls)if(onAtom.includes(w.tag))for(const k of w.at)kept.add(k);
+    for(const w of wireEls)if(onMod.includes(w.tag)&&w.at.every(k=>pos[k].modCircle||kept.has(k)))for(const k of w.at)kept.add(k);
+    for(const[k,p]of Object.entries(pos))if(p.isCircle&&!kept.has(k)){const g=grp[`c_${k}`];if(g)g.style.display='none';}
+    for(const w of wireEls)if((onMod.includes(w.tag)||w.tag==='seg_bypass')&&!w.at.every(k=>kept.has(k)))w.el.style.display='none';
 
     // ── Focus visibility ─────────────────────────────────────
     const focAtom=focus.atom;
@@ -337,7 +343,7 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
         for(const w of wireEls)if(w.wid===wid){show(w.el);w.el.classList.add('highlighted');}
         for(const[k,p]of Object.entries(pos))if(p.isCircle&&(p.wid===wid||p.did===wid))show(grp[`c_${k}`]);
         for(const[k,p]of Object.entries(pos))if(!p.isCircle&&td[k]&&(td[k].reads.includes(wid)||td[k].writes.includes(wid)))show(grp[`t_${k}`]);
-        for(const a of mod.atoms)if([...a.init,...a.next].some(t=>t.reads.includes(wid)||t.writes.includes(wid)))show(grp[`a_${a.id}`]);
+        for(const a of mod.atoms)if(allTerms(a).some(t=>t.reads.includes(wid)||t.writes.includes(wid)))show(grp[`a_${a.id}`]);
       }
     }
 
@@ -352,12 +358,12 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
   svg.addEventListener('focusTerm',e=>{const aid=e.detail.match(/^a(\d+)_/);setFocus('term',aid?+aid[1]:focus.atom,e.detail);});
 
   // ── Detail panel helpers ───────────────────────────────────
-  function wlbl(wid){const n=wn()[wid];return n?`${n} (w${wid})`:`w${wid}`;}
+  function wlbl(wid){const d=der(wid);if(d)return`d(${wn()[d.ltc]||'w'+d.ltc})`;const n=wn()[wid];return n?`${n} (w${wid})`:`w${wid}`;}
   function wlink(wid){return`<a href="#" style="color:#58a6ff;text-decoration:none;" onclick="event.preventDefault();document.getElementById('canvas').dispatchEvent(new CustomEvent('focusWire',{detail:${wid}}))">${wlbl(wid)}</a>`;}
   function tlink(tid,label){return`<a href="#" style="color:#58a6ff;text-decoration:none;" onclick="event.preventDefault();document.getElementById('canvas').dispatchEvent(new CustomEvent('focusTerm',{detail:'${tid}'}))">${label}</a>`;}
-  function wdtype(wid){for(const list of[MOD.extl,MOD.intf,MOD.prvt])for(const p of list)if(p.ltc===wid||p.nxt===wid)return p.dtype;for(const a of MOD.atoms)for(const w of[...a.ctrl,...a.read,...a.wait])if(w.id===wid)return w.dtype;return null;}
-  function wvis(wid){for(const p of MOD.extl)if(p.ltc===wid||p.nxt===wid)return'external';for(const p of MOD.intf)if(p.ltc===wid||p.nxt===wid)return'interface';for(const p of MOD.prvt)if(p.ltc===wid||p.nxt===wid)return'private';return'temp';}
-  function findTd(tid){for(const a of MOD.atoms)for(const ts of[a.init,a.next]){const t=ts.find(t=>t.id===tid);if(t)return t;}return null;}
+  function wdtype(wid){const d=der(wid);if(d)return d.dtype;for(const list of[MOD.extl,MOD.intf,MOD.prvt])for(const p of list)if(p.ltc===wid||p.nxt===wid)return p.dtype;for(const a of MOD.atoms)for(const w of[...a.ctrl,...a.read,...a.wait])if(w.id===wid)return w.dtype;return null;}
+  function wvis(wid){const d=der(wid);if(d)wid=d.ltc;for(const p of MOD.extl)if(p.ltc===wid||p.nxt===wid)return'external';for(const p of MOD.intf)if(p.ltc===wid||p.nxt===wid)return'interface';for(const p of MOD.prvt)if(p.ltc===wid||p.nxt===wid)return'private';return'temp';}
+  function findTd(tid){for(const a of MOD.atoms){const t=allTerms(a).find(t=>t.id===tid);if(t)return t;}return null;}
 
   function showFocusDetail(){
     if(focus.level==='atom'&&focus.atom!=null){const a=MOD.atoms.find(a=>a.id===focus.atom);if(a)showAtomDetail(a);}
@@ -367,14 +373,14 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
   }
 
   function showTermDetail(t,tid){
-    const phase=tid.includes('init')?'init':'next',sl=shortLabel(t);
+    const phase=phaseOf(tid),sl=shortLabel(t);
     let valHtml='';
     if(t.label.startsWith('Tensor('))valHtml=`<div class="section"><div class="section-title">Value</div><p style="font-family:monospace;font-size:11px;word-break:break-all;">${t.label}</p></div>`;
     else if(t.label.startsWith('Const:'))valHtml=`<div class="section"><div class="section-title">Value</div><p style="font-family:monospace;font-size:11px;">${t.label.replace('Const: ','')}</p></div>`;
     else if(isExtern(t))valHtml=`<div class="section"><div class="section-title">Source</div><p style="font-family:monospace;font-size:11px;word-break:break-all;">${t.label.slice(0,-5)}</p><p style="color:#8b949e;font-size:11px;margin-top:6px;">Untraced call — produced by the real env at runtime; the symbolic interpreter sees it as opaque.</p></div>`;
     else if(t.label==='Linear'&&t.reads.length===3){
       let weightLabel='?',biasLabel='?';
-      for(const a of MOD.atoms)for(const ts of[a.init,a.next])for(const tt of ts){if(tt.writes.includes(t.reads[1]))weightLabel=tt.label;if(tt.writes.includes(t.reads[2]))biasLabel=tt.label;}
+      for(const a of MOD.atoms)for(const tt of allTerms(a)){if(tt.writes.includes(t.reads[1]))weightLabel=tt.label;if(tt.writes.includes(t.reads[2]))biasLabel=tt.label;}
       valHtml=`<div class="section"><div class="section-title">Parameters</div><p style="font-family:monospace;font-size:11px;word-break:break-all;"><b>weight:</b> ${weightLabel}</p><p style="font-family:monospace;font-size:11px;word-break:break-all;"><b>bias:</b> ${biasLabel}</p></div>`;
     }
     detail.innerHTML=`
@@ -386,7 +392,7 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
   function showWireDetail(wid){
     const name=wn()[wid],dtype=wdtype(wid),vis=wvis(wid);
     const writers=[],readers=[];
-    for(const a of MOD.atoms)for(const[phase,ts]of[['init',a.init],['next',a.next]])for(const t of ts){if(t.writes.includes(wid))writers.push({t,phase,aid:a.id});if(t.reads.includes(wid))readers.push({t,phase,aid:a.id});}
+    for(const a of MOD.atoms)for(const[phase,ts]of PHASES.map(k=>[k,block(a,k)]))for(const t of ts){if(t.writes.includes(wid))writers.push({t,phase,aid:a.id});if(t.reads.includes(wid))readers.push({t,phase,aid:a.id});}
     detail.innerHTML=`
       <div class="section"><div class="section-title">Wire w${wid}${name?` — ${name}`:''}</div><ul class="wire-list"><li><b>Visibility:</b> ${vis}</li>${dtype?`<li><b>Dtype:</b> ${dtype}</li>`:''}${name?`<li><b>Name:</b> ${name}</li>`:''}</ul></div>
       <div class="section"><div class="section-title">Written by</div><ul class="wire-list">${writers.length?writers.map(w=>`<li>${tlink(w.t.id,w.t.label)} <span style="color:#8b949e">(${w.phase}, Atom ${w.aid})</span></li>`).join(''):'<li style="color:#8b949e">none</li>'}</ul></div>
@@ -397,8 +403,8 @@ header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; }
     const fmtT=t=>{const r=t.reads.length?t.reads.map(w=>wlink(w)).join(', ')+' → ':'';return`<li>${r}<b>${tlink(t.id,t.label)}</b> → ${t.writes.map(w=>wlink(w)).join(', ')}</li>`;};
     detail.innerHTML=`
       <div class="section"><div class="section-title">Atom ${a.id}</div><ul class="wire-list"><li><b>Ctrl:</b> ${a.ctrl.map(w=>wlink(w.id)).join(' ')}</li><li><b>Awaits:</b> ${a.wait.length?a.wait.map(w=>wlink(w.id)).join(' '):'—'}</li><li><b>Reads:</b> ${a.read.map(w=>wlink(w.id)).join(' ')}</li></ul></div>
-      <div class="section"><div class="section-title">Init (${a.init.length})</div><ul class="wire-list">${a.init.map(fmtT).join('')}</ul></div>
-      <div class="section"><div class="section-title">Next (${a.next.length})</div><ul class="wire-list">${a.next.map(fmtT).join('')}</ul></div>`;
+      ${PHASES.map(k=>{const ts=block(a,k);const t=k[0].toUpperCase()+k.slice(1);
+        return `<div class="section"><div class="section-title">${t} (${ts.length})</div><ul class="wire-list">${ts.length?ts.map(fmtT).join(''):'<li style="color:#8b949e">none</li>'}</ul></div>`;}).join('')}`;
   }
 
   // ── Interaction ────────────────────────────────────────────
