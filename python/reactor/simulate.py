@@ -19,7 +19,7 @@ between rounds raises `FlowNotSolvable` rather than being integrated approximate
 
 The values are Python scalars: a `float` for a real, an `int` for an integer, a `bool`
 for a boolean and for an event, which flips when it happens. A sample of a distribution,
-`exponential(rate)` on a clock, is drawn from the generator seeded by `seed`, and only
+`exponential(rate)` on a clock, is drawn from the generator seeded by `seed`, once, and only
 where it is used: the sample in the branch of a conditional not taken is not drawn, so
 that the draws of a run are those of the expiries that happen, and two modules with the
 same expiries see the same draws however many rounds they take.
@@ -121,6 +121,7 @@ class Trace:
 # ---------------------------------------------------------------------------
 
 _SCALAR_ITE = (_rl.Ite, _ii.Ite, _bl.Ite, _rb.Ite, _ib.Ite, _bb.Ite, _en.Ite)
+_DISTRIBUTIONS = (_rd.Bernoulli, _rd.Exponential, _rd.Normal, _rd.Poisson, _rd.Categorical)
 
 
 def _item(tensor):
@@ -144,18 +145,26 @@ def _tensor(value, sort):
 
 
 class _Sample:
-    """An exponential sample not drawn yet: drawn once, where it is first used, by the
-    branch of a conditional that is taken, by any other operation reading it, or when
-    latched; every later use reads the same value."""
+    """A sample of a distribution not drawn yet: drawn once, where it is first used, by
+    the branch of a conditional that is taken, by any other operation reading it, or when
+    latched; every later use reads the same value. A scalar exponential is drawn by the
+    run's generator; any other by torch, seeded for that draw by the run's generator and
+    leaving torch's global generator as it was."""
 
-    __slots__ = ("rate", "value")
+    __slots__ = ("term", "r", "value")
 
-    def __init__(self, rate):
-        self.rate, self.value = rate, None
+    def __init__(self, term, r):
+        self.term, self.r, self.value = term, r, None
 
     def draw(self, rng):
         if self.value is None:
-            self.value = rng.expovariate(self.rate)
+            match self.term.op:
+                case _rd.Exponential([Real(shape)]) if shape == [1, 1]:
+                    self.value = rng.expovariate(self.r[0])
+                case _:
+                    with torch.random.fork_rng():
+                        torch.manual_seed(rng.getrandbits(63))
+                        self.value = _fallback(self.term, self.r)
         return self.value
 
 
@@ -169,8 +178,8 @@ def _eval(term, r, rng):
     draws the samples, and `None` forbids them."""
     op = term.op
     if any(isinstance(v, _Sample) for v in r):
-        if isinstance(op, _SCALAR_ITE):
-            return _drawn(r[1] if r[0] else r[2], rng)
+        if isinstance(op, _SCALAR_ITE) and isinstance(test := _drawn(r[0], rng), bool):
+            return _drawn(r[1] if test else r[2], rng)
         r = [_drawn(v, rng) for v in r]
     match op:
         case Skip():
@@ -179,10 +188,10 @@ def _eval(term, r, rng):
             return None
         case _ev.Even():
             return False
-        case _rd.Exponential([Real(shape)]) if shape == [1, 1]:
+        case _ if isinstance(op, _DISTRIBUTIONS):
             if rng is None:
                 raise FlowNotSolvable("a fresh sample inside a flow")
-            return _Sample(r[0])
+            return _Sample(term, r)
         case _zz.Zero() | _rl.Zero():
             return 0.0
         case _rl.Num(t):
@@ -296,7 +305,7 @@ def _affine(term, r, in_flow, breakpoints):
                     )
                 return r[1] if _same(r[1], r[2]) else TDEP
             return r[1] if g else r[2]
-        case _rd.Bernoulli() | _rd.Exponential() | _rd.Normal() | _rd.Poisson() | _rd.Categorical():
+        case _ if isinstance(op, _DISTRIBUTIONS):
             return TDEP
         case _rl.Eq() | _rl.Ne() | _rl.Lt() | _rl.Le() | _rl.Gt() | _rl.Ge():
             a, b = _aff(r[0]), _aff(r[1])

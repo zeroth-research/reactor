@@ -22,7 +22,7 @@ from reactor.simulate import (
     uniform,
 )
 from reactor.petri import Arc, Place, Transition
-from reactor.sugar import d, Even, exponential, ite, Module, num, X
+from reactor.sugar import bernoulli, d, Even, exponential, ite, Module, normal, num, poisson, X
 
 
 def birth_death():
@@ -293,6 +293,73 @@ def test_the_policy_at_time_zero_sees_the_sample_that_is_latched():
 
     sim = Simulation(module, t=t, seed=3, policy=policy)
     assert seen == [sim.trace.states[0][c]]
+
+
+class Drawn(Module):
+    """A clock expiring every 1.0, where a coin, a normal and a count are redrawn."""
+
+    def init(self, t):
+        return 1.0, bernoulli(0.5), normal(0.0, 1.0), poisson(4.0)
+
+    def next(self, c, b, x, k, t):
+        fires = c == 0.0
+        return (
+            ite(fires, 1.0, c),
+            ite(fires, bernoulli(0.5), b),
+            ite(fires, normal(0.0, 1.0), x),
+            ite(fires, poisson(4.0), k),
+        )
+
+    def flow(self, c, b, x, k, t):
+        return -1.0 * d(t), 0, 0.0 * d(t), 0
+
+
+class DrawnVector(Module):
+    """A vector of exponentials redrawn where the clock expires."""
+
+    def init(self, c):
+        return exponential(num(torch.ones(1, 2), over="R"))
+
+    def next(self, v, c):
+        return ite(c == 0.0, exponential(num(torch.ones(1, 2), over="R")), v)
+
+
+def _drawn(seed):
+    c, b, x, k, v = Var(Real([1, 1])), Var(Bool([1, 1])), Var(Real([1, 1])), Var(Int([1, 1])), Var(Real([1, 2]))
+    t = Var(Real([1, 1]))
+    module = compose(Drawn(ctrl=(c, b, x, k), extl=(t,)), DrawnVector(ctrl=(v,), extl=(c,)))
+    trace = simulate(module, t=t, horizon=20.0, seed=seed)
+    return [(s[b], s[x], s[k], s[v].tolist()) for s in trace.states]
+
+
+def test_every_distribution_is_drawn_from_the_seeded_generator():
+    torch.manual_seed(0)
+    one = _drawn(7)
+    torch.manual_seed(1)
+    assert _drawn(7) == one and _drawn(8) != one
+    assert [type(value) for value in one[0][:3]] == [bool, float, int]
+    assert len(one) == 21 and len({s[1] for s in one}) == 21 and len({s[0] for s in one}) == 2
+
+
+def test_a_run_leaves_the_global_generator_of_torch_alone():
+    torch.manual_seed(0)
+    expected = torch.rand(3)
+    torch.manual_seed(0)
+    _drawn(7)
+    assert torch.equal(torch.rand(3), expected)
+
+
+def test_no_distribution_may_be_sampled_inside_a_flow():
+    class Jitter(Module):
+        def init(self, t):
+            return 0.0
+
+        def flow(self, x, t):
+            return normal(0.0, 1.0) * d(t)
+
+    x, t = Var(Real([1, 1])), Var(Real([1, 1]))
+    with pytest.raises(FlowNotSolvable, match="a fresh sample inside a flow"):
+        Simulation(Jitter(ctrl=(x,), extl=(t,)), t=t).step(until=1.0)
 
 
 # --- schedulers -------------------------------------------------------------------
