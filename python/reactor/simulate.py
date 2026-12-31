@@ -100,7 +100,9 @@ class Trace:
     reference) to its value at `times[i]`, after the round taken there; the first is the
     initial state, then one per round, stuttering rounds included. `before[i]` is the
     state that round saw, at the same instant: a clock that expired reads exactly 0.0
-    there and its re-armed value in `states[i]` (`before[0]` is None: no round at init)."""
+    there and its re-armed value in `states[i]` (`before[0]` is None: no round at init).
+    A driven input is in a state from the step that first drives it: in the initial state
+    only when `init` reads it or `inputs=` gives it."""
 
     times: list
     states: list
@@ -108,7 +110,10 @@ class Trace:
     quiescent: bool = False
 
     def series(self, var) -> list:
-        return [s[var] for s in self.states]
+        """The value of `var` in every state; `None` where a driven input has none yet."""
+        if not any(var in s for s in self.states):
+            raise KeyError(f"{var} is not a variable of the run")
+        return [s.get(var) for s in self.states]
 
     def __len__(self) -> int:
         return len(self.times)

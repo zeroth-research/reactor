@@ -598,6 +598,16 @@ def test_a_policy_supplies_the_inputs():
         sim.step({pick: True, t: 0.0})
 
 
+def test_the_series_of_a_driven_input_starts_where_it_is_first_driven():
+    t, clk, ev, pick = Var(Real([1, 1])), Var(Real([1, 1])), Var(Event()), Var(Bool([1, 1]))
+    trace = simulate(Gated(ctrl=(clk, ev), extl=(t, pick)), t=t, horizon=3.0, policy=lambda time, state: {pick: True})
+    assert trace.series(pick) == [None, True, True, True]
+    sim = Simulation(Gated(ctrl=(clk, ev), extl=(t, pick)), t=t, inputs={pick: False})
+    assert sim.trace.series(pick) == [False]
+    with pytest.raises(KeyError, match="not a variable of the run"):
+        trace.series(Var(Bool([1, 1])))
+
+
 def test_driven_inputs_are_scalars_or_events():
     def reads(one):
         class Reads(Module):
