@@ -88,11 +88,13 @@ def test_reinforce_learns_to_enable_and_is_reproducible():
             iterations=12,
             batch=4,
             lr=0.1,
+            after=lambda iteration: seen.append(iteration),
         )
         return history, torch.softmax(logits(one), 0)[1].item()
 
+    seen = []
     history, p_enable = train()
-    assert p_enable > 0.8
+    assert p_enable > 0.8 and seen == list(range(12))
     assert sum(history[-3:]) > sum(history[:3])
     assert train() == (history, p_enable)
 

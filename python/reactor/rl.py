@@ -45,7 +45,7 @@ class Episode:
     lengths: list
 
 
-def rollout(system, act, horizon, reward, seed, t=None, hold=None):
+def rollout(system, act, *, horizon, reward, seed, t=None, hold=None):
     """One run of `system` up to `horizon` under `act`, as an `Episode`; see the module
     docstring for `hold`."""
     first = []
@@ -102,9 +102,26 @@ def _batch(system, act, reward, horizon, batch, seed, t, hold) -> list:
     return [rollout(system, act, horizon=horizon, reward=reward, seed=seed + b, t=t, hold=hold) for b in range(batch)]
 
 
-def reinforce(system, policy, act, logp, reward, horizon, iterations, batch=8, discount=0.0, lr=0.02, seed=0, t=None, hold=None):
-    """REINFORCE on `system`; see the module docstring. Returns the mean episode return of
-    each iteration."""
+def reinforce(
+    system,
+    policy,
+    act,
+    logp,
+    *,
+    reward,
+    horizon,
+    iterations,
+    batch=8,
+    discount=0.0,
+    lr=0.02,
+    seed=0,
+    t=None,
+    hold=None,
+    after=None,
+):
+    """REINFORCE on `system`; see the module docstring. `policy` holds the parameters that
+    `logp` reads. `after(iteration)`, if given, is called at the end of every iteration,
+    to record the policy as it trains. Returns the mean episode return of each iteration."""
     opt = torch.optim.Adam(policy.parameters(), lr=lr)
     history = []
     for iteration in range(iterations):
@@ -119,6 +136,8 @@ def reinforce(system, policy, act, logp, reward, horizon, iterations, batch=8, d
         loss.backward()
         opt.step()
         history.append(sum(sum(e.rewards) for e in episodes) / batch)
+        if after is not None:
+            after(iteration)
     return history
 
 
@@ -129,6 +148,7 @@ def ppo(
     act,
     logp,
     value,
+    *,
     reward,
     horizon,
     iterations,
