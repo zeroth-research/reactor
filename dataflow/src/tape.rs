@@ -132,11 +132,13 @@ impl<S, D> Tape<S, D> {
         })
     }
 
-    /// The tape of the step `d` alone, from `d.dom()` to `d.cod()`.
-    pub fn lift(d: D) -> Self
+    /// The tape of the step `d` alone, from `d.dom()` to `d.cod()`, once converted into a
+    /// step.
+    pub fn lift(d: impl Into<D>) -> Self
     where
         D: poly::Boundary<Gen = S>,
     {
+        let d = d.into();
         let mut hypergraph = Hypergraph::new();
         let inputs = hypergraph.add_vertices(d.dom());
         let outputs = hypergraph.add_vertices(d.cod());
@@ -1111,7 +1113,7 @@ mod tests {
 
         #[test]
         fn different_boundaries_are_not_equal_even_if_the_steps_are() {
-            let lift = |dom, cod| Tape::lift(Alike(dom, cod));
+            let lift = |dom, cod| Tape::<Sort, Alike>::lift(Alike(dom, cod));
             assert_eq!(lift(1, 2), lift(1, 2));
             assert_ne!(lift(1, 0), lift(0, 1));
             assert_ne!(lift(1, 2), lift(2, 1));

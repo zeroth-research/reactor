@@ -356,7 +356,7 @@ fn continuous_assign(
                     modules.push(Module::combinatorial(
                         [signal.var],
                         wait,
-                        Tape::lift(Step::String(assign)),
+                        Tape::lift(assign),
                     )?);
                 }
                 Module::compose(modules)
@@ -379,7 +379,7 @@ fn continuous_assign(
                     modules.push(Module::combinatorial(
                         [signal.var],
                         wait,
-                        Tape::lift(Step::String(assign)),
+                        Tape::lift(assign),
                     )?);
                 }
                 Module::compose(modules)
@@ -754,7 +754,7 @@ fn net_decl_assignment(
                         diagram: assign,
                         ..
                     } = synth_word(global, local, tree, driver, signal.width())?;
-                    Module::combinatorial([signal.var], wait, Tape::lift(Step::String(assign)))
+                    Module::combinatorial([signal.var], wait, Tape::lift(assign))
                 }
             }
         }

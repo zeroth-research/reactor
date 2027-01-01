@@ -3,7 +3,8 @@
 use crate::expression::{Expr, synth_bool, synth_word};
 use crate::scope::{Global, Local};
 use crate::{BV, Step, Var, Words, event, rejected, variable_lvalue};
-use base::mono::{Boundary, Mono};
+use base::mono::Mono;
+use base::poly::{Boundary, Poly};
 use std::collections::BTreeSet;
 use sv_parser::{
     BlockItemDeclaration, BlockingAssignment, CondPredicate, ConditionalStatement,
@@ -21,78 +22,127 @@ type String = dataflow::string::String<Words, BV>;
 /// block, and its steps [`Step`]s over the sorts and the operations of the design.
 pub(crate) type Tape = dataflow::tape::Tape<Words, Step>;
 
-/// The tuple of the sorts of a list of variables, in order, as the side of a tape they are
-/// the values of.
+/// The tuple of the sorts of some variables, in order, as the side of a tape they are the
+/// values of.
 trait Dtype {
-    fn dtype(&self) -> Mono<Words>;
+    fn dtype(self) -> Mono<Words>;
 }
 
-impl Dtype for [Var] {
-    fn dtype(&self) -> Mono<Words> {
-        self.iter().map(|var| *var.dtype()).collect()
+impl<'a, I: IntoIterator<Item = &'a Var>> Dtype for I {
+    fn dtype(self) -> Mono<Words> {
+        self.into_iter().map(|var| *var.dtype()).collect()
     }
 }
 
-/// A statement of a procedural block, elaborated, as an atom of a reactive module: the
-/// tape of its paths, from the values of the variables it reads latched or awaits, in any
-/// order, to those of the variables it controls, those it writes by nonblocking
-/// assignments followed by those it writes by blocking ones, side by side along every
-/// path:
-///
-/// ```text
-///            tape
-///     input ──────→ nonblocking ⊗ blocking
-/// ```
-///
-/// where each list stands for the tuple of the sorts of its variables, in order.
-pub(crate) struct Stmt {
-    /// The tape from the values of `input` to those of `nonblocking`, followed by those of
-    /// `blocking`.
-    pub(crate) tape: Tape,
-    /// The variables it reads, one for each input of the tape, in order.
-    pub(crate) input: Vec<Var>,
-    /// Whether it awaits each variable of `input`, of the same round, rather than reading
-    /// it latched, of the round before.
-    pub(crate) wait: Vec<bool>,
-    /// The variables it writes by nonblocking assignments, at the end of the round, so
-    /// that the statements after it still read the values before: the first outputs of
-    /// the tape, in order. None is in `blocking`, as no register is written both ways.
-    pub(crate) nonblocking: Vec<Var>,
-    /// The variables it writes by blocking assignments, at once, so that the statements
-    /// after it read the values it writes: the last outputs of the tape, in order.
-    pub(crate) blocking: Vec<Var>,
+/// The values of a block at a point of its statements: the pending values of the variables
+/// of `nblk`, followed by the current values of those of `blk`, each in the order of the
+/// variables, so that the same variables always stand for the same values. The
+/// pending value of a variable is the one a nonblocking assignment gives it at the end of
+/// the round, and its current value the one the statements read, which a blocking
+/// assignment gives it at once.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Interface {
+    pub(crate) nblk: BTreeSet<Var>,
+    pub(crate) blk: BTreeSet<Var>,
 }
 
-impl Stmt {
-    /// The blocking assignment of the value `value` to the variable `var`, along one path:
-    /// the diagram of the value, from the variables it reads to `var`, which the
-    /// statements after it read at once. The value must be of the sort of `var`, which
-    /// debug builds check.
-    pub(crate) fn lift_blocking(value: Expr, var: Var) -> Self {
-        debug_assert_eq!(value.cod(), base::mono![*var.dtype()]);
-        let Expr { vars, diagram, .. } = value;
-        Stmt {
-            tape: Tape::lift(Step::String(diagram)),
-            wait: vec![false; vars.len()],
-            input: vars,
-            nonblocking: vec![],
-            blocking: vec![var],
+impl Interface {
+    /// The tuple of the sorts of the values, those of `nblk` followed by those of `blk`.
+    pub(crate) fn dtype(&self) -> Mono<Words> {
+        self.nblk.dtype() * self.blk.dtype()
+    }
+
+    /// The current values of the variables `vars`, and no pending ones.
+    pub(crate) fn blocking(vars: impl IntoIterator<Item = Var>) -> Self {
+        Interface {
+            nblk: BTreeSet::new(),
+            blk: vars.into_iter().collect(),
         }
     }
 
-    /// The nonblocking assignment of the value `value` to the variable `var`, along one
-    /// path: the diagram of the value, from the variables it reads to `var`, which takes
-    /// effect at the end of the round, so that the statements after it read the value
-    /// before. The value must be of the sort of `var`, which debug builds check.
-    pub(crate) fn lift_nonblocking(value: Expr, var: Var) -> Self {
-        debug_assert_eq!(value.cod(), base::mono![*var.dtype()]);
-        let Expr { vars, diagram, .. } = value;
+    /// The values of this and of `other`: the pending values of either, and the current
+    /// values of either.
+    pub(crate) fn union(mut self, other: Interface) -> Self {
+        self.nblk.extend(other.nblk);
+        self.blk.extend(other.blk);
+        self
+    }
+}
+
+/// A statement of a procedural block, lowered onto the values of its block: the tape from
+/// the values needed before it to those needed after it.
+///
+/// ```text
+///              tape
+///     input ──────→ output
+/// ```
+pub(crate) struct Stmt {
+    /// The tape from the values of `input` to those of `output`.
+    pub(crate) tape: Tape,
+    /// The values needed before it.
+    pub(crate) input: Interface,
+    /// The values after it.
+    pub(crate) output: Interface,
+}
+
+impl Stmt {
+    /// The statement of the tape `tape`, from the values of `input` to those of `output`,
+    /// as debug builds check.
+    fn new(tape: Tape, input: Interface, output: Interface) -> Self {
+        debug_assert_eq!(
+            tape.dom(),
+            Poly::from(input.dtype()),
+            "the values of the input"
+        );
+        debug_assert_eq!(
+            tape.cod(),
+            Poly::from(output.dtype()),
+            "the values of the output"
+        );
         Stmt {
-            tape: Tape::lift(Step::String(diagram)),
-            wait: vec![false; vars.len()],
-            input: vars,
-            nonblocking: vec![var],
-            blocking: vec![],
+            tape,
+            input,
+            output,
+        }
+    }
+
+    /// The statement that passes the values of `values` through, and does nothing else.
+    fn skip(values: Interface) -> Self {
+        Stmt {
+            tape: Tape::skip([values.dtype()]),
+            input: values.clone(),
+            output: values,
+        }
+    }
+
+    /// The statement of the step `step` alone, from the values of `input` to those of
+    /// `output`, which must be of the sorts it reads and writes, as debug builds check.
+    fn lift(step: impl Into<Step>, input: Interface, output: Interface) -> Self {
+        let step = step.into();
+        debug_assert_eq!(base::poly::Boundary::dom(&step), Poly::from(input.dtype()));
+        debug_assert_eq!(base::poly::Boundary::cod(&step), Poly::from(output.dtype()));
+        Stmt {
+            tape: Tape::lift(step),
+            input,
+            output,
+        }
+    }
+
+    /// This statement, then `next`, which must start from the values this statement ends
+    /// with: from the values needed before this statement to those after `next`.
+    ///
+    /// # Panics
+    ///
+    /// If the values `next` needs before it are not those after this statement.
+    fn then(self, next: Stmt) -> Self {
+        assert_eq!(
+            self.output, next.input,
+            "the next statement starts from the values this one ends with"
+        );
+        Stmt {
+            tape: (self.tape.then(next.tape)).expect("the tapes of the same values"),
+            input: self.input,
+            output: next.output,
         }
     }
 }
@@ -138,7 +188,7 @@ enum Kind {
 ///     ├── IncOrDecExpression         i++                                ✗
 ///     ├── SubroutineCallStatement    f(a), $display(a)                  ✗
 ///     ├── JumpStatement              break, continue, return            ✗
-///     ├── ProceduralTimingControlStatement  @(posedge clk) s            ✗
+///     ├── ProceduralTimingControlStatement  @(posedge clk) s            → checked_procedural_timing_control_statement
 ///     └── ...                        assign, wait, fork, assert, ...    not RTL
 /// ```
 fn checked(
@@ -176,8 +226,10 @@ fn checked(
         StatementItem::SubroutineCallStatement(_) => todo!(),
         // `break`, `continue`, `return`
         StatementItem::JumpStatement(_) => todo!(),
-        // `@(posedge clk) s`, an event control within a statement
-        StatementItem::ProceduralTimingControlStatement(_) => todo!(),
+        // `@(posedge clk) s`
+        StatementItem::ProceduralTimingControlStatement(timed) => {
+            checked_procedural_timing_control_statement(global, local, tree, timed)
+        }
         // `assign`, `force`, `release`, `wait (e)`, `-> e`, `disable blk`, `fork ... join`,
         // `assert (a)`, `cb.y <= a`, `randsequence`, `randcase`, `expect (p)`
         StatementItem::ProceduralContinuousAssignment(_)
@@ -316,22 +368,22 @@ fn checked_conditional_statement(
             _ => todo!(),
         }
     };
-    // the conditional of `condition`, `then` when it holds, and `otherwise` when it does not
-    let conditional = |condition: Expr, then: Checked, otherwise: Checked| {
+    // the conditional of `condition`, `then` when it holds, and `else` when it does not
+    let conditional = |condition: Expr, then: Checked, r#else: Checked| {
         let mut read: BTreeSet<Var> = condition.vars.iter().copied().collect();
-        read.extend(then.read.iter().chain(&otherwise.read).copied());
+        read.extend(then.read.iter().chain(&r#else.read).copied());
         // the value before of a variable pending on one branch only, pending on the other
         read.extend(
             then.nonblocking
-                .symmetric_difference(&otherwise.nonblocking)
+                .symmetric_difference(&r#else.nonblocking)
                 .copied(),
         );
         let nonblocking: BTreeSet<Var> = then
             .nonblocking
-            .union(&otherwise.nonblocking)
+            .union(&r#else.nonblocking)
             .copied()
             .collect();
-        let blocking: BTreeSet<Var> = then.blocking.union(&otherwise.blocking).copied().collect();
+        let blocking: BTreeSet<Var> = then.blocking.union(&r#else.blocking).copied().collect();
         if let Some(var) = nonblocking.intersection(&blocking).next() {
             return Err(format!(
                 "{:?} is assigned by both blocking and nonblocking assignments",
@@ -339,14 +391,14 @@ fn checked_conditional_statement(
             ));
         }
         Ok(Checked {
-            kind: Kind::If(condition, Box::new(then), Box::new(otherwise)),
+            kind: Kind::If(condition, Box::new(then), Box::new(r#else)),
             read,
             nonblocking,
             blocking,
         })
     };
     // from the last `else` back to the first `if`
-    let mut otherwise = match last {
+    let mut r#else = match last {
         Some((_, body)) => checked_or_null(global, local, tree, body)?,
         // no `else`, the null statement
         None => Checked {
@@ -358,10 +410,10 @@ fn checked_conditional_statement(
     };
     for (_, _, predicate, body) in elses.iter().rev() {
         let then = checked_or_null(global, local, tree, body)?;
-        otherwise = conditional(condition(local, predicate)?, then, otherwise)?;
+        r#else = conditional(condition(local, predicate)?, then, r#else)?;
     }
     let then = checked_or_null(global, local, tree, body)?;
-    conditional(condition(local, predicate)?, then, otherwise)
+    conditional(condition(local, predicate)?, then, r#else)
 }
 
 /// The statement or null `body`, in the syntax tree `tree` it belongs to, checked in the
@@ -456,368 +508,190 @@ fn checked_seq_block(
 // Lowering
 //============================================================
 
-/// The tape of the checked statement `checked` on the values of its block, those of `nblk`
-/// followed by those of `blk`, by the second pass: `nblk ⊗ blk → nblk ⊗ blk`, where `nblk`
-/// grows, in order, with the variables the statement is the first to write by nonblocking
-/// assignments. Every variable the statement reads, or writes by a blocking assignment,
-/// must be in `blk`: a blocking assignment replaces the value of its variable in `blk`, a
-/// nonblocking one that in `nblk`, and both read `blk`, so that the statements after a
-/// nonblocking assignment still read the value before.
+/// The checked statement `checked`, lowered to the values of its block needed after it,
+/// `output`, from the values needed before it, which the second pass finds going
+/// backwards. A value needed after it that it does not write is needed before, and passes
+/// through; one that it writes is not, and its old value is dropped; an assignment whose
+/// variable is not needed after it is dropped whole.
 ///
 /// ```text
-///                  checked
-///     nblk ⊗ blk ───────────→ nblk ⊗ blk
+///              checked
+///     input ───────────→ output
 /// ```
-fn lower(checked: &Checked, nblk: &mut Vec<Var>, blk: &[Var]) -> Result<Tape, std::string::String> {
+fn lower(checked: &Checked, output: Interface) -> Result<Stmt, std::string::String> {
     match &checked.kind {
         // `;`
-        Kind::Null => Ok(Tape::skip([nblk.dtype() * blk.dtype()])),
+        Kind::Null => Ok(Stmt::skip(output)),
         // `q <= d`
-        Kind::Nonblocking(var, value) => lower_nonblocking_assignment(*var, value, nblk, blk),
+        Kind::Nonblocking(var, value) => lower_nonblocking_assignment(*var, value, output),
         // `y = a & b`
-        Kind::Blocking(var, value) => lower_blocking_assignment(*var, value, nblk, blk),
+        Kind::Blocking(var, value) => lower_blocking_assignment(*var, value, output),
         // `begin s; t; end`
-        Kind::Seq(stmts) => lower_seq_block(stmts, nblk, blk),
+        Kind::Seq(stmts) => lower_seq_block(stmts, output),
         // `if (c) s else t`
-        Kind::If(condition, then, otherwise) => {
-            lower_conditional_statement(condition, then, otherwise, nblk, blk)
-        }
+        Kind::If(cond, then, r#else) => lower_conditional_statement(cond, then, r#else, output),
     }
 }
 
-/// The tape of the nonblocking assignment of the value `value` to the variable `var` on the
-/// values of its block, as [`lower`]: the value, from `blk`, in the place of `var` in
-/// `nblk`, where the old one is dropped, or at the end of `nblk` when `var` is new to it,
-/// which then grows by `var`.
+/// The nonblocking assignment of the value `value` to the variable `var`, lowered to the
+/// values needed after it, `output`, as [`lower`]: the value, from the current values it
+/// reads, in the place of `var` among the pending values, which is not needed before;
+/// dropped whole when `var` is not pending after it, as a later assignment replaces it.
 ///
 /// ```text
-///                  wiring                          id ⊗ value ⊗ id
-///     L ⊗ var ⊗ R ⊗ blk ────→ L ⊗ reads ⊗ R ⊗ blk ──────────────→ L ⊗ var ⊗ R ⊗ blk
+///                                     wiring                              id ⊗ value ⊗ id
+///     (L ⊗ R) ⊗ (output.blk ∪ reads) ────────→ L ⊗ reads ⊗ R ⊗ output.blk ──────────────→ L ⊗ var ⊗ R ⊗ output.blk
 /// ```
 ///
-/// where `nblk = L ⊗ var ⊗ R`, or `L = nblk` and `R = I` when `var` is new to it.
+/// where `output.nblk = L ⊗ var ⊗ R`.
 fn lower_nonblocking_assignment(
     var: Var,
     value: &Expr,
-    nblk: &mut Vec<Var>,
-    blk: &[Var],
-) -> Result<Tape, std::string::String> {
-    let n = nblk.len();
-    // the positions of `L` and `R` in `nblk`, around that of `var`, or all of `nblk` and
-    // none when `var` is new to it
-    let p = nblk.iter().position(|v| *v == var);
-    let (l, r) = match p {
-        Some(p) => (0..p, p + 1..n),
-        None => (0..n, n..n),
-    };
-    // each value of `L`, each read, from the value of its variable in `blk`, after those
-    // of `nblk`, then each value of `R` and of `blk`
-    let reads = (value.vars.iter()).map(|read| {
-        let k = blk.iter().position(|v| v == read);
-        n + k.expect("a value in blk for each read")
-    });
-    let sources = (l.clone())
-        .chain(reads)
-        .chain(r.clone())
-        .chain(n..n + blk.len());
-    let wiring = String::wire(nblk.dtype() * blk.dtype(), sources)?;
-    let value = String::skip(nblk[l.clone()].dtype())
-        * value.diagram.clone()
-        * String::skip(nblk[r.clone()].dtype() * blk.dtype());
-    if p.is_none() {
-        nblk.push(var);
+    output: Interface,
+) -> Result<Stmt, std::string::String> {
+    let (nblk, blk) = (&output.nblk, &output.blk);
+    if !nblk.contains(&var) {
+        // replaced by a later assignment
+        return Ok(Stmt::skip(output));
     }
-    Ok(Tape::lift(Step::String(wiring.then(value)?)))
+    // the pending values needed before: all but that of `var`; the current ones: all those
+    // needed after, and those it reads
+    let mut input = output.clone();
+    input.nblk.remove(&var);
+    let input = input.union(Interface::blocking(value.vars.iter().copied()));
+    let (p, n) = (nblk.range(..var).count(), input.nblk.len());
+    // the position of a variable among the current values needed before, after the pending
+    let current = |var: &Var| n + input.blk.range(..var).count();
+    // each value of `L`, each read, each value of `R`, then each current value needed after
+    let sources = (0..p)
+        .chain(value.vars.iter().map(current))
+        .chain(p..n)
+        .chain(blk.iter().map(current));
+    let wiring = String::wire(input.dtype(), sources)?;
+    let value = String::skip(nblk.range(..var).dtype())
+        * value.diagram.clone()
+        * String::skip(nblk.range(var..).skip(1).dtype() * blk.dtype());
+    Ok(Stmt::lift(wiring.then(value)?, input, output))
 }
 
-/// The tape of the blocking assignment of the value `value` to the variable `var` on the
-/// values of its block, as [`lower`]: the value, from `blk`, in the place of `var` in
-/// `blk`, where the old one is dropped.
+/// The blocking assignment of the value `value` to the variable `var`, lowered to the
+/// values needed after it, `output`, as [`lower`]: the value, from the current values it
+/// reads, in the place of `var` among the current values, whose old value is not needed
+/// before, unless read; dropped whole when `var` is not current after it, as nothing after
+/// it reads it.
 ///
 /// ```text
-///                         wiring                                 id ⊗ value ⊗ id
-///     nblk ⊗ L ⊗ var ⊗ R ────→ nblk ⊗ L ⊗ reads ⊗ R ──────────────→ nblk ⊗ L ⊗ var ⊗ R
+///                                      wiring                               id ⊗ value ⊗ id
+///     output.nblk ⊗ ((L ⊗ R) ∪ reads) ────────→ output.nblk ⊗ L ⊗ reads ⊗ R ──────────────→ output.nblk ⊗ L ⊗ var ⊗ R
 /// ```
 ///
-/// where `blk = L ⊗ var ⊗ R`.
+/// where `output.blk = L ⊗ var ⊗ R`.
 fn lower_blocking_assignment(
     var: Var,
     value: &Expr,
-    nblk: &[Var],
-    blk: &[Var],
-) -> Result<Tape, std::string::String> {
+    output: Interface,
+) -> Result<Stmt, std::string::String> {
+    let (nblk, blk) = (&output.nblk, &output.blk);
+    if !blk.contains(&var) {
+        // not read after it
+        return Ok(Stmt::skip(output));
+    }
+    // the pending values needed before: all those after; the current ones: all those
+    // needed after but that of `var`, and those it reads
+    let mut input = output.clone();
+    input.blk.remove(&var);
+    let input = input.union(Interface::blocking(value.vars.iter().copied()));
     let n = nblk.len();
-    // the positions of `L` and `R` in `blk`, around that of `var`
-    let k = (blk.iter().position(|v| *v == var)).expect("a value in blk for the variable");
-    let (l, r) = (0..k, k + 1..blk.len());
-    // each value of `nblk` and of `L`, each read, from the value of its variable in `blk`,
-    // after those of `nblk`, then each value of `R`
-    let reads = (value.vars.iter()).map(|read| {
-        let j = blk.iter().position(|v| v == read);
-        n + j.expect("a value in blk for each read")
-    });
+    // the position of a variable among the current values needed before, after the pending
+    let current = |var: &Var| n + input.blk.range(..var).count();
+    // each pending value, each value of `L`, each read, then each value of `R`
     let sources = (0..n)
-        .chain(l.clone().map(|j| n + j))
-        .chain(reads)
-        .chain(r.clone().map(|j| n + j));
-    let wiring = String::wire(nblk.dtype() * blk.dtype(), sources)?;
-    let value = String::skip(nblk.dtype() * blk[l].dtype())
+        .chain(blk.range(..var).map(current))
+        .chain(value.vars.iter().map(current))
+        .chain(blk.range(var..).skip(1).map(current));
+    let wiring = String::wire(input.dtype(), sources)?;
+    let value = String::skip(nblk.dtype() * blk.range(..var).dtype())
         * value.diagram.clone()
-        * String::skip(blk[r].dtype());
-    Ok(Tape::lift(Step::String(wiring.then(value)?)))
+        * String::skip(blk.range(var..).skip(1).dtype());
+    Ok(Stmt::lift(wiring.then(value)?, input, output))
 }
 
-/// The tape of the conditional statement of the condition `condition`, a scalar boolean,
-/// the branch `then` when it holds, and the branch `otherwise` when it does not, on the
-/// values of its block, as [`lower`].
+/// The conditional statement of the condition `cond`, a scalar boolean, the branch
+/// `then` when it holds, and the branch `else` when it does not, lowered to the values
+/// needed after it, `output`, as [`lower`].
 fn lower_conditional_statement(
-    condition: &Expr,
+    cond: &Expr,
     then: &Checked,
-    otherwise: &Checked,
-    nblk: &mut Vec<Var>,
-    blk: &[Var],
-) -> Result<Tape, std::string::String> {
-    // the condition, from the values it reads, then tested: the first summand when it holds,
-    // and the second otherwise
-    //
-    //             condition          test
-    //     reads ───────────→ Bool ──────→ I ⊕ I
-    let test = Tape::lift(Step::String(condition.diagram.clone()))
-        .then(Tape::lift(Step::from(theory::bool::Test)))?;
-    // the values of the block, along both summands: all of them, followed by copies of
-    // those of `blk` that the condition reads, beside the condition
-    //
-    //                  wiring                        nblk ⊗ blk ⊗ test
-    //     nblk ⊗ blk ──────────→ nblk ⊗ blk ⊗ reads ─────────────────→ nblk ⊗ blk ⊕ nblk ⊗ blk
-    let n = nblk.len();
-    let values = nblk.dtype() * blk.dtype();
-    let reads = (condition.vars.iter()).map(|read| {
-        let k = blk.iter().position(|v| v == read);
-        n + k.expect("a value in blk for each read")
-    });
-    let wiring = String::wire(values.clone(), (0..n + blk.len()).chain(reads))?;
-    let split = Tape::lift(Step::String(wiring)).then(test.whisker(values, Mono::unit())?)?;
-    // each branch, from its own pending values, which it grows
-    //
-    //                  then                              otherwise
-    //     nblk ⊗ blk ──────→ then_nblk ⊗ blk     nblk ⊗ blk ───────────→ otherwise_nblk ⊗ blk
-    let mut then_nblk = nblk.clone();
-    let then = lower(then, &mut then_nblk, blk)?;
-    let mut otherwise_nblk = nblk.clone();
-    let otherwise = lower(otherwise, &mut otherwise_nblk, blk)?;
-    // the branches after the split, each on its summand
-    //
-    //                              split                              then ⊕ otherwise
-    //     nblk ⊗ blk ──────────→ nblk ⊗ blk ⊕ nblk ⊗ blk ─────────────────→ then_nblk ⊗ blk ⊕ otherwise_nblk ⊗ blk
-    let _branches = split.then(then.sum(otherwise))?;
-    todo!()
-}
-
-/// The tape of the checked statements `stmts` of a sequential block on the values of the
-/// block, as [`lower`]: each after the one before, `nblk` growing with each.
-fn lower_seq_block(
-    stmts: &[Checked],
-    nblk: &mut Vec<Var>,
-    blk: &[Var],
-) -> Result<Tape, std::string::String> {
-    let mut tape = Tape::skip([nblk.dtype() * blk.dtype()]);
-    for stmt in stmts {
-        tape = tape.then(lower(stmt, nblk, blk)?)?;
-    }
-    Ok(tape)
-}
-
-/// The tape of the statement `statement` of an always block, in the syntax tree `tree`
-/// it belongs to, elaborated in the global scope `global` and the local scope `local`,
-/// the same in every kind of always block: the variables it reads, those it writes, and
-/// the tape from the values of the read to those of the written. A variable written on
-/// some paths only is read too, and passes through on the others.
-///
-/// ```text
-/// Statement  (Option<(label, :)>, attributes, StatementItem)
-/// └── StatementItem
-///     ├── BlockingAssignment         y = a & b                          → blocking_assignment
-///     ├── SeqBlock                   begin ... end
-///     ├── ConditionalStatement       if (s) y = a; else y = b;
-///     ├── CaseStatement              case (s) 0: y = a; default: y = b; endcase
-///     ├── LoopStatement              for (int i = 0; i < 4; i++) ...    ✗
-///     ├── NonblockingAssignment      q <= d                             → nonblocking_assignment
-///     ├── IncOrDecExpression         i++                                ✗
-///     ├── SubroutineCallStatement    f(a), $display(a)                  ✗
-///     ├── JumpStatement              break, continue, return            ✗
-///     ├── ProceduralContinuousAssignment  assign, force, release        not RTL
-///     ├── ProceduralTimingControlStatement  @(posedge clk) s, #2 s  → procedural_timing_control_statement
-///     ├── WaitStatement              wait (e) ...                       not RTL
-///     ├── EventTrigger               -> e                               not RTL
-///     ├── DisableStatement           disable blk                        not RTL
-///     ├── ParBlock                   fork ... join                      not RTL
-///     ├── ProceduralAssertionStatement  assert (a)                      not RTL
-///     ├── ClockingDrive              cb.y <= a                          not RTL
-///     ├── RandsequenceStatement      randsequence ...                   not RTL
-///     ├── RandcaseStatement          randcase ...                       not RTL
-///     └── ExpectPropertyStatement    expect (p)                         not RTL
-/// ```
-pub(crate) fn statement(
-    global: &Global,
-    local: &mut Local,
-    tree: &SyntaxTree,
-    statement: &Statement,
+    r#else: &Checked,
+    output: Interface,
 ) -> Result<Stmt, std::string::String> {
-    // the label names the statement, and the attributes are hints to tools
-    let (_label, _attributes, item) = &statement.nodes;
-    match item {
-        // `y = a & b`
-        StatementItem::BlockingAssignment(assignment) => {
-            let (assignment, _) = assignment.as_ref();
-            blocking_assignment(global, local, tree, assignment)
-        }
-        // `q <= d`
-        StatementItem::NonblockingAssignment(assignment) => {
-            let (assignment, _) = assignment.as_ref();
-            nonblocking_assignment(global, local, tree, assignment)
-        }
-        // `begin ... end`
-        StatementItem::SeqBlock(_) => todo!(),
-        // `if (s) y = a; else y = b;`
-        StatementItem::ConditionalStatement(_) => todo!(),
-        // `case (s) 0: y = a; default: y = b; endcase`
-        StatementItem::CaseStatement(_) => todo!(),
-        // `for (int i = 0; i < 4; i++) ...`
-        StatementItem::LoopStatement(_) => todo!(),
-        // `i++`
-        StatementItem::IncOrDecExpression(_) => todo!(),
-        // `f(a)`, `$display(a)`
-        StatementItem::SubroutineCallStatement(_) => todo!(),
-        // `break`, `continue`, `return`
-        StatementItem::JumpStatement(_) => todo!(),
-        StatementItem::ProceduralTimingControlStatement(timed) => {
-            procedural_timing_control_statement(global, local, tree, timed)
-        }
-        // `assign`, `force`, `release`, `wait (e)`, `-> e`, `disable blk`, `fork ... join`,
-        // `assert (a)`, `cb.y <= a`, `randsequence`, `randcase`, `expect (p)`
-        StatementItem::ProceduralContinuousAssignment(_)
-        | StatementItem::WaitStatement(_)
-        | StatementItem::EventTrigger(_)
-        | StatementItem::DisableStatement(_)
-        | StatementItem::ParBlock(_)
-        | StatementItem::ProceduralAssertionStatement(_)
-        | StatementItem::ClockingDrive(_)
-        | StatementItem::RandsequenceStatement(_)
-        | StatementItem::RandcaseStatement(_)
-        | StatementItem::ExpectPropertyStatement(_) => Err(rejected(tree, item)),
-    }
+    // each branch, lowered to the values after the conditional, so that both end the same,
+    // from the values each needs before it
+    //
+    //                   then                    else
+    //     then.input ──────→ output        else.input ──────→ output
+    let then = lower(then, output.clone())?;
+    let r#else = lower(r#else, output.clone())?;
+    // the condition, tested: from the current values it reads, each once, copied as often
+    // as it reads them, to the first path when it holds, and to the second otherwise
+    //
+    //              wiring                cond          test
+    //     reads ────────→ cond.vars ──────→ Bool ──────→ I ⊕ I
+    let reads = Interface::blocking(cond.vars.iter().copied());
+    let sources = (cond.vars.iter()).map(|var| reads.blk.range(..var).count());
+    let test = Tape::lift(String::wire(reads.dtype(), sources)?.then(cond.diagram.clone())?)
+        .then(Tape::lift(theory::bool::Test))?;
+    // the test, with the values of both branches beside it, each summand trimmed to the
+    // values of its branch, each branch along its summand, and the two joined into one, as
+    // both end with the values of `output`
+    //
+    //                                       tape
+    //     then.input ⊗ reads ⊗ else.input ──────→ output
+    let (n, m) = (then.input.dtype().len(), r#else.input.dtype().len());
+    let both = then.input.dtype() * r#else.input.dtype();
+    let keep_then = String::wire(both.clone(), 0..n)?;
+    let keep_else = String::wire(both, n..n + m)?;
+    let join = theory::Any::new(2, then.output.dtype().map(theory::Sort::from));
+    let tape = test
+        .whisker(then.input.dtype(), r#else.input.dtype())?
+        .then(Tape::lift(keep_then).sum(Tape::lift(keep_else)))?
+        .then(then.tape.sum(r#else.tape))?
+        .then(Tape::lift(join))?;
+    // the values needed before the conditional: those either branch needs, and those the
+    // condition reads; wired to those of each, copying a value more than one of them needs
+    //
+    //               wiring
+    //     input ────────→ then.input ⊗ reads ⊗ else.input
+    let input = (then.input.clone())
+        .union(reads.clone())
+        .union(r#else.input.clone());
+    let pending = |var: &Var| input.nblk.range(..var).count();
+    let current = |var: &Var| input.nblk.len() + input.blk.range(..var).count();
+    let sources = (then.input.nblk.iter().map(pending))
+        .chain(then.input.blk.iter().map(current))
+        .chain(reads.nblk.iter().map(pending))
+        .chain(reads.blk.iter().map(current))
+        .chain(r#else.input.nblk.iter().map(pending))
+        .chain(r#else.input.blk.iter().map(current));
+
+    let tape = Tape::lift(String::wire(input.dtype(), sources)?).then(tape)?;
+    Ok(Stmt::new(tape, input, output))
 }
 
-/// The tape of the blocking assignment `assignment`, in the syntax tree `tree` it belongs
-/// to, elaborated in the global scope `global` and the local scope `local`: the value of the
-/// expression, assigned to the variable as a continuous assignment is, truncated or
-/// extended to its width, lifted by [`Stmt::lift_blocking`], so that the statements after
-/// it read the value it writes.
-///
-/// ```text
-/// BlockingAssignment
-/// ├── Variable  (VariableLvalue, =, DelayOrEventControl, Expression)
-/// │                                  y = #2 a, y = @(e) a               not RTL
-/// ├── NonrangeVariable  (NonrangeVariableLvalue, =, DynamicArrayNew)
-/// │                                  y = new[4]                         not RTL
-/// ├── HierarchicalVariable  (scope, name, Select, =, ClassNew)
-/// │                                  y = new                            not RTL
-/// └── OperatorAssignment  (VariableLvalue, AssignmentOperator, Expression)
-///                                    y = a & b                          → lift_blocking
-///                                    y += a, y <<= 1                    ✗
-/// ```
-fn blocking_assignment(
-    global: &Global,
-    local: &Local,
-    tree: &SyntaxTree,
-    assignment: &BlockingAssignment,
-) -> Result<Stmt, std::string::String> {
-    match assignment {
-        BlockingAssignment::OperatorAssignment(assignment) => {
-            let (lvalue, operator, expression) = &assignment.nodes;
-            match tree.get_str_trim(operator) {
-                // `y = a & b`
-                Some("=") => {
-                    // the value, truncated or extended to the width of the variable
-                    let signal = variable_lvalue(local, tree, lvalue)?;
-                    let value = synth_word(global, local, tree, expression, signal.width())?;
-                    Ok(Stmt::lift_blocking(value, signal.var))
-                }
-                // `y += a`, `y <<= 1`
-                _ => todo!(),
-            }
-        }
-        // `y = #2 a`, `y = new[4]`, `y = new`
-        BlockingAssignment::Variable(_)
-        | BlockingAssignment::NonrangeVariable(_)
-        | BlockingAssignment::HierarchicalVariable(_) => Err(rejected(tree, assignment)),
+/// The checked statements `stmts` of a sequential block, lowered to the values needed after
+/// it, `output`, as [`lower`]: from the last statement back to the first, each lowered to
+/// the values needed before the one after it, and followed by it.
+fn lower_seq_block(stmts: &[Checked], output: Interface) -> Result<Stmt, std::string::String> {
+    let mut after = Stmt::skip(output);
+    for stmt in stmts.iter().rev() {
+        after = lower(stmt, after.input.clone())?.then(after);
     }
+    Ok(after)
 }
 
-/// The tape of the nonblocking assignment `assignment`, in the syntax tree `tree` it
-/// belongs to, elaborated in the global scope `global` and the local scope `local`: the
-/// value of the expression, assigned to the variable as a continuous assignment is,
-/// truncated or extended to its width, lifted by [`Stmt::lift_nonblocking`], so that the
-/// statements after it read the value before, and the value it writes takes effect at the
-/// end of the round.
-///
-/// ```text
-/// NonblockingAssignment  (VariableLvalue, <=, Option<DelayOrEventControl>, Expression)
-///                                    q <= d                             → lift_nonblocking
-///                                    q <= #1 d, q <= @(e) d             not RTL
-/// ```
-fn nonblocking_assignment(
-    global: &Global,
-    local: &Local,
-    tree: &SyntaxTree,
-    assignment: &NonblockingAssignment,
-) -> Result<Stmt, std::string::String> {
-    let (lvalue, _, control, expression) = &assignment.nodes;
-    match control {
-        // `q <= d`
-        None => {
-            // the value, truncated or extended to the width of the variable
-            let signal = variable_lvalue(local, tree, lvalue)?;
-            let value = synth_word(global, local, tree, expression, signal.width())?;
-            Ok(Stmt::lift_nonblocking(value, signal.var))
-        }
-        // `q <= #1 d`, `q <= @(e) d`
-        Some(_) => Err(rejected(tree, assignment)),
-    }
-}
-
-/// The tape of the statement or null `body`, in the syntax tree `tree` it belongs to,
-/// elaborated in the global scope `global` and the local scope `local`, as
-/// [`statement`]. The null statement reads, awaits, and controls nothing, along one path.
-///
-/// ```text
-/// StatementOrNull
-/// ├── Statement                q <= d              → statement
-/// └── Attribute  (attributes, ;)  ;                the identity on one path
-/// ```
-fn statement_or_null(
-    global: &Global,
-    local: &mut Local,
-    tree: &SyntaxTree,
-    body: &StatementOrNull,
-) -> Result<Stmt, std::string::String> {
-    match body {
-        // `q <= d`
-        StatementOrNull::Statement(body) => statement(global, local, tree, body),
-        // `;`, with its attributes, hints to tools
-        StatementOrNull::Attribute(_) => Ok(Stmt {
-            tape: Tape::skip([Mono::unit()]),
-            input: Vec::new(),
-            wait: Vec::new(),
-            nonblocking: Vec::new(),
-            blocking: Vec::new(),
-        }),
-    }
-}
-
-/// The tape of the statement `timed` under a timing control, in the syntax tree `tree` it
-/// belongs to, elaborated in the global scope `global` and the local scope `local`, as
-/// [`statement`]: an event control heads an always block, and elsewhere, as in
+/// The statement `timed` under a timing control, in the syntax tree `tree` it belongs to,
+/// checked in the global scope `global` and the local scope `local`, as [`checked`]: an
+/// event control heads an always block, and elsewhere, as in
 /// `begin y = a; @(posedge clk) y = b; end`, describes an implicit state machine; a delay
 /// is not RTL.
 ///
@@ -829,22 +703,20 @@ fn statement_or_null(
 /// │   └── CycleDelay                 ##1                            not RTL
 /// └── StatementOrNull                s, ;
 /// ```
-fn procedural_timing_control_statement(
+fn checked_procedural_timing_control_statement(
     global: &Global,
     local: &mut Local,
     tree: &SyntaxTree,
     timed: &ProceduralTimingControlStatement,
-) -> Result<Stmt, std::string::String> {
+) -> Result<Checked, std::string::String> {
     let (control, body) = &timed.nodes;
-    let body = statement_or_null(global, local, tree, body)?;
-    // a statement reads, and leaves it to the always block to await
-    debug_assert!(body.wait.iter().all(|wait| !wait));
+    let body = checked_or_null(global, local, tree, body)?;
     let event = match control {
         // `@(posedge clk) s`, `@a s`, `@* s`, over what the statement only reads: what it
         // writes changes only as it runs, never as it waits
         ProceduralTimingControl::EventControl(control) => {
             let writes = |var: &Var| body.blocking.contains(var) || body.nonblocking.contains(var);
-            let read = (body.input.iter()).filter(|var| !writes(var));
+            let read = (body.read.iter()).filter(|var| !writes(var));
             event::synth(global, local, tree, control, read)?
         }
         // `#2 y = a`, `##1 y = a`
@@ -869,53 +741,6 @@ mod tests {
     use base::poly::{Boundary, Poly};
     use theory::word::Word;
 
-    /// Each assignment of `source`, a module, elaborated as a statement in a scope that
-    /// declares `vars`, each by its name, width, and role: the variables, by name, and
-    /// the statements, in the order of the source.
-    #[allow(clippy::type_complexity)]
-    fn assignments(
-        source: &str,
-        vars: impl IntoIterator<Item = (&'static str, usize, Visibility, crate::Declare)>,
-    ) -> (
-        Vec<(&'static str, Var)>,
-        Vec<Result<Stmt, std::string::String>>,
-    ) {
-        let defines = std::collections::HashMap::new();
-        let includes: [std::path::PathBuf; 0] = [];
-        let (tree, _) =
-            sv_parser::parse_sv_str(source, "m.sv", &defines, &includes, false, false).unwrap();
-        let trees = [tree];
-        let global = Global::new(&trees).unwrap();
-        let mut local = Local { frames: Vec::new() };
-        local.push();
-        let mut declared = Vec::new();
-        for (name, width, visibility, entry) in vars {
-            let var = Var::new(Word::scalar(width).unwrap().into());
-            let signal = Signal {
-                var,
-                signed: false,
-                visibility,
-            };
-            local.insert(name, entry(signal)).unwrap();
-            declared.push((name, var));
-        }
-        let tree = &trees[0];
-        let mut stmts = Vec::new();
-        for node in tree {
-            let sv_parser::RefNode::Statement(stmt) = node else {
-                continue;
-            };
-            let (_, _, item) = &stmt.nodes;
-            if matches!(
-                item,
-                StatementItem::BlockingAssignment(_) | StatementItem::NonblockingAssignment(_)
-            ) {
-                stmts.push(statement(&global, &mut local, tree, stmt));
-            }
-        }
-        (declared, stmts)
-    }
-
     /// The signals of the tests: the variables `a` and `b` of 8 bits, `y` of 4, and `q` of
     /// 8, which the module controls, the input `i`, which it does not, and the net `w` of
     /// 8 bits, which only continuous assignments write.
@@ -930,88 +755,6 @@ mod tests {
             ("i", 8, Visibility::Extl, Entry::Net),
             ("w", 8, Visibility::Prvt, Entry::Net),
         ]
-    }
-
-    /// The variable named `name`.
-    fn var(declared: &[(&str, Var)], name: &str) -> Var {
-        declared.iter().find(|(n, _)| *n == name).unwrap().1
-    }
-
-    #[test]
-    fn a_blocking_assignment_writes_its_value_at_once_along_one_path() {
-        let source = "module m; always_comb y = a & b; endmodule";
-        let (declared, stmts) = assignments(source, vars());
-        let [Ok(stmt)] = stmts.as_slice() else {
-            panic!("one assignment, elaborated: {:?}", stmts.len());
-        };
-        let (a, b, y) = (
-            var(&declared, "a"),
-            var(&declared, "b"),
-            var(&declared, "y"),
-        );
-        assert_eq!(
-            (&stmt.input, &stmt.wait),
-            (&vec![a, b], &vec![false, false])
-        );
-        assert_eq!((&stmt.blocking, &stmt.nonblocking), (&vec![y], &vec![]));
-        // the value of 8 bits, truncated to the 4 of `y`
-        let word = |width| Words::from(Word::scalar(width).unwrap());
-        assert_eq!(stmt.tape.dom(), Poly::from(base::mono![word(8), word(8)]));
-        assert_eq!(stmt.tape.cod(), Poly::from(base::mono![word(4)]));
-    }
-
-    #[test]
-    fn a_nonblocking_assignment_writes_its_value_at_the_end_of_the_round() {
-        let source = "module m; always_ff @(posedge i) q <= a; endmodule";
-        let (declared, stmts) = assignments(source, vars());
-        let [Ok(stmt)] = stmts.as_slice() else {
-            panic!("one assignment, elaborated: {:?}", stmts.len());
-        };
-        let (a, q) = (var(&declared, "a"), var(&declared, "q"));
-        assert_eq!((&stmt.input, &stmt.wait), (&vec![a], &vec![false]));
-        assert_eq!((&stmt.blocking, &stmt.nonblocking), (&vec![], &vec![q]));
-        let word = Words::from(Word::scalar(8).unwrap());
-        assert_eq!(stmt.tape.dom(), Poly::from(base::mono![word]));
-        assert_eq!(stmt.tape.cod(), Poly::from(base::mono![word]));
-    }
-
-    #[test]
-    fn delayed_assignments_are_rejected() {
-        let source = "module m;
-            always_comb y = #2 a;
-            always_ff @(posedge i) q <= #1 a;
-        endmodule";
-        let (_, stmts) = assignments(source, vars());
-        assert_eq!(stmts.len(), 2);
-        assert!(stmts.iter().all(Result::is_err));
-    }
-
-    #[test]
-    fn inputs_are_not_assignable() {
-        let source = "module m;
-            always_comb i = a;
-            always_ff @(posedge a) i <= a;
-        endmodule";
-        let (_, stmts) = assignments(source, vars());
-        assert_eq!(stmts.len(), 2);
-        for stmt in stmts {
-            let err = stmt.err().unwrap();
-            assert!(err.contains("not assignable"), "{err}");
-        }
-    }
-
-    #[test]
-    fn nets_are_not_assigned_procedurally() {
-        let source = "module m;
-            always_comb w = a;
-            always_ff @(posedge i) w <= a;
-        endmodule";
-        let (_, stmts) = assignments(source, vars());
-        assert_eq!(stmts.len(), 2);
-        for stmt in stmts {
-            let err = stmt.err().unwrap();
-            assert!(err.contains("not assignable"), "{err}");
-        }
     }
 
     /// The body of each always block of `source`, a module, under its event control if it
@@ -1125,44 +868,47 @@ mod tests {
         }
     }
 
-    /// The checked statement `checked` lowered from no pending values, on the values of
-    /// what it reads or writes by blocking assignments: the tape, and the variables of
-    /// `nblk` and of `blk`.
-    fn lowered(checked: &Checked) -> (Tape, Vec<Var>, Vec<Var>) {
-        let blk: Vec<Var> = checked.read.union(&checked.blocking).copied().collect();
-        let mut nblk = Vec::new();
-        let tape = lower(checked, &mut nblk, &blk).unwrap();
-        (tape, nblk, blk)
+    /// The checked statement `checked` lowered to the variables it writes, those it writes
+    /// by nonblocking assignments and those it writes by blocking ones, as at the end of a
+    /// block.
+    fn lowered(checked: &Checked) -> Stmt {
+        let output = Interface {
+            nblk: checked.nonblocking.clone(),
+            blk: checked.blocking.clone(),
+        };
+        lower(checked, output).unwrap()
     }
 
     #[test]
-    fn a_block_lowers_onto_the_values_it_reads_and_writes() {
+    fn a_block_lowers_from_the_values_needed_before_it_to_those_it_writes() {
         let source = "module m;
             always_comb begin end
             always_ff @(posedge i) begin y = a; q <= y; end
             always_ff @(posedge i) begin q <= a; b = q; q <= b; end
+            always_comb begin y = a; y = b; end
         endmodule";
         let (declared, checks) = checks(source, vars());
-        let word = |width| Words::from(Word::scalar(width).unwrap());
-        for checked in &checks {
-            let (tape, nblk, blk) = lowered(checked.as_ref().unwrap());
-            assert_eq!(tape.dom(), Poly::from(blk.dtype()));
-            assert_eq!(tape.cod(), Poly::from(nblk.dtype() * blk.dtype()));
-        }
-        let (_, nblk, blk) = lowered(checks[1].as_ref().unwrap());
-        let names = |vars: &[Var]| -> Vec<&str> {
+        let names = |vars: &BTreeSet<Var>| -> Vec<&str> {
             (vars.iter())
                 .map(|var| declared.iter().find(|(_, v)| v == var).unwrap().0)
                 .collect()
         };
-        assert_eq!((names(&nblk), names(&blk)), (vec!["q"], vec!["a", "y"]));
-        assert_eq!(blk.dtype(), base::mono![word(8), word(4)]);
-        // `q` is pending once, though written twice
-        let (_, nblk, blk) = lowered(checks[2].as_ref().unwrap());
-        assert_eq!(
-            (names(&nblk), names(&blk)),
-            (vec!["q"], vec!["a", "b", "q"])
-        );
+        let mut found = Vec::new();
+        for checked in &checks {
+            let stmt = lowered(checked.as_ref().unwrap());
+            let (dom, cod) = (stmt.tape.dom(), stmt.tape.cod());
+            assert_eq!(dom, Poly::from(stmt.input.dtype()));
+            assert_eq!(cod, Poly::from(stmt.output.dtype()));
+            found.push([names(&stmt.input.nblk), names(&stmt.input.blk)]);
+        }
+        let none: Vec<&str> = vec![];
+        assert_eq!(found[0], [none.clone(), none.clone()]);
+        // `q` reads the `y` of the block, so only `a` is needed before it
+        assert_eq!(found[1], [none.clone(), vec!["a"]]);
+        // `b` reads the `q` from before the block, and the first `q` is replaced
+        assert_eq!(found[2], [none.clone(), vec!["q"]]);
+        // the first `y` is replaced before anything reads it
+        assert_eq!(found[3], [none, vec!["b"]]);
     }
 
     #[test]
@@ -1190,5 +936,52 @@ mod tests {
         let (_, checks) = checks(source, vars());
         let err = checks[0].as_ref().err().unwrap();
         assert!(err.contains("both blocking and nonblocking"), "{err}");
+    }
+
+    #[test]
+    fn an_assignment_computes_its_value_in_the_place_of_its_variable() {
+        let source = "module m;
+            always_comb y = a & b;
+            always_ff @(posedge i) q <= a;
+        endmodule";
+        let (_, checks) = checks(source, vars());
+        let word = |width| Words::from(Word::scalar(width).unwrap());
+        // the value of 8 bits, truncated to the 4 of `y`
+        let blocking = lowered(checks[0].as_ref().unwrap());
+        assert_eq!(
+            blocking.tape.dom(),
+            Poly::from(base::mono![word(8), word(8)])
+        );
+        assert_eq!(blocking.tape.cod(), Poly::from(base::mono![word(4)]));
+        let nonblocking = lowered(checks[1].as_ref().unwrap());
+        assert_eq!(nonblocking.tape.dom(), Poly::from(base::mono![word(8)]));
+        assert_eq!(nonblocking.tape.cod(), Poly::from(base::mono![word(8)]));
+    }
+
+    #[test]
+    fn delayed_assignments_are_rejected() {
+        let source = "module m;
+            always_comb y = #2 a;
+            always_ff @(posedge i) q <= #1 a;
+        endmodule";
+        let (_, checks) = checks(source, vars());
+        assert_eq!(checks.len(), 2);
+        assert!(checks.iter().all(Result::is_err));
+    }
+
+    #[test]
+    fn inputs_and_nets_are_not_assigned_procedurally() {
+        let source = "module m;
+            always_comb i = a;
+            always_ff @(posedge a) i <= a;
+            always_comb w = a;
+            always_ff @(posedge i) w <= a;
+        endmodule";
+        let (_, checks) = checks(source, vars());
+        assert_eq!(checks.len(), 4);
+        for checked in checks {
+            let err = checked.err().unwrap();
+            assert!(err.contains("not assignable"), "{err}");
+        }
     }
 }
