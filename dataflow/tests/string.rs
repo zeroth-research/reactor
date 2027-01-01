@@ -105,23 +105,20 @@ mod permutations {
 
     #[test]
     fn the_identity_takes_the_sorts_of_a_monomial() {
-        assert_eq!(
-            Diagram::identity(mono![Int, Bool]),
-            Diagram::identity([Int, Bool])
-        );
+        assert_eq!(Diagram::skip(mono![Int, Bool]), Diagram::skip([Int, Bool]));
     }
 
     #[test]
     fn every_position_in_order_is_the_identity() {
         let d = permutation([Int, Bool], [0, 1]);
-        assert_eq!(d, Diagram::identity([Int, Bool]));
-        assert_eq!(permutation([], []), Diagram::identity([]));
+        assert_eq!(d, Diagram::skip([Int, Bool]));
+        assert_eq!(permutation([], []), Diagram::skip([]));
     }
 
     #[test]
     fn swapping_back_is_the_identity() {
         let d = permutation([Int, Bool], [1, 0]).then(permutation([Bool, Int], [1, 0]));
-        assert_eq!(d.unwrap(), Diagram::identity([Int, Bool]));
+        assert_eq!(d.unwrap(), Diagram::skip([Int, Bool]));
     }
 
     #[test]
@@ -160,7 +157,7 @@ mod boundary {
 
     #[test]
     fn of_the_empty_diagram_is_the_unit() {
-        let d = Diagram::identity([]);
+        let d = Diagram::skip([]);
         assert_eq!((d.dom(), d.cod()), (mono![], mono![]));
     }
 
@@ -180,7 +177,7 @@ mod equality {
 
     #[test]
     fn different_sorts_are_not_equal() {
-        assert_ne!(Diagram::identity([Int]), Diagram::identity([Bool]));
+        assert_ne!(Diagram::skip([Int]), Diagram::skip([Bool]));
         assert_ne!(Diagram::drop(Int).unwrap(), Diagram::drop(Bool).unwrap());
     }
 
@@ -191,10 +188,7 @@ mod equality {
 
     #[test]
     fn different_orders_of_outputs_are_not_equal() {
-        assert_ne!(
-            permutation([Int, Int], [1, 0]),
-            Diagram::identity([Int, Int])
-        );
+        assert_ne!(permutation([Int, Int], [1, 0]), Diagram::skip([Int, Int]));
     }
 
     #[test]
@@ -208,11 +202,11 @@ mod equality {
         let neg = || lift(Op::Neg);
         let not = || lift(Op::Not);
         let first = neg()
-            .tensor(Diagram::identity([Bool]))
-            .then(Diagram::identity([Int]).tensor(not()));
-        let second = Diagram::identity([Int])
+            .tensor(Diagram::skip([Bool]))
+            .then(Diagram::skip([Int]).tensor(not()));
+        let second = Diagram::skip([Int])
             .tensor(not())
-            .then(neg().tensor(Diagram::identity([Bool])));
+            .then(neg().tensor(Diagram::skip([Bool])));
         assert_ne!(first.unwrap(), second.unwrap());
     }
 
@@ -271,7 +265,7 @@ mod composition {
     fn then_with_different_sorts_gives_the_first_position() {
         let (f, g) = ([Int, Bool, Int], [Int, Int, Bool]);
         assert_eq!(
-            Diagram::identity(f).then(Diagram::identity(g)).unwrap_err(),
+            Diagram::skip(f).then(Diagram::skip(g)).unwrap_err(),
             "output 1 of the first diagram and input 1 of the second have different sorts"
         );
     }
@@ -282,7 +276,7 @@ mod composition {
         let left = (f.clone().then(g.clone())).and_then(|fg| fg.then(h.clone()));
         let right = (g.then(h)).and_then(|gh| f.clone().then(gh));
         assert_eq!(left.unwrap(), right.unwrap());
-        let id = || Diagram::identity([Int, Int]);
+        let id = || Diagram::skip([Int, Int]);
         assert_eq!(id().then(f.clone()).unwrap(), f);
         assert_eq!(f.clone().then(id()).unwrap(), f);
     }
@@ -292,14 +286,14 @@ mod composition {
         let [f, g, h] = [Op::DivMod, Op::Not, Op::Const(1)].map(lift);
         let left = f.clone().tensor(g.clone()).tensor(h.clone());
         assert_eq!(left, f.clone().tensor(g.tensor(h)));
-        assert_eq!(Diagram::identity([]).tensor(f.clone()), f);
-        assert_eq!(f.clone().tensor(Diagram::identity([])), f);
+        assert_eq!(Diagram::skip([]).tensor(f.clone()), f);
+        assert_eq!(f.clone().tensor(Diagram::skip([])), f);
     }
 
     #[test]
     fn values_carried_along_a_sequence_are_carried_along_its_parts() {
         let beside = |d: Diagram| -> Diagram {
-            let [left, right] = [Bool, Key].map(|x| Diagram::identity([x]));
+            let [left, right] = [Bool, Key].map(|x| Diagram::skip([x]));
             [left, d, right].into_iter().product()
         };
         let sequence = lift(Op::DivMod).then(lift(Op::Add)).unwrap();
@@ -312,7 +306,7 @@ mod composition {
         let [f, g, h] = [Op::DivMod, Op::Not, Op::Const(1)].map(lift);
         let product: Diagram = [f.clone(), g.clone(), h.clone()].into_iter().product();
         assert_eq!(product, f.tensor(g).tensor(h));
-        assert_eq!([].into_iter().product::<Diagram>(), Diagram::identity([]));
+        assert_eq!([].into_iter().product::<Diagram>(), Diagram::skip([]));
     }
 
     #[test]
@@ -333,7 +327,7 @@ mod structural {
     #[test]
     fn skip_is_the_identity_of_any_sort() {
         for x in [Int, Bool, Key] {
-            assert_eq!(Diagram::skip(x).unwrap(), Diagram::identity([x]));
+            assert_eq!(<Diagram as Skip>::skip(x).unwrap(), Diagram::skip([x]));
         }
     }
 
@@ -352,16 +346,16 @@ mod structural {
     #[test]
     fn copying_the_first_copy_is_not_copying_the_second() {
         let copy = || Diagram::copy(Int).unwrap();
-        let first = copy().then(copy().tensor(Diagram::identity([Int])));
-        let second = copy().then(Diagram::identity([Int]).tensor(copy()));
+        let first = copy().then(copy().tensor(Diagram::skip([Int])));
+        let second = copy().then(Diagram::skip([Int]).tensor(copy()));
         assert_ne!(first.unwrap(), second.unwrap());
     }
 
     #[test]
     fn a_copy_dropped_is_not_the_identity() {
-        let drop = Diagram::identity([Int]).tensor(Diagram::drop(Int).unwrap());
+        let drop = Diagram::skip([Int]).tensor(Diagram::drop(Int).unwrap());
         let d = Diagram::copy(Int).unwrap().then(drop).unwrap();
-        assert_ne!(d, Diagram::identity([Int]));
+        assert_ne!(d, Diagram::skip([Int]));
     }
 }
 

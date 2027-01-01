@@ -217,12 +217,12 @@ impl Differentiable for Sort {
 }
 
 /// All the sorts of words are discrete, so their tangent is trivial: the singleton
-/// sort [`Real0`].
+/// sort [`Real0`], taken within `Words`, as the tangents of `Any` are within `Any`.
 impl Differentiable for Words {
-    type Tangent = Real0;
+    type Tangent = Words;
 
-    fn tangent(self) -> Real0 {
-        Real0
+    fn tangent(self) -> Words {
+        Words::Zero(Real0)
     }
 }
 
@@ -334,12 +334,7 @@ impl<'py> IntoPyObject<'py> for Sort {
 ///
 /// `Op` is cloneable when its matrix type `T` is, as are the operations and
 /// logics of each theory.
-#[subenum(
-    NRA(derive(Copy)),
-    NIA(derive(Copy)),
-    Prop(derive(Copy)),
-    BV(derive(Copy))
-)]
+#[subenum(NRA(derive(Copy)), NIA(derive(Copy)), Prop(derive(Copy)), BV)]
 #[derive(Clone, Debug, From, Display)]
 pub enum Op<T> {
     #[subenum(NRA)]
@@ -353,7 +348,9 @@ pub enum Op<T> {
     Enum(r#enum::Op),
     Event(event::Op),
     Random(random::Op),
+    #[subenum(BV)]
     All(All),
+    #[subenum(BV)]
     Zero(zero::Zero),
 }
 
@@ -651,6 +648,63 @@ impl<T: Matrix> Rest for Op<T> {
 // The boundary of each operation, lifted into the sorts of all theories.
 impl_boundary!(Op<T: Matrix>, Sort; Real, Int, Bool, Word, Enum, Event, Random, All, Zero);
 
+/// The boundary of each operation of `QF_BV`, in the sorts of words.
+impl<T: Matrix> mono::Boundary for BV<T> {
+    type Gen = Words;
+
+    fn dom(&self) -> Mono<Words> {
+        match self {
+            BV::Bool(op) => mono::Boundary::dom(op).map(Into::into),
+            BV::Word(op) => mono::Boundary::dom(op),
+            BV::Zero(op) => mono::Boundary::dom(op).map(Into::into),
+            BV::All(op) => {
+                mono::Boundary::dom(op).map(|s| Words::try_from(s).expect("a sort of words"))
+            }
+        }
+    }
+
+    fn cod(&self) -> Mono<Words> {
+        match self {
+            BV::Bool(op) => mono::Boundary::cod(op).map(Into::into),
+            BV::Word(op) => mono::Boundary::cod(op),
+            BV::Zero(op) => mono::Boundary::cod(op).map(Into::into),
+            BV::All(op) => {
+                mono::Boundary::cod(op).map(|s| Words::try_from(s).expect("a sort of words"))
+            }
+        }
+    }
+}
+
+/// The dropping of any sort of words, [`word::Drop`].
+impl<T: Matrix> mono::Drop for BV<T> {
+    type Error = std::convert::Infallible;
+
+    fn drop(x: Words) -> Result<Self, Self::Error> {
+        Ok(BV::Word(word::BV::Drop(
+            word::Drop::with_dom([x]).expect("a drop of any sort of words"),
+        )))
+    }
+}
+
+/// The copying of any sort of words, [`All`] of two copies.
+impl<T: Matrix> mono::Copy for BV<T> {
+    type Error = std::convert::Infallible;
+
+    fn copy(x: Words) -> Result<Self, Self::Error> {
+        Ok(BV::All(All::new(2, x.into())))
+    }
+}
+
+/// The rate at rest of any sort of words: the only value of the singleton sort, the
+/// tangent of the discrete sorts.
+impl<T: Matrix> Rest for BV<T> {
+    type Error = std::convert::Infallible;
+
+    fn rest(_: Words) -> Result<Self, Self::Error> {
+        Ok(BV::Zero(zero::Zero))
+    }
+}
+
 /// Extracts an operation from a Python object, trying each theory in turn
 /// through its own extraction: real, integer, boolean, bit-vector,
 /// enumeration and event operations, and distributions, and then the
@@ -763,6 +817,32 @@ impl From<Reals> for Nums {
     }
 }
 
+/// The sort of words among the sorts of words, failing on [`Bool`] and [`Real0`]:
+/// so that a front end can narrow the sorts it reads to those an operation takes.
+impl TryFrom<Words> for Word {
+    type Error = Error;
+
+    fn try_from(sort: Words) -> Result<Self, Self::Error> {
+        match sort {
+            Words::Word(s) => Ok(s),
+            _ => Err(Error(format!("{:?} is not a word", sort))),
+        }
+    }
+}
+
+/// The sort of booleans among the sorts of words, failing on [`Word`] and [`Real0`]:
+/// so that a front end can narrow the sorts it reads to those an operation takes.
+impl TryFrom<Words> for Bool {
+    type Error = Error;
+
+    fn try_from(sort: Words) -> Result<Self, Self::Error> {
+        match sort {
+            Words::Bool(s) => Ok(s),
+            _ => Err(Error(format!("{:?} is not a boolean", sort))),
+        }
+    }
+}
+
 // The embeddings between logics, which `subenum` cannot express: it casts
 // between `Op` and each logic, but not between two of them. `Prop` embeds
 // into every other logic, and each linear logic into its non-linear one.
@@ -827,6 +907,14 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// The message of the failure, so that a caller reporting errors as strings can
+/// propagate it with `?`.
+impl From<Error> for String {
+    fn from(e: Error) -> Self {
+        format!("{:?}", e)
+    }
+}
 
 #[cfg(feature = "pyo3")]
 impl From<Error> for pyo3::PyErr {

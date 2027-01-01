@@ -7,8 +7,10 @@
 //!
 //! # Invariants
 //!
-//! - **Typed**: the sources and targets of a hyperedge labelled `d` have the
-//!   summands of `d.dom()` and `d.cod()`, in order (see [`poly::Boundary`]).
+//! - **Typed**: the sources and targets of a hyperedge with the step `d` at
+//!   the offset `k` have the summands `l ⊗ m ⊗ r`, for each summand `m` of
+//!   `d.dom()` and of `d.cod()`, in order (see [`poly::Boundary`]), for the
+//!   same words `l` and `r`, where `l` has `k` sorts.
 //! - **Written once**: every vertex is either an input or a target of one
 //!   hyperedge, exactly once.
 //! - **Read once**: every vertex is either an output or a source of one
@@ -30,6 +32,23 @@ use base::mono::Mono;
 use base::poly::{self, Fold, Poly, Skip};
 
 use crate::hypergraph::{Hypergraph, Vertex};
+
+/// A step of type `D` in its place among the values of a summand: it reads the
+/// values at the positions `offset .. offset + n` of each summand it is taken
+/// from, where `n` is the length of that summand of its domain, writes its own
+/// in their place, and passes the others as they are, the identity on all but
+/// its own.
+///
+/// Its sources and targets have the summands `l ⊗ m ⊗ r`, one for each summand
+/// `m` of the domain and of the codomain of the step, for the same words `l`
+/// and `r`, with `offset` the length of `l`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Frame<D> {
+    /// The step.
+    step: D,
+    /// The number of values before those it reads and writes.
+    offset: usize,
+}
 
 /// A tape, which is a program that takes steps of type `D` on values whose
 /// sorts are of type `S`.
@@ -58,7 +77,7 @@ use crate::hypergraph::{Hypergraph, Vertex};
 ///
 /// # Building
 ///
-/// [`identity`](Self::identity), [`permutation`](Self::permutation) and
+/// [`skip`](Self::skip), [`permutation`](Self::permutation) and
 /// [`lift`](Self::lift) build the basic tapes. [`then`](Self::then) and
 /// [`sum`](Self::sum) combine tapes in sequence and side by side, and
 /// [`Sum`](std::iter::Sum) takes the sum of any number of them.
@@ -68,13 +87,13 @@ use crate::hypergraph::{Hypergraph, Vertex};
 /// each case, then a fold. [`Skip`] is the identity of one summand, for any
 /// steps.
 ///
-/// For steps that have identities and a product,
 /// [`whisker`](Self::whisker) carries values along every summand, and
-/// [`tensor`](Self::tensor) runs two tapes on separate values.
+/// [`tensor`](Self::tensor) runs two tapes on separate values, for any steps.
 #[derive(Clone, Debug)]
 pub struct Tape<S, D> {
-    /// The points, labelled by their summands, and the steps between them.
-    hypergraph: Hypergraph<Mono<S>, D>,
+    /// The points, labelled by their summands, and the steps between them, each in its
+    /// place among the values.
+    hypergraph: Hypergraph<Mono<S>, Frame<D>>,
     /// The input vertices, in order.
     inputs: Vec<Vertex>,
     /// The output vertices, in order.
@@ -83,7 +102,7 @@ pub struct Tape<S, D> {
 
 impl<S, D> Tape<S, D> {
     /// The identity on `summands`.
-    pub fn identity(summands: impl IntoIterator<Item = Mono<S>>) -> Self {
+    pub fn skip(summands: impl IntoIterator<Item = Mono<S>>) -> Self {
         let mut hypergraph = Hypergraph::new();
         let inputs = hypergraph.add_vertices(summands);
         let outputs = inputs.clone();
@@ -105,7 +124,7 @@ impl<S, D> Tape<S, D> {
         summands: impl IntoIterator<Item = Mono<S>>,
         order: impl IntoIterator<Item = usize>,
     ) -> Result<Self, String> {
-        let identity = Self::identity(summands);
+        let identity = Self::skip(summands);
         let n = identity.inputs.len();
         let mut given = vec![false; n];
         let mut outputs = Vec::with_capacity(n);
@@ -132,15 +151,18 @@ impl<S, D> Tape<S, D> {
         })
     }
 
-    /// The tape of the step `d` alone, from `d.dom()` to `d.cod()`.
-    pub fn lift(d: D) -> Self
+    /// The tape of the step `d` alone, from `d.dom()` to `d.cod()`, once converted into a
+    /// step.
+    pub fn lift(d: impl Into<D>) -> Self
     where
         D: poly::Boundary<Gen = S>,
     {
+        let d = d.into();
         let mut hypergraph = Hypergraph::new();
         let inputs = hypergraph.add_vertices(d.dom());
         let outputs = hypergraph.add_vertices(d.cod());
-        hypergraph.add_edge(d, inputs.iter().copied(), outputs.iter().copied());
+        let frame = Frame { step: d, offset: 0 };
+        hypergraph.add_edge(frame, inputs.iter().copied(), outputs.iter().copied());
         Self {
             hypergraph,
             inputs,
@@ -205,31 +227,37 @@ impl<S, D> Tape<S, D> {
     /// The tape `left ⊗ self ⊗ right`, which carries values of the sorts `left`
     /// and `right` along every summand, before and after its own.
     ///
-    /// Each step of the tape becomes the [product](std::iter::Product) of the
-    /// [identity](Skip) of `left`, the step and the identity of `right`. That
-    /// product must go from `left ⊗ m ⊗ right`, for each summand `m` of the
-    /// domain of the step in order, to the same of its codomain.
+    /// Each summand gets the sorts `left` before its own and `right` after, and
+    /// each step moves right by the length of `left`: the steps themselves do not
+    /// change, as a step is the identity on all but its own values.
     ///
     /// Takes time linear in the size of the tape times the number of sorts
-    /// carried, plus the time of the products.
-    ///
-    /// # Errors
-    ///
-    /// The error of the identity of the steps for `left` or for `right`,
-    /// written by `Debug`.
-    pub fn whisker(self, left: Mono<S>, right: Mono<S>) -> Result<Self, String>
+    /// carried.
+    #[must_use = "the whiskered tape is returned, and the tape consumed"]
+    pub fn whisker(
+        self,
+        left: impl IntoIterator<Item = S>,
+        right: impl IntoIterator<Item = S>,
+    ) -> Self
     where
-        D: Skip<Gen = S> + std::iter::Product + Clone,
-        D::Error: Debug,
         S: Clone,
     {
-        let skip = |x: &Mono<S>| D::skip(x.clone()).map_err(|e| format!("{e:?}"));
-        let (before, after) = (skip(&left)?, skip(&right)?);
+        let (left, right): (Vec<S>, Vec<S>) =
+            (left.into_iter().collect(), right.into_iter().collect());
+        let n = left.len();
         let hypergraph = self.hypergraph.map(
-            |summand| left.clone() * summand * right.clone(),
-            |step| [before.clone(), step, after.clone()].into_iter().product(),
+            |summand| {
+                (left.iter().cloned())
+                    .chain(summand)
+                    .chain(right.iter().cloned())
+                    .collect()
+            },
+            |Frame { step, offset }| Frame {
+                step,
+                offset: offset + n,
+            },
         );
-        Ok(Self { hypergraph, ..self })
+        Self { hypergraph, ..self }
     }
 
     /// The product `self ⊗ other`, which runs `self` on the values before and
@@ -243,31 +271,26 @@ impl<S, D> Tape<S, D> {
     /// The product is `(self ▷ C) ; (B ◁ other)`. Here `self ▷ C` is a copy of
     /// `self` for each summand of `C`, [carried](Self::whisker) after its
     /// values, and `B ◁ other` is a copy of `other` for each summand of `B`,
-    /// carried before them. Steps are only multiplied by identities.
+    /// carried before them. Steps are only moved, never changed.
     ///
     /// # Laws
     ///
     /// The identity on the summand `I` is the unit. The product is associative,
     /// and distributes over a sum on its left, up to the order of independent
-    /// steps, which equality compares. All this holds when the product of steps
-    /// is associative, with the identity of `I` as its unit, and the product of
-    /// two identities is an identity.
+    /// steps, which equality compares.
     ///
     /// The product does not preserve composition, even up to that order, since
     /// it copies steps. A step of `other` is there once for each summand of
     /// `B`, so running `other` first gives another tape.
     ///
-    /// Takes time linear in the size of the result, plus the time of the
-    /// products of steps.
+    /// Takes time linear in the size of the result.
     ///
     /// # Errors
     ///
-    /// The error of the identity of the steps for a summand of `B` or of `C`,
-    /// written by `Debug`.
+    /// None: the permutations and compositions it builds always fit.
     pub fn tensor(self, other: Self) -> Result<Self, String>
     where
-        D: Skip<Gen = S> + std::iter::Product + Clone,
-        D::Error: Debug,
+        D: Clone,
         S: Clone + PartialEq,
     {
         let (a, b) = (poly::Boundary::dom(&self), poly::Boundary::cod(&self));
@@ -288,7 +311,7 @@ impl<S, D> Tape<S, D> {
         )?;
         let first = (c.iter())
             .map(|c| self.clone().whisker(Mono::unit(), c.clone()))
-            .sum::<Result<Self, String>>()?;
+            .sum::<Self>();
         // The copies of `self` leave at the summands of `B ⊗ C` still grouped
         // by those of `C`, and each copy of `other` starts from those of one
         // summand of `B`.
@@ -296,7 +319,7 @@ impl<S, D> Tape<S, D> {
             Self::permutation(poly::Boundary::cod(&first), by_columns(c.len(), b.len()))?;
         let second = (b.iter())
             .map(|b| other.clone().whisker(b.clone(), Mono::unit()))
-            .sum::<Result<Self, String>>()?;
+            .sum::<Self>();
         group_by_c.then(first)?.then(group_by_b)?.then(second)
     }
 }
@@ -310,7 +333,7 @@ impl<S, D> Tape<S, D> {
     /// sources and of targets of each hyperedge, and then the vertices in the
     /// order they are read, by the sources of each hyperedge and then the
     /// outputs, each given by its position in the first.
-    fn canonical(&self) -> (Vec<&[S]>, Vec<&D>, Vec<usize>) {
+    fn canonical(&self) -> (Vec<&[S]>, Vec<&Frame<D>>, Vec<usize>) {
         let h = &self.hypergraph;
         let written = (self.inputs.iter()).chain(h.edges().flat_map(|e| h.targets(e)));
         let read = (h.edges().flat_map(|e| h.sources(e))).chain(&self.outputs);
@@ -329,10 +352,17 @@ impl<S, D> Tape<S, D> {
         (summands, steps, arities.chain(read).collect())
     }
 
-    /// The hypergraph, the inputs and the outputs.
+    /// The hypergraph, with each step and its offset, the inputs and the outputs.
     #[cfg(test)]
-    pub(super) fn parts(&self) -> (&Hypergraph<Mono<S>, D>, &[Vertex], &[Vertex]) {
-        (&self.hypergraph, &self.inputs, &self.outputs)
+    #[allow(clippy::type_complexity)]
+    pub(super) fn parts(&self) -> (Hypergraph<Mono<S>, (D, usize)>, &[Vertex], &[Vertex])
+    where
+        S: Clone,
+        D: Clone,
+    {
+        let hypergraph =
+            (self.hypergraph.clone()).map(|summand| summand, |frame| (frame.step, frame.offset));
+        (hypergraph, &self.inputs, &self.outputs)
     }
 }
 
@@ -370,10 +400,19 @@ impl<S: Clone, D> poly::Boundary for Tape<S, D> {
     }
 }
 
+/// The sum `self ⊕ other`, as [`Tape::sum`].
+impl<S, D> std::ops::Add for Tape<S, D> {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        self.sum(other)
+    }
+}
+
 /// The sum of tapes, in order. The empty sum is the identity on no summands.
 impl<S, D> std::iter::Sum for Tape<S, D> {
     fn sum<I: Iterator<Item = Self>>(tapes: I) -> Self {
-        tapes.fold(Self::identity([]), |sum, tape| sum.sum(tape))
+        tapes.fold(Self::skip([]), |sum, tape| sum.sum(tape))
     }
 }
 
@@ -382,7 +421,7 @@ impl<S: Clone, D> Skip for Tape<S, D> {
     type Error = Infallible;
 
     fn skip(x: Mono<S>) -> Result<Self, Self::Error> {
-        Ok(Self::identity([x]))
+        Ok(Self::skip([x]))
     }
 }
 
@@ -412,7 +451,7 @@ mod tests {
     use base::mono::{Copy, Drop, Mono};
     use base::poly::{self, Fold, Poly, Skip};
 
-    use super::Tape;
+    use super::{Frame, Tape};
     use crate::fixtures::{
         Bool, Diagram, Int, Key, Op, Sort, Step, T, Value, ints, lift, run, run_from, test,
         test_between,
@@ -420,12 +459,12 @@ mod tests {
     use crate::hypergraph::{Hypergraph, Vertex};
 
     /// The summands of the vertices of a tape, the numbers of its inputs, its
-    /// hyperedges (each a step, its sources and its targets), and the numbers of
-    /// its outputs.
+    /// hyperedges (each a step, its offset, its sources and its targets), and the
+    /// numbers of its outputs.
     type Parts<'a> = (
         &'a [Mono<Sort>],
         &'a [usize],
-        &'a [(Step, &'a [usize], &'a [usize])],
+        &'a [(Step, usize, &'a [usize], &'a [usize])],
         &'a [usize],
     );
 
@@ -438,8 +477,12 @@ mod tests {
     fn tape((summands, inputs, edges, outputs): Parts) -> T {
         let mut h = Hypergraph::new();
         h.add_vertices(summands.iter().cloned());
-        for (step, sources, targets) in edges {
-            h.add_edge(step.clone(), vertices(sources), vertices(targets));
+        for (step, offset, sources, targets) in edges {
+            let frame = Frame {
+                step: step.clone(),
+                offset: *offset,
+            };
+            h.add_edge(frame, vertices(sources), vertices(targets));
         }
         Tape {
             hypergraph: h,
@@ -459,19 +502,31 @@ mod tests {
     /// Whether the invariants of `t` hold.
     fn is_well_formed(t: &T) -> bool {
         let (h, inputs, outputs) = t.parts();
-        let has = |vertices: &[Vertex], summands: Poly<Sort>| {
-            (vertices.iter().map(|&v| h.vertex_label(v))).eq(summands.iter())
-        };
         let n = h.vertex_count();
         let (mut written, mut read) = (vec![0; n], vec![0; n]);
         for v in inputs {
             written[v.0] += 1;
         }
         for e in h.edges() {
-            let (step, sources, targets) = (h.edge_label(e), h.sources(e), h.targets(e));
+            let ((step, offset), sources, targets) = (h.edge_label(e), h.sources(e), h.targets(e));
             let in_order = sources.iter().all(|v| written[v.0] > 0);
-            let typed =
-                has(sources, poly::Boundary::dom(step)) && has(targets, poly::Boundary::cod(step));
+            // each endpoint, with the summand of the step it has, all with the same values
+            // before and after those of the step
+            let (dom, cod) = (poly::Boundary::dom(step), poly::Boundary::cod(step));
+            let ends: Vec<_> = (sources.iter().zip(dom.iter()))
+                .chain(targets.iter().zip(cod.iter()))
+                .map(|(&v, m)| (h.vertex_label(v).as_slice(), m.as_slice()))
+                .collect();
+            let sides: Vec<_> = (ends.iter())
+                .map(|&(label, m)| {
+                    let fits =
+                        label.len() >= offset + m.len() && &label[*offset..offset + m.len()] == m;
+                    fits.then(|| (&label[..*offset], &label[offset + m.len()..]))
+                })
+                .collect();
+            let typed = sources.len() == dom.len()
+                && targets.len() == cod.len()
+                && sides.iter().all(|side| side.is_some() && *side == sides[0]);
             if !in_order || !typed {
                 return false;
             }
@@ -514,7 +569,7 @@ mod tests {
 
         #[test]
         fn the_identity_has_one_vertex_per_summand() {
-            let t = T::identity([mono![Int, Bool], mono![]]);
+            let t = T::skip([mono![Int, Bool], mono![]]);
             assert_parts(&t, (&[mono![Int, Bool], mono![]], &[0, 1], &[], &[0, 1]));
             assert_eq!(run_from(&t, 1, &[]), (1, vec![]));
         }
@@ -522,14 +577,14 @@ mod tests {
         #[test]
         fn skip_is_the_identity_of_any_summand() {
             for x in [mono![], mono![Int, Bool], mono![Key]] {
-                assert_eq!(T::skip(x.clone()).unwrap(), T::identity([x]));
+                assert_eq!(<T as Skip>::skip(x.clone()).unwrap(), T::skip([x]));
             }
         }
 
         #[test]
         fn the_identity_takes_the_summands_of_a_polynomial() {
             let p = mono![Int] + mono![Bool];
-            assert_eq!(T::identity(p), T::identity([mono![Int], mono![Bool]]));
+            assert_eq!(T::skip(p), T::skip([mono![Int], mono![Bool]]));
         }
 
         #[test]
@@ -544,7 +599,7 @@ mod tests {
         fn swapping_back_is_the_identity() {
             let swap = |p, q| T::permutation([p, q], [1, 0]).unwrap();
             let t = swap(mono![Int], mono![Bool]).then(swap(mono![Bool], mono![Int]));
-            assert_eq!(t.unwrap(), T::identity([mono![Int], mono![Bool]]));
+            assert_eq!(t.unwrap(), T::skip([mono![Int], mono![Bool]]));
         }
 
         #[test]
@@ -573,7 +628,7 @@ mod tests {
             let step = Step::Run(lift(Op::Lt));
             let summands = &[mono![Int, Int], mono![Bool]];
             let t = T::lift(step.clone());
-            assert_parts(&t, (summands, &[0], &[(step, &[0], &[1])], &[1]));
+            assert_parts(&t, (summands, &[0], &[(step, 0, &[0], &[1])], &[1]));
         }
 
         #[test]
@@ -581,7 +636,7 @@ mod tests {
             let step = test_between(mono![], mono![Int]);
             let summands = &[mono![Bool, Int], mono![Int], mono![Int]];
             let t = T::lift(step.clone());
-            assert_parts(&t, (summands, &[0], &[(step, &[0], &[1, 2])], &[1, 2]));
+            assert_parts(&t, (summands, &[0], &[(step, 0, &[0], &[1, 2])], &[1, 2]));
             assert_eq!(run_from(&t, 0, &if_true(&[5])), (0, ints(&[5])));
             assert_eq!(run_from(&t, 0, &if_false(&[5])), (1, ints(&[5])));
         }
@@ -589,8 +644,8 @@ mod tests {
         #[test]
         fn of_a_merge_has_as_many_inputs_as_it_merges() {
             let p = mono![Int];
-            let edges: &[(Step, &[usize], &[usize])] =
-                &[(Step::Merge(p.clone(), 3), &[0, 1, 2], &[3])];
+            let edges: &[(Step, usize, &[usize], &[usize])] =
+                &[(Step::Merge(p.clone(), 3), 0, &[0, 1, 2], &[3])];
             let t = merge(p.clone(), 3);
             assert_parts(
                 &t,
@@ -607,8 +662,8 @@ mod tests {
         #[test]
         fn of_a_fold_joins_two_summands() {
             let x = mono![Int, Bool];
-            let edges: &[(Step, &[usize], &[usize])] =
-                &[(Step::Merge(x.clone(), 2), &[0, 1], &[2])];
+            let edges: &[(Step, usize, &[usize], &[usize])] =
+                &[(Step::Merge(x.clone(), 2), 0, &[0, 1], &[2])];
             let summands = &[x.clone(), x.clone(), x.clone()];
             assert_parts(&T::fold(x).unwrap(), (summands, &[0, 1], edges, &[2]));
         }
@@ -625,7 +680,8 @@ mod tests {
         fn a_merge_of_no_summand_is_entered_nowhere() {
             let p = mono![Int];
             let t = merge(p.clone(), 0);
-            let edges: &[(Step, &[usize], &[usize])] = &[(Step::Merge(p.clone(), 0), &[], &[0])];
+            let edges: &[(Step, usize, &[usize], &[usize])] =
+                &[(Step::Merge(p.clone(), 0), 0, &[], &[0])];
             assert_parts(&t, (&[p], &[], edges, &[0]));
             // A run entered beside it never takes it.
             let beside = t.sum(run(lift(Op::Neg)));
@@ -647,9 +703,9 @@ mod tests {
         fn puts_the_second_tape_after_the_first() {
             let t = T::lift(test()).sum(run(lift(Op::Neg)));
             let summands = &[mono![Bool], mono![], mono![], mono![Int], mono![Int]];
-            let edges: &[(Step, &[usize], &[usize])] = &[
-                (test(), &[0], &[1, 2]),
-                (Step::Run(lift(Op::Neg)), &[3], &[4]),
+            let edges: &[(Step, usize, &[usize], &[usize])] = &[
+                (test(), 0, &[0], &[1, 2]),
+                (Step::Run(lift(Op::Neg)), 0, &[3], &[4]),
             ];
             assert_parts(&t, (summands, &[0, 3], edges, &[1, 2, 4]));
             assert_eq!(run_from(&t, 0, &[Value::Bool(false)]), (1, vec![]));
@@ -661,8 +717,8 @@ mod tests {
             let [a, b, c] = [T::lift(test()), run(lift(Op::Neg)), merge(mono![Bool], 2)];
             let left = a.clone().sum(b.clone()).sum(c.clone());
             assert_eq!(left, a.clone().sum(b.sum(c)));
-            assert_eq!(T::identity([]).sum(a.clone()), a);
-            assert_eq!(a.clone().sum(T::identity([])), a);
+            assert_eq!(T::skip([]).sum(a.clone()), a);
+            assert_eq!(a.clone().sum(T::skip([])), a);
         }
 
         #[test]
@@ -670,7 +726,13 @@ mod tests {
             let [a, b, c] = [T::lift(test()), run(lift(Op::Neg)), merge(mono![Bool], 2)];
             let sum: T = [a.clone(), b.clone(), c.clone()].into_iter().sum();
             assert_eq!(sum, a.sum(b).sum(c));
-            assert_eq!([].into_iter().sum::<T>(), T::identity([]));
+            assert_eq!([].into_iter().sum::<T>(), T::skip([]));
+        }
+
+        #[test]
+        fn is_written_with_plus() {
+            let [a, b] = [T::lift(test()), run(lift(Op::Neg))];
+            assert_eq!(a.clone() + b.clone(), a.sum(b));
         }
 
         #[test]
@@ -689,9 +751,9 @@ mod tests {
         #[test]
         fn makes_each_output_of_the_first_one_with_an_input_of_the_second() {
             let t = T::lift(test()).then(merge(mono![], 2)).unwrap();
-            let edges: &[(Step, &[usize], &[usize])] = &[
-                (test(), &[0], &[1, 2]),
-                (Step::Merge(mono![], 2), &[1, 2], &[3]),
+            let edges: &[(Step, usize, &[usize], &[usize])] = &[
+                (test(), 0, &[0], &[1, 2]),
+                (Step::Merge(mono![], 2), 0, &[1, 2], &[3]),
             ];
             let summands = &[mono![Bool], mono![], mono![], mono![]];
             assert_parts(&t, (summands, &[0], edges, &[3]));
@@ -705,14 +767,14 @@ mod tests {
             let right = (b.clone().then(c)).and_then(|bc| a.then(bc));
             assert_eq!(left.unwrap(), right.unwrap());
             let (dom, cod) = boundary(&b);
-            assert_eq!(T::identity(dom).then(b.clone()).unwrap(), b);
-            assert_eq!(b.clone().then(T::identity(cod)).unwrap(), b);
+            assert_eq!(T::skip(dom).then(b.clone()).unwrap(), b);
+            assert_eq!(b.clone().then(T::skip(cod)).unwrap(), b);
         }
 
         #[test]
         fn of_a_test_its_branches_and_a_fold_runs_the_branch_of_the_test() {
             // From x and y, the first gives x, and the second y + y.
-            let first = run(Diagram::identity([Int]).tensor(Diagram::drop(Int).unwrap()));
+            let first = run(Diagram::skip([Int]).tensor(Diagram::drop(Int).unwrap()));
             let double = Diagram::copy(Int).unwrap().then(lift(Op::Add)).unwrap();
             let second = run(Diagram::drop(Int).unwrap().tensor(double));
             let test = T::lift(test_between(mono![], mono![Int, Int]));
@@ -731,7 +793,7 @@ mod tests {
         #[test]
         fn a_merge_of_a_merge_is_not_the_merge_of_three() {
             let p = mono![Int];
-            let id = || T::identity([mono![Int]]);
+            let id = || T::skip([mono![Int]]);
             let first = (merge(p.clone(), 2).sum(id())).then(merge(p.clone(), 2));
             let second = (id().sum(merge(p.clone(), 2))).then(merge(p.clone(), 2));
             assert_ne!(first.clone().unwrap(), second.unwrap());
@@ -748,8 +810,8 @@ mod tests {
 
         #[test]
         fn of_different_summands_gives_the_first_position() {
-            let p = T::identity([mono![Int], mono![Int, Bool]]);
-            let q = T::identity([mono![Int], mono![Bool, Int]]);
+            let p = T::skip([mono![Int], mono![Int, Bool]]);
+            let q = T::skip([mono![Int], mono![Bool, Int]]);
             assert_eq!(
                 p.then(q).unwrap_err(),
                 "output 1 of the first tape and input 1 of the second have different summands"
@@ -765,7 +827,7 @@ mod tests {
         /// the boolean is true, and the integer itself if not.
         fn opposite_if() -> T {
             let test = test_between(mono![], mono![Int]);
-            let branches = run(lift(Op::Neg)).sum(T::identity([mono![Int]]));
+            let branches = run(lift(Op::Neg)).sum(T::skip([mono![Int]]));
             (T::lift(test).then(branches))
                 .and_then(|t| t.then(merge(mono![Int], 2)))
                 .unwrap()
@@ -773,7 +835,7 @@ mod tests {
 
         /// `t` with values of the sorts `l` and `r` carried along.
         fn whisker(t: T, l: Mono<Sort>, r: Mono<Sort>) -> T {
-            t.whisker(l, r).unwrap()
+            t.whisker(l, r)
         }
 
         #[test]
@@ -781,9 +843,9 @@ mod tests {
             let t = T::lift(test()).then(merge(mono![], 2)).unwrap();
             let t = whisker(t, mono![Int], mono![Bool, Int]);
             let p = mono![Int, Bool, Int];
-            let edges: &[(Step, &[usize], &[usize])] = &[
-                (test_between(mono![Int], mono![Bool, Int]), &[0], &[1, 2]),
-                (Step::Merge(p.clone(), 2), &[1, 2], &[3]),
+            let edges: &[(Step, usize, &[usize], &[usize])] = &[
+                (test(), 1, &[0], &[1, 2]),
+                (Step::Merge(mono![], 2), 1, &[1, 2], &[3]),
             ];
             let summands = &[mono![Int, Bool, Bool, Int], p.clone(), p.clone(), p];
             assert_parts(&t, (summands, &[0], edges, &[3]));
@@ -828,13 +890,6 @@ mod tests {
                 whisker(a).sum(whisker(b))
             );
         }
-
-        #[test]
-        fn needs_an_identity_of_the_sorts_carried() {
-            let error = |l, r| opposite_if().whisker(l, r).unwrap_err();
-            assert_eq!(error(mono![Key], mono![]), "\"a key has no identity\"");
-            assert_eq!(error(mono![], mono![Key]), "\"a key has no identity\"");
-        }
     }
 
     /// Two tapes on separate values.
@@ -850,10 +905,10 @@ mod tests {
         /// several, on either side.
         fn tapes() -> Vec<T> {
             let test_before = || T::lift(test_between(mono![], mono![Int]));
-            let opposite_or_same = run(lift(Op::Neg)).sum(T::identity([mono![Int]]));
+            let opposite_or_same = run(lift(Op::Neg)).sum(T::skip([mono![Int]]));
             vec![
-                T::identity([]),
-                T::identity([mono![]]),
+                T::skip([]),
+                T::skip([mono![]]),
                 T::permutation([mono![Int], mono![Bool]], [1, 0]).unwrap(),
                 run(lift(Op::DivMod)),
                 run(lift(Op::Lt)).then(T::lift(test())).unwrap(),
@@ -889,10 +944,10 @@ mod tests {
         #[test]
         fn of_two_tests_has_the_second_for_each_outcome_of_the_first() {
             let (first, second) = (T::lift(test()), T::lift(test_between(mono![Int], mono![])));
-            let edges: &[(Step, &[usize], &[usize])] = &[
-                (test_between(mono![], mono![Int, Bool]), &[0], &[1, 2]),
-                (test_between(mono![Int], mono![]), &[1], &[3, 4]),
-                (test_between(mono![Int], mono![]), &[2], &[5, 6]),
+            let edges: &[(Step, usize, &[usize], &[usize])] = &[
+                (test(), 0, &[0], &[1, 2]),
+                (test_between(mono![Int], mono![]), 0, &[1], &[3, 4]),
+                (test_between(mono![Int], mono![]), 0, &[2], &[5, 6]),
             ];
             let (whole, half, end) = (mono![Bool, Int, Bool], mono![Int, Bool], mono![Int]);
             let summands = &[
@@ -910,12 +965,12 @@ mod tests {
 
         #[test]
         fn has_the_first_for_each_summand_the_second_starts_from() {
-            let opposite = Step::Run(lift(Op::Neg).tensor(Diagram::identity([Bool])));
+            let opposite = Step::Run(lift(Op::Neg));
             let p = mono![Int, Bool];
-            let edges: &[(Step, &[usize], &[usize])] = &[
-                (opposite.clone(), &[0], &[2]),
-                (opposite, &[1], &[3]),
-                (Step::Merge(p.clone(), 2), &[2, 3], &[4]),
+            let edges: &[(Step, usize, &[usize], &[usize])] = &[
+                (opposite.clone(), 0, &[0], &[2]),
+                (opposite, 0, &[1], &[3]),
+                (Step::Merge(mono![Bool], 2), 1, &[2, 3], &[4]),
             ];
             let summands = &[p.clone(), p.clone(), p.clone(), p.clone(), p];
             let expected = tape((summands, &[0, 1], edges, &[4]));
@@ -925,9 +980,9 @@ mod tests {
 
         #[test]
         fn of_identities_is_the_identity_in_lexicographic_order() {
-            let first = T::identity([mono![Int], mono![Bool]]);
-            let second = T::identity([mono![], mono![Int], mono![Bool, Bool]]);
-            let expected = T::identity([
+            let first = T::skip([mono![Int], mono![Bool]]);
+            let second = T::skip([mono![], mono![Int], mono![Bool, Bool]]);
+            let expected = T::skip([
                 mono![Int],
                 mono![Int, Int],
                 mono![Int, Bool, Bool],
@@ -977,7 +1032,7 @@ mod tests {
 
         #[test]
         fn with_the_identity_of_the_empty_summand_changes_nothing() {
-            let unit = T::identity([mono![]]);
+            let unit = T::skip([mono![]]);
             for t in &tapes() {
                 assert_eq!(&tensor(t, &unit), t);
                 assert_eq!(&tensor(&unit, t), t);
@@ -986,7 +1041,7 @@ mod tests {
 
         #[test]
         fn with_no_summand_has_no_summand() {
-            let none = T::identity([]);
+            let none = T::skip([]);
             for t in &tapes() {
                 assert_eq!(boundary(&tensor(t, &none)), (Poly::zero(), Poly::zero()));
                 assert_eq!(boundary(&tensor(&none, t)), (Poly::zero(), Poly::zero()));
@@ -996,9 +1051,9 @@ mod tests {
         #[test]
         fn with_identities_is_the_whisker() {
             let [l, r] = [mono![Int, Bool], mono![Bool]];
-            let [before, after] = [&l, &r].map(|x| T::identity([x.clone()]));
+            let [before, after] = [&l, &r].map(|x| T::skip([x.clone()]));
             for t in &tapes() {
-                let whiskered = t.clone().whisker(l.clone(), r.clone()).unwrap();
+                let whiskered = t.clone().whisker(l.clone(), r.clone());
                 assert_eq!(tensor(&tensor(&before, t), &after), whiskered);
             }
         }
@@ -1006,8 +1061,8 @@ mod tests {
         #[test]
         fn running_the_second_first_is_not_the_product() {
             let (a, b) = (T::lift(test()), run(lift(Op::Neg)));
-            let second = tensor(&T::identity([mono![Bool]]), &b);
-            let first = tensor(&a, &T::identity([mono![Int]]));
+            let second = tensor(&T::skip([mono![Bool]]), &b);
+            let first = tensor(&a, &T::skip([mono![Int]]));
             let other = second.then(first).unwrap();
             // The opposite is taken once, before the test, and not in each branch.
             assert_eq!(other.parts().0.edges().len(), 2);
@@ -1016,7 +1071,7 @@ mod tests {
 
         #[test]
         fn is_associative_only_up_to_the_order_of_steps() {
-            let a = T::identity([mono![Int], mono![Bool]]);
+            let a = T::skip([mono![Int], mono![Bool]]);
             let b = T::lift(test());
             let (left, right) = (tensor(&tensor(&a, &b), &b), tensor(&a, &tensor(&b, &b)));
             assert_ne!(left, right);
@@ -1031,14 +1086,6 @@ mod tests {
             assert_eq!(steps(&left), steps(&right));
             assert_eq!(boundary(&left), boundary(&right));
         }
-
-        #[test]
-        fn needs_an_identity_where_the_first_leaves_and_where_the_second_starts() {
-            let (key, t) = (T::identity([mono![Key]]), T::lift(test()));
-            let error = |a: &T, b: &T| a.clone().tensor(b.clone()).unwrap_err();
-            assert_eq!(error(&key, &t), "\"a key has no identity\"");
-            assert_eq!(error(&t, &key), "\"a key has no identity\"");
-        }
     }
 
     /// Equality and hashing, up to the numbering of the vertices.
@@ -1049,7 +1096,7 @@ mod tests {
         #[test]
         fn tapes_numbered_otherwise_are_equal() {
             let summands = &[mono![], mono![Bool], mono![]];
-            let t = tape((summands, &[1], &[(test(), &[1], &[2, 0])], &[2, 0]));
+            let t = tape((summands, &[1], &[(test(), 0, &[1], &[2, 0])], &[2, 0]));
             assert!(is_well_formed(&t));
             assert_ne!(t.parts(), T::lift(test()).parts());
             assert_eq!(t, T::lift(test()));
@@ -1063,7 +1110,11 @@ mod tests {
                 summands[numbers[1]] = mono![Bool];
                 h.add_vertices(summands);
                 let [input, output] = numbers.map(Vertex);
-                h.add_edge(lift(Op::Lt), [input], [output]);
+                let frame = Frame {
+                    step: lift(Op::Lt),
+                    offset: 0,
+                };
+                h.add_edge(frame, [input], [output]);
                 state().hash_one(Tape {
                     hypergraph: h,
                     inputs: vec![input],
@@ -1082,8 +1133,8 @@ mod tests {
         #[test]
         fn different_steps_and_different_summands_are_not_equal() {
             assert_ne!(run(lift(Op::Const(1))), run(lift(Op::Const(2))));
-            assert_ne!(T::identity([mono![Int]]), T::identity([mono![Bool]]));
-            assert_ne!(T::identity([mono![], mono![]]), T::identity([mono![]]));
+            assert_ne!(T::skip([mono![Int]]), T::skip([mono![Bool]]));
+            assert_ne!(T::skip([mono![], mono![]]), T::skip([mono![]]));
         }
 
         /// A step from this many summands to this many, all empty, that is equal to
@@ -1111,7 +1162,7 @@ mod tests {
 
         #[test]
         fn different_boundaries_are_not_equal_even_if_the_steps_are() {
-            let lift = |dom, cod| Tape::lift(Alike(dom, cod));
+            let lift = |dom, cod| Tape::<Sort, Alike>::lift(Alike(dom, cod));
             assert_eq!(lift(1, 2), lift(1, 2));
             assert_ne!(lift(1, 0), lift(0, 1));
             assert_ne!(lift(1, 2), lift(2, 1));

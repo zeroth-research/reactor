@@ -28,6 +28,7 @@ use std::mem;
 
 use base::differentiable::Differentiable;
 use base::mono::{self, Mono, Rest};
+use base::poly;
 
 use crate::hypergraph::{Hypergraph, Vertex};
 
@@ -53,7 +54,7 @@ use crate::hypergraph::{Hypergraph, Vertex};
 ///
 /// # Building
 ///
-/// [`identity`](Self::identity), [`permutation`](Self::permutation) and
+/// [`skip`](Self::skip), [`permutation`](Self::permutation) and
 /// [`lift`](Self::lift) build the basic diagrams. [`then`](Self::then) and
 /// [`tensor`](Self::tensor) combine diagrams in sequence and in parallel, and
 /// [`Product`](std::iter::Product) takes the tensor product of any number of
@@ -75,7 +76,7 @@ pub struct String<S, O> {
 
 impl<S, O> String<S, O> {
     /// The identity on `sorts`.
-    pub fn identity(sorts: impl IntoIterator<Item = S>) -> Self {
+    pub fn skip(sorts: impl IntoIterator<Item = S>) -> Self {
         let mut hypergraph = Hypergraph::new();
         let inputs = hypergraph.add_vertices(sorts);
         let outputs = inputs.clone();
@@ -97,7 +98,7 @@ impl<S, O> String<S, O> {
         sorts: impl IntoIterator<Item = S>,
         order: impl IntoIterator<Item = usize>,
     ) -> Result<Self, std::string::String> {
-        let identity = Self::identity(sorts);
+        let identity = Self::skip(sorts);
         let n = identity.inputs.len();
         let mut given = vec![false; n];
         let mut outputs = Vec::with_capacity(n);
@@ -193,6 +194,73 @@ impl<S, O> String<S, O> {
     }
 }
 
+impl<S: Clone + PartialEq, O> String<S, O> {
+    /// The diagram from `sorts` that gives back its input at position `sources[k]` as
+    /// output `k`, and applies no operation but copies and drops: each input copied as
+    /// often as it is given back, by the copy of its sort, dropped when it is not given
+    /// back, by the drop of its sort, and passed through when it is given back once.
+    ///
+    /// # Errors
+    ///
+    /// If a source is out of range, or the copy or the drop of a sort fails, a message
+    /// saying so.
+    pub fn wire(
+        sorts: impl IntoIterator<Item = S>,
+        sources: impl IntoIterator<Item = usize>,
+    ) -> Result<Self, std::string::String>
+    where
+        O: mono::Copy<Gen = S> + mono::Drop<Gen = S>,
+        <O as mono::Copy>::Error: Debug,
+        <O as mono::Drop>::Error: Debug,
+    {
+        let sorts: Vec<S> = sorts.into_iter().collect();
+        let sources: Vec<usize> = sources.into_iter().collect();
+        // how many times each input is given back
+        let mut uses = vec![0; sorts.len()];
+        for &k in &sources {
+            let Some(n) = uses.get_mut(k) else {
+                return Err(format!(
+                    "position {k} is out of range: there are {} sorts",
+                    sorts.len()
+                ));
+            };
+            *n += 1;
+        }
+        // the copies of each input, all of the first, then all of the second, and so on:
+        // none by its drop, one as it is, and more by copying the last copy, again and
+        // again
+        let mut copies = Self::skip([]);
+        for (sort, &n) in sorts.iter().zip(&uses) {
+            let mut copied = match n {
+                0 => <Self as mono::Drop>::drop(sort.clone())?,
+                _ => Self::skip([sort.clone()]),
+            };
+            for k in 1..n {
+                let copy = <Self as mono::Copy>::copy(sort.clone())?;
+                let before = Self::skip(std::iter::repeat_n(sort.clone(), k - 1));
+                copied = copied.then(before.tensor(copy))?;
+            }
+            copies = copies.tensor(copied);
+        }
+        // the position of the next unused copy of each input
+        let mut next: Vec<usize> = (uses.iter())
+            .scan(0, |offset, &n| {
+                let first = *offset;
+                *offset += n;
+                Some(first)
+            })
+            .collect();
+        let order: Vec<usize> = (sources.iter())
+            .map(|&k| {
+                next[k] += 1;
+                next[k] - 1
+            })
+            .collect();
+        let copied = mono::Boundary::cod(&copies);
+        copies.then(Self::permutation(copied, order)?)
+    }
+}
+
 impl<S, O> String<S, O> {
     /// What equality compares, whatever the numbering of the vertices.
     ///
@@ -262,11 +330,20 @@ impl<S: Clone, O> mono::Boundary for String<S, O> {
     }
 }
 
+/// The tensor product `self ⊗ other`, as [`tensor`](Self::tensor).
+impl<S, O> std::ops::Mul for String<S, O> {
+    type Output = Self;
+
+    fn mul(self, other: Self) -> Self {
+        self.tensor(other)
+    }
+}
+
 /// The tensor product of diagrams, in order. The empty product is the identity on no
 /// sorts.
 impl<S, O> std::iter::Product for String<S, O> {
     fn product<I: Iterator<Item = Self>>(diagrams: I) -> Self {
-        diagrams.fold(Self::identity([]), Self::tensor)
+        diagrams.fold(Self::skip([]), Self::tensor)
     }
 }
 
@@ -275,7 +352,7 @@ impl<S: Clone, O> mono::Skip for String<S, O> {
     type Error = Infallible;
 
     fn skip(x: S) -> Result<Self, Self::Error> {
-        Ok(Self::identity([x]))
+        Ok(Self::skip([x]))
     }
 }
 
@@ -322,6 +399,46 @@ where
 
     fn drop(x: S) -> Result<Self, Self::Error> {
         O::drop(x).map(Self::lift).map_err(|e| format!("{:?}", e))
+    }
+}
+
+// The structural diagrams of a whole summand `x`: the tensor product of the structural
+// diagrams of its sorts, in order, failing where the first of them does.
+
+/// The identity of `x`, which is no operation, and never fails.
+impl<S: Clone, O> poly::Skip for String<S, O> {
+    type Error = std::string::String;
+
+    fn skip(x: Mono<S>) -> Result<Self, Self::Error> {
+        Ok(Self::skip(x))
+    }
+}
+
+/// The diagram `I -> T(x)` of the rates at rest of `x`.
+impl<S, O> poly::Rest for String<S, O>
+where
+    O: Rest<Gen = S>,
+    O::Error: Debug,
+    S: Clone + Differentiable<Tangent = S>,
+{
+    type Error = std::string::String;
+
+    fn rest(x: Mono<S>) -> Result<Self, Self::Error> {
+        x.into_iter().map(<Self as Rest>::rest).product()
+    }
+}
+
+/// The diagram `x -> I` of the dropping of `x`.
+impl<S, O> poly::Drop for String<S, O>
+where
+    O: mono::Drop<Gen = S>,
+    O::Error: Debug,
+    S: Clone,
+{
+    type Error = std::string::String;
+
+    fn drop(x: Mono<S>) -> Result<Self, Self::Error> {
+        x.into_iter().map(<Self as mono::Drop>::drop).product()
     }
 }
 
@@ -411,18 +528,18 @@ mod tests {
 
         #[test]
         fn has_one_vertex_per_sort_both_input_and_output() {
-            let d = Diagram::identity([Int, Bool]);
+            let d = Diagram::skip([Int, Bool]);
             assert_parts(&d, (&[Int, Bool], &[0, 1], &[], &[0, 1]));
         }
 
         #[test]
         fn of_no_sorts_is_empty() {
-            assert_parts(&Diagram::identity([]), (&[], &[], &[], &[]));
+            assert_parts(&Diagram::skip([]), (&[], &[], &[], &[]));
         }
 
         #[test]
         fn gives_back_its_inputs() {
-            let d = Diagram::identity([Int, Int]);
+            let d = Diagram::skip([Int, Int]);
             assert_eq!(d.run(&ints(&[1, 2])), ints(&[1, 2]));
         }
     }
@@ -521,8 +638,7 @@ mod tests {
 
         #[test]
         fn with_identities_carries_values_before_and_after() {
-            let d =
-                (Diagram::identity([Bool]).tensor(lift(Op::Neg))).tensor(Diagram::identity([Key]));
+            let d = (Diagram::skip([Bool]).tensor(lift(Op::Neg))).tensor(Diagram::skip([Key]));
             let edges: &[(Op, &[usize], &[usize])] = &[(Op::Neg, &[1], &[2])];
             let sorts = &[Bool, Int, Int, Key];
             assert_parts(&d, (sorts, &[0, 1, 3], edges, &[0, 2, 3]));
@@ -555,7 +671,7 @@ mod tests {
 
         #[test]
         fn an_input_given_back_by_the_second_is_an_output_of_the_first() {
-            let second = Diagram::identity([Int]).tensor(lift(Op::Neg));
+            let second = Diagram::skip([Int]).tensor(lift(Op::Neg));
             let d = lift(Op::DivMod).then(second).unwrap();
             let edges: &[(Op, &[usize], &[usize])] =
                 &[(Op::DivMod, &[0, 1], &[2, 3]), (Op::Neg, &[3], &[4])];
@@ -619,11 +735,11 @@ mod tests {
         fn diagrams() -> Vec<Diagram> {
             let twice = || Diagram::copy(Int).unwrap();
             vec![
-                Diagram::identity([Int, Int]),
+                Diagram::skip([Int, Int]),
                 Diagram::permutation([Int, Int], [1, 0]).unwrap(),
                 lift(Op::DivMod),
                 lift(Op::Add).then(twice()).unwrap(),
-                lift(Op::Neg).tensor(Diagram::identity([Int])),
+                lift(Op::Neg).tensor(Diagram::skip([Int])),
                 (Diagram::drop(Int).unwrap()).tensor(twice()),
                 (Diagram::drop(Int).unwrap())
                     .tensor(Diagram::drop(Int).unwrap())
@@ -689,6 +805,34 @@ mod tests {
         fn a_hyperedge_has_the_sorts_of_its_operation() {
             assert_ill_formed((&[Bool, Int], &[0], &[(Op::Neg, &[0], &[1])], &[1]));
             assert_ill_formed((&[Int, Bool], &[0], &[(Op::Neg, &[0], &[1])], &[1]));
+        }
+    }
+
+    mod wire {
+        use super::*;
+
+        #[test]
+        fn gives_back_each_input_at_its_sources_copied_and_dropped() {
+            // the second, the first, and the second again
+            let d = Diagram::wire([Int, Int], [1, 0, 1]).unwrap();
+            assert_eq!(d.run(&ints(&[5, 7])), ints(&[7, 5, 7]));
+            // the first dropped
+            let d = Diagram::wire([Int, Int], [1]).unwrap();
+            assert_eq!(d.run(&ints(&[5, 7])), ints(&[7]));
+            // the first copied three times
+            let d = Diagram::wire([Int], [0, 0, 0]).unwrap();
+            assert_eq!(d.run(&ints(&[5])), ints(&[5, 5, 5]));
+            // each once, in order: the identity
+            let d = Diagram::wire([Int, Int], [0, 1]).unwrap();
+            assert_eq!(d, Diagram::skip([Int, Int]));
+        }
+
+        #[test]
+        fn fails_out_of_range_or_where_a_sort_is_not_copied_or_dropped() {
+            assert!(Diagram::wire([Int], [1]).is_err());
+            assert!(Diagram::wire([Key], [0, 0]).is_err());
+            assert!(Diagram::wire([Key], []).is_err());
+            assert!(Diagram::wire([Key], [0]).is_ok());
         }
     }
 }

@@ -1,0 +1,11 @@
+[package]
+name = "verilog"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+base = { path = "../base" }
+dataflow = { path = "../dataflow" }
+reactive = { path = "../reactive" }
+theory = { path = "../theory", features = ["torch"] }
+sv-parser = "0.13.5"

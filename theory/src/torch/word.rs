@@ -94,6 +94,9 @@ impl<'py> IntoPyObject<'py> for crate::word::BV<super::Tensor> {
                     .into_pyobject(py)
                     .map(Bound::into_any)
             }
+            BV::Drop(op) => op.into_pyobject(py).map(Bound::into_any),
+            BV::Zero(op) => op.into_pyobject(py).map(Bound::into_any),
+            BV::Fill(op) => op.into_pyobject(py).map(Bound::into_any),
             BV::Concat(op) => op.into_pyobject(py).map(Bound::into_any),
             BV::Extract(op) => op.into_pyobject(py).map(Bound::into_any),
             BV::Repeat(op) => op.into_pyobject(py).map(Bound::into_any),

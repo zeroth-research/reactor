@@ -214,7 +214,7 @@ impl Skip for Step {
     fn skip(x: Mono<Sort>) -> Result<Self, Self::Error> {
         match x.iter().any(|&s| s == Key) {
             true => Err("a key has no identity"),
-            false => Ok(Step::Run(Diagram::identity(x))),
+            false => Ok(Step::Run(Diagram::skip(x))),
         }
     }
 }
@@ -226,10 +226,10 @@ impl iter::Product for Step {
         // The sorts of a diagram that is an identity.
         let sorts = |d: Diagram| {
             let sorts = mono::Boundary::dom(&d);
-            assert_eq!(d, Diagram::identity(sorts.clone()));
+            assert_eq!(d, Diagram::skip(sorts.clone()));
             sorts
         };
-        steps.fold(Step::Run(Diagram::identity([])), |a, b| match (a, b) {
+        steps.fold(Step::Run(Diagram::skip([])), |a, b| match (a, b) {
             (Step::Run(a), Step::Run(b)) => Step::Run(a.tensor(b)),
             (Step::Run(d), Step::Test { left, right }) => Step::Test {
                 left: sorts(d) * left,
@@ -273,12 +273,17 @@ pub(super) fn run_from(t: &T, k: usize, values: &[Value]) -> (usize, Vec<Value>)
         if !h.sources(e).contains(&at) {
             continue;
         }
-        let target = match h.edge_label(e) {
+        // the step reads the values from `offset` on, and passes the others
+        let (step, offset) = h.edge_label(e);
+        let target = match step {
             Step::Run(d) => {
-                values = d.run(&values);
+                let n = mono::Boundary::dom(d).len();
+                let read: Vec<_> = values.drain(*offset..offset + n).collect();
+                let written = d.run(&read);
+                values.splice(*offset..*offset, written);
                 0
             }
-            Step::Test { left, .. } => match values.remove(left.len()) {
+            Step::Test { left, .. } => match values.remove(offset + left.len()) {
                 Value::Bool(b) => usize::from(!b),
                 x => panic!("a test cannot read {x:?}"),
             },
