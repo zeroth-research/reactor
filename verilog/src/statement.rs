@@ -1,12 +1,13 @@
 //! Statements: the bodies of procedural blocks, elaborated into tapes.
 
-use crate::expression::{Expr, synth_word};
+use crate::expression::{Expr, synth_bool, synth_word};
 use crate::scope::{Global, Local};
 use crate::{BV, Step, Var, Words, event, rejected, variable_lvalue};
 use base::mono::{Boundary, Mono};
 use std::collections::BTreeSet;
 use sv_parser::{
-    BlockItemDeclaration, BlockingAssignment, NonblockingAssignment, ProceduralTimingControl,
+    BlockItemDeclaration, BlockingAssignment, CondPredicate, ConditionalStatement,
+    ExpressionOrCondPattern, NonblockingAssignment, ProceduralTimingControl,
     ProceduralTimingControlStatement, SeqBlock, Statement, StatementItem, StatementOrNull,
     SyntaxTree,
 };
@@ -131,7 +132,7 @@ enum Kind {
 ///     ├── BlockingAssignment         y = a & b                          → checked_blocking_assignment
 ///     ├── NonblockingAssignment      q <= d                             → checked_nonblocking_assignment
 ///     ├── SeqBlock                   begin ... end                      → checked_seq_block
-///     ├── ConditionalStatement       if (s) y = a; else y = b;          ✗
+///     ├── ConditionalStatement       if (s) y = a; else y = b;          → checked_conditional_statement
 ///     ├── CaseStatement              case (s) 0: y = a; default: y = b; endcase  ✗
 ///     ├── LoopStatement              for (int i = 0; i < 4; i++) ...    ✗
 ///     ├── IncOrDecExpression         i++                                ✗
@@ -162,7 +163,9 @@ fn checked(
         // `begin ... end`
         StatementItem::SeqBlock(block) => checked_seq_block(global, local, tree, block),
         // `if (s) y = a; else y = b;`
-        StatementItem::ConditionalStatement(_) => todo!(),
+        StatementItem::ConditionalStatement(conditional) => {
+            checked_conditional_statement(global, local, tree, conditional)
+        }
         // `case (s) 0: y = a; default: y = b; endcase`
         StatementItem::CaseStatement(_) => todo!(),
         // `for (int i = 0; i < 4; i++) ...`
@@ -266,6 +269,99 @@ fn checked_nonblocking_assignment(
         // `q <= #1 d`, `q <= @(e) d`
         Some(_) => Err(rejected(tree, assignment)),
     }
+}
+
+/// The conditional statement `conditional`, in the syntax tree `tree` it belongs to,
+/// checked in the global scope `global` and the local scope `local`, as [`checked`]: each
+/// `else if` the `else` of the one before, and no `else` the null statement. It reads its
+/// condition, what its branches read, and the variables a branch writes by nonblocking
+/// assignments that the other does not, whose value before it is pending on the other;
+/// and writes what its branches write. Fails if a variable is written by blocking
+/// assignments on one branch and by nonblocking ones on the other.
+///
+/// ```text
+/// ConditionalStatement  (Option<UniquePriority>, if, (CondPredicate), StatementOrNull,
+///                        Vec<(else, if, (CondPredicate), StatementOrNull)>,
+///                        Option<(else, StatementOrNull)>)
+/// ├── UniquePriority                 unique if, priority if             ✗
+/// ├── CondPredicate
+/// │   ├── Expression                 if (s)                             → synth_bool
+/// │   └── CondPattern, &&&           if (s matches p), if (s &&& t)     ✗
+/// ├── StatementOrNull                the branch when it holds           → checked_or_null
+/// ├── Vec<(else, if, ...)>           else if (t) ...                    nested
+/// └── Option<(else, ...)>            else ..., the null statement if none
+/// ```
+fn checked_conditional_statement(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    conditional: &ConditionalStatement,
+) -> Result<Checked, std::string::String> {
+    let (qualifier, _, predicate, body, elses, last) = &conditional.nodes;
+    if qualifier.is_some() {
+        // `unique if`, `priority if`
+        todo!()
+    }
+    // the condition, a scalar boolean, of the predicate `predicate`
+    let condition = |local: &Local, predicate: &sv_parser::Paren<CondPredicate>| {
+        let (_, predicate, _) = &predicate.nodes;
+        let (list,) = &predicate.nodes;
+        let mut items = list.contents().into_iter();
+        match (items.next(), items.next()) {
+            // `if (s)`
+            (Some(ExpressionOrCondPattern::Expression(expression)), None) => {
+                synth_bool(global, local, tree, expression)
+            }
+            // `if (s matches p)`, `if (s &&& t)`
+            _ => todo!(),
+        }
+    };
+    // the conditional of `condition`, `then` when it holds, and `otherwise` when it does not
+    let conditional = |condition: Expr, then: Checked, otherwise: Checked| {
+        let mut read: BTreeSet<Var> = condition.vars.iter().copied().collect();
+        read.extend(then.read.iter().chain(&otherwise.read).copied());
+        // the value before of a variable pending on one branch only, pending on the other
+        read.extend(
+            then.nonblocking
+                .symmetric_difference(&otherwise.nonblocking)
+                .copied(),
+        );
+        let nonblocking: BTreeSet<Var> = then
+            .nonblocking
+            .union(&otherwise.nonblocking)
+            .copied()
+            .collect();
+        let blocking: BTreeSet<Var> = then.blocking.union(&otherwise.blocking).copied().collect();
+        if let Some(var) = nonblocking.intersection(&blocking).next() {
+            return Err(format!(
+                "{:?} is assigned by both blocking and nonblocking assignments",
+                var
+            ));
+        }
+        Ok(Checked {
+            kind: Kind::If(condition, Box::new(then), Box::new(otherwise)),
+            read,
+            nonblocking,
+            blocking,
+        })
+    };
+    // from the last `else` back to the first `if`
+    let mut otherwise = match last {
+        Some((_, body)) => checked_or_null(global, local, tree, body)?,
+        // no `else`, the null statement
+        None => Checked {
+            kind: Kind::Null,
+            read: BTreeSet::new(),
+            nonblocking: BTreeSet::new(),
+            blocking: BTreeSet::new(),
+        },
+    };
+    for (_, _, predicate, body) in elses.iter().rev() {
+        let then = checked_or_null(global, local, tree, body)?;
+        otherwise = conditional(condition(local, predicate)?, then, otherwise)?;
+    }
+    let then = checked_or_null(global, local, tree, body)?;
+    conditional(condition(local, predicate)?, then, otherwise)
 }
 
 /// The statement or null `body`, in the syntax tree `tree` it belongs to, checked in the
@@ -383,7 +479,9 @@ fn lower(checked: &Checked, nblk: &mut Vec<Var>, blk: &[Var]) -> Result<Tape, st
         // `begin s; t; end`
         Kind::Seq(stmts) => lower_seq_block(stmts, nblk, blk),
         // `if (c) s else t`
-        Kind::If(..) => todo!(),
+        Kind::If(condition, then, otherwise) => {
+            lower_conditional_statement(condition, then, otherwise, nblk, blk)
+        }
     }
 }
 
@@ -467,6 +565,52 @@ fn lower_blocking_assignment(
         * value.diagram.clone()
         * String::skip(blk[r].dtype());
     Ok(Tape::lift(Step::String(wiring.then(value)?)))
+}
+
+/// The tape of the conditional statement of the condition `condition`, a scalar boolean,
+/// the branch `then` when it holds, and the branch `otherwise` when it does not, on the
+/// values of its block, as [`lower`].
+fn lower_conditional_statement(
+    condition: &Expr,
+    then: &Checked,
+    otherwise: &Checked,
+    nblk: &mut Vec<Var>,
+    blk: &[Var],
+) -> Result<Tape, std::string::String> {
+    // the condition, from the values it reads, then tested: the first summand when it holds,
+    // and the second otherwise
+    //
+    //             condition          test
+    //     reads ───────────→ Bool ──────→ I ⊕ I
+    let test = Tape::lift(Step::String(condition.diagram.clone()))
+        .then(Tape::lift(Step::from(theory::bool::Test)))?;
+    // the values of the block, along both summands: all of them, followed by copies of
+    // those of `blk` that the condition reads, beside the condition
+    //
+    //                  wiring                        nblk ⊗ blk ⊗ test
+    //     nblk ⊗ blk ──────────→ nblk ⊗ blk ⊗ reads ─────────────────→ nblk ⊗ blk ⊕ nblk ⊗ blk
+    let n = nblk.len();
+    let values = nblk.dtype() * blk.dtype();
+    let reads = (condition.vars.iter()).map(|read| {
+        let k = blk.iter().position(|v| v == read);
+        n + k.expect("a value in blk for each read")
+    });
+    let wiring = String::wire(values.clone(), (0..n + blk.len()).chain(reads))?;
+    let split = Tape::lift(Step::String(wiring)).then(test.whisker(values, Mono::unit())?)?;
+    // each branch, from its own pending values, which it grows
+    //
+    //                  then                              otherwise
+    //     nblk ⊗ blk ──────→ then_nblk ⊗ blk     nblk ⊗ blk ───────────→ otherwise_nblk ⊗ blk
+    let mut then_nblk = nblk.clone();
+    let then = lower(then, &mut then_nblk, blk)?;
+    let mut otherwise_nblk = nblk.clone();
+    let otherwise = lower(otherwise, &mut otherwise_nblk, blk)?;
+    // the branches after the split, each on its summand
+    //
+    //                              split                              then ⊕ otherwise
+    //     nblk ⊗ blk ──────────→ nblk ⊗ blk ⊕ nblk ⊗ blk ─────────────────→ then_nblk ⊗ blk ⊕ otherwise_nblk ⊗ blk
+    let _branches = split.then(then.sum(otherwise))?;
+    todo!()
 }
 
 /// The tape of the checked statements `stmts` of a sequential block on the values of the
@@ -1019,5 +1163,32 @@ mod tests {
             (names(&nblk), names(&blk)),
             (vec!["q"], vec!["a", "b", "q"])
         );
+    }
+
+    #[test]
+    fn a_conditional_reads_the_values_before_of_what_one_branch_only_pends() {
+        let source = "module m;
+            always_ff @(posedge i) if (a == b) q <= a; else y = b;
+            always_ff @(posedge i) if (a == b) q <= a;
+            always_ff @(posedge i) if (a == b) q <= a; else if (a == y) q <= b; else q <= q;
+        endmodule";
+        let (declared, checks) = checks(source, vars());
+        let found: Vec<_> = (checks.iter())
+            .map(|checked| lists(&declared, checked.as_ref().unwrap()))
+            .collect();
+        // `q` is pending on one branch only, so its value before is read for the other
+        assert_eq!(found[0], [vec!["a", "b", "q"], vec!["q"], vec!["y"]]);
+        let none: Vec<&str> = vec![];
+        assert_eq!(found[1], [vec!["a", "b", "q"], vec!["q"], none.clone()]);
+        // pending on every branch, and read only where a branch reads it
+        assert_eq!(found[2], [vec!["a", "b", "y", "q"], vec!["q"], none]);
+    }
+
+    #[test]
+    fn a_variable_written_both_ways_across_branches_is_rejected() {
+        let source = "module m; always_ff @(posedge i) if (a == b) q <= a; else q = b; endmodule";
+        let (_, checks) = checks(source, vars());
+        let err = checks[0].as_ref().err().unwrap();
+        assert!(err.contains("both blocking and nonblocking"), "{err}");
     }
 }
