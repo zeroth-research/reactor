@@ -649,13 +649,13 @@ fn lower_conditional_statement(
     //     then.input ⊗ reads ⊗ else.input ──────→ output
     let (n, m) = (then.input.dtype().len(), r#else.input.dtype().len());
     let both = then.input.dtype() * r#else.input.dtype();
-    let keep_then = String::wire(both.clone(), 0..n)?;
-    let keep_else = String::wire(both, n..n + m)?;
+    let keep_then = Tape::lift(String::wire(both.clone(), 0..n)?);
+    let keep_else = Tape::lift(String::wire(both, n..n + m)?);
     let join = theory::Any::new(2, then.output.dtype().map(theory::Sort::from));
     let tape = test
         .whisker(then.input.dtype(), r#else.input.dtype())
-        .then(Tape::lift(keep_then).sum(Tape::lift(keep_else)))?
-        .then(then.tape.sum(r#else.tape))?
+        .then(keep_then + keep_else)?
+        .then(then.tape + r#else.tape)?
         .then(Tape::lift(join))?;
     // the values needed before the conditional: those either branch needs, and those the
     // condition reads; wired to those of each, copying a value more than one of them needs

@@ -400,6 +400,15 @@ impl<S: Clone, D> poly::Boundary for Tape<S, D> {
     }
 }
 
+/// The sum `self ⊕ other`, as [`Tape::sum`].
+impl<S, D> std::ops::Add for Tape<S, D> {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        self.sum(other)
+    }
+}
+
 /// The sum of tapes, in order. The empty sum is the identity on no summands.
 impl<S, D> std::iter::Sum for Tape<S, D> {
     fn sum<I: Iterator<Item = Self>>(tapes: I) -> Self {
@@ -718,6 +727,12 @@ mod tests {
             let sum: T = [a.clone(), b.clone(), c.clone()].into_iter().sum();
             assert_eq!(sum, a.sum(b).sum(c));
             assert_eq!([].into_iter().sum::<T>(), T::skip([]));
+        }
+
+        #[test]
+        fn is_written_with_plus() {
+            let [a, b] = [T::lift(test()), run(lift(Op::Neg))];
+            assert_eq!(a.clone() + b.clone(), a.sum(b));
         }
 
         #[test]
