@@ -44,7 +44,7 @@ impl Expr {
     fn var_signed(var: Var) -> Self {
         Expr {
             vars: vec![var],
-            diagram: String::identity([*var.dtype()]),
+            diagram: String::skip([*var.dtype()]),
             signed: vec![true],
         }
     }
@@ -54,7 +54,7 @@ impl Expr {
     pub(crate) fn var_unsigned(var: Var) -> Self {
         Expr {
             vars: vec![var],
-            diagram: String::identity([*var.dtype()]),
+            diagram: String::skip([*var.dtype()]),
             signed: vec![false],
         }
     }
@@ -237,8 +237,8 @@ fn cast(from: Mono<Words>, into: Mono<Words>) -> String {
         .map(|sorts| match sorts {
             (Words::Bool(_), Words::Word(w)) => bool2bv(w.width()),
             (Words::Word(w), Words::Bool(_)) => bv2bool(w.width()),
-            (Words::Word(v), Words::Word(w)) if v == w => String::identity([v.into()]),
-            (Words::Bool(b), Words::Bool(_)) => String::identity([b.into()]),
+            (Words::Word(v), Words::Word(w)) if v == w => String::skip([v.into()]),
+            (Words::Bool(b), Words::Bool(_)) => String::skip([b.into()]),
             (sort, read) => unreachable!("cannot read {:?} as {:?}", sort, read),
         })
         .product()
@@ -254,7 +254,7 @@ fn bv2bool(operand: usize) -> String {
 /// otherwise, as Verilog reads a 1-bit unsigned value as a wider word, the [`bvite`] of the
 /// boolean, [`bvone`], and [`bvzero`].
 fn bool2bv(result: usize) -> String {
-    (String::identity([bool::Bool::SCALAR.into()]) * bvone(result) * bvzero(result))
+    (String::skip([bool::Bool::SCALAR.into()]) * bvone(result) * bvzero(result))
         .then(bvite(result))
         .expect("the boolean, one, and zero, chosen between")
 }
@@ -509,17 +509,17 @@ fn bvshl(left: usize, right: usize, result: usize) -> String {
     let widen_word = if n > left {
         zero_extend(left, n)
     } else {
-        String::identity([word.into()])
+        String::skip([word.into()])
     };
     let widen_amount = if n > right {
         zero_extend(right, n)
     } else {
-        String::identity([amount.into()])
+        String::skip([amount.into()])
     };
     let narrow = if n > result {
         extract(n, result - 1, 0)
     } else {
-        String::identity([wide.into()])
+        String::skip([wide.into()])
     };
     let shift = Shl::with_dom([wide, wide]).expect("a shift of equal words");
     (widen_word * widen_amount)
@@ -541,17 +541,17 @@ fn bvlshr(left: usize, right: usize, result: usize) -> String {
     let widen_word = if n > left {
         zero_extend(left, n)
     } else {
-        String::identity([word.into()])
+        String::skip([word.into()])
     };
     let widen_amount = if n > right {
         zero_extend(right, n)
     } else {
-        String::identity([amount.into()])
+        String::skip([amount.into()])
     };
     let narrow = if n > result {
         extract(n, result - 1, 0)
     } else {
-        String::identity([wide.into()])
+        String::skip([wide.into()])
     };
     let shift = unsigned::Shr::with_dom([wide, wide]).expect("a shift of equal words");
     (widen_word * widen_amount)
@@ -574,17 +574,17 @@ fn bvashr(left: usize, right: usize, result: usize) -> String {
     let widen_word = if n > left {
         sign_extend(left, n)
     } else {
-        String::identity([word.into()])
+        String::skip([word.into()])
     };
     let widen_amount = if n > right {
         zero_extend(right, n)
     } else {
-        String::identity([amount.into()])
+        String::skip([amount.into()])
     };
     let narrow = if n > result {
         extract(n, result - 1, 0)
     } else {
-        String::identity([wide.into()])
+        String::skip([wide.into()])
     };
     let shift = signed::Shr::with_dom([wide, wide]).expect("a shift of equal words");
     (widen_word * widen_amount)
@@ -626,7 +626,7 @@ pub(crate) fn extract(operand: usize, high: usize, low: usize) -> String {
 fn bvredand(operand: usize) -> String {
     let word = Word::scalar(operand).expect("a word of a positive width");
     let eq = bveq(operand);
-    let args = String::identity([word.into()]) * bvfill(operand);
+    let args = String::skip([word.into()]) * bvfill(operand);
     args.then(eq).expect("the word and its ones, compared")
 }
 
@@ -635,7 +635,7 @@ fn bvredand(operand: usize) -> String {
 fn bvrednand(operand: usize) -> String {
     let word = Word::scalar(operand).expect("a word of a positive width");
     let ne = bvne(operand);
-    let args = String::identity([word.into()]) * bvfill(operand);
+    let args = String::skip([word.into()]) * bvfill(operand);
     args.then(ne).expect("the word and its ones, compared")
 }
 
@@ -644,7 +644,7 @@ fn bvrednand(operand: usize) -> String {
 fn bvredor(operand: usize) -> String {
     let word = Word::scalar(operand).expect("a word of a positive width");
     let ne = bvne(operand);
-    let args = String::identity([word.into()]) * bvzero(operand);
+    let args = String::skip([word.into()]) * bvzero(operand);
     args.then(ne).expect("the word and its zero, compared")
 }
 
@@ -653,7 +653,7 @@ fn bvredor(operand: usize) -> String {
 fn bvrednor(operand: usize) -> String {
     let word = Word::scalar(operand).expect("a word of a positive width");
     let eq = bveq(operand);
-    let args = String::identity([word.into()]) * bvzero(operand);
+    let args = String::skip([word.into()]) * bvzero(operand);
     args.then(eq).expect("the word and its zero, compared")
 }
 
@@ -1254,7 +1254,7 @@ fn lower_unary(
     let (operand, circuit) = match op {
         UnOp::Plus => (
             lower(operand, width, signed)?,
-            String::identity([Word::scalar(width)?.into()]),
+            String::skip([Word::scalar(width)?.into()]),
         ),
         UnOp::BvNeg => (
             lower(operand, width, signed)?,

@@ -265,7 +265,7 @@ fn posedge_word(operand: usize) -> String {
 /// The diagram of whether a boolean rises, from the latched value to the awaited one:
 /// `not pre` and `post`.
 fn posedge_bool() -> String {
-    (not() * String::identity([bool::Bool::SCALAR.into()]))
+    (not() * String::skip([bool::Bool::SCALAR.into()]))
         .then(and())
         .expect("the negation of pre, and post, conjoined")
 }
@@ -285,7 +285,7 @@ fn negedge_word(operand: usize) -> String {
 /// The diagram of whether a boolean falls, from the latched value to the awaited one:
 /// `pre` and `not post`.
 fn negedge_bool() -> String {
-    (String::identity([bool::Bool::SCALAR.into()]) * not())
+    (String::skip([bool::Bool::SCALAR.into()]) * not())
         .then(and())
         .expect("pre, and the negation of post, conjoined")
 }

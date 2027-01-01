@@ -4,9 +4,11 @@ use crate::expression::{Expr, synth_word};
 use crate::scope::{Global, Local};
 use crate::{BV, Step, Var, Words, event, rejected, variable_lvalue};
 use base::mono::{Boundary, Mono};
+use std::collections::BTreeSet;
 use sv_parser::{
-    BlockingAssignment, NonblockingAssignment, ProceduralTimingControl,
-    ProceduralTimingControlStatement, Statement, StatementItem, StatementOrNull, SyntaxTree,
+    BlockItemDeclaration, BlockingAssignment, NonblockingAssignment, ProceduralTimingControl,
+    ProceduralTimingControlStatement, SeqBlock, Statement, StatementItem, StatementOrNull,
+    SyntaxTree,
 };
 
 /// A string diagram of a design, in this module: a circuit over the sorts and the
@@ -18,32 +20,46 @@ type String = dataflow::string::String<Words, BV>;
 /// block, and its steps [`Step`]s over the sorts and the operations of the design.
 pub(crate) type Tape = dataflow::tape::Tape<Words, Step>;
 
+/// The tuple of the sorts of a list of variables, in order, as the side of a tape they are
+/// the values of.
+trait Dtype {
+    fn dtype(&self) -> Mono<Words>;
+}
+
+impl Dtype for [Var] {
+    fn dtype(&self) -> Mono<Words> {
+        self.iter().map(|var| *var.dtype()).collect()
+    }
+}
+
 /// A statement of a procedural block, elaborated, as an atom of a reactive module: the
 /// tape of its paths, from the values of the variables it reads latched or awaits, in any
-/// order, to those of the variables it controls, those it writes by blocking assignments
-/// followed by those it writes by nonblocking ones, side by side along every path:
+/// order, to those of the variables it controls, those it writes by nonblocking
+/// assignments followed by those it writes by blocking ones, side by side along every
+/// path:
 ///
 /// ```text
-/// tape : input -> blocking ⊗ nonblocking
+///            tape
+///     input ──────→ nonblocking ⊗ blocking
 /// ```
 ///
 /// where each list stands for the tuple of the sorts of its variables, in order.
 pub(crate) struct Stmt {
-    /// The tape from the values of `input` to those of `blocking`, followed by those of
-    /// `nonblocking`.
+    /// The tape from the values of `input` to those of `nonblocking`, followed by those of
+    /// `blocking`.
     pub(crate) tape: Tape,
     /// The variables it reads, one for each input of the tape, in order.
     pub(crate) input: Vec<Var>,
     /// Whether it awaits each variable of `input`, of the same round, rather than reading
     /// it latched, of the round before.
     pub(crate) wait: Vec<bool>,
-    /// The variables it writes by blocking assignments, at once, so that the statements
-    /// after it read the values it writes: the first outputs of the tape, in order.
-    pub(crate) blocking: Vec<Var>,
     /// The variables it writes by nonblocking assignments, at the end of the round, so
-    /// that the statements after it still read the values before: the last outputs of the
-    /// tape, in order. None is in `blocking`, as no register is written both ways.
+    /// that the statements after it still read the values before: the first outputs of
+    /// the tape, in order. None is in `blocking`, as no register is written both ways.
     pub(crate) nonblocking: Vec<Var>,
+    /// The variables it writes by blocking assignments, at once, so that the statements
+    /// after it read the values it writes: the last outputs of the tape, in order.
+    pub(crate) blocking: Vec<Var>,
 }
 
 impl Stmt {
@@ -58,8 +74,8 @@ impl Stmt {
             tape: Tape::lift(Step::String(diagram)),
             wait: vec![false; vars.len()],
             input: vars,
-            blocking: vec![var],
             nonblocking: vec![],
+            blocking: vec![var],
         }
     }
 
@@ -74,10 +90,397 @@ impl Stmt {
             tape: Tape::lift(Step::String(diagram)),
             wait: vec![false; vars.len()],
             input: vars,
-            blocking: vec![],
             nonblocking: vec![var],
+            blocking: vec![],
         }
     }
+}
+
+//============================================================
+// Checked
+//============================================================
+
+/// A statement checked by the first pass: what it does, with its values and conditions
+/// elaborated, and the variables it reads and writes, from the statement alone, before
+/// the second pass lowers it onto the values of its block.
+#[derive(Clone, Debug)]
+struct Checked {
+    kind: Kind,
+    read: BTreeSet<Var>,        // the variables it reads from before it
+    nonblocking: BTreeSet<Var>, // those it writes by nonblocking assignments
+    blocking: BTreeSet<Var>,    // those it writes by blocking ones
+}
+
+/// What a checked statement does.
+#[derive(Clone, Debug)]
+enum Kind {
+    Null,                                 // ;
+    Nonblocking(Var, Expr),               // q <= d, the value sized to q
+    Blocking(Var, Expr),                  // y = a & b, the value sized to y
+    Seq(Vec<Checked>),                    // begin s; t; end, in order
+    If(Expr, Box<Checked>, Box<Checked>), // if (c) s else t, no else as ;
+}
+
+/// The statement `statement` of an always block, in the syntax tree `tree` it belongs to,
+/// checked in the global scope `global` and the local scope `local`, by the first pass: its
+/// values and conditions elaborated, and the variables it reads and writes.
+///
+/// ```text
+/// Statement  (Option<(label, :)>, attributes, StatementItem)
+/// └── StatementItem
+///     ├── BlockingAssignment         y = a & b                          → checked_blocking_assignment
+///     ├── NonblockingAssignment      q <= d                             → checked_nonblocking_assignment
+///     ├── SeqBlock                   begin ... end                      → checked_seq_block
+///     ├── ConditionalStatement       if (s) y = a; else y = b;          ✗
+///     ├── CaseStatement              case (s) 0: y = a; default: y = b; endcase  ✗
+///     ├── LoopStatement              for (int i = 0; i < 4; i++) ...    ✗
+///     ├── IncOrDecExpression         i++                                ✗
+///     ├── SubroutineCallStatement    f(a), $display(a)                  ✗
+///     ├── JumpStatement              break, continue, return            ✗
+///     ├── ProceduralTimingControlStatement  @(posedge clk) s            ✗
+///     └── ...                        assign, wait, fork, assert, ...    not RTL
+/// ```
+fn checked(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    statement: &Statement,
+) -> Result<Checked, std::string::String> {
+    // the label names the statement, and the attributes are hints to tools
+    let (_label, _attributes, item) = &statement.nodes;
+    match item {
+        // `y = a & b`
+        StatementItem::BlockingAssignment(assignment) => {
+            let (assignment, _) = assignment.as_ref();
+            checked_blocking_assignment(global, local, tree, assignment)
+        }
+        // `q <= d`
+        StatementItem::NonblockingAssignment(assignment) => {
+            let (assignment, _) = assignment.as_ref();
+            checked_nonblocking_assignment(global, local, tree, assignment)
+        }
+        // `begin ... end`
+        StatementItem::SeqBlock(block) => checked_seq_block(global, local, tree, block),
+        // `if (s) y = a; else y = b;`
+        StatementItem::ConditionalStatement(_) => todo!(),
+        // `case (s) 0: y = a; default: y = b; endcase`
+        StatementItem::CaseStatement(_) => todo!(),
+        // `for (int i = 0; i < 4; i++) ...`
+        StatementItem::LoopStatement(_) => todo!(),
+        // `i++`
+        StatementItem::IncOrDecExpression(_) => todo!(),
+        // `f(a)`, `$display(a)`
+        StatementItem::SubroutineCallStatement(_) => todo!(),
+        // `break`, `continue`, `return`
+        StatementItem::JumpStatement(_) => todo!(),
+        // `@(posedge clk) s`, an event control within a statement
+        StatementItem::ProceduralTimingControlStatement(_) => todo!(),
+        // `assign`, `force`, `release`, `wait (e)`, `-> e`, `disable blk`, `fork ... join`,
+        // `assert (a)`, `cb.y <= a`, `randsequence`, `randcase`, `expect (p)`
+        StatementItem::ProceduralContinuousAssignment(_)
+        | StatementItem::WaitStatement(_)
+        | StatementItem::EventTrigger(_)
+        | StatementItem::DisableStatement(_)
+        | StatementItem::ParBlock(_)
+        | StatementItem::ProceduralAssertionStatement(_)
+        | StatementItem::ClockingDrive(_)
+        | StatementItem::RandsequenceStatement(_)
+        | StatementItem::RandcaseStatement(_)
+        | StatementItem::ExpectPropertyStatement(_) => Err(rejected(tree, item)),
+    }
+}
+
+/// The blocking assignment `assignment`, in the syntax tree `tree` it belongs to, checked
+/// in the global scope `global` and the local scope `local`, as [`checked`]: the value of
+/// the expression, truncated or extended to the width of the variable, which it writes.
+///
+/// ```text
+/// BlockingAssignment
+/// ├── Variable                       y = #2 a, y = @(e) a               not RTL
+/// ├── NonrangeVariable               y = new[4]                         not RTL
+/// ├── HierarchicalVariable           y = new                            not RTL
+/// └── OperatorAssignment             y = a & b                          → Blocking
+///                                    y += a, y <<= 1                    ✗
+/// ```
+fn checked_blocking_assignment(
+    global: &Global,
+    local: &Local,
+    tree: &SyntaxTree,
+    assignment: &BlockingAssignment,
+) -> Result<Checked, std::string::String> {
+    match assignment {
+        BlockingAssignment::OperatorAssignment(assignment) => {
+            let (lvalue, operator, expression) = &assignment.nodes;
+            match tree.get_str_trim(operator) {
+                // `y = a & b`, the value truncated or extended to the width of `y`
+                Some("=") => {
+                    let signal = variable_lvalue(local, tree, lvalue)?;
+                    let value = synth_word(global, local, tree, expression, signal.width())?;
+                    Ok(Checked {
+                        read: value.vars.iter().copied().collect(),
+                        nonblocking: BTreeSet::new(),
+                        blocking: BTreeSet::from([signal.var]),
+                        kind: Kind::Blocking(signal.var, value),
+                    })
+                }
+                // `y += a`, `y <<= 1`
+                _ => todo!(),
+            }
+        }
+        // `y = #2 a`, `y = new[4]`, `y = new`
+        BlockingAssignment::Variable(_)
+        | BlockingAssignment::NonrangeVariable(_)
+        | BlockingAssignment::HierarchicalVariable(_) => Err(rejected(tree, assignment)),
+    }
+}
+
+/// The nonblocking assignment `assignment`, in the syntax tree `tree` it belongs to,
+/// checked in the global scope `global` and the local scope `local`, as [`checked`]: the
+/// value of the expression, truncated or extended to the width of the variable, which it
+/// writes at the end of the round.
+///
+/// ```text
+/// NonblockingAssignment  (VariableLvalue, <=, Option<DelayOrEventControl>, Expression)
+///                                    q <= d                             → Nonblocking
+///                                    q <= #1 d, q <= @(e) d             not RTL
+/// ```
+fn checked_nonblocking_assignment(
+    global: &Global,
+    local: &Local,
+    tree: &SyntaxTree,
+    assignment: &NonblockingAssignment,
+) -> Result<Checked, std::string::String> {
+    let (lvalue, _, control, expression) = &assignment.nodes;
+    match control {
+        // `q <= d`, the value truncated or extended to the width of `q`
+        None => {
+            let signal = variable_lvalue(local, tree, lvalue)?;
+            let value = synth_word(global, local, tree, expression, signal.width())?;
+            Ok(Checked {
+                read: value.vars.iter().copied().collect(),
+                nonblocking: BTreeSet::from([signal.var]),
+                blocking: BTreeSet::new(),
+                kind: Kind::Nonblocking(signal.var, value),
+            })
+        }
+        // `q <= #1 d`, `q <= @(e) d`
+        Some(_) => Err(rejected(tree, assignment)),
+    }
+}
+
+/// The statement or null `body`, in the syntax tree `tree` it belongs to, checked in the
+/// global scope `global` and the local scope `local`, as [`checked`]: the null statement
+/// reads and writes nothing.
+fn checked_or_null(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    body: &StatementOrNull,
+) -> Result<Checked, std::string::String> {
+    match body {
+        // `q <= d`
+        StatementOrNull::Statement(body) => checked(global, local, tree, body),
+        // `;`, with its attributes, hints to tools
+        StatementOrNull::Attribute(_) => Ok(Checked {
+            kind: Kind::Null,
+            read: BTreeSet::new(),
+            nonblocking: BTreeSet::new(),
+            blocking: BTreeSet::new(),
+        }),
+    }
+}
+
+/// The sequential block `block`, in the syntax tree `tree` it belongs to, checked in the
+/// global scope `global` and the local scope `local`, in a scope of its own, as [`checked`]:
+/// its statements in order; it reads what each reads that no statement before it writes by
+/// a blocking assignment, and writes what they write. Fails if a variable is written by
+/// both blocking and nonblocking assignments.
+///
+/// ```text
+/// SeqBlock  (begin, Option<(:, name)>, Vec<BlockItemDeclaration>, Vec<StatementOrNull>,
+///            end, Option<(:, name)>)
+/// ├── Option<(:, name)>              begin : blk                        the name, ignored
+/// ├── Vec<BlockItemDeclaration>
+/// │   ├── Data                       logic t; logic [3:0] t = 0;        ✗
+/// │   ├── LocalParameter             localparam N = 2;                  ✗
+/// │   ├── Parameter                  parameter N = 2;                   ✗
+/// │   └── Let                        let f(x) = x + 1;                  ✗
+/// └── Vec<StatementOrNull>           y = a; q <= y;                     → checked_or_null
+/// ```
+fn checked_seq_block(
+    global: &Global,
+    local: &mut Local,
+    tree: &SyntaxTree,
+    block: &SeqBlock,
+) -> Result<Checked, std::string::String> {
+    // the name, at either end, names the block for hierarchical references
+    let (_, _name, declarations, statements, _, _) = &block.nodes;
+    local.push();
+    for declaration in declarations {
+        match declaration {
+            // `logic t;`, `logic [3:0] t = 0;`, `automatic logic t = a;`
+            BlockItemDeclaration::Data(_) => todo!(),
+            // `localparam N = 2;`
+            BlockItemDeclaration::LocalParameter(_) => todo!(),
+            // `parameter N = 2;`, a local parameter in a block
+            BlockItemDeclaration::Parameter(_) => todo!(),
+            // `let f(x) = x + 1;`
+            BlockItemDeclaration::Let(_) => todo!(),
+        }
+    }
+    let stmts: Vec<Checked> = (statements.iter())
+        .map(|statement| checked_or_null(global, local, tree, statement))
+        .collect::<Result<_, _>>()?;
+    local.pop()?;
+    let mut read = BTreeSet::new();
+    let mut nonblocking = BTreeSet::new();
+    let mut blocking = BTreeSet::new();
+    for stmt in &stmts {
+        // what it reads from before the block: what no statement before it writes by a
+        // blocking assignment
+        read.extend(stmt.read.difference(&blocking).copied());
+        nonblocking.extend(stmt.nonblocking.iter().copied());
+        blocking.extend(stmt.blocking.iter().copied());
+        if let Some(var) = nonblocking.intersection(&blocking).next() {
+            return Err(format!(
+                "{:?} is assigned by both blocking and nonblocking assignments",
+                var
+            ));
+        }
+    }
+    Ok(Checked {
+        kind: Kind::Seq(stmts),
+        read,
+        nonblocking,
+        blocking,
+    })
+}
+
+//============================================================
+// Lowering
+//============================================================
+
+/// The tape of the checked statement `checked` on the values of its block, those of `nblk`
+/// followed by those of `blk`, by the second pass: `nblk ⊗ blk → nblk ⊗ blk`, where `nblk`
+/// grows, in order, with the variables the statement is the first to write by nonblocking
+/// assignments. Every variable the statement reads, or writes by a blocking assignment,
+/// must be in `blk`: a blocking assignment replaces the value of its variable in `blk`, a
+/// nonblocking one that in `nblk`, and both read `blk`, so that the statements after a
+/// nonblocking assignment still read the value before.
+///
+/// ```text
+///                  checked
+///     nblk ⊗ blk ───────────→ nblk ⊗ blk
+/// ```
+fn lower(checked: &Checked, nblk: &mut Vec<Var>, blk: &[Var]) -> Result<Tape, std::string::String> {
+    match &checked.kind {
+        // `;`
+        Kind::Null => Ok(Tape::skip([nblk.dtype() * blk.dtype()])),
+        // `q <= d`
+        Kind::Nonblocking(var, value) => lower_nonblocking_assignment(*var, value, nblk, blk),
+        // `y = a & b`
+        Kind::Blocking(var, value) => lower_blocking_assignment(*var, value, nblk, blk),
+        // `begin s; t; end`
+        Kind::Seq(stmts) => lower_seq_block(stmts, nblk, blk),
+        // `if (c) s else t`
+        Kind::If(..) => todo!(),
+    }
+}
+
+/// The tape of the nonblocking assignment of the value `value` to the variable `var` on the
+/// values of its block, as [`lower`]: the value, from `blk`, in the place of `var` in
+/// `nblk`, where the old one is dropped, or at the end of `nblk` when `var` is new to it,
+/// which then grows by `var`.
+///
+/// ```text
+///                  wiring                          id ⊗ value ⊗ id
+///     L ⊗ var ⊗ R ⊗ blk ────→ L ⊗ reads ⊗ R ⊗ blk ──────────────→ L ⊗ var ⊗ R ⊗ blk
+/// ```
+///
+/// where `nblk = L ⊗ var ⊗ R`, or `L = nblk` and `R = I` when `var` is new to it.
+fn lower_nonblocking_assignment(
+    var: Var,
+    value: &Expr,
+    nblk: &mut Vec<Var>,
+    blk: &[Var],
+) -> Result<Tape, std::string::String> {
+    let n = nblk.len();
+    // the positions of `L` and `R` in `nblk`, around that of `var`, or all of `nblk` and
+    // none when `var` is new to it
+    let p = nblk.iter().position(|v| *v == var);
+    let (l, r) = match p {
+        Some(p) => (0..p, p + 1..n),
+        None => (0..n, n..n),
+    };
+    // each value of `L`, each read, from the value of its variable in `blk`, after those
+    // of `nblk`, then each value of `R` and of `blk`
+    let reads = (value.vars.iter()).map(|read| {
+        let k = blk.iter().position(|v| v == read);
+        n + k.expect("a value in blk for each read")
+    });
+    let sources = (l.clone())
+        .chain(reads)
+        .chain(r.clone())
+        .chain(n..n + blk.len());
+    let wiring = String::wire(nblk.dtype() * blk.dtype(), sources)?;
+    let value = String::skip(nblk[l.clone()].dtype())
+        * value.diagram.clone()
+        * String::skip(nblk[r.clone()].dtype() * blk.dtype());
+    if p.is_none() {
+        nblk.push(var);
+    }
+    Ok(Tape::lift(Step::String(wiring.then(value)?)))
+}
+
+/// The tape of the blocking assignment of the value `value` to the variable `var` on the
+/// values of its block, as [`lower`]: the value, from `blk`, in the place of `var` in
+/// `blk`, where the old one is dropped.
+///
+/// ```text
+///                         wiring                                 id ⊗ value ⊗ id
+///     nblk ⊗ L ⊗ var ⊗ R ────→ nblk ⊗ L ⊗ reads ⊗ R ──────────────→ nblk ⊗ L ⊗ var ⊗ R
+/// ```
+///
+/// where `blk = L ⊗ var ⊗ R`.
+fn lower_blocking_assignment(
+    var: Var,
+    value: &Expr,
+    nblk: &[Var],
+    blk: &[Var],
+) -> Result<Tape, std::string::String> {
+    let n = nblk.len();
+    // the positions of `L` and `R` in `blk`, around that of `var`
+    let k = (blk.iter().position(|v| *v == var)).expect("a value in blk for the variable");
+    let (l, r) = (0..k, k + 1..blk.len());
+    // each value of `nblk` and of `L`, each read, from the value of its variable in `blk`,
+    // after those of `nblk`, then each value of `R`
+    let reads = (value.vars.iter()).map(|read| {
+        let j = blk.iter().position(|v| v == read);
+        n + j.expect("a value in blk for each read")
+    });
+    let sources = (0..n)
+        .chain(l.clone().map(|j| n + j))
+        .chain(reads)
+        .chain(r.clone().map(|j| n + j));
+    let wiring = String::wire(nblk.dtype() * blk.dtype(), sources)?;
+    let value = String::skip(nblk.dtype() * blk[l].dtype())
+        * value.diagram.clone()
+        * String::skip(blk[r].dtype());
+    Ok(Tape::lift(Step::String(wiring.then(value)?)))
+}
+
+/// The tape of the checked statements `stmts` of a sequential block on the values of the
+/// block, as [`lower`]: each after the one before, `nblk` growing with each.
+fn lower_seq_block(
+    stmts: &[Checked],
+    nblk: &mut Vec<Var>,
+    blk: &[Var],
+) -> Result<Tape, std::string::String> {
+    let mut tape = Tape::skip([nblk.dtype() * blk.dtype()]);
+    for stmt in stmts {
+        tape = tape.then(lower(stmt, nblk, blk)?)?;
+    }
+    Ok(tape)
 }
 
 /// The tape of the statement `statement` of an always block, in the syntax tree `tree`
@@ -259,11 +662,11 @@ fn statement_or_null(
         StatementOrNull::Statement(body) => statement(global, local, tree, body),
         // `;`, with its attributes, hints to tools
         StatementOrNull::Attribute(_) => Ok(Stmt {
-            tape: Tape::identity([Mono::unit()]),
+            tape: Tape::skip([Mono::unit()]),
             input: Vec::new(),
             wait: Vec::new(),
-            blocking: Vec::new(),
             nonblocking: Vec::new(),
+            blocking: Vec::new(),
         }),
     }
 }
@@ -465,5 +868,156 @@ mod tests {
             let err = stmt.err().unwrap();
             assert!(err.contains("not assignable"), "{err}");
         }
+    }
+
+    /// The body of each always block of `source`, a module, under its event control if it
+    /// has one, checked by the first pass in a scope that declares `vars`: the variables,
+    /// by name, and the checked statements, in the order of the source.
+    #[allow(clippy::type_complexity)]
+    fn checks(
+        source: &str,
+        vars: impl IntoIterator<Item = (&'static str, usize, Visibility, crate::Declare)>,
+    ) -> (
+        Vec<(&'static str, Var)>,
+        Vec<Result<Checked, std::string::String>>,
+    ) {
+        let defines = std::collections::HashMap::new();
+        let includes: [std::path::PathBuf; 0] = [];
+        let (tree, _) =
+            sv_parser::parse_sv_str(source, "m.sv", &defines, &includes, false, false).unwrap();
+        let trees = [tree];
+        let global = Global::new(&trees).unwrap();
+        let mut local = Local { frames: Vec::new() };
+        local.push();
+        let mut declared = Vec::new();
+        for (name, width, visibility, entry) in vars {
+            let var = Var::new(Word::scalar(width).unwrap().into());
+            let signal = Signal {
+                var,
+                signed: false,
+                visibility,
+            };
+            local.insert(name, entry(signal)).unwrap();
+            declared.push((name, var));
+        }
+        let tree = &trees[0];
+        let mut checks = Vec::new();
+        for node in tree {
+            let sv_parser::RefNode::AlwaysConstruct(always) = node else {
+                continue;
+            };
+            let (_, body) = &always.nodes;
+            let body = match &body.nodes.2 {
+                StatementItem::ProceduralTimingControlStatement(timed) => match &timed.nodes.1 {
+                    StatementOrNull::Statement(body) => body,
+                    StatementOrNull::Attribute(_) => continue,
+                },
+                _ => body,
+            };
+            checks.push(checked(&global, &mut local, tree, body));
+        }
+        (declared, checks)
+    }
+
+    /// The variables that `checked` reads, writes by nonblocking assignments, and by
+    /// blocking ones, as lists of the names in `declared`.
+    fn lists(declared: &[(&'static str, Var)], checked: &Checked) -> [Vec<&'static str>; 3] {
+        let names = |vars: &BTreeSet<Var>| -> Vec<&'static str> {
+            (vars.iter())
+                .map(|var| declared.iter().find(|(_, v)| v == var).unwrap().0)
+                .collect()
+        };
+        [
+            names(&checked.read),
+            names(&checked.nonblocking),
+            names(&checked.blocking),
+        ]
+    }
+
+    #[test]
+    fn an_assignment_reads_each_variable_of_its_value_once() {
+        let source = "module m; always_comb y = a + a; endmodule";
+        let (declared, checks) = checks(source, vars());
+        let [Ok(checked)] = checks.as_slice() else {
+            panic!("one statement, checked: {:?}", checks.len());
+        };
+        let none: Vec<&str> = vec![];
+        assert_eq!(lists(&declared, checked), [vec!["a"], none, vec!["y"]]);
+    }
+
+    #[test]
+    fn a_block_reads_what_no_blocking_assignment_before_writes() {
+        let source = "module m;
+            always_comb begin end
+            always_ff @(posedge i) begin y = a; q <= y; end
+            always_ff @(posedge i) begin q <= a; b = q; end
+            always_ff @(posedge i) begin q <= a; q <= b; end
+        endmodule";
+        let (declared, checks) = checks(source, vars());
+        let found: Vec<_> = (checks.iter())
+            .map(|checked| lists(&declared, checked.as_ref().unwrap()))
+            .collect();
+        let none: Vec<&str> = vec![];
+        assert_eq!(found[0], [none.clone(), none.clone(), none.clone()]);
+        // `q` reads the `y` of the block
+        assert_eq!(found[1], [vec!["a"], vec!["q"], vec!["y"]]);
+        // `b` reads the `q` from before the block
+        assert_eq!(found[2], [vec!["a", "q"], vec!["q"], vec!["b"]]);
+        // the last write wins, and `q` is written once
+        assert_eq!(found[3], [vec!["a", "b"], vec!["q"], none]);
+    }
+
+    #[test]
+    fn a_variable_written_both_ways_in_a_block_is_rejected() {
+        let source = "module m;
+            always_ff @(posedge i) begin q <= a; q = b; end
+            always_ff @(posedge i) begin q = a; q <= b; end
+        endmodule";
+        let (_, checks) = checks(source, vars());
+        assert_eq!(checks.len(), 2);
+        for checked in checks {
+            let err = checked.err().unwrap();
+            assert!(err.contains("both blocking and nonblocking"), "{err}");
+        }
+    }
+
+    /// The checked statement `checked` lowered from no pending values, on the values of
+    /// what it reads or writes by blocking assignments: the tape, and the variables of
+    /// `nblk` and of `blk`.
+    fn lowered(checked: &Checked) -> (Tape, Vec<Var>, Vec<Var>) {
+        let blk: Vec<Var> = checked.read.union(&checked.blocking).copied().collect();
+        let mut nblk = Vec::new();
+        let tape = lower(checked, &mut nblk, &blk).unwrap();
+        (tape, nblk, blk)
+    }
+
+    #[test]
+    fn a_block_lowers_onto_the_values_it_reads_and_writes() {
+        let source = "module m;
+            always_comb begin end
+            always_ff @(posedge i) begin y = a; q <= y; end
+            always_ff @(posedge i) begin q <= a; b = q; q <= b; end
+        endmodule";
+        let (declared, checks) = checks(source, vars());
+        let word = |width| Words::from(Word::scalar(width).unwrap());
+        for checked in &checks {
+            let (tape, nblk, blk) = lowered(checked.as_ref().unwrap());
+            assert_eq!(tape.dom(), Poly::from(blk.dtype()));
+            assert_eq!(tape.cod(), Poly::from(nblk.dtype() * blk.dtype()));
+        }
+        let (_, nblk, blk) = lowered(checks[1].as_ref().unwrap());
+        let names = |vars: &[Var]| -> Vec<&str> {
+            (vars.iter())
+                .map(|var| declared.iter().find(|(_, v)| v == var).unwrap().0)
+                .collect()
+        };
+        assert_eq!((names(&nblk), names(&blk)), (vec!["q"], vec!["a", "y"]));
+        assert_eq!(blk.dtype(), base::mono![word(8), word(4)]);
+        // `q` is pending once, though written twice
+        let (_, nblk, blk) = lowered(checks[2].as_ref().unwrap());
+        assert_eq!(
+            (names(&nblk), names(&blk)),
+            (vec!["q"], vec!["a", "b", "q"])
+        );
     }
 }

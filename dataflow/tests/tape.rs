@@ -120,7 +120,7 @@ impl Skip for Step {
     type Error = Infallible;
 
     fn skip(x: Mono<Sort>) -> Result<Self, Infallible> {
-        Ok(Step::Run(Diagram::identity(x)))
+        Ok(Step::Run(Diagram::skip(x)))
     }
 }
 
@@ -131,10 +131,10 @@ impl iter::Product for Step {
         // The sorts of a diagram that is an identity.
         let sorts = |d: Diagram| {
             let sorts = mono::Boundary::dom(&d);
-            assert_eq!(d, Diagram::identity(sorts.clone()));
+            assert_eq!(d, Diagram::skip(sorts.clone()));
             sorts
         };
-        steps.fold(Step::Run(Diagram::identity([])), |a, b| match (a, b) {
+        steps.fold(Step::Run(Diagram::skip([])), |a, b| match (a, b) {
             (Step::Run(a), Step::Run(b)) => Step::Run(a.tensor(b)),
             (Step::Run(d), Step::Test { l, r }) => Step::Test { l: sorts(d) * l, r },
             (Step::Test { l, r }, Step::Run(d)) => Step::Test { l, r: r * sorts(d) },
@@ -162,15 +162,13 @@ fn run(d: Diagram) -> T {
 /// `x, y ↦ x·x < y, y, x`.
 fn condition() -> Diagram {
     let copy = || Diagram::copy(Int).unwrap();
-    let three = copy()
-        .then(copy().tensor(Diagram::identity([Int])))
-        .unwrap();
+    let three = copy().then(copy().tensor(Diagram::skip([Int]))).unwrap();
     let copies = three.tensor(copy());
     // The values are now x, x, x, y, y.
     let sorts = [Int; 5];
     let order = Diagram::permutation(sorts, [0, 1, 3, 4, 2]).unwrap();
-    let square = Diagram::lift(Op::Mul).tensor(Diagram::identity([Int; 3]));
-    let compare = Diagram::lift(Op::Lt).tensor(Diagram::identity([Int; 2]));
+    let square = Diagram::lift(Op::Mul).tensor(Diagram::skip([Int; 3]));
+    let compare = Diagram::lift(Op::Lt).tensor(Diagram::skip([Int; 2]));
     [order, square, compare]
         .into_iter()
         .try_fold(copies, Diagram::then)
@@ -188,7 +186,7 @@ fn branch(test: Step, first: T, second: T, x: Mono<Sort>) -> T {
 /// `x, y ↦ if x·x < y then f(y, x) else y`.
 fn program() -> T {
     let f = run(Diagram::lift(Op::F));
-    let first = run(Diagram::identity([Int]).tensor(Diagram::drop(Int).unwrap()));
+    let first = run(Diagram::skip([Int]).tensor(Diagram::drop(Int).unwrap()));
     let branch = branch(test(mono![Int, Int]), f, first, mono![Int]);
     run(condition()).then(branch).unwrap()
 }
@@ -203,7 +201,7 @@ fn goes_from_its_values_to_its_result() {
 #[test]
 fn does_not_depend_on_how_its_parts_are_grouped() {
     let f = run(Diagram::lift(Op::F));
-    let first = run(Diagram::identity([Int]).tensor(Diagram::drop(Int).unwrap()));
+    let first = run(Diagram::skip([Int]).tensor(Diagram::drop(Int).unwrap()));
     let enter = (run(condition()))
         .then(T::lift(test(mono![Int, Int])))
         .unwrap();
@@ -216,7 +214,7 @@ fn whiskered_is_the_program_of_the_whiskered_parts() {
     let (l, r) = (mono![Bool], mono![Int]);
     let whisker = |t: T| t.whisker(l.clone(), r.clone()).unwrap();
     let f = run(Diagram::lift(Op::F));
-    let first = run(Diagram::identity([Int]).tensor(Diagram::drop(Int).unwrap()));
+    let first = run(Diagram::skip([Int]).tensor(Diagram::drop(Int).unwrap()));
     let test = Step::Test {
         l: l.clone(),
         r: mono![Int, Int] * r.clone(),
