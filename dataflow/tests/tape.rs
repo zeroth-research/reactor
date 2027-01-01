@@ -212,20 +212,16 @@ fn does_not_depend_on_how_its_parts_are_grouped() {
 #[test]
 fn whiskered_is_the_program_of_the_whiskered_parts() {
     let (l, r) = (mono![Bool], mono![Int]);
-    let whisker = |t: T| t.whisker(l.clone(), r.clone()).unwrap();
+    let whisker = |t: T| t.whisker(l.clone(), r.clone());
     let f = run(Diagram::lift(Op::F));
     let first = run(Diagram::skip([Int]).tensor(Diagram::drop(Int).unwrap()));
-    let test = Step::Test {
-        l: l.clone(),
-        r: mono![Int, Int] * r.clone(),
-    };
-    let branch = branch(
-        test,
-        whisker(f),
-        whisker(first),
-        l.clone() * mono![Int] * r.clone(),
-    );
-    let expected = whisker(run(condition())).then(branch).unwrap();
+    let test = T::lift(test(mono![Int, Int]));
+    let branches = whisker(f).sum(whisker(first));
+    let join = whisker(T::fold(mono![Int]).unwrap());
+    let expected = (whisker(run(condition())).then(whisker(test)))
+        .and_then(|t| t.then(branches))
+        .and_then(|t| t.then(join))
+        .unwrap();
     assert_eq!(whisker(program()), expected);
 }
 
@@ -244,8 +240,8 @@ fn a_program_of_programs_side_by_side() {
 #[test]
 fn two_programs_on_separate_values() {
     let two = program().tensor(program()).unwrap();
-    let first = program().whisker(mono![], mono![Int, Int]).unwrap();
-    let second = program().whisker(mono![Int], mono![]).unwrap();
+    let first = program().whisker(mono![], mono![Int, Int]);
+    let second = program().whisker(mono![Int], mono![]);
     assert_eq!(two, first.then(second).unwrap());
     assert_eq!(poly::Boundary::dom(&two), mono![Int; 4].into());
     assert_eq!(poly::Boundary::cod(&two), mono![Int; 2].into());

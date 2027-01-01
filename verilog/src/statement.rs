@@ -653,7 +653,7 @@ fn lower_conditional_statement(
     let keep_else = String::wire(both, n..n + m)?;
     let join = theory::Any::new(2, then.output.dtype().map(theory::Sort::from));
     let tape = test
-        .whisker(then.input.dtype(), r#else.input.dtype())?
+        .whisker(then.input.dtype(), r#else.input.dtype())
         .then(Tape::lift(keep_then).sum(Tape::lift(keep_else)))?
         .then(then.tape.sum(r#else.tape))?
         .then(Tape::lift(join))?;
@@ -983,5 +983,34 @@ mod tests {
             let err = checked.err().unwrap();
             assert!(err.contains("not assignable"), "{err}");
         }
+    }
+
+    #[test]
+    fn a_conditional_lowers_from_what_its_condition_and_either_branch_need() {
+        let source = "module m;
+            always_ff @(posedge i) if (a) q <= b; else q <= a;
+            always_ff @(posedge i) if (a) q <= b;
+            always_comb begin y = a; if (a) y = b; end
+        endmodule";
+        let (declared, checks) = checks(source, vars());
+        let names = |vars: &BTreeSet<Var>| -> Vec<&str> {
+            let name = |var: &Var| declared.iter().find(|(_, v)| v == var).unwrap().0;
+            vars.iter().map(name).collect()
+        };
+        let mut found = Vec::new();
+        for checked in &checks {
+            let stmt = lowered(checked.as_ref().unwrap());
+            let (dom, cod) = (stmt.tape.dom(), stmt.tape.cod());
+            assert_eq!(dom, Poly::from(stmt.input.dtype()));
+            assert_eq!(cod, Poly::from(stmt.output.dtype()));
+            found.push([names(&stmt.input.nblk), names(&stmt.input.blk)]);
+        }
+        let none: Vec<&str> = vec![];
+        // each branch reads one, and the condition `a`
+        assert_eq!(found[0], [none.clone(), vec!["a", "b"]]);
+        // no else keeps the pending value of `q`
+        assert_eq!(found[1], [vec!["q"], vec!["a", "b"]]);
+        // no else keeps the current value of `y`, which the block writes before
+        assert_eq!(found[2], [none, vec!["a", "b"]]);
     }
 }

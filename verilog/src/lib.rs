@@ -96,50 +96,6 @@ impl poly::Boundary for Step {
     }
 }
 
-/// The identity of the summand `x`: the identity diagram on its sorts, which never fails.
-impl poly::Skip for Step {
-    type Error = std::convert::Infallible;
-
-    fn skip(x: base::mono::Mono<Words>) -> Result<Self, Self::Error> {
-        Ok(Step::String(String::skip(x)))
-    }
-}
-
-/// The product of steps, as tapes take it, which put only identities beside a step that is
-/// not a string diagram: string diagrams side by side, a join with the sorts of the
-/// identities beside it added to the word it joins, and a test with identities on no sorts
-/// beside it. Panics on the product of a test with identities on some sorts, as a test has
-/// no values beside it, or of a test or a join with anything but an identity, which debug
-/// builds check.
-impl std::iter::Product for Step {
-    fn product<I: Iterator<Item = Self>>(steps: I) -> Self {
-        // the sorts of an identity diagram
-        let sorts = |d: String<Words, BV>| {
-            let sorts = base::mono::Boundary::dom(&d);
-            debug_assert_eq!(sorts, base::mono::Boundary::cod(&d), "an identity");
-            sorts
-        };
-        // the word a join joins
-        let word = |a: &theory::Any| {
-            let cod = poly::Boundary::cod(a).map(|s| Words::try_from(s).expect("a sort of words"));
-            base::mono::Mono::try_from(cod).expect("a join writes one summand")
-        };
-        let any = |n, word: base::mono::Mono<Words>| {
-            Step::Any(theory::Any::new(n, word.map(theory::Sort::from)))
-        };
-        steps.fold(Step::String(String::skip([])), |a, b| match (a, b) {
-            (Step::String(a), Step::String(b)) => Step::String(a * b),
-            (Step::String(d), Step::Any(a)) => any(a.n(), sorts(d) * word(&a)),
-            (Step::Any(a), Step::String(d)) => any(a.n(), word(&a) * sorts(d)),
-            (Step::String(d), Step::Test(t)) | (Step::Test(t), Step::String(d)) => {
-                assert!(sorts(d).is_unit(), "a test has no values beside it");
-                Step::Test(t)
-            }
-            (a, b) => panic!("the product of {:?} and {:?}, neither an identity", a, b),
-        })
-    }
-}
-
 use base::poly::{self, Poly};
 use dataflow::string::String;
 use dataflow::tape::Tape;

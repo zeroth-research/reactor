@@ -273,12 +273,17 @@ pub(super) fn run_from(t: &T, k: usize, values: &[Value]) -> (usize, Vec<Value>)
         if !h.sources(e).contains(&at) {
             continue;
         }
-        let target = match h.edge_label(e) {
+        // the step reads the values from `offset` on, and passes the others
+        let (step, offset) = h.edge_label(e);
+        let target = match step {
             Step::Run(d) => {
-                values = d.run(&values);
+                let n = mono::Boundary::dom(d).len();
+                let read: Vec<_> = values.drain(*offset..offset + n).collect();
+                let written = d.run(&read);
+                values.splice(*offset..*offset, written);
                 0
             }
-            Step::Test { left, .. } => match values.remove(left.len()) {
+            Step::Test { left, .. } => match values.remove(offset + left.len()) {
                 Value::Bool(b) => usize::from(!b),
                 x => panic!("a test cannot read {x:?}"),
             },
