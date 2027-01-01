@@ -243,7 +243,7 @@ fn constant_primary_ps_parameter(
     };
     match local.get(name) {
         Some(Entry::Const(value)) => Ok(*value),
-        Some(Entry::Var(..)) => Err(format!("{:?} is not a constant", name)),
+        Some(Entry::Var(..) | Entry::Net(_)) => Err(format!("{:?} is not a constant", name)),
         None => Err(format!("undeclared name {:?}", name)),
     }
 }
@@ -302,7 +302,7 @@ fn constant_function_call(
     };
     match local.get(name) {
         Some(Entry::Const(value)) => Ok(*value),
-        Some(Entry::Var(..)) => Err(format!("{:?} is not a constant", name)),
+        Some(Entry::Var(..) | Entry::Net(_)) => Err(format!("{:?} is not a constant", name)),
         None => Err(format!("undeclared name {:?}", name)),
     }
 }

@@ -225,7 +225,7 @@ fn event_identifier(
         return Err(format!("no text for the name {:?}", name));
     };
     match local.get(text) {
-        Some(Entry::Var(var, _)) => change(Expr::var_unsigned(*var)),
+        Some(Entry::Var(signal, _) | Entry::Net(signal)) => change(Expr::var_unsigned(signal.var)),
         Some(Entry::Const(_)) => Err(format!("{:?} is not a variable", text)),
         None => Err(format!("undeclared name {:?}", text)),
     }

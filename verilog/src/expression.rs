@@ -2,7 +2,7 @@
 //! and the circuits that cast, extend, and reduce words.
 
 use crate::rejected;
-use crate::scope::{Attr, Entry, Global, Local};
+use crate::scope::{Entry, Global, Local, Signal};
 use crate::{BV, Var, Words};
 use base::mono::{Boundary, Mono};
 use std::cmp::max;
@@ -84,19 +84,8 @@ impl Expr {
     }
 
     /// The value `circuit` applied to this value: the same variables, awaited by the
-    /// diagram followed by `circuit`, of the same signedness, output by output; fails
-    /// unless `circuit` reads what the diagram writes, and it must write as many outputs,
-    /// which debug builds check.
-    fn then(self, circuit: String) -> Result<Self, std::string::String> {
-        debug_assert_eq!(circuit.dom().len(), circuit.cod().len());
-        Ok(Expr {
-            diagram: self.diagram.then(circuit)?,
-            ..self
-        })
-    }
-
-    /// The value `circuit` applied to this value, as [`then`](Self::then), but with every
-    /// output signed, however many it writes.
+    /// diagram followed by `circuit`, with every output signed, however many it writes;
+    /// fails unless `circuit` reads what the diagram writes.
     fn then_signed(self, circuit: String) -> Result<Self, std::string::String> {
         let diagram = self.diagram.then(circuit)?;
         let signed = vec![true; diagram.cod().len()];
@@ -107,8 +96,9 @@ impl Expr {
         })
     }
 
-    /// The value `circuit` applied to this value, as [`then`](Self::then), but with every
-    /// output unsigned, however many it writes.
+    /// The value `circuit` applied to this value: the same variables, awaited by the
+    /// diagram followed by `circuit`, with every output unsigned, however many it writes;
+    /// fails unless `circuit` reads what the diagram writes.
     pub(crate) fn then_unsigned(self, circuit: String) -> Result<Self, std::string::String> {
         let diagram = self.diagram.then(circuit)?;
         let signed = vec![false; diagram.cod().len()];
@@ -191,7 +181,7 @@ pub(crate) fn synth_bool(
 /// `target` and the own width of the expression, signed as the expression is; a wider
 /// value is truncated to `target` bits, and a boolean read as a word, as an assignment
 /// does.
-pub(crate) fn synth_into(
+pub(crate) fn synth_word(
     global: &Global,
     local: &Local,
     tree: &SyntaxTree,
@@ -202,13 +192,16 @@ pub(crate) fn synth_into(
     let width = max(checked.width, target);
     let value = lower(&checked, width, checked.signed)?;
     // an assignment truncates a wider value to its target, and reads a boolean as a word
-    let value = if width > target {
-        value.then(extract(width, target - 1, 0))?
-    } else {
+    let value = if width <= target {
         value
+    } else if checked.signed {
+        value.then_signed(extract(width, target - 1, 0))?
+    } else {
+        value.then_unsigned(extract(width, target - 1, 0))?
     };
+    // a boolean is a 1-bit unsigned value
     if matches!(value.cod().as_slice(), [Words::Bool(_)]) {
-        value.then(bool2bv(target))
+        value.then_unsigned(bool2bv(target))
     } else {
         Ok(value)
     }
@@ -720,7 +713,7 @@ struct Checked {
 /// What a checked expression computes.
 #[derive(Clone, Debug)]
 enum Kind {
-    Var(Var),                                       // a
+    Var(Signal),                                    // a
     Const(i64),                                     // N, a parameter
     Literal(std::string::String),                   // 8'hff 4'sd3 3, by its text
     Fill(bool),                                     // '0 '1, filling its context
@@ -1112,10 +1105,10 @@ fn checked_name(
         return Err(format!("no text for the name {:?}", name));
     };
     match local.get(text) {
-        Some(Entry::Var(var, Attr { signed, .. })) => Ok(Checked {
-            kind: Kind::Var(*var),
-            width: width(*var.dtype()),
-            signed: *signed,
+        Some(Entry::Var(signal, _) | Entry::Net(signal)) => Ok(Checked {
+            kind: Kind::Var(*signal),
+            width: signal.width(),
+            signed: signal.signed,
         }),
         Some(Entry::Const(value)) => Ok(Checked {
             kind: Kind::Const(*value),
@@ -1182,7 +1175,7 @@ fn checked_concat(
 fn lower(checked: &Checked, width: usize, signed: bool) -> Result<Expr, std::string::String> {
     debug_assert!(width >= checked.width);
     let value = match &checked.kind {
-        Kind::Var(var) => lower_var(*var, width, signed),
+        Kind::Var(signal) => lower_var(*signal, width, signed),
         // a constant needs a tensor of its bits
         Kind::Const(_) | Kind::Literal(_) => todo!(),
         Kind::Fill(bit) => lower_fill(*bit, width, signed),
@@ -1198,22 +1191,22 @@ fn lower(checked: &Checked, width: usize, signed: bool) -> Result<Expr, std::str
     Ok(value)
 }
 
-/// The value of the variable `var` in a context of `width` bits, signed when `signed`
-/// is, as [`lower`]: the variable, extended to the context.
-fn lower_var(var: Var, width: usize, signed: bool) -> Result<Expr, std::string::String> {
-    let own = crate::width(*var.dtype());
+/// The value of the signal `signal` in a context of `width` bits, signed when `signed`
+/// is, as [`lower`]: the signal, extended to the context.
+fn lower_var(signal: Signal, width: usize, signed: bool) -> Result<Expr, std::string::String> {
+    let own = signal.width();
     let value = if signed {
-        Expr::var_signed(var)
+        Expr::var_signed(signal.var)
     } else {
-        Expr::var_unsigned(var)
+        Expr::var_unsigned(signal.var)
     };
     // extended by its sign in a signed context, and by zeros otherwise
     if width == own {
         Ok(value)
     } else if signed {
-        value.then(sign_extend(own, width))
+        value.then_signed(sign_extend(own, width))
     } else {
-        value.then(zero_extend(own, width))
+        value.then_unsigned(zero_extend(own, width))
     }
 }
 
@@ -1638,12 +1631,12 @@ mod tests {
                 .insert(
                     name,
                     Entry::Var(
-                        var,
-                        Attr {
+                        Signal {
+                            var,
                             signed,
                             visibility: Visibility::Prvt,
-                            init: None,
                         },
+                        None,
                     ),
                 )
                 .unwrap();
@@ -1718,12 +1711,12 @@ mod tests {
                 .insert(
                     name,
                     Entry::Var(
-                        var,
-                        Attr {
+                        Signal {
+                            var,
                             signed: false,
                             visibility: Visibility::Prvt,
-                            init: None,
                         },
+                        None,
                     ),
                 )
                 .unwrap();
@@ -1786,12 +1779,12 @@ mod tests {
                 .insert(
                     name,
                     Entry::Var(
-                        var,
-                        Attr {
+                        Signal {
+                            var,
                             signed,
                             visibility: Visibility::Prvt,
-                            init: None,
                         },
+                        None,
                     ),
                 )
                 .unwrap();
@@ -1822,7 +1815,7 @@ mod tests {
             };
             let (_, _, expression) = &assignment.nodes;
             for target in [16, 4] {
-                let value = synth_into(&global, &local, tree, expression, target).unwrap();
+                let value = synth_word(&global, &local, tree, expression, target).unwrap();
                 let word = Word::scalar(target).unwrap();
                 assert_eq!(value.cod(), base::mono![word.into()]);
                 if target == 16 {

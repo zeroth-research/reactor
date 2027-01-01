@@ -25,7 +25,7 @@ mod statement;
 
 use constant_expression::constant_expression;
 use expression::Expr;
-use expression::{synth_into, width};
+use expression::{synth_word, width};
 
 /// The operations of a design, those of `QF_BV`, on matrices held in torch tensors.
 pub type BV = theory::BV<theory::torch::Tensor>;
@@ -99,7 +99,7 @@ impl poly::Boundary for Step {
 use base::poly::{self, Poly};
 use dataflow::string::String;
 use dataflow::tape::Tape;
-use scope::{Attr, Entry, Global, Local, Visibility};
+use scope::{Entry, Global, Local, Signal, Visibility};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use sv_parser::{
@@ -303,14 +303,14 @@ fn continuous_assign(
                 let mut modules = Vec::new();
                 for assignment in assignments.nodes.0.contents() {
                     let (lvalue, _, driver) = &assignment.nodes;
-                    let var = net_lvalue(local, tree, lvalue)?;
+                    let signal = net_lvalue(local, tree, lvalue)?;
                     let Expr {
                         vars: wait,
                         diagram: assign,
                         ..
-                    } = synth_into(global, local, tree, driver, width(*var.dtype()))?;
+                    } = synth_word(global, local, tree, driver, signal.width())?;
                     modules.push(Module::combinatorial(
-                        [var],
+                        [signal.var],
                         wait,
                         Tape::lift(Step::String(assign)),
                     )?);
@@ -326,14 +326,14 @@ fn continuous_assign(
                 let mut modules = Vec::new();
                 for assignment in assignments.nodes.0.contents() {
                     let (lvalue, _, driver) = &assignment.nodes;
-                    let var = variable_lvalue(local, tree, lvalue)?;
+                    let signal = variable_lvalue(local, tree, lvalue)?;
                     let Expr {
                         vars: wait,
                         diagram: assign,
                         ..
-                    } = synth_into(global, local, tree, driver, width(*var.dtype()))?;
+                    } = synth_word(global, local, tree, driver, signal.width())?;
                     modules.push(Module::combinatorial(
-                        [var],
+                        [signal.var],
                         wait,
                         Tape::lift(Step::String(assign)),
                     )?);
@@ -364,7 +364,7 @@ fn net_lvalue(
     local: &Local,
     tree: &SyntaxTree,
     lvalue: &NetLvalue,
-) -> Result<Var, std::string::String> {
+) -> Result<Signal, std::string::String> {
     match lvalue {
         NetLvalue::Identifier(lvalue) => match &lvalue.nodes {
             (PsOrHierarchicalNetIdentifier::PackageScope(identifier), select) => {
@@ -374,23 +374,13 @@ fn net_lvalue(
                             return Err(format!("no text for the name {:?}", identifier));
                         };
                         match local.get(name) {
-                            Some(Entry::Var(
-                                var,
-                                Attr {
-                                    visibility: Visibility::Intf | Visibility::Prvt,
-                                    ..
-                                },
-                            )) => Ok(*var),
-                            Some(
-                                Entry::Const(_)
-                                | Entry::Var(
-                                    _,
-                                    Attr {
-                                        visibility: Visibility::Extl,
-                                        ..
-                                    },
-                                ),
-                            ) => Err(format!("{:?} is not assignable", name)),
+                            // a net that the module controls
+                            Some(Entry::Net(signal)) if signal.is_ctrl() => Ok(*signal),
+                            // a variable that the module controls, driven by this continuous
+                            // assignment alone, which the parser reads as an assignment to a
+                            // net, as the syntax does not tell them apart
+                            Some(Entry::Var(signal, _)) if signal.is_ctrl() => Ok(*signal),
+                            Some(_) => Err(format!("{:?} is not assignable", name)),
                             None => Err(format!("undeclared name {:?}", name)),
                         }
                     }
@@ -404,8 +394,10 @@ fn net_lvalue(
 }
 
 /// The variable on the left of an assignment, `lvalue`, in the syntax tree `tree` it
-/// belongs to, looked up in the local scope `local`: an interface or private variable,
-/// which the module controls.
+/// belongs to, looked up in the local scope `local`: an interface or private signal,
+/// which the module controls, declared a variable. A net is written by continuous
+/// assignments only, which the parser reads as assignments to nets, through
+/// [`net_lvalue`].
 ///
 /// ```text
 /// VariableLvalue
@@ -423,7 +415,7 @@ fn variable_lvalue(
     local: &Local,
     tree: &SyntaxTree,
     lvalue: &VariableLvalue,
-) -> Result<Var, std::string::String> {
+) -> Result<Signal, std::string::String> {
     match lvalue {
         VariableLvalue::Identifier(lvalue) => match &lvalue.nodes {
             (None, identifier, select) => match (&identifier.nodes.0.nodes, &select.nodes) {
@@ -434,23 +426,8 @@ fn variable_lvalue(
                         return Err(format!("no text for the name {:?}", identifier));
                     };
                     match local.get(name) {
-                        Some(Entry::Var(
-                            var,
-                            Attr {
-                                visibility: Visibility::Intf | Visibility::Prvt,
-                                ..
-                            },
-                        )) => Ok(*var),
-                        Some(
-                            Entry::Const(_)
-                            | Entry::Var(
-                                _,
-                                Attr {
-                                    visibility: Visibility::Extl,
-                                    ..
-                                },
-                            ),
-                        ) => Err(format!("{:?} is not assignable", name)),
+                        Some(Entry::Var(signal, _)) if signal.is_ctrl() => Ok(*signal),
+                        Some(_) => Err(format!("{:?} is not assignable", name)),
                         None => Err(format!("undeclared name {:?}", name)),
                     }
                 }
@@ -608,19 +585,13 @@ fn variable_decl_assignment(
                 let Some(name) = tree.get_str_trim(identifier) else {
                     return Err(format!("no text for the variable name {:?}", identifier));
                 };
-                let var = Var::new(dtype);
+                let signal = Signal {
+                    var: Var::new(dtype),
+                    signed,
+                    visibility: Visibility::Prvt,
+                };
                 match initializer {
-                    None => local.insert(
-                        name,
-                        Entry::Var(
-                            var,
-                            Attr {
-                                signed,
-                                visibility: Visibility::Prvt,
-                                init: None,
-                            },
-                        ),
-                    )?,
+                    None => local.insert(name, Entry::Var(signal, None))?,
                     // `r = 0`, the initial value of `r`, for the atom that controls it: a
                     // constant, evaluated before `r` is declared
                     Some((_, init)) => {
@@ -628,16 +599,12 @@ fn variable_decl_assignment(
                             vars: wait,
                             diagram: init_block,
                             ..
-                        } = synth_into(global, local, tree, init, width(*var.dtype()))?;
+                        } = synth_word(global, local, tree, init, signal.width())?;
                         if !wait.is_empty() {
                             return Err(format!("non-constant initial value of {:?}", name));
                         }
-                        let attr = Attr {
-                            signed,
-                            visibility: Visibility::Prvt,
-                            init: Some(init_block),
-                        };
-                        local.insert(name, Entry::Var(var, attr))?;
+                        let entry = Entry::Var(signal, Some(init_block));
+                        local.insert(name, entry)?;
                     }
                 }
                 Ok(Module::empty())
@@ -728,18 +695,12 @@ fn net_decl_assignment(
             let Some(name) = tree.get_str_trim(identifier) else {
                 return Err(format!("no text for the net name {:?}", identifier));
             };
-            let var = Var::new(dtype);
-            local.insert(
-                name,
-                Entry::Var(
-                    var,
-                    Attr {
-                        signed,
-                        visibility: Visibility::Prvt,
-                        init: None,
-                    },
-                ),
-            )?;
+            let signal = Signal {
+                var: Var::new(dtype),
+                signed,
+                visibility: Visibility::Prvt,
+            };
+            local.insert(name, Entry::Net(signal))?;
             match driver {
                 None => Ok(Module::empty()),
                 // `w = a & b`
@@ -748,8 +709,8 @@ fn net_decl_assignment(
                         vars: wait,
                         diagram: assign,
                         ..
-                    } = synth_into(global, local, tree, driver, width(*var.dtype()))?;
-                    Module::combinatorial([var], wait, Tape::lift(Step::String(assign)))
+                    } = synth_word(global, local, tree, driver, signal.width())?;
+                    Module::combinatorial([signal.var], wait, Tape::lift(Step::String(assign)))
                 }
             }
         }
@@ -982,11 +943,12 @@ fn list_of_port_declarations(
     let Some(ports) = ports else {
         return Ok((inputs, outputs));
     };
-    // the direction, the variable, and the signedness of the port before, if any
+    // the direction, the variable, the signedness, and the kind of entry, a variable or a
+    // net, of the port before, if any
     let mut previous = None;
     // the attributes are hints to tools
     for (_attributes, port) in ports.contents() {
-        let (direction, var, signed) = match port {
+        let (direction, var, signed, entry) = match port {
             AnsiPortDeclaration::Net(port) => net_port(global, local, tree, previous, port)?,
             AnsiPortDeclaration::Variable(port) => {
                 variable_port(global, local, tree, previous, port)?
@@ -998,10 +960,14 @@ fn list_of_port_declarations(
             PortDirection::Input(_) => inputs.push(var),
             _ => outputs.push(var),
         }
-        previous = Some((direction, var, signed));
+        previous = Some((direction, var, signed, entry));
     }
     Ok((inputs, outputs))
 }
+
+/// How a signal is declared in the scope: a net, or a variable with no initial value, as a
+/// port is.
+type Declare = fn(Signal) -> Entry;
 
 /// Declares, in the current scope of `local`, the net port `port`, in the syntax tree
 /// `tree` it belongs to, as a fresh variable of the instance, of the sort of its type,
@@ -1027,9 +993,9 @@ fn net_port<'a>(
     global: &Global,
     local: &mut Local,
     tree: &SyntaxTree,
-    previous: Option<(&'a PortDirection, Var, bool)>,
+    previous: Option<(&'a PortDirection, Var, bool, Declare)>,
     port: &'a AnsiPortDeclarationNet,
-) -> Result<(&'a PortDirection, Var, bool), std::string::String> {
+) -> Result<(&'a PortDirection, Var, bool, Declare), std::string::String> {
     let (header, identifier, unpacked, default) = &port.nodes;
     let Some(name) = tree.get_str_trim(identifier) else {
         return Err(format!("no text for the port name {:?}", identifier));
@@ -1040,18 +1006,18 @@ fn net_port<'a>(
     if default.is_some() {
         todo!();
     }
-    let (direction, (dtype, signed)) = match header {
+    let (direction, (dtype, signed), entry) = match header {
         None => {
-            let Some((direction, var, signed)) = previous else {
+            let Some((direction, var, signed, entry)) = previous else {
                 return Err(format!("no direction for port {:?}", name));
             };
-            (direction, (*var.dtype(), signed))
+            (direction, (*var.dtype(), signed), entry)
         }
         Some(NetPortHeaderOrInterfacePortHeader::NetPortHeader(header)) => {
             let (direction, net) = &header.nodes;
             let direction = match (direction, previous) {
                 (Some(direction), _) => direction,
-                (None, Some((direction, _, _))) => direction,
+                (None, Some((direction, _, _, _))) => direction,
                 (None, None) => return Err(format!("no direction for port {:?}", name)),
             };
             if let PortDirection::Inout(_) = direction {
@@ -1070,8 +1036,17 @@ fn net_port<'a>(
                 Some(NetType::Trireg(_)) => return Err(rejected(tree, port)),
                 Some(_) => todo!(),
             }
+            // an output with a data type and no net type is a variable, as `output logic
+            // q`, and any other port a net, as `input logic a`, `output wire q`, or
+            // `output [3:0] q` (23.2.2.3)
+            let entry: Declare = match (direction, net_type, dtype) {
+                (PortDirection::Output(_), None, DataTypeOrImplicit::DataType(_)) => {
+                    |signal| Entry::Var(signal, None)
+                }
+                _ => Entry::Net,
+            };
             let dtype = data_type_or_implicit(global, local, tree, dtype)?;
-            (direction, dtype)
+            (direction, dtype, entry)
         }
         Some(NetPortHeaderOrInterfacePortHeader::InterfacePortHeader(_)) => todo!(),
     };
@@ -1081,18 +1056,13 @@ fn net_port<'a>(
         PortDirection::Input(_) => Visibility::Extl,
         _ => Visibility::Intf,
     };
-    local.insert(
-        name,
-        Entry::Var(
-            var,
-            Attr {
-                signed,
-                visibility,
-                init: None,
-            },
-        ),
-    )?;
-    Ok((direction, var, signed))
+    let signal = Signal {
+        var,
+        signed,
+        visibility,
+    };
+    local.insert(name, entry(signal))?;
+    Ok((direction, var, signed, entry))
 }
 
 /// Declares, in the current scope of `local`, the variable port `port`, in the syntax
@@ -1114,9 +1084,9 @@ fn variable_port<'a>(
     global: &Global,
     local: &mut Local,
     tree: &SyntaxTree,
-    previous: Option<(&'a PortDirection, Var, bool)>,
+    previous: Option<(&'a PortDirection, Var, bool, Declare)>,
     port: &'a AnsiPortDeclarationVariable,
-) -> Result<(&'a PortDirection, Var, bool), std::string::String> {
+) -> Result<(&'a PortDirection, Var, bool, Declare), std::string::String> {
     let (header, identifier, unpacked, default) = &port.nodes;
     let Some(name) = tree.get_str_trim(identifier) else {
         return Err(format!("no text for the port name {:?}", identifier));
@@ -1127,18 +1097,18 @@ fn variable_port<'a>(
     if default.is_some() {
         todo!();
     }
-    let (direction, (dtype, signed)) = match header {
+    let (direction, (dtype, signed), entry) = match header {
         None => {
-            let Some((direction, var, signed)) = previous else {
+            let Some((direction, var, signed, entry)) = previous else {
                 return Err(format!("no direction for port {:?}", name));
             };
-            (direction, (*var.dtype(), signed))
+            (direction, (*var.dtype(), signed), entry)
         }
         Some(header) => {
             let (direction, dtype) = &header.nodes;
             let direction = match (direction, previous) {
                 (Some(direction), _) => direction,
-                (None, Some((direction, _, _))) => direction,
+                (None, Some((direction, _, _, _))) => direction,
                 (None, None) => return Err(format!("no direction for port {:?}", name)),
             };
             if let PortDirection::Inout(_) = direction {
@@ -1148,14 +1118,15 @@ fn variable_port<'a>(
                 return Err(rejected(tree, port));
             };
             let (dtype,) = &dtype.nodes;
-            match dtype {
-                VarDataType::DataType(dtype) => (direction, data_type(global, local, tree, dtype)?),
+            let dtype = match dtype {
+                VarDataType::DataType(dtype) => data_type(global, local, tree, dtype)?,
                 VarDataType::Var(dtype) => {
                     let (_, dtype) = &dtype.nodes;
-                    let dtype = data_type_or_implicit(global, local, tree, dtype)?;
-                    (direction, dtype)
+                    data_type_or_implicit(global, local, tree, dtype)?
                 }
-            }
+            };
+            let entry: Declare = |signal| Entry::Var(signal, None);
+            (direction, dtype, entry)
         }
     };
     let var = Var::new(dtype);
@@ -1164,18 +1135,13 @@ fn variable_port<'a>(
         PortDirection::Input(_) => Visibility::Extl,
         _ => Visibility::Intf,
     };
-    local.insert(
-        name,
-        Entry::Var(
-            var,
-            Attr {
-                signed,
-                visibility,
-                init: None,
-            },
-        ),
-    )?;
-    Ok((direction, var, signed))
+    let signal = Signal {
+        var,
+        signed,
+        visibility,
+    };
+    local.insert(name, entry(signal))?;
+    Ok((direction, var, signed, entry))
 }
 
 /// The sort of the data type, explicit or implicit, `dtype`, in the syntax tree `tree`
@@ -1321,6 +1287,8 @@ pub(crate) fn rejected<'a>(
             | RefNode::ExternConstraintDeclaration(_)
             | RefNode::VariableDeclAssignmentDynamicArray(_)
             | RefNode::VariableDeclAssignmentClass(_)
+            | RefNode::DynamicArrayNew(_)
+            | RefNode::ClassNew(_)
             // user-defined primitives, of cell libraries
             | RefNode::UdpDeclaration(_)
             | RefNode::UdpInstantiation(_)
@@ -1340,11 +1308,12 @@ pub(crate) fn rejected<'a>(
             // drive and charge strengths, and charge storage, at switch level
             | RefNode::Strength(_)
             | RefNode::DriveStrength(_)
-            // procedural continuous assignments, timing controls, waits, events,
-            // disables, forks, procedural assertions, clocking drives, and
-            // randomisation, of simulation and verification
+            // procedural continuous assignments, timing controls, intra-assignment delays
+            // and events, waits, events, disables, forks, procedural assertions, clocking
+            // drives, and randomisation, of simulation and verification
             | RefNode::ProceduralContinuousAssignment(_)
             | RefNode::ProceduralTimingControlStatement(_)
+            | RefNode::DelayOrEventControl(_)
             | RefNode::EventExpressionSequence(_)
             | RefNode::WaitStatement(_)
             | RefNode::EventTrigger(_)
@@ -1380,4 +1349,50 @@ pub(crate) fn rejected<'a>(
         }
     }
     unreachable!("{:?} is RTL", text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether each port of `header`, the header of a module with ANSI ports, by name, is
+    /// declared a variable rather than a net.
+    fn port_kinds(header: &str, names: &[&str]) -> Vec<bool> {
+        let source = format!("module m {header}; endmodule");
+        let defines = HashMap::new();
+        let includes: [PathBuf; 0] = [];
+        let (tree, _) =
+            sv_parser::parse_sv_str(&source, "m.sv", &defines, &includes, false, false).unwrap();
+        let trees = [tree];
+        let global = Global::new(&trees).unwrap();
+        let mut local = Local { frames: Vec::new() };
+        local.push();
+        let tree = &trees[0];
+        let ports = tree
+            .into_iter()
+            .find_map(|node| match node {
+                RefNode::ListOfPortDeclarations(ports) => Some(ports),
+                _ => None,
+            })
+            .unwrap();
+        list_of_port_declarations(&global, &mut local, tree, ports).unwrap();
+        (names.iter())
+            .map(|name| match local.get(name) {
+                Some(Entry::Var(..)) => true,
+                Some(Entry::Net(..)) => false,
+                _ => panic!("no signal {name:?}"),
+            })
+            .collect()
+    }
+
+    /// An output with a data type and no net type is a variable, and any other port a
+    /// net (IEEE 1800 23.2.2.3); a port with no header takes the kind of the one before.
+    #[test]
+    fn ports_are_nets_but_outputs_of_a_data_type() {
+        let header = "(input logic a, input b, output logic q, output [3:0] y, output wire z,
+            output var logic v, r)";
+        let kinds = port_kinds(header, &["a", "b", "q", "y", "z", "v", "r"]);
+        let (var, net) = (true, false);
+        assert_eq!(kinds, [net, net, var, net, net, var, var]);
+    }
 }

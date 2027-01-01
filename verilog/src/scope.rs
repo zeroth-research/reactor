@@ -54,27 +54,56 @@ impl<'a> Global<'a> {
     }
 }
 
-/// What a name in an expression stands for: a constant, or a variable of the reactive
-/// module of the instance, with its attributes.
+/// A signal of a design, a net or a variable as Verilog declares it in a module: the
+/// variable of the reactive module, whether Verilog reads its value as signed, which the
+/// sort of the variable, a word, does not say, and its role in the module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Signal {
+    /// The variable of the reactive module.
+    pub var: Var,
+    /// Whether it is declared signed.
+    pub signed: bool,
+    /// Its role in the module: who writes it, and who reads it.
+    pub visibility: Visibility,
+}
+
+impl Signal {
+    /// The number of bits of its value: the width of the sort of its variable.
+    pub fn width(&self) -> usize {
+        crate::width(*self.var.dtype())
+    }
+
+    /// Whether the module controls it, as an interface or private signal, rather than its
+    /// environment.
+    pub fn is_ctrl(&self) -> bool {
+        matches!(self.visibility, Visibility::Intf | Visibility::Prvt)
+    }
+
+    /// Whether the environment of the module observes it, as an external or interface
+    /// signal, rather than only the module.
+    pub fn is_obs(&self) -> bool {
+        matches!(self.visibility, Visibility::Extl | Visibility::Intf)
+    }
+}
+
+/// What a name in an expression stands for: a constant, or a signal of the reactive module
+/// of the instance, a variable or a net. A variable is written by
+/// procedural assignments, or by a single continuous one, and a net by continuous
+/// assignments only, as `assign`, a port, or the initializer of its declaration.
 pub enum Entry {
     /// A parameter or local parameter, an integer constant.
     Const(i64),
-    /// A variable, and how the module declares it.
-    Var(Var, Attr),
-}
-
-/// The attributes of a declared variable: its signedness, its role in the module, and
-/// its initial value, until the register that controls it takes its own.
-pub struct Attr {
-    /// Whether it is declared signed.
-    pub signed: bool,
-    /// Its role in the module.
-    pub visibility: Visibility,
-    /// Its initial value, a constant, when declared with one.
-    pub init: Option<String<Words, BV>>,
+    /// A variable, as `logic r`, `reg r`, or `output logic q`, and its initial value, a
+    /// constant, when declared with one, until the register that controls it takes its
+    /// own.
+    Var(Signal, Option<String<Words, BV>>),
+    /// A net, as `wire w`, `input a`, or `output [3:0] y`. It has no initial value: the
+    /// initializer of its declaration, as `wire w = a & b`, drives it at all times.
+    Net(Signal),
 }
 
 /// The role of a variable in the reactive module of the instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Visibility {
     /// An external variable, as an input port: read by the module, and written by its
     /// environment.
